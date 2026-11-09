@@ -111,6 +111,8 @@ def command_draft(args)->int:
     title=(args.title or meta.get("title") or "").strip();author=args.author or meta.get("author",account.get("author",""));digest=args.digest or meta.get("digest","")
     if not title:raise WeChatError("Article title missing")
     if len(title)>64 or len(author)>16 or len(digest)>120:raise WeChatError("Article metadata length check failed (title 64, author 16, digest 120)")
+    draft_key=hashlib.sha256((title+"\\n"+hashlib.sha256(html_file.read_bytes()).hexdigest()).encode("utf-8")).hexdigest()
+    attempt_file=draft_attempt_path(account["key"],draft_key);ensure_draft_not_attempted(attempt_file)
     cover=meta.get("cover_image","")
     if not cover:raise WeChatError("metadata.json must set cover_image to a local image before creating a draft")
     cover_path=(html_file.parent/cover).resolve()
@@ -131,8 +133,6 @@ def command_draft(args)->int:
     article={"title":title,"author":author,"digest":digest,"content":html_text,"thumb_media_id":thumb,
       "need_open_comment":int(bool(meta.get("need_open_comment",False))),"only_fans_can_comment":int(bool(meta.get("only_fans_can_comment",False)))}
     if meta.get("source_url"):article["content_source_url"]=meta["source_url"]
-    draft_key=hashlib.sha256((title+"\\n"+hashlib.sha256(html_file.read_bytes()).hexdigest()).encode("utf-8")).hexdigest()
-    attempt_file=draft_attempt_path(account["key"],draft_key);ensure_draft_not_attempted(attempt_file)
     attempt={"account":account["key"],"draft_key":draft_key,"title":title,"status":"submitting",
       "article_html":str(html_file),"started_at":datetime.now(timezone.utc).isoformat()}
     write_json(attempt_file,attempt)
