@@ -124,13 +124,23 @@ A task-accepted response is not a final success. Mark `published` / `mass_send_c
 
 ## Browser controls
 
-The browser adapter is an optional alternative for UI-only operations or human login recovery. It is not a bypass around API permissions. Use a dedicated `profile_dir` per account and never start two browser contexts against the same profile. The headless-first session probe is:
+The browser adapter is a guarded alternative for UI-only operations and manual login recovery. It is not a bypass around API permissions. Use a dedicated profile_dir per account and never start two browser contexts against the same profile.
+
+Install Playwright and copy config/browser.example.json to config/browser.json. The live editor selectors are deliberately not guessed. Inspect the authenticated editor first:
 
 ```bash
-python scripts/browser_control.py status --account <account-key>
+python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 ```
 
-When a human verification wall is detected, stop and let the user take over. Never attempt to solve CAPTCHA/QR/2FA or evade platform security checks.
+Set the exact editor_url, title, body, save_draft, and (when local images are present) image_file_input selectors based on the current account page. Configure a save_success_marker observed after a real save. Then the UI draft workflow is:
+
+```bash
+python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
+```
+
+It refuses to overwrite a non-empty editor; validates title/body focus; pastes HTML through the browser clipboard; uploads local body images through the configured hidden file input and verifies a new WeChat CDN URL; reads title/body back; and clicks save exactly once. Unknown dialogs or ambiguous selectors stop the run. Idempotent interactions get at most two retries; upload/save are never blindly retried. Failure diagnostics are written locally under data/browser-diagnostics/<account>/.
+
+A visible UI save-success marker is only browser-side confirmation, not an API media_id. This browser command never publishes or mass-sends. For the API route, use the API draft workflow above. QR/2FA/CAPTCHA must be completed manually in the headed browser; never bypass verification.
 
 ## Final report
 
