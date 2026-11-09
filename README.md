@@ -60,7 +60,7 @@ Install the optional dependency with python -m pip install -e ".[browser]". Firs
 python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 ```
 
-Set the exact observed editor URL and selectors in the local ignored config/browser.json, including a save-success marker observed on the real account. Then create a UI draft:
+Set the exact observed editor URL and selectors in the local ignored config/browser.json, including the visible account-name selector, and replace the example account display_name with the real name. Configure a save-success marker observed on the real account. Then create a UI draft:
 
 ```powershell
 python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
