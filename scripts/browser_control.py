@@ -196,6 +196,28 @@ def assert_focus(page, selector: str) -> None:
         raise RuntimeError(f"focus assertion failed for selector={selector}: {focused}")
 
 
+def editor_has_unsaved_content(state: dict) -> bool:
+    title = normalize_text((state.get("form_title") or {}).get("value") or "")
+    body = normalize_text((state.get("body") or {}).get("text") or "")
+    return bool(state.get("dirty_visible") or title or body)
+
+
+def assert_editor_empty(state: dict) -> None:
+    if editor_has_unsaved_content(state):
+        raise RuntimeError("Editor contains content or a dirty marker; refusing navigation or overwrite")
+
+
+def assert_text_readback(expected: str, actual: str, field: str) -> None:
+    normalized_expected = normalize_text(expected)
+    normalized_actual = normalize_text(actual)
+    if normalized_expected and normalized_expected not in normalized_actual:
+        raise RuntimeError(f"{field} read-back mismatch; expected_chars={len(normalized_expected)}, actual_chars={len(normalized_actual)}")
+
+
+def present_save_markers(body_text: str, markers: list[str]) -> list[str]:
+    return [marker for marker in markers if marker and marker in (body_text or "")]
+
+
 def verify_account_identity(expected_name: str, observed_name: str) -> None:
     expected = normalize_text(expected_name).casefold()
     observed = normalize_text(observed_name).casefold()
@@ -346,12 +368,7 @@ def _save_diagnostics(page, account_key: str, stage: str, profile: Path, selecto
 
 def _guard_navigation(page, selectors: dict) -> None:
     state = _query_summary(page, selectors)
-    title = normalize_text((state.get("form_title") or {}).get("value") or "")
-    body = normalize_text((state.get("body") or {}).get("text") or "")
-    if state.get("dirty_visible") or title or body:
-        raise RuntimeError(
-            "SPA navigation blocked: editor contains content or a dirty marker. Save and verify the draft first."
-        )
+    assert_editor_empty(state)
 
 
 def _human_fallback(pw, context, page, profile: Path, no_interactive: bool):
@@ -563,8 +580,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                                     str((state.get("account_name") or {}).get("value") or ""))
             if (state.get("form_title") or {}).get("count") != 1 or (state.get("body") or {}).get("count") != 1:
                 raise RuntimeError("Configured title/body selectors are not unique on the editor page")
-            if normalize_text((state.get("form_title") or {}).get("value") or "") or normalize_text((state.get("body") or {}).get("text") or ""):
-                raise RuntimeError("Editor is not empty; refusing to overwrite or append to an existing draft")
+            assert_editor_empty(state)
             breaker = CircuitBreaker()
             stage = "fill_title"
             title_locator = _is_selector_unique_visible(page, selectors["title"], "title")
@@ -572,8 +588,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             assert_focus(page, selectors["title"])
             breaker.run(stage, selectors["title"], lambda: title_locator.fill(title, timeout=10000))
             current = _query_summary(page, selectors)
-            if normalize_text((current.get("form_title") or {}).get("value") or "") != normalize_text(title):
-                raise RuntimeError("Title read-back mismatch")
+            assert_text_readback(title, str((current.get("form_title") or {}).get("value") or ""), "title")
             stage = "fill_author"
             if metadata.get("author") and selectors.get("author"):
                 author = _is_selector_unique_visible(page, selectors["author"], "author")
@@ -610,14 +625,11 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             expected = normalize_text(html_to_text(body_html))
             current = _query_summary(page, selectors)
             actual = normalize_text((current.get("body") or {}).get("text") or "")
-            if expected and expected not in actual:
-                raise RuntimeError(f"Body read-back mismatch; expected_chars={len(expected)}, actual_chars={len(actual)}")
+            assert_text_readback(expected, actual, "body")
             stage = "save_draft"
             markers = list(cfg["save_success_markers"])
-            already_visible = page.evaluate(
-                "(markers) => markers.filter(marker => (document.body?.innerText || '').includes(marker))",
-                markers
-            )
+            body_text_before_save = page.evaluate("() => document.body?.innerText || ''")
+            already_visible = present_save_markers(body_text_before_save, markers)
             if already_visible:
                 raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
             save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
@@ -628,8 +640,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 markers, timeout=int(cfg.get("save_timeout_ms", 20000))
             )
             current = _query_summary(page, selectors)
-            if expected and expected not in normalize_text((current.get("body") or {}).get("text") or ""):
-                raise RuntimeError("Body changed or disappeared after save confirmation")
+            assert_text_readback(expected, str((current.get("body") or {}).get("text") or ""), "saved body")
             print(json.dumps({
                 "status":"draft_saved_ui_confirmed","account":account_key,"title":title,
                 "profile":str(profile),"headless":True,"body_text_chars":len(actual),
