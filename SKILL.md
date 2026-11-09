@@ -126,7 +126,7 @@ A task-accepted response is not a final success. Mark `published` / `mass_send_c
 
 Scheduled delivery is disabled by default. Do not enable it or issue an approval merely because the schedule config exists. A specific article must have been reviewed, preflighted, and created as a WeChat API draft first. Obtain the user's explicit current-run approval for the exact account, action, article, recipient scope, execution time, and expiry.
 
-The local schedule config must have enabled=true and mode exactly matching the action. The account must independently allow both the API action and the matching scheduled action. The environment must contain the configured HMAC key (32 UTF-8 bytes minimum). The signed approval binds account/display name, media_id, title, exact article HTML and metadata hashes, body-image hashes, execution time, expiry, and recipient scope. See docs/WECHAT_OPERATIONS.md.
+The local schedule config must have enabled=true and mode exactly matching the action. The account must independently allow both the API action and the matching scheduled action. The environment must contain the configured HMAC key (32 UTF-8 bytes minimum). The signed approval binds account/display name, media_id, title, exact article HTML and metadata hashes, cover and body-image hashes, execution time, expiry, and recipient scope. See docs/WECHAT_OPERATIONS.md.
 
 Issue only after the user has approved the reviewed draft:
 
