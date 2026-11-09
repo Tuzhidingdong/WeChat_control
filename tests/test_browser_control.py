@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, present_save_markers
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt
 )
 
 
@@ -63,6 +63,32 @@ class BrowserControlTests(unittest.TestCase):
             assert_text_readback("expected content", "different content", "body")
         self.assertEqual(present_save_markers("old saved toast", ["saved", "done"]), ["saved"])
         self.assertEqual(present_save_markers("nothing yet", ["saved", "done"]), [])
+
+    def test_exact_readback_rejects_extra_metadata_characters(self):
+        assert_exact_readback("Research Lab", "Research Lab", "author")
+        with self.assertRaises(RuntimeError):
+            assert_exact_readback("Research Lab", "Research Lab X", "author")
+
+    def test_browser_draft_ledger_blocks_duplicate_and_unknown_outcomes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            from unittest.mock import patch
+            base = browser_draft_attempt_path("account-a", "Title", "<p>Body</p>")
+            path = Path(temp) / base.name
+            ensure_browser_draft_not_attempted(path)
+            write_browser_draft_attempt(path, "submitting", "account-a", "Title", "<p>Body</p>")
+            with self.assertRaises(RuntimeError):
+                ensure_browser_draft_not_attempted(path)
+            write_browser_draft_attempt(path, "outcome_unknown", "account-a", "Title", "<p>Body</p>")
+            with self.assertRaises(RuntimeError):
+                ensure_browser_draft_not_attempted(path)
+            write_browser_draft_attempt(path, "draft_saved_ui_confirmed", "account-a", "Title", "<p>Body</p>")
+            with self.assertRaises(RuntimeError):
+                ensure_browser_draft_not_attempted(path)
+
+    def test_browser_draft_ledger_key_includes_account_and_article_content(self):
+        one = browser_draft_attempt_path("account-a", "Title", "<p>A</p>")
+        self.assertNotEqual(one, browser_draft_attempt_path("account-b", "Title", "<p>A</p>"))
+        self.assertNotEqual(one, browser_draft_attempt_path("account-a", "Title", "<p>B</p>"))
 
     def test_normalize_text_collapses_layout_whitespace(self):
         self.assertEqual(normalize_text("A\n  B\tC"), "A B C")
