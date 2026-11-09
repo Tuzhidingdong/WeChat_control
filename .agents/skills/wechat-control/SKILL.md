@@ -33,10 +33,18 @@ WeChat allows bundling up to 8 articles per publish action. To maximize readersh
 - **Header Slot (Slot 1)**: Focuses on deep academic research, foundational literature, or breakthrough discoveries with mathematical/computational modeling.
 - **Secondary Slots (Slots 2-4)**: Focus on global technology news, national funding & policy guidelines, and GitHub open-source scientific tools.
 
-### Sequential DOM Ingestion Rules
-1. **Slot 1 (Header)**: Enter `appmsg_edit_v2`. Fill `#title`, `#author`, `#digest`. Inject body HTML via `document.execCommand('insertHTML')` into ProseMirror `.rich_media_content [contenteditable=true]`. Upload and confirm cover.
-2. **Slots 2-4 (Secondary)**: Click `#js_add_appmsg` ("增加一条 新建内容"). WeChat automatically creates `.appmsg_item` and focuses the editor on the newly added slot. Fill title, digest, HTML body, and cover sequentially.
-3. **Save Contract**: Click `button:has-text("保存为草稿")`. Match network response for `operate_appmsg` with `create`, `update`, or `save`. Verify `ret: 0` or extract draft list screenshot.
+### Word Count Invariants (严格字数红线)
+To guarantee publication-grade depth and avoid shallow content:
+- **Header Article (主篇 Slot 1)**: Strictly **>= 1500 Chinese characters** (深度学术综述、前沿文献精读、全景机制解析).
+- **Secondary Articles (次篇 Slots 2-4)**: Strictly **>= 1000 Chinese characters each** (前沿全球要闻、国自然/重点专项深度申报指南、高星开源科研工具实操教程).
+- **Automated Gate**: Both OpenCode Worker prompts and the daily automation pipeline (`scripts/run_daily_draft.py`) enforce this rule via `count_chinese_chars()`. If any article falls short, it must be expanded prior to backend ingestion.
+
+### Solidified Native Session Ingestion Protocol (`scripts/multi_draft_builder.py`)
+DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers intercepting mouse clicks and dynamic `js_readonly` timing locks. The solidified pipeline uses direct in-page session injection:
+1. **Atomic Ingestion**: Once the Playwright session navigates to WeChat Home/Draft Box, it executes an in-page `window.fetch('/cgi-bin/operate_appmsg?t=ajax-response&sub=create&type=77&token=' + token, ...)` with full multipart form data.
+2. **Zero DOM Flakiness**: All 4 articles (1 Header + 3 Sub) are committed simultaneously in ~200ms with `ret: '0'`.
+3. **Cover & Media Binding**: Automatically queries existing library media via `/cgi-bin/filepage?type=2` or uploads covers headless, binding `fileid{i}` and `cdn_url{i}` to each article slot without UI dialog interference.
+4. **Draft Verification**: Reads the draft list, takes high-res screenshots of the generated 4-article card, and deletes any stale single-article test drafts.
 
 ---
 

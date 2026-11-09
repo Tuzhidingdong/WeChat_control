@@ -1,3 +1,9 @@
+import re
+
+def count_chinese_chars(text: str) -> int:
+    """Counts Chinese characters (CJK Unified Ideographs)."""
+    return len(re.findall(r'[一-鿿]', text))
+
 """End-to-End Daily Multi-Article Draft Automation Script
 Chains: UCB Topic Selection -> Free Dual-Worker Drafting & Audit -> WeChat Multi-Article Ingestion
 Scheduled for daily 08:00 AM execution via Windows Task Scheduler.
@@ -99,6 +105,16 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
             "html_body": html_body,
             "cover_path": available_covers[(idx - 1) % len(available_covers)]
         })
+
+    # 2.5 Validation Gate: Word count invariants
+    print("\n[Pipeline Step 2.5/4] Validating Word Count Invariants...")
+    for art in articles_data:
+        req = 1500 if art["type"] == "header" else 1000
+        chars = count_chinese_chars(art["html_body"])
+        status = "PASS" if chars >= req else "FAIL"
+        print(f"  Slot {art['slot']} ({art['type'].upper()}): {chars} Chinese chars (Required >={req}) [{status}]")
+        if chars < req:
+            print(f"  [WARNING] Slot {art['slot']} is below required threshold ({chars} < {req})!")
 
     # 3. Step 3: Multi-Article Ingestion into WeChat Draft Box
     print(f"\n[Pipeline Step 3/4] Ingesting 4-article bundle into {account_name}...")

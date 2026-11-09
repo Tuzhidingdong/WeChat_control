@@ -20,10 +20,11 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
     with open(accounts_file, "r", encoding="utf-8") as f:
         acc_config = json.load(f)
         
-    if account_name not in acc_config:
+    accounts_dict = acc_config.get("accounts", acc_config)
+    if account_name not in accounts_dict:
         raise ValueError(f"Account {account_name} not found in config/accounts.json")
         
-    account = acc_config[account_name]
+    account = accounts_dict[account_name]
     profile_dir = Path(account["profile_dir"])
     
     print(f"\n[MultiDraft] Starting multi-article draft creation for 【{account['display_name']}】...")

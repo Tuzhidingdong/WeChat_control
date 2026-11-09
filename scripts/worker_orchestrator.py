@@ -33,6 +33,9 @@ def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path
     topic = slot_info.get("topic_name", "")
     micro_tags = slot_info.get("micro_tags", {})
     
+    min_chars = 1500 if slot_type == "header" else 1000
+
+    
     prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
 You are an authoritative science & technology editor writing for the WeChat Official Account.
 Topic: {topic} ({slot_type.upper()})
@@ -42,12 +45,16 @@ Headline Syntax: {micro_tags.get('headline_syntax', '')}
 Sentiment: {micro_tags.get('sentiment_archetype', '')}
 
 Write a comprehensive, professional Chinese WeChat article in Markdown format.
+CRITICAL WORD COUNT INVARIANT:
+- This is a {slot_type.upper()} article.
+- Total Chinese character count MUST be strictly at least {min_chars} characters (严格字数红线：主篇 >= 1500字，次篇 >= 1000字，绝不得偷工减料或简写).
+
 Formatting Requirements:
 1. Top-level # Title that strictly matches the Angle and Headline Syntax.
 2. An engaging blockquote `> ...` introduction / digest summarizing core insights.
-3. 2-3 structured sections with `## ` headers, deep technical depth, clear data/logic.
+3. 3-4 structured sections with `## ` headers, deep technical depth, detailed mechanisms, clear data/logic.
 4. If chemistry/physics/math is involved, use standard LaTeX formulas (`$$ ... $$` for centered equations, `$ ... $` for inline math) with proper Greek letters and notation.
-5. End with a forward-looking takeaway.
+5. End with a forward-looking takeaway and actionable conclusions.
 
 IMPORTANT: Write the entire markdown directly into the target file:
 Target file path: {output_file.resolve()}
@@ -86,10 +93,14 @@ def run_free_reviewer_worker(project_root: str, run_dir: Path, model_id: str = "
     prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
 Inspect all slot markdown files in {run_dir.resolve()} (slot1.md, slot2.md, slot3.md, slot4.md).
 Perform an exhaustive editorial and compliance review:
-1. Verify title attractiveness against WeChat click-through guidelines.
-2. Check accuracy of chemical/physical formulas (superscripts, subscripts, balanced equations).
-3. Confirm absence of sensitive/non-compliant political phrases or exaggerated false claims.
-4. Confirm formatting suitability for mobile WeChat reading.
+1. WORD COUNT COMPLIANCE (STRICT INVARIANT):
+   - slot1.md (Header): Chinese characters MUST be >= 1500.
+   - slot2.md, slot3.md, slot4.md (Secondary): Chinese characters MUST each be >= 1000.
+   - If any slot fails the character count threshold, flag as [WORD_COUNT_VIOLATION] with exact count.
+2. Verify title attractiveness against WeChat click-through guidelines.
+3. Check accuracy of chemical/physical formulas (superscripts, subscripts, balanced equations).
+4. Confirm absence of sensitive/non-compliant political phrases or exaggerated false claims.
+5. Confirm formatting suitability for mobile WeChat reading.
 
 Drop your structured inspection report directly into:
 {report_file.resolve()}
