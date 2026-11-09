@@ -5,7 +5,7 @@ from scripts.scheduled_dispatch import (
     ApprovalError, canonical_payload, sign_payload, verify_envelope,
     _parse_aware_datetime, _validate_issue_window,
     check_schedule_enabled, validate_account_action, signing_key,
-    sha256_file, _verify_draft_record, ensure_no_active_approval
+    sha256_file, _verify_draft_record, ensure_no_active_approval, approval_execution_lock
 )
 
 
@@ -112,6 +112,20 @@ class ScheduledDispatchTests(unittest.TestCase):
             })
             ensure_no_active_approval("acct", "media-1", now=self.now, ledger_dir=ledger_dir)
             self.assertEqual(read_json(path)["status"], "expired")
+
+    def test_approval_execution_lock_blocks_concurrent_execution(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = Path(temp) / "approval.json"
+            with patch("scripts.scheduled_dispatch.approval_ledger_path", return_value=ledger):
+                with approval_execution_lock("a" * 32):
+                    with self.assertRaises(ApprovalError):
+                        with approval_execution_lock("a" * 32):
+                            pass
+                with approval_execution_lock("a" * 32):
+                    pass
 
     def test_schedule_disabled_by_default(self):
         with self.assertRaises(ApprovalError):
