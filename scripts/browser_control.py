@@ -578,8 +578,8 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 raise RuntimeError("Human verification remains active")
             stage = "modal_guard"
             modal_result = safe_modal_guard(page)
-            if any(item["action"] == "preserved_unknown" for item in modal_result):
-                raise RuntimeError(f"Unknown modal dialog preserved: {modal_result}")
+            if any(item["action"] != "dismissed_known_notice" for item in modal_result):
+                raise RuntimeError(f"Modal state is not safely cleared; no editor action is allowed: {modal_result}")
             state = _query_summary(page, selectors)
             if ((state.get("account_name") or {}).get("count") != 1 or
                     (state.get("account_name") or {}).get("visible") != 1):
@@ -600,10 +600,14 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             stage = "fill_author"
             if metadata.get("author") and selectors.get("author"):
                 author = _is_selector_unique_visible(page, selectors["author"], "author")
+                breaker.run(stage, selectors["author"], lambda: author.click(timeout=5000))
+                assert_focus(page, selectors["author"])
                 breaker.run(stage, selectors["author"], lambda: author.fill(str(metadata["author"]), timeout=8000))
             stage = "fill_digest"
             if metadata.get("digest") and selectors.get("digest"):
                 digest = _is_selector_unique_visible(page, selectors["digest"], "digest")
+                breaker.run(stage, selectors["digest"], lambda: digest.click(timeout=5000))
+                assert_focus(page, selectors["digest"])
                 breaker.run(stage, selectors["digest"], lambda: digest.fill(str(metadata["digest"]), timeout=8000))
             stage = "focus_body"
             body = _is_selector_unique_visible(page, selectors["body"], "body")
@@ -622,14 +626,23 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                             path = article_path.parent / path
                         image_path = path.resolve()
                         assert_focus(page, selectors["body"])
-                        _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
+                        try:
+                            _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
+                        except Exception as exc:
+                            raise BrowserStageError("upload_image", selectors["image_file_input"], 1, str(exc)[:300]) from exc
                     else:
                         # Already-hosted allow-listed WeChat CDN images may be pasted as HTML.
                         assert_focus(page, selectors["body"])
-                        _write_clipboard_html(page, context, fragment)
+                        try:
+                            _write_clipboard_html(page, context, fragment)
+                        except Exception as exc:
+                            raise BrowserStageError("paste_remote_image", selectors["body"], 1, str(exc)[:300]) from exc
                 else:
                     assert_focus(page, selectors["body"])
-                    _write_clipboard_html(page, context, fragment)
+                    try:
+                        _write_clipboard_html(page, context, fragment)
+                    except Exception as exc:
+                        raise BrowserStageError("paste_body", selectors["body"], 1, str(exc)[:300]) from exc
             expected = expected_body_text
             current = _query_summary(page, selectors)
             actual = normalize_text((current.get("body") or {}).get("text") or "")
@@ -642,11 +655,18 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
             save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
             # Saving is deliberately a single non-retryable click.
-            save_button.click(timeout=8000)
-            page.wait_for_function(
-                "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
-                markers, timeout=int(cfg.get("save_timeout_ms", 20000))
-            )
+            try:
+                save_button.click(timeout=8000)
+            except Exception as exc:
+                raise BrowserStageError("save_draft", selectors["save_draft"], 1, str(exc)[:300]) from exc
+            try:
+                page.wait_for_function(
+                    "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
+                    markers, timeout=int(cfg.get("save_timeout_ms", 20000))
+                )
+            except Exception as exc:
+                raise BrowserStageError("save_draft_confirmation", selectors["save_draft"], 1,
+                                        "Save may have been accepted but confirmation is unknown; do not retry blindly. " + str(exc)[:240]) from exc
             current = _query_summary(page, selectors)
             assert_text_readback(expected, str((current.get("body") or {}).get("text") or ""), "saved body")
             print(json.dumps({
