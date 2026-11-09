@@ -5,7 +5,7 @@ from scripts.scheduled_dispatch import (
     ApprovalError, canonical_payload, sign_payload, verify_envelope,
     _parse_aware_datetime, _validate_issue_window,
     check_schedule_enabled, validate_account_action, signing_key,
-    sha256_file, _verify_draft_record
+    sha256_file, _verify_draft_record, ensure_no_active_approval
 )
 
 
@@ -84,6 +84,34 @@ class ScheduledDispatchTests(unittest.TestCase):
                 image.write_bytes(b"changed")
                 with self.assertRaises(ApprovalError):
                     _verify_draft_record("acct", "media-1", "Title", article.resolve())
+
+    def test_existing_active_approval_blocks_second_issue_for_same_media(self):
+        import tempfile
+        from pathlib import Path
+        from scripts.common import write_json
+        with tempfile.TemporaryDirectory() as temp:
+            ledger_dir = Path(temp)
+            write_json(ledger_dir / "issued.json", {
+                "account": "acct", "media_id": "media-1", "status": "issued",
+                "expires_at": (self.now + timedelta(hours=1)).isoformat()
+            })
+            with self.assertRaises(ApprovalError):
+                ensure_no_active_approval("acct", "media-1", now=self.now, ledger_dir=ledger_dir)
+            ensure_no_active_approval("acct", "media-2", now=self.now, ledger_dir=ledger_dir)
+
+    def test_expired_unconsumed_approval_is_marked_expired(self):
+        import tempfile
+        from pathlib import Path
+        from scripts.common import write_json, read_json
+        with tempfile.TemporaryDirectory() as temp:
+            ledger_dir = Path(temp)
+            path = ledger_dir / "issued.json"
+            write_json(path, {
+                "account": "acct", "media_id": "media-1", "status": "issued",
+                "expires_at": (self.now - timedelta(minutes=1)).isoformat()
+            })
+            ensure_no_active_approval("acct", "media-1", now=self.now, ledger_dir=ledger_dir)
+            self.assertEqual(read_json(path)["status"], "expired")
 
     def test_schedule_disabled_by_default(self):
         with self.assertRaises(ApprovalError):
