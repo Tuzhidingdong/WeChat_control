@@ -70,7 +70,17 @@ The browser command uses native HTML clipboard paste, focus and read-back assert
 
 ## Account modes
 
-publish_mode is selected per account and accepts publish or mass_send. It describes the intended final action; it does not grant permission. Effective permission is the intersection of actual platform permissions, account config allow flags, and explicit current-run approval. Scheduled operations remain blocked until a separate approval-artifact workflow is implemented and tested. No mode silently falls back to a different action.
+publish_mode is selected per account and accepts publish or mass_send. It describes the intended final action; it does not grant permission. Effective permission is the intersection of actual platform permissions, account config allow flags, and explicit current-run approval. Scheduled delivery remains disabled by default. When explicitly enabled, it requires a matching per-account permission, a signed one-run approval bound to the exact draft/source hashes, and an external scheduler invocation; this repository does not install the OS/cloud scheduler. No mode silently falls back to a different action.
+
+## Scheduled delivery
+
+The default schedule remains disabled. After reviewing an API-created draft, a user can issue a time-limited, HMAC-signed one-run approval:
+
+```powershell
+python scripts/scheduled_dispatch.py issue --account <account-key> --expected-account <account-key> --action publish --media-id <media-id> --article work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json --execute-at 2026-11-10T08:00:00+08:00 --expires-at 2026-11-10T12:00:00+08:00 --confirm-publish-scheduled
+```
+
+Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.json, set mode to the approved action, and enable the matching per-account flags only after verifying the account's actual permissions. A scheduler external to this repository can invoke the generated artifact at its due time with scheduled_dispatch.py execute. The approval is one-use, expires, and binds the account, media_id, article HTML, metadata, and body-image hashes. No operating-system scheduled task is installed automatically. See [WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md).
 
 ## Tests
 
