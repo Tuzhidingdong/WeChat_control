@@ -207,8 +207,13 @@ def verify_account_identity(expected_name: str, observed_name: str) -> None:
 
 def validate_editor_url(value: str) -> str:
     parts = urlsplit(value or "")
-    if parts.scheme != "https" or parts.hostname != "mp.weixin.qq.com":
-        raise ValueError("editor_url must be an HTTPS URL on mp.weixin.qq.com")
+    try:
+        valid_port = parts.port in (None, 443)
+    except ValueError:
+        valid_port = False
+    if (parts.scheme != "https" or parts.hostname != "mp.weixin.qq.com" or
+            parts.username or parts.password or not valid_port):
+        raise ValueError("editor_url must be a clean HTTPS URL on mp.weixin.qq.com (default/443 port only)")
     return value
 
 
@@ -490,7 +495,9 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
     selectors = cfg.get("selectors", {})
     required = ("account_name", "title", "body", "save_draft")
     missing = [key for key in required if not selectors.get(key)]
-    if not cfg.get("editor_url") or not cfg.get("save_success_markers") or missing:
+    save_markers = cfg.get("save_success_markers")
+    if (not cfg.get("editor_url") or not isinstance(save_markers, list) or
+            not save_markers or not all(isinstance(x, str) and x.strip() for x in save_markers) or missing):
         print(json.dumps({"status":"configuration_incomplete","missing_selectors":missing,
                           "requires":["editor_url","save_success_markers"],
                           "hint":"Run inspect-editor, then configure exact selectors in the local browser config."},
@@ -606,10 +613,16 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if expected and expected not in actual:
                 raise RuntimeError(f"Body read-back mismatch; expected_chars={len(expected)}, actual_chars={len(actual)}")
             stage = "save_draft"
+            markers = list(cfg["save_success_markers"])
+            already_visible = page.evaluate(
+                "(markers) => markers.filter(marker => (document.body?.innerText || '').includes(marker))",
+                markers
+            )
+            if already_visible:
+                raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
             save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
             # Saving is deliberately a single non-retryable click.
             save_button.click(timeout=8000)
-            markers = list(cfg["save_success_markers"])
             page.wait_for_function(
                 "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
                 markers, timeout=int(cfg.get("save_timeout_ms", 20000))
