@@ -1,0 +1,18 @@
+{
+  "edition_name": "AI 与科研前沿日报",
+  "language": "zh-CN",
+  "lookback_hours": 24,
+  "max_candidates": 80,
+  "top_n": 8,
+  "min_score": 0.18,
+  "categories": ["ai", "research", "technology"],
+  "tone": "准确、克制、面向有技术背景的中文读者",
+  "article_policy": {
+    "translate_and_explain": true,
+    "do_not_translate_full_copyrighted_articles": true,
+    "prefer_primary_sources": true,
+    "require_source_links": true,
+    "separate_facts_and_analysis": true,
+    "no_fabricated_quotes_or_numbers": true
+  }
+}
