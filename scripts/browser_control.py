@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+import sys
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 import argparse
 import json
 import re
@@ -17,7 +25,7 @@ except ImportError:
     from wechat_api import WeChatError, load_account
 
 AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "验证码", "安全验证", "二维码", "登录后继续")
-KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱")
+KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱", "我知道了", "插入话题卡片")
 DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
 LOCAL_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
 
@@ -91,7 +99,7 @@ def safe_modal_guard(page) -> list[dict]:
             continue
         dialog = dialogs.nth(item.get("index", 0))
         button = dialog.locator('button, [role="button"]').filter(
-            has_text=re.compile("^(关闭|知道了|确定|完成)$")
+            has_text=re.compile("^(关闭|知道了|确定|完成|我知道了)$")
         ).first
         try:
             if button.count() == 1 and button.is_visible() and button.is_enabled():
@@ -107,7 +115,7 @@ def safe_modal_guard(page) -> list[dict]:
 def _start_context(playwright, profile: Path, headless: bool):
     profile.mkdir(parents=True, exist_ok=True)
     return playwright.chromium.launch_persistent_context(
-        str(profile), headless=headless,
+        str(profile), channel='msedge', headless=headless,
         args=["--no-first-run", "--disable-background-networking"],
         viewport={"width": 1440, "height": 1000},
     )
@@ -202,6 +210,11 @@ def assert_focus(page, selector: str) -> None:
 def editor_has_unsaved_content(state: dict) -> bool:
     title = normalize_text((state.get("form_title") or {}).get("value") or "")
     body = normalize_text((state.get("body") or {}).get("text") or "")
+    placeholders = {"从这里开始写正文", "请在这里输入标题"}
+    if title in placeholders:
+        title = ""
+    if body in placeholders:
+        body = ""
     return bool(state.get("dirty_visible") or title or body)
 
 

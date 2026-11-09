@@ -1,0 +1,211 @@
+{
+  "taxonomy_version": "2.0",
+  "pillars": [
+    {
+      "id": "github_opensource",
+      "name": "GitHub相关项目分享",
+      "slot_preference": "secondary",
+      "domain_tags": [
+        "AI4S工具链",
+        "能源计算脚本",
+        "量化化学库",
+        "低碳模拟软件",
+        "科研效率工具"
+      ],
+      "angle_tags": [
+        "手把手实操教程",
+        "源码与架构剖析",
+        "本地轻量部署指南",
+        "竞品性能对比评测"
+      ],
+      "headline_syntaxes": [
+        "痛点解决式",
+        "工具量化推荐式",
+        "开源免费震撼式"
+      ],
+      "sentiment_archetypes": [
+        "生产力爆发",
+        "极客兴奋",
+        "学术减负"
+      ]
+    },
+    {
+      "id": "literature_translation",
+      "name": "最新相关文献翻译与精读",
+      "slot_preference": "header",
+      "domain_tags": [
+        "固态锂电/钠电",
+        "绿氢与电催化",
+        "机器学习势函数",
+        "钙钛矿光伏",
+        "二氧化碳捕集利用"
+      ],
+      "angle_tags": [
+        "顶刊原理解析",
+        "经典假说颠覆",
+        "实验与计算微观结合",
+        "工程化落地瓶颈剖析"
+      ],
+      "headline_syntaxes": [
+        "反直觉颠覆式",
+        "学术里程碑式",
+        "疑问探索式"
+      ],
+      "sentiment_archetypes": [
+        "前沿崇拜",
+        "学术求知",
+        "机理顿悟"
+      ]
+    },
+    {
+      "id": "global_tech_news",
+      "name": "全球相关科技新闻",
+      "slot_preference": "secondary",
+      "domain_tags": [
+        "全球绿电电网",
+        "国际车企电池迭代",
+        "核聚变商业化",
+        "跨国碳税壁垒",
+        "欧美科研管制"
+      ],
+      "angle_tags": [
+        "产业破局观察",
+        "地缘科技博弈",
+        "跨国突发重磅解读",
+        "技术路线图变迁"
+      ],
+      "headline_syntaxes": [
+        "突发官宣式",
+        "巨头动向式",
+        "趋势预警式"
+      ],
+      "sentiment_archetypes": [
+        "行业震荡",
+        "危机意识",
+        "前沿追踪"
+      ]
+    },
+    {
+      "id": "domestic_science_news",
+      "name": "国内教育科学界新闻",
+      "slot_preference": "secondary",
+      "domain_tags": [
+        "中科院前沿突破",
+        "重点高校学科评估",
+        "国家实验室建设",
+        "院士青年学者成果",
+        "顶尖科研设备交付"
+      ],
+      "angle_tags": [
+        "大国重器揭秘",
+        "团队攻坚故事",
+        "自主可控突破",
+        "学科排名与洗牌"
+      ],
+      "headline_syntaxes": [
+        "振奋自豪式",
+        "高校里程碑式",
+        "重磅速递式"
+      ],
+      "sentiment_archetypes": [
+        "科研自豪",
+        "同行关注",
+        "圈内点赞"
+      ]
+    },
+    {
+      "id": "policy_interpretation",
+      "name": "国内教育科学界政策解读",
+      "slot_preference": "header_or_secondary",
+      "domain_tags": [
+        "国自然基金申报",
+        "破五唯评价改革",
+        "科技成果转化尽职免责",
+        "研究生培养新规",
+        "双碳十四五专项考核"
+      ],
+      "angle_tags": [
+        "红头文件省流直读",
+        "申报要点避坑指南",
+        "历史新旧对比图谱",
+        "高校青椒切身利益穿透"
+      ],
+      "headline_syntaxes": [
+        "划重点干货式",
+        "申报避坑式",
+        "重磅风向标式"
+      ],
+      "sentiment_archetypes": [
+        "切身利益关注",
+        "规则指引",
+        "焦虑纾解"
+      ]
+    },
+    {
+      "id": "academic_gossip_trends",
+      "name": "国内教育科学界八卦与同行观察",
+      "slot_preference": "secondary",
+      "domain_tags": [
+        "学术圈非升即走",
+        "博导与研究生关系",
+        "学术造假与撤稿风云",
+        "青椒薪酬与安家费调查",
+        "顶刊审稿人奇葩吐槽"
+      ],
+      "angle_tags": [
+        "当事人第一视角",
+        "圈内现象深度反思",
+        "避坑与权益保护",
+        "同行争议中立还原"
+      ],
+      "headline_syntaxes": [
+        "灵魂共鸣式",
+        "争议警示式",
+        "人间真实式"
+      ],
+      "sentiment_archetypes": [
+        "情感共鸣",
+        "学术吐槽",
+        "避坑防雷"
+      ]
+    }
+  ],
+  "tag_weights": {
+    "domain_tags": {
+      "固态锂电/钠电": {
+        "impressions": 1,
+        "avg_reward": 0.7565,
+        "rewards_history": [
+          0.7565
+        ]
+      }
+    },
+    "angle_tags": {
+      "顶刊原理解析": {
+        "impressions": 1,
+        "avg_reward": 0.7565,
+        "rewards_history": [
+          0.7565
+        ]
+      }
+    },
+    "headline_syntaxes": {
+      "反直觉颠覆式": {
+        "impressions": 1,
+        "avg_reward": 0.7565,
+        "rewards_history": [
+          0.7565
+        ]
+      }
+    },
+    "sentiment_archetypes": {
+      "前沿崇拜": {
+        "impressions": 1,
+        "avg_reward": 0.7565,
+        "rewards_history": [
+          0.7565
+        ]
+      }
+    }
+  }
+}

@@ -11,3 +11,8 @@ htmlcov/
 *.log
 config/browser.json
 config/schedule.json
+scratch/
+*.png
+*.html
+*.txt
+

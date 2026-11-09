@@ -1,0 +1,140 @@
+"""OpenCode Go Free Dual-Worker Orchestrator
+Uses crouton-alpha-free / beam-free to generate and audit multi-article bundles.
+File-Drop pattern: drafts are written directly to disk to eliminate Supervisor output tax.
+"""
+from __future__ import annotations
+import sys
+import os
+import json
+import time
+from pathlib import Path
+from datetime import datetime
+
+# Insert opencode bridge path
+OPENCODE_BRIDGE_DIR = Path(r"E:\AI_Confinguration\opencode-go-bridge")
+if OPENCODE_BRIDGE_DIR.exists():
+    sys.path.insert(0, str(OPENCODE_BRIDGE_DIR))
+
+try:
+    import opencode_go_worker_core as core
+    HAS_OPENCODE = True
+except ImportError:
+    HAS_OPENCODE = False
+
+FREE_MODELS = ["crouton-alpha-free", "beam-free", "iceman-contributor-free"]
+
+def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path, model_id: str = "crouton-alpha-free") -> dict:
+    """Dispatches Worker A (writer) to author an article directly to output_file."""
+    if not HAS_OPENCODE:
+        return {"success": False, "error": "opencode-go-bridge not available"}
+
+    slot_num = slot_info.get("slot", 1)
+    slot_type = slot_info.get("slot_type", "header")
+    topic = slot_info.get("topic_name", "")
+    micro_tags = slot_info.get("micro_tags", {})
+    
+    prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
+You are an authoritative science & technology editor writing for the WeChat Official Account.
+Topic: {topic} ({slot_type.upper()})
+Domain: {micro_tags.get('domain', '')}
+Angle: {micro_tags.get('angle', '')}
+Headline Syntax: {micro_tags.get('headline_syntax', '')}
+Sentiment: {micro_tags.get('sentiment_archetype', '')}
+
+Write a comprehensive, professional Chinese WeChat article in Markdown format.
+Formatting Requirements:
+1. Top-level # Title that strictly matches the Angle and Headline Syntax.
+2. An engaging blockquote `> ...` introduction / digest summarizing core insights.
+3. 2-3 structured sections with `## ` headers, deep technical depth, clear data/logic.
+4. If chemistry/physics/math is involved, use standard LaTeX formulas (`$$ ... $$` for centered equations, `$ ... $` for inline math) with proper Greek letters and notation.
+5. End with a forward-looking takeaway.
+
+IMPORTANT: Write the entire markdown directly into the target file:
+Target file path: {output_file.resolve()}
+Do NOT output large blocks of text in your reply message. Simply confirm the file is saved."""
+
+    start_res = core.CLIENT.start_worker(
+        raw_root=project_root,
+        role="writer",
+        task=prompt,
+        model_id=model_id,
+        worker_slot=f"writer_slot_{slot_num}",
+        session_strategy="new"
+    )
+    job_id = start_res.get("job_id")
+    if not job_id:
+        return {"success": False, "error": "Failed to start writer worker", "raw": start_res}
+
+    print(f"  [Worker Writer] Job {job_id} started with model {model_id} for Slot {slot_num}...")
+    wait_res = core.CLIENT.wait_result(project_root, job_id, timeout_seconds=180, poll_interval=3.0)
+    term_res = core.CLIENT.job_result(project_root, job_id)
+    return {
+        "success": term_res.get("terminal_state") == "completed",
+        "job_id": job_id,
+        "model": model_id,
+        "terminal_state": term_res.get("terminal_state"),
+        "output_file": str(output_file),
+        "usage": term_res.get("usage", {})
+    }
+
+def run_free_reviewer_worker(project_root: str, run_dir: Path, model_id: str = "beam-free") -> dict:
+    """Dispatches Worker B (reviewer) to audit the written articles and write review_report.md."""
+    if not HAS_OPENCODE:
+        return {"success": False, "error": "opencode-go-bridge not available"}
+
+    report_file = run_dir / "review_report.md"
+    prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
+Inspect all slot markdown files in {run_dir.resolve()} (slot1.md, slot2.md, slot3.md, slot4.md).
+Perform an exhaustive editorial and compliance review:
+1. Verify title attractiveness against WeChat click-through guidelines.
+2. Check accuracy of chemical/physical formulas (superscripts, subscripts, balanced equations).
+3. Confirm absence of sensitive/non-compliant political phrases or exaggerated false claims.
+4. Confirm formatting suitability for mobile WeChat reading.
+
+Drop your structured inspection report directly into:
+{report_file.resolve()}
+Confirm completion with a concise health status (<= 50 words)."""
+
+    start_res = core.CLIENT.start_worker(
+        raw_root=project_root,
+        role="reviewer",
+        task=prompt,
+        model_id=model_id,
+        worker_slot="lead_reviewer",
+        session_strategy="new"
+    )
+    job_id = start_res.get("job_id")
+    if not job_id:
+        return {"success": False, "error": "Failed to start reviewer worker", "raw": start_res}
+
+    print(f"  [Worker Reviewer] Job {job_id} started with model {model_id} for Run Dir Review...")
+    wait_res = core.CLIENT.wait_result(project_root, job_id, timeout_seconds=150, poll_interval=3.0)
+    term_res = core.CLIENT.job_result(project_root, job_id)
+    return {
+        "success": term_res.get("terminal_state") == "completed",
+        "job_id": job_id,
+        "model": model_id,
+        "terminal_state": term_res.get("terminal_state"),
+        "report_file": str(report_file),
+        "usage": term_res.get("usage", {})
+    }
+
+def orchestrate_daily_bundle(project_root: str, bundle_plan: list[dict], target_dir: Path) -> dict:
+    """Orchestrates dual-worker generation for 1 Header + 3 Sub articles."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    results = {"slots": [], "reviewer": None}
+    
+    print(f"\n[Orchestrator] Starting dual-worker generation in {target_dir}...")
+    for idx, item in enumerate(bundle_plan, 1):
+        slot_file = target_dir / f"slot{idx}.md"
+        print(f"\n[Orchestrator] Dispatching Writer for Slot {idx}: {item.get('topic_name')}...")
+        writer_res = run_free_writer_worker(project_root, item, slot_file, model_id="crouton-alpha-free")
+        results["slots"].append(writer_res)
+        
+    print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance...")
+    rev_res = run_free_reviewer_worker(project_root, target_dir, model_id="beam-free")
+    results["reviewer"] = rev_res
+    return results
+
+if __name__ == "__main__":
+    print(f"OpenCode Go Dual-Worker Orchestrator ready. Bridge loaded: {HAS_OPENCODE}")

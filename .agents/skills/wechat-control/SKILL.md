@@ -1,0 +1,89 @@
+---
+name: wechat-control
+description: "Daily AI/science news discovery, source-backed Chinese article writing, WeChat formatting, multi-article draft creation, OpenCode Go dual-worker orchestration, and separately authorized publication or fan mass-send. Use when the user asks for AI/science technology news, WeChat Official Account articles, daily briefings, draft preparation, publication, or mass-send."
+---
+
+# WeChat_control — Multi-Account Daily Science Publishing & Automation
+
+## Mission
+
+Operate a source-first editorial, multi-article drafting, and publishing workflow for WeChat Official Accounts (e.g. 【成核生长】 `gh_6d97c5e2ef5b`, 【国科低碳视界】 `gh_735490c8b72d`). The system discovers scientific and technological literature/news, selects high-impact topics via a 4-dimensional micro-tagging UCB recommendation engine, drafts articles using free OpenCode Go dual-workers (`writer` + `reviewer`), renders mobile-optimized scientific cards (supporting clean math formulas $\Delta G^*$, $r^*$, $\Delta g_v$), injects 1 Header + 3 Sub multi-article drafts into the WeChat backend via headless Playwright, and enables scheduled daily 08:00 AM draft creation with one-click mobile publication.
+
+This is not a content-spinning or full-article translation tool. Do not reproduce entire copyrighted news articles or papers. Extract and explain verifiable facts in original Chinese prose, preserve source attribution, and separate reporting from analysis.
+
+---
+
+## Multi-Account Architecture & Authentication
+
+Accounts are registered in `config/accounts.json` with dedicated persistent browser profiles:
+- **Profile 1**: `data/browser-profiles/research_subscription` (Token: `1040553549`, Account: 【成核生长】)
+- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Token: `1877498800`, Account: 【国科低碳视界】)
+
+### Headless Persistence & Remote QR Scan Protocol
+1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
+2. **Offscreen QR Image Crop**: When the session expires or a new account logs in, the script extracts the login QR code (`#login_container img` or `#js_login_qrcode img`) from the DOM, crops it to an artifact image (`wechat_login_qrcode.png`), and alerts the user to scan via their mobile WeChat app.
+3. **Session Cookie Preservation**: Once scanned, authentication cookies and local storage are permanently stored in `data/browser-profiles/<account_key>`, surviving process restarts for weeks.
+
+---
+
+## 1 Header + 3 Sub Multi-Article Creation Protocol
+
+WeChat allows bundling up to 8 articles per publish action. To maximize readership sampling and traffic feedback:
+- **Bundle Structure**: Exactly **1 Header Article (头条)** + **3 Secondary Articles (次条)** = 4 articles total.
+- **Header Slot (Slot 1)**: Focuses on deep academic research, foundational literature, or breakthrough discoveries with mathematical/computational modeling.
+- **Secondary Slots (Slots 2-4)**: Focus on global technology news, national funding & policy guidelines, and GitHub open-source scientific tools.
+
+### Sequential DOM Ingestion Rules
+1. **Slot 1 (Header)**: Enter `appmsg_edit_v2`. Fill `#title`, `#author`, `#digest`. Inject body HTML via `document.execCommand('insertHTML')` into ProseMirror `.rich_media_content [contenteditable=true]`. Upload and confirm cover.
+2. **Slots 2-4 (Secondary)**: Click `#js_add_appmsg` ("增加一条 新建内容"). WeChat automatically creates `.appmsg_item` and focuses the editor on the newly added slot. Fill title, digest, HTML body, and cover sequentially.
+3. **Save Contract**: Click `button:has-text("保存为草稿")`. Match network response for `operate_appmsg` with `create`, `update`, or `save`. Verify `ret: 0` or extract draft list screenshot.
+
+---
+
+## Scientific Formula & Mathematical Rendering Engine
+
+WeChat ProseMirror strips `<script type="math/tex">` and does not support MathJax or MathML. The engine (`scripts/render_wechat.py`) translates LaTeX into native inline-block HTML formula cards:
+- **Display Math (`$$...$$`)**: Converted into centered container cards with `border-left: 3px solid #0052d9`, background `#f9fbfd`, font-family `Cambria, "Times New Roman", serif`, and proper vertical fraction alignment.
+- **Greek & Mathematical Symbols**: Automatically converts `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, etc.
+- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`).
+- **Inline Asterisk Protection**: Protects inline math (`$r^*$`) before Markdown regex runs, preventing WeChat or Markdown parsers from treating `*` as italics.
+
+---
+
+## Four-Dimensional Micro-Tagging & UCB Traffic Optimization
+
+Configured in `config/topics_taxonomy.json` across 6 core pillars (GitHub tools, Literature, Global news, Policy, Sci-Tech gossip, Industrial applications):
+- **Dimension 1 (Domain)**: E.g., `SolidState_Battery`, `Green_Hydrogen`, `DFT_Simulation`, `Biocat_CO2`.
+- **Dimension 2 (Angle)**: `Breakthrough_Claim`, `Mechanism_Demystified`, `Debunking_Pitfalls`, `Funding_Guide`.
+- **Dimension 3 (Headline Syntax)**: `Colon_DualPhrase`, `HowTo_Actionable`, `Question_Provocative`, `Number_Listicle`.
+- **Dimension 4 (Sentiment Archetype)**: `Objective_Pragmatic`, `Urgent_Warning`, `Inspiring_Visionary`, `Provocative_Critique`.
+
+### UCB (Upper Confidence Bound) Rotator (`scripts/topic_rotator.py`)
+Computes composite score for every topic candidate:
+$$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{DomainWeight} + \text{AngleWeight}$$
+- Balances high-performing historical topics (Exploitation) with under-explored niches (Exploration).
+- Reads post-publish reader data via `scripts/analytics_collector.py` (read count, completion rate, share rate) to continuously optimize headline syntax and topic angles.
+
+---
+
+## OpenCode Go Free Dual-Worker Delegation Architecture
+
+Implements the zero-token-waste pattern verified in `chem-literacy`:
+- **Worker A (`writer`)**: Uses free models (`crouton-alpha-free` or `beam-free`) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
+- **Worker B (`reviewer`)**: Uses free models with role `reviewer` (explore mode, read-only). Performs rigorous grounding verification, checking chemical formulas, citation authenticity, policy quotes, and mobile readability, dropping `review_report.md` to disk.
+- **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to near zero.
+
+---
+
+## Daily Scheduled Execution & Safety Invariant
+
+- **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
+- **Windows Task Scheduler**: Registered via `scripts/register_windows_schedule.ps1` to execute daily at 08:00 AM.
+- **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing to public or mass-sending to followers remains strictly manual via the user's mobile WeChat Assistant app (一键在手机端点击群发/发布), preventing accidental or unauthorized live broadcasts.
+
+---
+
+## Git Synchronization
+
+Repository: `https://github.com/Tuzhidingdong/WeChat_control.git`
+Whenever scripts, models, configs, or skill documentation are updated, commit and push to Git.
