@@ -539,7 +539,7 @@ def ensure_browser_draft_not_attempted(path: Path) -> None:
         return
     previous = read_json(path)
     status = previous.get("status")
-    if status in {"submitting", "draft_saved_ui_confirmed", "outcome_unknown"}:
+    if status in {"editing_started", "editing_interrupted", "submitting", "draft_saved_ui_confirmed", "outcome_unknown"}:
         raise RuntimeError(
             f"Browser draft with this account/title/content was already attempted ({status}); "
             f"inspect WeChat draft box and ledger before any retry: {path}"
@@ -606,6 +606,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
         profile = ROOT / profile
     context = None
     used_headed_fallback = False
+    editing_started = False
     save_attempt_started = False
     stage = "launch"
     try:
@@ -650,6 +651,9 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if (state.get("form_title") or {}).get("count") != 1 or (state.get("body") or {}).get("count") != 1:
                 raise RuntimeError("Configured title/body selectors are not unique on the editor page")
             assert_editor_empty(state)
+            write_browser_draft_attempt(ledger_path, "editing_started", account_key, title, article_html,
+                                        "The new editor passed identity and empty-state checks; content entry is beginning")
+            editing_started = True
             breaker = CircuitBreaker()
             stage = "fill_title"
             title_locator = _is_selector_unique_visible(page, selectors["title"], "title")
@@ -754,6 +758,12 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 try:
                     write_browser_draft_attempt(ledger_path, "outcome_unknown", account_key, title, article_html,
                                                 f"Save attempt did not reach a fully verified success state: {exc}")
+                except Exception:
+                    pass
+            elif editing_started:
+                try:
+                    write_browser_draft_attempt(ledger_path, "editing_interrupted", account_key, title, article_html,
+                                                f"Editor content entry stopped before confirmed save: {exc}")
                 except Exception:
                     pass
             diagnostics = _save_diagnostics(page, account_key, stage, profile, selectors) if page else {}
