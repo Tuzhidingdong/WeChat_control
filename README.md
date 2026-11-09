@@ -63,7 +63,7 @@ The examples intentionally do not enable automatic publication or mass-send. Ena
 
 ## Account modes
 
-`publish_mode` is selected per account and accepts `publish` or `mass_send`. It describes the intended final action; it does not grant permission. Effective permission is the intersection of actual platform permissions, account config allow flags, and explicit current-run approval. Scheduled mass-send also requires a separate `allow_scheduled_mass_send` setting, default false. No mode silently falls back to a different action.
+`publish_mode` is selected per account and accepts `publish` or `mass_send`. It describes the intended final action; it does not grant permission. Effective permission is the intersection of actual platform permissions, account config allow flags, and explicit current-run approval. Scheduled mass-send also requires a separate `allow_scheduled_mass_send` setting, default false. In Phase 1, the CLI blocks every `--scheduled` submission even when an account flag is enabled; Phase 3 must add and verify a one-run approval artifact before unattended publication. No mode silently falls back to a different action.
 
 ## Browser mode
 
