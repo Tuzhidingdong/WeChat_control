@@ -430,7 +430,7 @@ def run_status(account_key: str, accounts_config: Path | None, force_headed: boo
             page = context.pages[0] if context.pages else context.new_page()
             page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
-            used_headed_fallback = force_headed
+            used_headed_fallback = False
             if needs_human(page_probe(page)):
                 if not force_headed:
                     context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
@@ -455,7 +455,8 @@ def run_status(account_key: str, accounts_config: Path | None, force_headed: boo
                 return 3
             modals = safe_modal_guard(page)
             print(json.dumps({"status":"session_ready","account":account_key,"profile":str(profile),
-                              "headless":not used_headed_fallback,"headed_fallback":used_headed_fallback,
+                              "headless":not (force_headed or used_headed_fallback),
+                              "headed_requested":force_headed,"headed_fallback":used_headed_fallback,
                               "page":page_probe(page),"modal_guard":modals,
                               "note":"Session probe only; no article edit or publication was performed."},
                              ensure_ascii=False, indent=2))
