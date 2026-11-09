@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import contextlib
 import hmac
 import json
 import os
@@ -76,6 +77,28 @@ def sha256_file(path: Path) -> str:
 
 def approval_ledger_path(approval_id: str) -> Path:
     return ROOT / "data" / "schedule-approval-ledger" / (approval_id + ".json")
+
+
+@contextlib.contextmanager
+def approval_execution_lock(approval_id: str):
+    ledger_path = approval_ledger_path(approval_id)
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = ledger_path.with_suffix(".lock")
+    try:
+        descriptor = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as exc:
+        raise ApprovalError(
+            "This approval is already executing or a previous process crashed while holding its lock; inspect the ledger before recovery"
+        ) from exc
+    try:
+        os.write(descriptor, str(os.getpid()).encode("ascii"))
+        yield
+    finally:
+        os.close(descriptor)
+        try:
+            lock_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def load_schedule_config(path: Path | None) -> dict:
@@ -187,10 +210,12 @@ def issue_approval(args) -> int:
         raise ApprovalError(str(exc)) from exc
     if args.expected_account != args.account:
         raise ApprovalError("--expected-account must exactly equal --account")
-    if args.action == "publish" and not args.confirm_publish_scheduled:
-        raise ApprovalError("Scheduled publish requires --confirm-publish-scheduled")
-    if args.action == "mass_send" and not args.confirm_mass_send_scheduled:
-        raise ApprovalError("Scheduled mass-send requires --confirm-mass-send-scheduled")
+    if args.action == "publish":
+        if not args.confirm_publish_scheduled or args.confirm_mass_send_scheduled:
+            raise ApprovalError("Scheduled publish requires only --confirm-publish-scheduled")
+    if args.action == "mass_send":
+        if not args.confirm_mass_send_scheduled or args.confirm_publish_scheduled:
+            raise ApprovalError("Scheduled mass-send requires only --confirm-mass-send-scheduled")
     validate_account_action(account, args.action)
 
     article_path = Path(args.article).expanduser().resolve()
@@ -259,7 +284,7 @@ def issue_approval(args) -> int:
     return 0
 
 
-def execute_approval(args) -> int:
+def _execute_approval_locked(args) -> int:
     schedule_cfg = load_schedule_config(Path(args.schedule_config) if args.schedule_config else None)
     envelope = read_json(Path(args.approval_file).expanduser())
     payload = verify_envelope(envelope, signing_key(schedule_cfg))
@@ -362,6 +387,17 @@ def execute_approval(args) -> int:
         "note": "Submitted is not final publication or delivery. Query WeChat task status before reporting completion."
     }, ensure_ascii=False, indent=2))
     return 0 if result.returncode == 0 else 2
+
+
+def execute_approval(args) -> int:
+    schedule_cfg = load_schedule_config(Path(args.schedule_config) if args.schedule_config else None)
+    envelope = read_json(Path(args.approval_file).expanduser())
+    payload = verify_envelope(envelope, signing_key(schedule_cfg))
+    approval_id = str(payload.get("approval_id", ""))
+    if len(approval_id) != 32 or any(ch not in "0123456789abcdef" for ch in approval_id):
+        raise ApprovalError("Approval ID is malformed")
+    with approval_execution_lock(approval_id):
+        return _execute_approval_locked(args)
 
 
 def revoke_approval(args) -> int:
