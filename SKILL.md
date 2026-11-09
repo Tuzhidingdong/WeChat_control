@@ -1,0 +1,133 @@
+---
+name: wechat-control
+description: "Daily AI/science news discovery, source-backed Chinese article writing, WeChat formatting, draft creation, and separately authorized publication or fan mass-send. Use when the user asks for AI/science technology news, WeChat Official Account articles, daily briefings, draft preparation, publication, or mass-send."
+---
+
+# WeChat_control — Daily AI & Science Publishing
+
+## Mission
+
+Operate a source-first editorial and publishing workflow for the user's WeChat Official Accounts. The system may discover international AI, research, and technology news; prepare a ranked editorial brief; write a Chinese-language synthesis; render a mobile-friendly WeChat article; save an account-specific draft; and, only when the account permits and the user explicitly authorizes the current run, publish or mass-send it.
+
+This is not a content-spinning or full-article translation tool. Do not reproduce entire copyrighted news articles or papers. Extract and explain verifiable facts in original Chinese prose, preserve source attribution, and separate reporting from analysis.
+
+## User-selected operational decisions
+
+- Publication mode is **per account**. `publish_mode` is either `publish` (public article, no notification to all followers) or `mass_send` (active message delivery to followers). Never silently substitute one for the other.
+- Browser strategy is **headless-first**. Try an isolated persistent Playwright profile in headless mode. If the session has expired or a QR/CAPTCHA/2FA/security verification is required, close the headless context and request a human to complete verification in the same isolated profile using a headed browser. Never bypass verification.
+- Browser automation follows the user's two-phase lifecycle, SPA state guard, DOM batch-read, deterministic focus check, file-input direct upload, and three-strike circuit breaker requirements in `docs/BROWSER_AUTOMATION.md`.
+
+## Mandatory safety boundaries
+
+1. **Never infer publish permission from a successful token request.** Verify actual account permissions in the Official Account backend. `doctor` reports credential/token health, not publication authorization.
+2. **Draft, publish and mass-send are distinct.** `draft/add` creates a draft only. `freepublish/submit` publishes a public article without actively notifying all followers. `message/mass/sendall` sends a message to followers. Report the precise action and final result.
+3. **High-impact actions require explicit current-run authorization.** Before `publish` or `mass-send`, summarize account display name/key, action semantics, article title, draft `media_id`, recipient scope, and planned time. Obtain the user's explicit approval in the current conversation. Do not treat old approval, a configuration flag, or a scheduled time as consent.
+4. **Mass-send is irreversible from the user's point of view.** For send-to-all, state that all eligible followers are targeted and that platform limits, review, and delivery status apply. Do not send again after a timeout or ambiguous result until status is checked.
+5. Scheduled mass-send remains disabled by default. Even when `allow_scheduled_mass_send=true`, each scheduled job must carry a one-run approval record created by the user. Do not create unattended mass-send from a general “daily automation” request.
+6. Never print, expose, commit, or copy AppSecret, access tokens, cookies, QR payloads, or browser-profile contents. Credentials come only from environment variables referenced by `config/accounts.json`.
+7. Stop on verification pages, account mismatch, permission errors, editor ambiguity, unknown modal dialogs, unsaved SPA state, or a third interaction failure. Preserve the page/profile and report the blocker.
+8. Never retry an API POST that creates a draft, publishes, or sends when the outcome is ambiguous. Record `outcome_unknown`, query status/records, then ask before another irreversible action.
+
+## Daily workflow
+
+### A. Prepare the research run
+
+Run:
+
+```bash
+python scripts/run_daily.py --prepare-only
+```
+
+The CLI executes:
+
+1. `collect_sources.py`: RSS, Atom, and JSON Feed retrieval with timeouts, bounded concurrency, per-source health reporting, and a bounded lookback window.
+2. `deduplicate.py`: canonical URL and conservative exact-title deduplication. Do not merge distinct stories merely because they share keywords.
+3. `rank_articles.py`: freshness, source trust, topical relevance, and available summary depth scoring. Scores are editorial aids, not truth labels.
+4. `compose_article.py`: creates an editable Chinese article workspace and source manifest.
+
+Read the run's `source_health.json`, `editorial_brief.md`, `ranked.json`, and `sources.json`. Do not hide collection errors. For selected high-impact stories, read the original primary source and a second independent source where available. RSS titles/descriptions alone are not enough to support detailed claims.
+
+### B. Editorial composition
+
+Write `article.md` in Chinese. Standard format:
+
+- Clear, informative title; avoid sensationalism.
+- A short abstract / lead paragraph that states the main development and why it matters.
+- A coherent editorial through-line; do not mechanically translate one source after another.
+- Explain technical terms on first use without flattening important nuance.
+- Preserve original names, dates, versions, units, and numerical values. Check all derived percentages and comparisons.
+- Separate confirmed facts, source claims, and the editor's analysis. Use “据…报道/论文称” when a claim is source-attributed rather than independently established.
+- Mention material limitations, caveats, uncertainty, and conflicting reports.
+- Link every material claim to a source. Include the original paper, company release, institutional page, or official documentation where possible.
+- Never invent quotations, experiments, benchmarks, people, funding, or first-hand experience.
+- Do not translate an entire paywalled or copyrighted article. Summarize only what is necessary and use original analysis.
+- Article size and item count should follow evidence quality. Do not fill a quota with weak stories.
+
+Update `metadata.json` with `title`, `author`, `digest` (<=120 chars), `cover_image` (local path relative to run directory), `source_url` if appropriate, and account/mode information.
+
+### C. Render and validate
+
+```bash
+python scripts/render_wechat.py work/<run-id>/article.md
+python scripts/preflight.py work/<run-id>/article.html --metadata work/<run-id>/metadata.json
+```
+
+Resolve every P0 error. Review warnings. Confirm title, cover, source links, image local paths, mobile legibility, and that image URLs will be replaced with WeChat CDN URLs by the API adapter. The HTML renderer uses inline styles; do not add external stylesheets or JavaScript.
+
+### D. Create a WeChat draft
+
+Resolve the target account from `config/accounts.json`. If multiple accounts are enabled and the user has not chosen one, ask which account. Run `doctor` as a credential/connectivity check, then create the draft:
+
+```bash
+python scripts/wechat_api.py doctor --account <account-key>
+python scripts/wechat_api.py draft --account <account-key> --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
+```
+
+The adapter uploads the cover as permanent image material and local body images through the WeChat body-image endpoint, replaces their local references with WeChat CDN URLs, calls `draft/add`, and records the returned `media_id`. A successful draft is not a publication.
+
+### E. Final action by account policy
+
+Read the account's `publish_mode` and `allow_api_*` flags. Confirm actual permissions with the user/account owner and inspect the draft before sending.
+
+For public publication:
+
+```bash
+python scripts/wechat_api.py publish --account <account-key> --media-id <draft-media-id> --expected-account <account-key> --confirm-publish
+```
+
+For fan mass-send:
+
+```bash
+python scripts/wechat_api.py mass-send --account <account-key> --media-id <draft-media-id> --expected-account <account-key> --confirm-mass-send --target all
+```
+
+The flags are necessary CLI guards; they do not replace the Skill's current-turn user approval. Do not execute either command before approval. Poll final task state:
+
+```bash
+python scripts/wechat_api.py status --account <account-key> --kind publish --task-id <publish_id>
+python scripts/wechat_api.py status --account <account-key> --kind mass-send --task-id <msg_id>
+```
+
+A task-accepted response is not a final success. Mark `published` / `mass_send_complete` only after the WeChat result confirms it. If the API does not provide a definitive state, report `pending` or `needs_manual_verification`.
+
+## Browser controls
+
+The browser adapter is an optional alternative for UI-only operations or human login recovery. It is not a bypass around API permissions. Use a dedicated `profile_dir` per account and never start two browser contexts against the same profile. The headless-first session probe is:
+
+```bash
+python scripts/browser_control.py status --account <account-key>
+```
+
+When a human verification wall is detected, stop and let the user take over. Never attempt to solve CAPTCHA/QR/2FA or evade platform security checks.
+
+## Final report
+
+Always report:
+
+- Run ID and date/timezone.
+- Sources checked, errors, candidate count, selected topics, and why they were selected.
+- Article title, local Markdown/HTML paths, cover and image status, preflight errors/warnings.
+- Target account and configured `publish_mode`.
+- Exact WeChat state: local draft / WeChat draft / publish submitted / published / mass-send accepted / mass-send complete / unknown / blocked.
+- `media_id`, `publish_id`, `msg_id`, public article URL, or exact blocker when returned.
+- Never call a draft or task submission a successful fan-facing delivery.
