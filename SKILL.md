@@ -138,7 +138,7 @@ Set the exact editor_url, account_name, title, body, save_draft, and (when local
 python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
 ```
 
-It refuses to overwrite a non-empty editor; validates title/body focus; pastes HTML through the browser clipboard; uploads local body images through the configured hidden file input and verifies a new WeChat CDN URL; reads title/body back; and clicks save exactly once. Unknown dialogs or ambiguous selectors stop the run. Idempotent interactions get at most two retries; upload/save are never blindly retried. Failure diagnostics are written locally under data/browser-diagnostics/<account>/.
+It refuses to overwrite a non-empty editor; validates title/body focus; pastes HTML through the browser clipboard; uploads local body images through the configured hidden file input and verifies a new WeChat CDN URL; reads title/body back; and clicks save exactly once. Unknown dialogs or ambiguous selectors stop the run. Idempotent interactions get at most two retries; upload/save are never blindly retried. A per-account/article attempt ledger blocks a repeated browser save when the previous outcome was accepted or unknown. Failure diagnostics are written locally under data/browser-diagnostics/<account>/. The body editor must be in the top-level document; iframe-based editors are not yet supported.
 
 A visible UI save-success marker is only browser-side confirmation, not an API media_id. This browser command never publishes or mass-sends. For the API route, use the API draft workflow above. QR/2FA/CAPTCHA must be completed manually in the headed browser; never bypass verification.
 
