@@ -400,7 +400,7 @@ def execute_approval(args) -> int:
         return _execute_approval_locked(args)
 
 
-def revoke_approval(args) -> int:
+def _revoke_approval_locked(args) -> int:
     schedule_cfg = load_schedule_config(Path(args.schedule_config) if args.schedule_config else None)
     payload = verify_envelope(read_json(Path(args.approval_file).expanduser()), signing_key(schedule_cfg))
     ledger_path = approval_ledger_path(str(payload.get("approval_id", "")))
@@ -412,6 +412,17 @@ def revoke_approval(args) -> int:
     write_json(ledger_path, ledger)
     print(json.dumps({"status":"revoked","approval_id":payload.get("approval_id")},ensure_ascii=False,indent=2))
     return 0
+
+
+def revoke_approval(args) -> int:
+    schedule_cfg = load_schedule_config(Path(args.schedule_config) if args.schedule_config else None)
+    envelope = read_json(Path(args.approval_file).expanduser())
+    payload = verify_envelope(envelope, signing_key(schedule_cfg))
+    approval_id = str(payload.get("approval_id", ""))
+    if len(approval_id) != 32 or any(ch not in "0123456789abcdef" for ch in approval_id):
+        raise ApprovalError("Approval ID is malformed")
+    with approval_execution_lock(approval_id):
+        return _revoke_approval_locked(args)
 
 
 def main() -> int:
