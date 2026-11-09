@@ -34,6 +34,35 @@ Before publication or mass-send, the user must approve the current run after see
 
 A confirmation CLI switch is a second line of defense, not a substitute for user approval in the Skill conversation.
 
+## Scheduled delivery: signed one-run approval
+
+Scheduled publish/mass-send is disabled by default. The example config intentionally has enabled=false and mode=prepare_and_draft. No OS/cloud scheduler is installed by this repository.
+
+To enable a specific scheduled action, the account owner must:
+1. Copy config/schedule.example.json to local config/schedule.json.
+2. Set enabled=true and mode to exactly publish or mass_send.
+3. Set the matching per-account allow_api_* and allow_scheduled_* flags only after checking actual WeChat permissions.
+4. Set WECHAT_SCHEDULE_APPROVAL_KEY to a random secret of at least 32 UTF-8 bytes. Keep it in the local environment/secret manager; never commit or print it.
+5. Review the target article and issue a one-run approval for the exact account, action, media_id, article HTML and metadata hashes.
+
+Example for an approved send-to-all operation (the account must already have a confirmed draft-created ledger):
+
+    python scripts/scheduled_dispatch.py issue --account research_subscription --expected-account research_subscription --action mass_send --media-id <media-id> --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json --execute-at 2026-11-10T08:00:00+08:00 --expires-at 2026-11-10T12:00:00+08:00 --confirm-mass-send-scheduled
+
+For public publication, use --action publish and --confirm-publish-scheduled instead. The approval window must be no longer than the configured maximum (24 hours by default), and the execution time must be within the configured horizon (30 days by default).
+
+The signed artifact is bound to the account key/display name, action, recipient scope, media_id, title, exact source HTML hash, metadata hash, and the body-image hashes recorded when the API draft was created. Changing any bound file invalidates execution. The local one-time ledger consumes approval before the API POST; a process crash or ambiguous response blocks reuse.
+
+A Windows Task Scheduler or another external scheduler can invoke the due-time command on the same machine:
+
+    python scripts/scheduled_dispatch.py execute --approval-file data/schedule-approvals/<approval-id>.json --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
+
+To revoke an unused approval:
+
+    python scripts/scheduled_dispatch.py revoke --approval-file data/schedule-approvals/<approval-id>.json
+
+An execute result of submitted means only that the API accepted the submission. Run the publish/mass-send status command and inspect the Official Account backend to establish final state. There is no automatic retry. The ordinary wechat_api.py --scheduled flag remains fail-closed; scheduled_dispatch.py is the only supported path and it verifies the signed artifact before dispatch.
+
 ## Ambiguous outcomes and idempotency
 
 A network timeout after a non-idempotent POST may happen after WeChat accepted the request. The client writes outcome_unknown and refuses another submission for the same (account, media_id). Query status and inspect the Official Account backend before deciding whether another action is needed.
