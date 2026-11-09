@@ -36,6 +36,8 @@ class BrowserControlTests(unittest.TestCase):
             validate_editor_url("https://example.org/editor")
         with self.assertRaises(ValueError):
             validate_editor_url("http://mp.weixin.qq.com/editor")
+        with self.assertRaises(ValueError):
+            validate_editor_url("https://mp.weixin.qq.com:8443/editor")
 
     def test_account_identity_must_match_local_account_config(self):
         verify_account_identity("My Research Account", "My Research Account")
