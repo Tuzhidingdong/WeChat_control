@@ -125,9 +125,9 @@ def _query_summary(page, selectors: dict) -> dict:
           const nodes = [...document.querySelectorAll(selector)];
           const visible = nodes.filter(e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length));
           const e = nodes.length === 1 ? nodes[0] : null;
+          const textValue = e ? (('value' in e) ? e.value : (e.innerText || e.textContent || '')) : null;
           return {count:nodes.length, visible:visible.length,
-            value:e ? (('value' in e) ? e.value : (e.innerText || e.textContent || '')) : null,
-            text:e ? (e.innerText || e.textContent || '') : null,
+            value:textValue, text:textValue,
             html:e && e.isContentEditable ? e.innerHTML : null};
         } catch (err) { return {error:String(err)}; }
       };
@@ -348,6 +348,13 @@ def _upload_image_at_caret(page, body_selector: str, file_selector: str, image_p
     return src
 
 
+def _safe_page_url(value: str | None) -> str | None:
+    if not value:
+        return None
+    parts = urlsplit(value)
+    return parts._replace(query="", fragment="").geturl()
+
+
 def _save_diagnostics(page, account_key: str, stage: str, profile: Path, selectors: dict) -> dict:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     directory = ROOT / "data" / "browser-diagnostics" / account_key
@@ -358,7 +365,7 @@ def _save_diagnostics(page, account_key: str, stage: str, profile: Path, selecto
     snapshot = _query_summary(page, selectors) if page else {}
     # Keep the diagnostic machine-readable but do not persist article text or input values.
     safe = {
-        "stage": stage, "url": snapshot.get("url"), "title": snapshot.get("title"),
+        "stage": stage, "url": _safe_page_url(snapshot.get("url")), "title": snapshot.get("title"),
         "title_match": (snapshot.get("form_title") or {}).get("count"),
         "body_match": (snapshot.get("body") or {}).get("count"),
         "body_text_length": len((snapshot.get("body") or {}).get("text") or ""),
@@ -423,9 +430,11 @@ def run_status(account_key: str, accounts_config: Path | None, force_headed: boo
             page = context.pages[0] if context.pages else context.new_page()
             page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
+            used_headed_fallback = force_headed
             if needs_human(page_probe(page)):
                 if not force_headed:
                     context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    used_headed_fallback = True
                     if blocked:
                         print(json.dumps({"status":"human_verification_required","profile":str(profile),
                                           "action":"rerun interactively or with --headed; verification was not bypassed"},
@@ -446,7 +455,8 @@ def run_status(account_key: str, accounts_config: Path | None, force_headed: boo
                 return 3
             modals = safe_modal_guard(page)
             print(json.dumps({"status":"session_ready","account":account_key,"profile":str(profile),
-                              "headless":not force_headed,"page":page_probe(page),"modal_guard":modals,
+                              "headless":not used_headed_fallback,"headed_fallback":used_headed_fallback,
+                              "page":page_probe(page),"modal_guard":modals,
                               "note":"Session probe only; no article edit or publication was performed."},
                              ensure_ascii=False, indent=2))
             return 0
@@ -594,6 +604,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
     if not profile.is_absolute():
         profile = ROOT / profile
     context = None
+    used_headed_fallback = False
     save_attempt_started = False
     stage = "launch"
     try:
@@ -611,6 +622,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             page.wait_for_timeout(1200)
             if needs_human(page_probe(page)):
                 context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                used_headed_fallback = True
                 if blocked:
                     print(json.dumps({"status":"human_verification_required","profile":str(profile),
                                       "action":"complete QR/2FA in headed mode and rerun the draft command"},
@@ -729,7 +741,8 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                                         "Configured WeChat UI save marker observed; API media_id not independently verified")
             print(json.dumps({
                 "status":"draft_saved_ui_confirmed","account":account_key,"title":title,
-                "profile":str(profile),"headless":True,"body_text_chars":len(actual),
+                "profile":str(profile),"headless":not used_headed_fallback,
+                "headed_fallback":used_headed_fallback,"body_text_chars":len(actual),
                 "images_uploaded":len(image_paths),"image_urls":current.get("body_image_urls",[]),
                 "modal_guard":modal_result,
                 "note":"The UI displayed a configured save-success marker. This is a browser-side confirmation, not an independently verified API media_id."
