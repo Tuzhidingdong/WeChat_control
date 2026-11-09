@@ -67,6 +67,14 @@ def load_account(key:str,config_path:Path|None=None)->dict[str,Any]:
 def record_path(account:str,media_id:str)->Path:
     safe=hashlib.sha256((account+":"+media_id).encode()).hexdigest()[:24]
     return ROOT/"data"/"publication-ledger"/(safe+".json")
+def draft_attempt_path(account:str,draft_key:str)->Path:
+    safe=hashlib.sha256((account+":"+draft_key).encode()).hexdigest()[:24]
+    return ROOT/"data"/"publication-ledger"/("draft-"+safe+".json")
+def ensure_draft_not_attempted(path:Path)->None:
+    if not path.exists():return
+    previous=read_json(path);status=previous.get("status")
+    if status in {"submitting","draft_created","outcome_unknown"}:
+        raise WeChatError(f"Draft creation already attempted ({status}); inspect the draft box and ledger before retry: {path}")
 def ensure_not_submitted(account:str,media_id:str)->None:
     path=record_path(account,media_id)
     if path.exists():
@@ -113,7 +121,7 @@ def command_draft(args)->int:
         if not local:continue
         image=(html_file.parent/local.group(1)).resolve()
         if not image.is_file():raise WeChatError(f"Body image missing: {image}")
-        if image.suffix.lower() not in {".jpg",".jpeg",".png"} or image.stat().st_size>10*1024*1024:raise WeChatError(f"Body image must be jpg/png and <=10 MiB: {image}")
+        if image.suffix.lower() not in {".jpg",".jpeg",".png"} or image.stat().st_size>1024*1024:raise WeChatError(f"Body image must be jpg/png and <=1 MiB: {image}")
         uploaded=client.upload("/cgi-bin/media/uploadimg",image)
         if not uploaded.get("url"):raise WeChatError("Body image upload response has no CDN URL")
         replacement=re.sub(r'\bsrc=["\'][^"\']*["\']',f'src="{uploaded["url"]}"',tag,count=1)
@@ -123,10 +131,25 @@ def command_draft(args)->int:
     article={"title":title,"author":author,"digest":digest,"content":html_text,"thumb_media_id":thumb,
       "need_open_comment":int(bool(meta.get("need_open_comment",False))),"only_fans_can_comment":int(bool(meta.get("only_fans_can_comment",False)))}
     if meta.get("source_url"):article["content_source_url"]=meta["source_url"]
-    result=client.call_json("/cgi-bin/draft/add",{"articles":[article]});media_id=result.get("media_id")
-    if not media_id:raise WeChatError("draft/add returned no media_id")
+    draft_key=hashlib.sha256((title+"\\n"+hashlib.sha256(html_file.read_bytes()).hexdigest()).encode("utf-8")).hexdigest()
+    attempt_file=draft_attempt_path(account["key"],draft_key);ensure_draft_not_attempted(attempt_file)
+    attempt={"account":account["key"],"draft_key":draft_key,"title":title,"status":"submitting",
+      "article_html":str(html_file),"started_at":datetime.now(timezone.utc).isoformat()}
+    write_json(attempt_file,attempt)
+    try:
+        result=client.call_json("/cgi-bin/draft/add",{"articles":[article]})
+    except WeChatError as exc:
+        attempt["status"]="outcome_unknown" if exc.ambiguous else "rejected"
+        attempt["error"]=str(exc)[:500];attempt["updated_at"]=datetime.now(timezone.utc).isoformat()
+        write_json(attempt_file,attempt);raise
+    media_id=result.get("media_id")
+    if not media_id:
+        attempt["status"]="outcome_unknown";attempt["error"]="draft/add response did not contain media_id"
+        write_json(attempt_file,attempt);raise WeChatError("draft/add returned no media_id; inspect draft box before retry")
     ledger={"account":account["key"],"media_id":media_id,"title":title,"status":"draft_created","created_at":datetime.now(timezone.utc).isoformat(),
       "article_html":str(html_file),"cover_media_id":thumb,"mode":account.get("publish_mode"),"publish_id":None,"msg_id":None}
+    attempt.update({"status":"draft_created","media_id":media_id,"completed_at":datetime.now(timezone.utc).isoformat()})
+    write_json(attempt_file,attempt)
     write_json(record_path(account["key"],media_id),ledger);write_json(html_file.parent/"publication.json",ledger)
     print(json.dumps({"status":"draft_created","account":account["key"],"title":title,"media_id":media_id,"mode":account.get("publish_mode")},ensure_ascii=False,indent=2));return 0
 def command_publish(args)->int:
