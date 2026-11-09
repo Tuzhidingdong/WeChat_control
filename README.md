@@ -80,7 +80,7 @@ The default schedule remains disabled. After reviewing an API-created draft, a u
 python scripts/scheduled_dispatch.py issue --account <account-key> --expected-account <account-key> --action publish --media-id <media-id> --article work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json --execute-at 2026-11-10T08:00:00+08:00 --expires-at 2026-11-10T12:00:00+08:00 --confirm-publish-scheduled
 ```
 
-Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.json, set mode to the approved action, and enable the matching per-account flags only after verifying the account's actual permissions. A scheduler external to this repository can invoke the generated artifact at its due time with scheduled_dispatch.py execute. The approval is one-use, expires, and binds the account, media_id, article HTML, metadata, and body-image hashes. No operating-system scheduled task is installed automatically. See [WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md).
+Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.json, set mode to the approved action, and enable the matching per-account flags only after verifying the account's actual permissions. A scheduler external to this repository can invoke the generated artifact at its due time with scheduled_dispatch.py execute. The approval is one-use, expires, and binds the account, media_id, source HTML, metadata, cover image, and body-image hashes. No operating-system scheduled task is installed automatically. See [WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md).
 
 ## Tests
 
