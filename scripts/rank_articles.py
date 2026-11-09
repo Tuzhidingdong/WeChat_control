@@ -77,7 +77,7 @@ def main() -> int:
     cta=strategy.get("cta",{})
     for item in selected:
         item["content_pillar_ids"]=[p["id"] for p in item["score_breakdown"]["matched_pillars"]]
-        item["suggested_cta_url"]=build_cta_url(cta,item.get("source_id",item.get("canonical_url","article")))
+        item["suggested_cta_url"]=build_cta_url(cta,item.get("title",item.get("canonical_url","article")))
     write_json(run/"ranked.json",{"ranked":ranked,"selected":selected,"rejected":rejected,"count":len(ranked),"rejected_count":len(rejected),
                                   "strategy":{"primary_goal":strategy.get("primary_goal","editorial_quality"),"website":strategy.get("website")}})
     lines=["# Aequo 导向选题简报","",f"- 生成时间（UTC）：{now.isoformat()}",f"- 合格候选：{len(ranked)}；拒绝：{len(rejected)}；建议选题：{len(selected)}",
