@@ -13,9 +13,9 @@ Copy config/browser.example.json to config/browser.json, then run:
 
     python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 
-The inspection command returns a batched list of visible inputs, text boxes, buttons, and contenteditable candidates. It does not change content. Select the title, body, save-draft, and (when used) file-input selectors from the real authenticated account page and enter them in the ignored local config file. Do not copy selectors from screenshots, old tutorials, or another publisher's code without checking the live page.
+The inspection command returns a batched list of visible inputs, text boxes, buttons, contenteditable candidates, hidden file inputs, and iframe metadata. It does not change content. Select the title, body, save-draft, and (when used) file-input selectors from the real authenticated account page and enter them in the ignored local config file. Do not copy selectors from screenshots, old tutorials, or another publisher's code without checking the live page.
 
-Each action requires the configured selector to match exactly one element. Browser draft creation also requires selectors.account_name to identify the visible official-account name and compares it with the real display_name in config/accounts.json. A mismatch or placeholder account name stops the run. Ambiguous or missing selectors stop the run. editor_url must be copied from the exact new-draft page in the user's authenticated session and must use HTTPS on mp.weixin.qq.com. save_success_markers must be text actually observed after saving.
+Each action requires the configured selector to match exactly one element. Browser draft creation also requires selectors.account_name to identify the visible official-account name and compares it with the real display_name in config/accounts.json. A mismatch or placeholder account name stops the run. Ambiguous or missing selectors stop the run. editor_url must be copied from the exact new-draft page in the user's authenticated session and must use HTTPS on mp.weixin.qq.com. save_success_markers must be text actually observed after saving and must be absent immediately before the save click (to prevent a stale toast from being treated as success).
 
 ## Guarded draft creation
 
