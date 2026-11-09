@@ -1,92 +1,611 @@
 from __future__ import annotations
-import argparse,json,sys,re
+
+import argparse
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
+from urllib.parse import urlsplit
+
 try:
-    from .common import ROOT
-    from .wechat_api import load_account,WeChatError
+    from .common import ROOT, html_to_text, read_json
+    from .wechat_api import WeChatError, load_account
 except ImportError:
-    from common import ROOT
-    from wechat_api import load_account,WeChatError
-AUTH_MARKERS=("请重新登录","扫码登录","微信扫码","验证码","安全验证","二维码","登录后继续")
-KNOWN_SAFE_MODAL_MARKERS=("自动保存成功","草稿保存成功","已保存到草稿箱")
+    from common import ROOT, html_to_text, read_json
+    from wechat_api import WeChatError, load_account
+
+AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "验证码", "安全验证", "二维码", "登录后继续")
+KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱")
+DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
+LOCAL_IMAGE_RE = re.compile(r"<img\\b[^>]*>", re.IGNORECASE | re.DOTALL)
+
+
+class BrowserStageError(RuntimeError):
+    def __init__(self, stage: str, selector: str, attempts: int, detail: str):
+        super().__init__(f"stage={stage}; selector={selector or '<none>'}; attempts={attempts}; {detail}")
+        self.stage = stage
+        self.selector = selector
+        self.attempts = attempts
+        self.detail = detail
+
+
 class CircuitBreaker:
-    """At most two retries; third failure opens the circuit."""
-    def __init__(self,max_retries:int=2):self.max_retries=max_retries;self.failures=0
-    def failed(self,stage:str,detail:str)->None:
-        self.failures+=1
-        if self.failures>self.max_retries:raise RuntimeError(f"CIRCUIT_OPEN stage={stage} failures={self.failures}; {detail}")
-def page_probe(page):
-    # Single batched evaluate: compact DOM state, no per-element attribute round-trips.
-    return page.evaluate("""() => ({url:location.href,title:document.title,readyState:document.readyState,
-      bodyText:(document.body?.innerText||'').slice(0,1600),activeTag:document.activeElement?.tagName||null,
-      activeType:document.activeElement?.getAttribute?.('contenteditable')||document.activeElement?.getAttribute?.('type')||null,
-      visibleEditors:[...document.querySelectorAll('[contenteditable=true],textarea,input[type=text]')].filter(e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)).length,
-      fileInputs:[...document.querySelectorAll('input[type=file]')].length,
-      dialogs:[...document.querySelectorAll('[role=dialog],[aria-modal=true],.weui-desktop-dialog')].filter(e=>!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)).map(e=>(e.innerText||'').slice(0,160)).slice(0,4)})""")
-def needs_human(snapshot:dict)->bool:
-    text=(snapshot.get("bodyText","")+" "+snapshot.get("url","")).lower()
-    return any(marker.lower() in text for marker in AUTH_MARKERS) or "/cgi-bin/loginpage" in snapshot.get("url","")
-def safe_modal_guard(page)->dict:
-    # Batch-inspect; any dismissal goes through a trusted Playwright locator action.
-    snapshot=page.evaluate("""() => [...document.querySelectorAll('[role=dialog],[aria-modal=true],.weui-desktop-dialog')]
-      .map((e,index)=>({index,text:(e.innerText||'').slice(0,160),visible:!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)}))
-      .filter(e=>e.visible).slice(0,8)""")
-    results=[];dialogs=page.locator('[role="dialog"], [aria-modal="true"], .weui-desktop-dialog')
+    """An individual interaction gets one initial attempt and at most two retries."""
+
+    def __init__(self, max_retries: int = 2):
+        self.max_retries = max_retries
+        self.failures = 0
+
+    def failed(self, stage: str, detail: str) -> None:
+        self.failures += 1
+        if self.failures > self.max_retries:
+            raise RuntimeError(f"CIRCUIT_OPEN stage={stage} failures={self.failures}; {detail}")
+
+    def run(self, stage: str, selector: str, action, retryable: bool = True):
+        for attempt in range(1, self.max_retries + 2):
+            try:
+                return action()
+            except Exception as exc:
+                self.failures += 1
+                if not retryable or attempt > self.max_retries:
+                    raise BrowserStageError(stage, selector, attempt, str(exc)[:300]) from exc
+        raise BrowserStageError(stage, selector, self.max_retries + 1, "retry limit reached")
+
+
+def page_probe(page) -> dict:
+    # One compact DOM read; no per-node CDP attribute round trips.
+    return page.evaluate("""() => ({
+      url: location.href, title: document.title, readyState: document.readyState,
+      bodyText: (document.body?.innerText || '').slice(0, 1600),
+      activeTag: document.activeElement?.tagName || null,
+      activeType: document.activeElement?.getAttribute?.('contenteditable') || document.activeElement?.getAttribute?.('type') || null,
+      visibleEditors: [...document.querySelectorAll('[contenteditable=true],textarea,input[type=text]')]
+        .filter(e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)).length,
+      fileInputs: document.querySelectorAll('input[type=file]').length,
+      dialogs: [...document.querySelectorAll('[role=dialog],[aria-modal=true],.weui-desktop-dialog')]
+        .filter(e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length))
+        .map(e => (e.innerText || '').slice(0,160)).slice(0,4)
+    })""")
+
+
+def needs_human(snapshot: dict) -> bool:
+    text = (snapshot.get("bodyText", "") + " " + snapshot.get("url", "")).lower()
+    return any(marker.lower() in text for marker in AUTH_MARKERS) or "/cgi-bin/loginpage" in snapshot.get("url", "")
+
+
+def safe_modal_guard(page) -> list[dict]:
+    # Only harmless, explicitly allow-listed success notices may be dismissed.
+    snapshot = page.evaluate("""() => [...document.querySelectorAll('[role=dialog],[aria-modal=true],.weui-desktop-dialog')]
+      .map((e,index) => ({index,text:(e.innerText||'').slice(0,160),visible:!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)}))
+      .filter(e => e.visible).slice(0,8)""")
+    results = []
+    dialogs = page.locator('[role="dialog"], [aria-modal="true"], .weui-desktop-dialog')
     for item in snapshot:
-        text=item.get("text","");marker=next((m for m in KNOWN_SAFE_MODAL_MARKERS if m in text),None)
-        if not marker:results.append({"action":"preserved_unknown","text":text});continue
-        dialog=dialogs.nth(item.get("index",0))
-        button=dialog.locator('button, [role="button"]').filter(has_text=re.compile('^(关闭|知道了|确定|完成)$')).first
+        text = item.get("text", "")
+        marker = next((m for m in KNOWN_SAFE_MODAL_MARKERS if m in text), None)
+        if not marker:
+            results.append({"action": "preserved_unknown", "text": text})
+            continue
+        dialog = dialogs.nth(item.get("index", 0))
+        button = dialog.locator('button, [role="button"]').filter(
+            has_text=re.compile("^(关闭|知道了|确定|完成)$")
+        ).first
         try:
-            if button.count()==1 and button.is_visible() and button.is_enabled():
-                button.click(timeout=1500);results.append({"action":"dismissed_known_notice","text":text})
-            else:results.append({"action":"known_notice_no_safe_button","text":text})
-        except Exception:results.append({"action":"known_notice_click_failed","text":text})
+            if button.count() == 1 and button.is_visible() and button.is_enabled():
+                button.click(timeout=1500)
+                results.append({"action": "dismissed_known_notice", "text": text})
+            else:
+                results.append({"action": "known_notice_no_safe_button", "text": text})
+        except Exception:
+            results.append({"action": "known_notice_click_failed", "text": text})
     return results
-def _start_context(playwright,profile:Path,headless:bool):
-    profile.mkdir(parents=True,exist_ok=True)
-    return playwright.chromium.launch_persistent_context(str(profile),headless=headless,
-      args=["--no-first-run","--disable-background-networking"],viewport={"width":1440,"height":1000})
-def run_status(account_key:str,accounts_config:Path|None,force_headed:bool=False,no_interactive:bool=False)->int:
-    try:account=load_account(account_key,accounts_config)
-    except WeChatError as exc:print(str(exc),file=sys.stderr);return 2
-    profile=Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
-    if not profile.is_absolute():profile=ROOT/profile
-    try:from playwright.sync_api import sync_playwright
+
+
+def _start_context(playwright, profile: Path, headless: bool):
+    profile.mkdir(parents=True, exist_ok=True)
+    return playwright.chromium.launch_persistent_context(
+        str(profile), headless=headless,
+        args=["--no-first-run", "--disable-background-networking"],
+        viewport={"width": 1440, "height": 1000},
+    )
+
+
+def normalize_text(value: str) -> str:
+    return re.sub(r"\\s+", " ", value or "").strip()
+
+
+def _query_summary(page, selectors: dict) -> dict:
+    return page.evaluate("""(s) => {
+      const read = (selector) => {
+        if (!selector) return null;
+        try {
+          const nodes = [...document.querySelectorAll(selector)];
+          const visible = nodes.filter(e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length));
+          const e = nodes.length === 1 ? nodes[0] : null;
+          return {count:nodes.length, visible:visible.length,
+            value:e ? (('value' in e) ? e.value : (e.innerText || e.textContent || '')) : null,
+            text:e ? (e.innerText || e.textContent || '') : null,
+            html:e && e.isContentEditable ? e.innerHTML : null};
+        } catch (err) { return {error:String(err)}; }
+      };
+      const dialogs = [...document.querySelectorAll('[role=dialog],[aria-modal=true],.weui-desktop-dialog')]
+        .filter(e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length))
+        .map(e => (e.innerText || '').slice(0,180));
+      const dirty = read(s.dirty_marker);
+      const body = read(s.body);
+      return {url:location.href,title:document.title,form_title:read(s.title),body,
+        dirty_visible:!!(dirty && dirty.visible),dialogs,
+        body_image_urls: body && body.count === 1
+          ? [...document.querySelector(s.body).querySelectorAll('img')].map(e=>e.currentSrc||e.src||'')
+          : []};
+    }""", selectors)
+
+
+def inspect_editor_page(page) -> dict:
+    return page.evaluate("""() => {
+      const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+      const nodes = [...document.querySelectorAll('input,textarea,[contenteditable=true],[role=textbox],button,[role=button]')].filter(visible);
+      return {
+        url:location.href,title:document.title,
+        candidates:nodes.slice(0,100).map(e => ({
+          tag:e.tagName,type:e.getAttribute('type'),role:e.getAttribute('role'),
+          placeholder:e.getAttribute('placeholder'),ariaLabel:e.getAttribute('aria-label'),
+          title:e.getAttribute('title'),name:e.getAttribute('name'),
+          contenteditable:e.getAttribute('contenteditable'),
+          text:(e.innerText||e.value||'').trim().slice(0,90),
+          className:typeof e.className === 'string' ? e.className.slice(0,140) : ''
+        }))
+      };
+    }""")
+
+
+def _is_selector_unique_visible(page, selector: str, label: str):
+    if not selector:
+        raise ValueError(f"Browser selector is not configured: {label}")
+    locator = page.locator(selector)
+    count = locator.count()
+    if count != 1:
+        raise ValueError(f"{label} selector must match exactly one element; matched={count}; selector={selector}")
+    if not locator.is_visible():
+        raise ValueError(f"{label} selector is not visible: {selector}")
+    if not locator.is_enabled():
+        raise ValueError(f"{label} selector is disabled: {selector}")
+    return locator
+
+
+def assert_focus(page, selector: str) -> None:
+    focused = page.evaluate("""(selector) => {
+      const nodes = [...document.querySelectorAll(selector)];
+      if (nodes.length !== 1) return {ok:false,count:nodes.length};
+      const node = nodes[0], active = document.activeElement;
+      return {ok:active === node || node.contains(active),count:nodes.length,
+        activeTag:active?.tagName||null,activeId:active?.id||null};
+    }""", selector)
+    if not focused.get("ok"):
+        raise RuntimeError(f"focus assertion failed for selector={selector}: {focused}")
+
+
+def _article_body(html: str) -> str:
+    match = re.search(r"<body\\b[^>]*>(.*?)</body\\s*>", html, re.IGNORECASE | re.DOTALL)
+    return match.group(1) if match else html
+
+
+def _img_attribute(tag: str, name: str) -> str | None:
+    match = re.search(r"\\b" + re.escape(name) + r"""\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""", tag, re.IGNORECASE)
+    if not match:
+        return None
+    return unescape(next((v for v in match.groups() if v is not None), ""))
+
+
+def validate_article_html(html: str, source_dir: Path, allowed_image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS) -> list[Path]:
+    lower = html.lower()
+    if re.search(r"<\\s*(script|iframe|object|embed|form)\\b", lower):
+        raise ValueError("HTML contains a prohibited active/embedded element")
+    if re.search(r"\\son[a-z]+\\s*=", lower) or "javascript:" in lower:
+        raise ValueError("HTML contains an event-handler attribute or javascript URL")
+    images = []
+    for tag in LOCAL_IMAGE_RE.findall(html):
+        local_path = _img_attribute(tag, "data-local-path")
+        src = _img_attribute(tag, "src") or ""
+        if local_path:
+            path = Path(local_path).expanduser()
+            if not path.is_absolute():
+                path = source_dir / path
+            path = path.resolve()
+            if not path.is_file():
+                raise ValueError(f"Local body image does not exist: {path}")
+            data = path.read_bytes()
+            if len(data) >= 1024 * 1024:
+                raise ValueError(f"Body image must be smaller than 1 MiB: {path.name}")
+            suffix = path.suffix.lower()
+            if suffix not in {".jpg", ".jpeg", ".png"}:
+                raise ValueError(f"Body image must be JPG/JPEG/PNG: {path.name}")
+            if suffix in {".jpg", ".jpeg"} and not data.startswith(b"\\xff\\xd8\\xff"):
+                raise ValueError(f"Image extension/content mismatch: {path.name}")
+            if suffix == ".png" and not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+                raise ValueError(f"Image extension/content mismatch: {path.name}")
+            images.append(path)
+        else:
+            if not src.startswith("https://"):
+                raise ValueError("Browser publishing requires local images or trusted HTTPS WeChat CDN images")
+            host = (urlsplit(src).hostname or "").lower()
+            if not any(host == allowed or host.endswith("." + allowed) for allowed in allowed_image_hosts):
+                raise ValueError(f"External body image host is not allow-listed: {host}")
+    return images
+
+
+def _write_clipboard_html(page, context, html: str) -> None:
+    context.grant_permissions(["clipboard-read", "clipboard-write"], origin="https://mp.weixin.qq.com")
+    plain = html_to_text(html)
+    page.evaluate("""async ({html,text}) => {
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') throw new Error('HTML clipboard unavailable');
+      const item = new ClipboardItem({
+        'text/html': new Blob([html], {type:'text/html'}),
+        'text/plain': new Blob([text], {type:'text/plain'})
+      });
+      await navigator.clipboard.write([item]);
+    }""", {"html": html, "text": plain})
+    page.keyboard.press("Control+V")
+
+
+def _upload_image_at_caret(page, body_selector: str, file_selector: str, image_path: Path,
+                           allowed_image_hosts: tuple[str, ...]) -> str:
+    before = page.evaluate("""(selector) => {
+      const root=document.querySelector(selector);
+      return root ? [...root.querySelectorAll('img')].map(e=>e.currentSrc||e.src||'') : [];
+    }""", body_selector)
+    file_input = page.locator(file_selector)
+    if file_input.count() != 1:
+        raise ValueError(f"image_file_input must match exactly one input; matched={file_input.count()}")
+    # Deliberately no retry: a repeated upload can duplicate a body image.
+    file_input.set_input_files(str(image_path), timeout=10000)
+    page.wait_for_function("""({selector,before,hosts}) => {
+      const root=document.querySelector(selector); if(!root) return false;
+      return [...root.querySelectorAll('img')].some(img => {
+        const src=img.currentSrc||img.src||'';
+        let host=''; try { host=new URL(src).hostname.toLowerCase(); } catch(e) {}
+        return src.startsWith('https://') && !before.includes(src) &&
+          hosts.some(h => host===h || host.endsWith('.'+h)) &&
+          (img.complete ? img.naturalWidth > 0 : true);
+      });
+    }""", {"selector": body_selector, "before": before, "hosts": list(allowed_image_hosts)}, timeout=30000)
+    after = page.evaluate("""(selector) => {
+      const root=document.querySelector(selector);
+      return root ? [...root.querySelectorAll('img')].map(img=>({src:img.currentSrc||img.src||'',width:img.naturalWidth||0})) : [];
+    }""", body_selector)
+    old = set(before)
+    candidates = [item for item in after if item["src"] not in old]
+    if not candidates:
+        raise RuntimeError("Image upload event completed without a new editor image")
+    src = candidates[-1]["src"]
+    host = (urlsplit(src).hostname or "").lower()
+    if not any(host == allowed or host.endswith("." + allowed) for allowed in allowed_image_hosts):
+        raise RuntimeError(f"Uploaded image did not resolve to an allow-listed WeChat CDN: {host}")
+    return src
+
+
+def _save_diagnostics(page, account_key: str, stage: str, profile: Path, selectors: dict) -> dict:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    directory = ROOT / "data" / "browser-diagnostics" / account_key
+    directory.mkdir(parents=True, exist_ok=True)
+    stem = f"{stamp}-{re.sub(r'[^a-zA-Z0-9_-]+','-',stage)[:24]}"
+    screenshot = directory / f"{stem}.png"
+    snapshot_path = directory / f"{stem}.json"
+    snapshot = _query_summary(page, selectors) if page else {}
+    # Keep the diagnostic machine-readable but do not persist article text or input values.
+    safe = {
+        "stage": stage, "url": snapshot.get("url"), "title": snapshot.get("title"),
+        "title_match": (snapshot.get("form_title") or {}).get("count"),
+        "body_match": (snapshot.get("body") or {}).get("count"),
+        "body_text_length": len((snapshot.get("body") or {}).get("text") or ""),
+        "dirty_visible": snapshot.get("dirty_visible"),
+        "dialogs": snapshot.get("dialogs", []), "profile": str(profile),
+    }
+    try:
+        page.screenshot(path=str(screenshot), full_page=True, timeout=10000)
+        safe["screenshot"] = str(screenshot)
+    except Exception as exc:
+        safe["screenshot_error"] = str(exc)[:200]
+    snapshot_path.write_text(json.dumps(safe, ensure_ascii=False, indent=2), encoding="utf-8")
+    safe["snapshot"] = str(snapshot_path)
+    return safe
+
+
+def _guard_navigation(page, selectors: dict) -> None:
+    state = _query_summary(page, selectors)
+    title = normalize_text((state.get("form_title") or {}).get("value") or "")
+    body = normalize_text((state.get("body") or {}).get("text") or "")
+    if state.get("dirty_visible") or title or body:
+        raise RuntimeError(
+            "SPA navigation blocked: editor contains content or a dirty marker. Save and verify the draft first."
+        )
+
+
+def _human_fallback(pw, context, page, profile: Path, no_interactive: bool):
+    snapshot = page_probe(page)
+    if not needs_human(snapshot):
+        return context, page, False
+    context.close()
+    if no_interactive or not sys.stdin.isatty():
+        return None, None, True
+    print("Login or human verification required. The headless context is closed.")
+    print("Complete the QR/2FA challenge manually in the headed window; no verification is automated.")
+    context = _start_context(pw, profile, headless=False)
+    page = context.pages[0] if context.pages else context.new_page()
+    page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+    input("After manual verification, press Enter to re-check the same profile...")
+    page.reload(wait_until="domcontentloaded", timeout=45000)
+    page.wait_for_timeout(1200)
+    return context, page, needs_human(page_probe(page))
+
+
+def run_status(account_key: str, accounts_config: Path | None, force_headed: bool = False,
+               no_interactive: bool = False) -> int:
+    try:
+        account = load_account(account_key, accounts_config)
+    except WeChatError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    try:
+        from playwright.sync_api import sync_playwright
     except ImportError:
-        print("Playwright is not installed. Install: python -m pip install -e \".[browser]\"",file=sys.stderr);return 2
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
     with sync_playwright() as pw:
-        context=None
+        context = None
         try:
-            context=_start_context(pw,profile,headless=not force_headed)
-            page=context.pages[0] if context.pages else context.new_page()
-            page.goto("https://mp.weixin.qq.com/",wait_until="domcontentloaded",timeout=45000);page.wait_for_timeout(1500);snapshot=page_probe(page)
-            if needs_human(snapshot) and not force_headed:
-                context.close();context=None
-                if no_interactive or not sys.stdin.isatty():
-                    print(json.dumps({"status":"human_verification_required","profile":str(profile),"headless":True,
-                      "action":"rerun with an interactive terminal or --headed; no verification was bypassed","page":snapshot},ensure_ascii=False,indent=2));return 3
-                print("Headless probe found an expired login or human-verification page. The headless context is closed.")
-                print("A dedicated headed browser will open with the same isolated profile. Complete QR/2FA manually.")
-                context=_start_context(pw,profile,headless=False);page=context.pages[0] if context.pages else context.new_page()
-                page.goto("https://mp.weixin.qq.com/",wait_until="domcontentloaded",timeout=45000)
-                input("After completing WeChat login/verification, press Enter here to re-check the page...")
-                page.reload(wait_until="domcontentloaded",timeout=45000);page.wait_for_timeout(1200);snapshot=page_probe(page)
-            if needs_human(snapshot):
-                print(json.dumps({"status":"human_verification_required","profile":str(profile),"page":snapshot},ensure_ascii=False,indent=2));return 3
-            modals=safe_modal_guard(page);snapshot=page_probe(page)
-            print(json.dumps({"status":"session_ready","account":account_key,"profile":str(profile),"headless":not force_headed,
-              "page":snapshot,"modal_guard":modals,"note":"Session probe only; no article edit or publication was performed."},ensure_ascii=False,indent=2));return 0
+            context = _start_context(pw, profile, headless=not force_headed)
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            if needs_human(page_probe(page)) and not force_headed:
+                context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                if blocked:
+                    print(json.dumps({"status":"human_verification_required","profile":str(profile),
+                                      "action":"rerun interactively or with --headed; verification was not bypassed"},
+                                     ensure_ascii=False, indent=2))
+                    return 3
+            if needs_human(page_probe(page)):
+                print(json.dumps({"status":"human_verification_required","profile":str(profile)},
+                                 ensure_ascii=False, indent=2))
+                return 3
+            modals = safe_modal_guard(page)
+            print(json.dumps({"status":"session_ready","account":account_key,"profile":str(profile),
+                              "headless":not force_headed,"page":page_probe(page),"modal_guard":modals,
+                              "note":"Session probe only; no article edit or publication was performed."},
+                             ensure_ascii=False, indent=2))
+            return 0
         except Exception as exc:
-            print(json.dumps({"status":"browser_error","account":account_key,"profile":str(profile),"error":str(exc)[:500],
-              "note":"Preserve the isolated profile for manual inspection; do not start repeated retries."},ensure_ascii=False,indent=2),file=sys.stderr);return 2
+            print(json.dumps({"status":"browser_error","account":account_key,"profile":str(profile),
+                              "error":str(exc)[:500]},ensure_ascii=False,indent=2),file=sys.stderr)
+            return 2
         finally:
             if context is not None:
-                try:context.close()
-                except Exception:pass
-def main()->int:
-    p=argparse.ArgumentParser(description="Headless-first isolated WeChat browser session probe");sub=p.add_subparsers(dest="cmd",required=True)
-    s=sub.add_parser("status");s.add_argument("--account",required=True);s.add_argument("--accounts-config");s.add_argument("--headed",action="store_true");s.add_argument("--no-interactive",action="store_true")
-    s.set_defaults(func=lambda a:run_status(a.account,Path(a.accounts_config) if a.accounts_config else None,a.headed,a.no_interactive))
-    a=p.parse_args();return a.func(a)
-if __name__=="__main__":raise SystemExit(main())
+                try:
+                    context.close()
+                except Exception:
+                    pass
+
+
+def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_config: Path,
+                       headed: bool = False, no_interactive: bool = False) -> int:
+    cfg = read_json(browser_config, default={})
+    try:
+        account = load_account(account_key, accounts_config)
+    except WeChatError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
+    with sync_playwright() as pw:
+        context = None
+        try:
+            context = _start_context(pw, profile, headless=not headed)
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto(cfg.get("editor_url") or "https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            if needs_human(page_probe(page)) and not headed:
+                context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                if blocked:
+                    print(json.dumps({"status":"human_verification_required","profile":str(profile)},ensure_ascii=False,indent=2))
+                    return 3
+            report = inspect_editor_page(page)
+            report["status"] = "editor_inspection_only"
+            report["instruction"] = "Select exact selectors from candidates and save them in the local browser config; no content was changed."
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            print(json.dumps({"status":"inspect_failed","error":str(exc)[:400]},ensure_ascii=False,indent=2),file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try: context.close()
+                except Exception: pass
+
+
+def run_draft(account_key: str, accounts_config: Path | None, browser_config: Path,
+              article_path: Path, metadata_path: Path, no_interactive: bool = False) -> int:
+    cfg = read_json(browser_config, default={})
+    selectors = cfg.get("selectors", {})
+    required = ("title", "body", "save_draft", "image_file_input")
+    missing = [key for key in required if not selectors.get(key)]
+    if not cfg.get("editor_url") or not cfg.get("save_success_markers") or missing:
+        print(json.dumps({"status":"configuration_incomplete","missing_selectors":missing,
+                          "requires":["editor_url","save_success_markers"],
+                          "hint":"Run inspect-editor, then configure exact selectors in the local browser config."},
+                         ensure_ascii=False,indent=2),file=sys.stderr)
+        return 2
+    try:
+        account = load_account(account_key, accounts_config)
+        metadata = read_json(metadata_path)
+        article_html = article_path.read_text(encoding="utf-8")
+        title = str(metadata.get("title","")).strip()
+        if not title:
+            raise ValueError("metadata.title is required")
+        body_html = _article_body(article_html)
+        hosts = tuple(cfg.get("allowed_image_hosts") or DEFAULT_IMAGE_HOSTS)
+        image_paths = validate_article_html(body_html, article_path.parent, hosts)
+    except (WeChatError, OSError, ValueError, json.JSONDecodeError) as exc:
+        print(str(exc),file=sys.stderr)
+        return 2
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    context = None
+    stage = "launch"
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
+    with sync_playwright() as pw:
+        try:
+            context = _start_context(pw, profile, headless=True)
+            page = context.pages[0] if context.pages else context.new_page()
+            stage = "open_editor"
+            _guard_navigation(page, selectors)
+            page.goto(cfg["editor_url"], wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1200)
+            if needs_human(page_probe(page)):
+                context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                if blocked:
+                    print(json.dumps({"status":"human_verification_required","profile":str(profile),
+                                      "action":"complete QR/2FA in headed mode and rerun the draft command"},
+                                     ensure_ascii=False,indent=2))
+                    return 3
+                # Do not continue after a mode switch without a fresh editor snapshot.
+                stage = "reopen_editor_after_verification"
+                if cfg["editor_url"] not in page.url:
+                    _guard_navigation(page, selectors)
+                    page.goto(cfg["editor_url"], wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(800)
+            if needs_human(page_probe(page)):
+                raise RuntimeError("Human verification remains active")
+            stage = "modal_guard"
+            modal_result = safe_modal_guard(page)
+            if any(item["action"] == "preserved_unknown" for item in modal_result):
+                raise RuntimeError(f"Unknown modal dialog preserved: {modal_result}")
+            state = _query_summary(page, selectors)
+            if (state.get("form_title") or {}).get("count") != 1 or (state.get("body") or {}).get("count") != 1:
+                raise RuntimeError("Configured title/body selectors are not unique on the editor page")
+            if normalize_text((state.get("form_title") or {}).get("value") or "") or normalize_text((state.get("body") or {}).get("text") or ""):
+                raise RuntimeError("Editor is not empty; refusing to overwrite or append to an existing draft")
+            breaker = CircuitBreaker()
+            stage = "fill_title"
+            title_locator = _is_selector_unique_visible(page, selectors["title"], "title")
+            breaker.run(stage, selectors["title"], lambda: title_locator.click(timeout=5000))
+            assert_focus(page, selectors["title"])
+            breaker.run(stage, selectors["title"], lambda: title_locator.fill(title, timeout=10000))
+            current = _query_summary(page, selectors)
+            if normalize_text((current.get("form_title") or {}).get("value") or "") != normalize_text(title):
+                raise RuntimeError("Title read-back mismatch")
+            stage = "fill_author"
+            if metadata.get("author") and selectors.get("author"):
+                author = _is_selector_unique_visible(page, selectors["author"], "author")
+                breaker.run(stage, selectors["author"], lambda: author.fill(str(metadata["author"]), timeout=8000))
+            stage = "fill_digest"
+            if metadata.get("digest") and selectors.get("digest"):
+                digest = _is_selector_unique_visible(page, selectors["digest"], "digest")
+                breaker.run(stage, selectors["digest"], lambda: digest.fill(str(metadata["digest"]), timeout=8000))
+            stage = "focus_body"
+            body = _is_selector_unique_visible(page, selectors["body"], "body")
+            breaker.run(stage, selectors["body"], lambda: body.click(timeout=5000))
+            assert_focus(page, selectors["body"])
+            stage = "paste_body_and_upload_images"
+            fragments = LOCAL_IMAGE_RE.split(body_html)
+            for fragment in fragments:
+                if not fragment:
+                    continue
+                if LOCAL_IMAGE_RE.fullmatch(fragment):
+                    raw_path = _img_attribute(fragment, "data-local-path")
+                    if not raw_path:
+                        raise ValueError("Image fragment lost its data-local-path marker")
+                    path = Path(raw_path).expanduser()
+                    if not path.is_absolute():
+                        path = article_path.parent / path
+                    image_path = path.resolve()
+                    _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
+                else:
+                    _write_clipboard_html(page, context, fragment)
+            expected = normalize_text(html_to_text(body_html))
+            current = _query_summary(page, selectors)
+            actual = normalize_text((current.get("body") or {}).get("text") or "")
+            if expected and expected not in actual:
+                raise RuntimeError(f"Body read-back mismatch; expected_chars={len(expected)}, actual_chars={len(actual)}")
+            stage = "save_draft"
+            save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
+            # Saving is deliberately a single non-retryable click.
+            save_button.click(timeout=8000)
+            markers = list(cfg["save_success_markers"])
+            page.wait_for_function(
+                "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
+                markers, timeout=int(cfg.get("save_timeout_ms", 20000))
+            )
+            current = _query_summary(page, selectors)
+            if expected and expected not in normalize_text((current.get("body") or {}).get("text") or ""):
+                raise RuntimeError("Body changed or disappeared after save confirmation")
+            print(json.dumps({
+                "status":"draft_saved_ui_confirmed","account":account_key,"title":title,
+                "profile":str(profile),"headless":True,"body_text_chars":len(actual),
+                "images_uploaded":len(image_paths),"image_urls":current.get("body_image_urls",[]),
+                "modal_guard":modal_result,
+                "note":"The UI displayed a configured save-success marker. This is a browser-side confirmation, not an independently verified API media_id."
+            },ensure_ascii=False,indent=2))
+            return 0
+        except Exception as exc:
+            diagnostics = _save_diagnostics(page, account_key, stage, profile, selectors) if page else {}
+            print(json.dumps({"status":"draft_failed","stage":stage,"error":str(exc)[:600],
+                              "diagnostics":diagnostics,"profile":str(profile),
+                              "note":"No publish or mass-send action was attempted. Inspect the preserved screenshot/profile before retrying."},
+                             ensure_ascii=False,indent=2),file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try: context.close()
+                except Exception: pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Headless-first, guarded WeChat browser automation")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    status = sub.add_parser("status")
+    status.add_argument("--account", required=True)
+    status.add_argument("--accounts-config")
+    status.add_argument("--headed", action="store_true")
+    status.add_argument("--no-interactive", action="store_true")
+    status.set_defaults(func=lambda a: run_status(a.account, Path(a.accounts_config) if a.accounts_config else None,
+                                                  a.headed, a.no_interactive))
+    inspect = sub.add_parser("inspect-editor")
+    inspect.add_argument("--account", required=True)
+    inspect.add_argument("--accounts-config")
+    inspect.add_argument("--browser-config", default=str(ROOT / "config/browser.json"))
+    inspect.add_argument("--headed", action="store_true")
+    inspect.add_argument("--no-interactive", action="store_true")
+    inspect.set_defaults(func=lambda a: run_inspect_editor(a.account,
+        Path(a.accounts_config) if a.accounts_config else None, Path(a.browser_config), a.headed, a.no_interactive))
+    draft = sub.add_parser("draft")
+    draft.add_argument("--account", required=True)
+    draft.add_argument("--accounts-config")
+    draft.add_argument("--browser-config", default=str(ROOT / "config/browser.json"))
+    draft.add_argument("--article", required=True)
+    draft.add_argument("--metadata", required=True)
+    draft.add_argument("--no-interactive", action="store_true")
+    draft.set_defaults(func=lambda a: run_draft(a.account, Path(a.accounts_config) if a.accounts_config else None,
+        Path(a.browser_config), Path(a.article), Path(a.metadata), a.no_interactive))
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
