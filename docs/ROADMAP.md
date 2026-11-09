@@ -29,7 +29,7 @@
 - [x] Local JPG/PNG body-image validation, direct file-input upload, and CDN URL verification
 - [x] Single-click save-draft action with configurable UI success-marker verification
 - [x] Three-attempt cap for idempotent interactions; no blind retries for upload/save
-- [x] Screenshot plus sanitized diagnostic JSON on failed draft runs
+- [x] Screenshot plus sanitized diagnostic JSON on failed draft runs\n- [x] Per-account/article browser draft attempt ledger to block ambiguous or repeated save submissions
 - [ ] Live-account validation of exact selectors, upload insertion behavior, save marker, and editor state model
 - [ ] Headless stability qualification across repeated account sessions
 
