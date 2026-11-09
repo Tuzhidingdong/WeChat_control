@@ -137,6 +137,7 @@ def _query_summary(page, selectors: dict) -> dict:
       const body = read(s.body);
       return {url:location.href,title:document.title,form_title:read(s.title),body,
         dirty_visible:!!(dirty && dirty.visible),dialogs,
+        account_name:read(s.account_name),
         body_image_urls: body && body.count === 1
           ? [...document.querySelector(s.body).querySelectorAll('img')].map(e=>e.currentSrc||e.src||'')
           : []};
@@ -185,6 +186,15 @@ def assert_focus(page, selector: str) -> None:
     }""", selector)
     if not focused.get("ok"):
         raise RuntimeError(f"focus assertion failed for selector={selector}: {focused}")
+
+
+def verify_account_identity(expected_name: str, observed_name: str) -> None:
+    expected = normalize_text(expected_name).casefold()
+    observed = normalize_text(observed_name).casefold()
+    if not expected or "replace with" in expected or not observed:
+        raise ValueError("Set the real account display_name and configure selectors.account_name before browser draft creation")
+    if expected != observed:
+        raise RuntimeError(f"WeChat account mismatch: expected configured account {expected_name!r}, observed {observed_name!r}")
 
 
 def validate_editor_url(value: str) -> str:
@@ -307,6 +317,7 @@ def _save_diagnostics(page, account_key: str, stage: str, profile: Path, selecto
         "title_match": (snapshot.get("form_title") or {}).get("count"),
         "body_match": (snapshot.get("body") or {}).get("count"),
         "body_text_length": len((snapshot.get("body") or {}).get("text") or ""),
+        "account_name_match": bool((snapshot.get("account_name") or {}).get("count") == 1),
         "dirty_visible": snapshot.get("dirty_visible"),
         "dialogs": snapshot.get("dialogs", []), "profile": str(profile),
     }
@@ -469,7 +480,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
               article_path: Path, metadata_path: Path, no_interactive: bool = False) -> int:
     cfg = read_json(browser_config, default={})
     selectors = cfg.get("selectors", {})
-    required = ("title", "body", "save_draft")
+    required = ("account_name", "title", "body", "save_draft")
     missing = [key for key in required if not selectors.get(key)]
     if not cfg.get("editor_url") or not cfg.get("save_success_markers") or missing:
         print(json.dumps({"status":"configuration_incomplete","missing_selectors":missing,
@@ -531,6 +542,10 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if any(item["action"] == "preserved_unknown" for item in modal_result):
                 raise RuntimeError(f"Unknown modal dialog preserved: {modal_result}")
             state = _query_summary(page, selectors)
+            if (state.get("account_name") or {}).get("count") != 1:
+                raise RuntimeError("Configured account_name selector must match exactly one visible account identity")
+            verify_account_identity(str(account.get("display_name", "")),
+                                    str((state.get("account_name") or {}).get("value") or ""))
             if (state.get("form_title") or {}).get("count") != 1 or (state.get("body") or {}).get("count") != 1:
                 raise RuntimeError("Configured title/body selectors are not unique on the editor page")
             if normalize_text((state.get("form_title") or {}).get("value") or "") or normalize_text((state.get("body") or {}).get("text") or ""):
