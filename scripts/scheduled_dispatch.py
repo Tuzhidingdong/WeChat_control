@@ -194,7 +194,8 @@ def ensure_no_active_approval(account_key: str, media_id: str,
 
 
 def _verify_draft_record(account_key: str, media_id: str, title: str,
-                         article_path: Path | None = None) -> dict:
+                         article_path: Path | None = None,
+                         metadata_path: Path | None = None) -> dict:
     ledger_path = record_path(account_key, media_id)
     if not ledger_path.is_file():
         raise ApprovalError("The media_id has no local draft-created ledger; create and inspect the WeChat draft first")
@@ -216,6 +217,22 @@ def _verify_draft_record(account_key: str, media_id: str, title: str,
             image_path = Path(asset.get("path", "")).expanduser()
             if not image_path.is_file() or sha256_file(image_path) != asset.get("sha256"):
                 raise ApprovalError(f"Body image is missing or changed since draft creation: {image_path}")
+    if metadata_path is not None:
+        recorded_metadata_path = ledger.get("metadata_path")
+        if not recorded_metadata_path or Path(recorded_metadata_path).expanduser().resolve() != metadata_path.resolve():
+            raise ApprovalError("Metadata path does not match the source metadata recorded when this media_id was drafted")
+        if not ledger.get("metadata_sha256") or sha256_file(metadata_path) != ledger.get("metadata_sha256"):
+            raise ApprovalError("Metadata hash is missing or changed since draft creation; create a fresh reviewed draft")
+        metadata = read_json(metadata_path)
+        cover_value = metadata.get("cover_image")
+        if not cover_value:
+            raise ApprovalError("Approved metadata has no cover_image")
+        expected_cover = (article_path.parent / cover_value).resolve() if article_path else Path(cover_value).resolve()
+        recorded_cover = Path(ledger.get("cover_image_path", "")).expanduser().resolve()
+        if expected_cover != recorded_cover:
+            raise ApprovalError("Cover image path does not match the source recorded when this media_id was drafted")
+        if not ledger.get("cover_image_sha256") or sha256_file(recorded_cover) != ledger.get("cover_image_sha256"):
+            raise ApprovalError("Cover image is missing or changed since draft creation")
     return ledger
 
 
@@ -245,7 +262,7 @@ def _issue_approval_locked(args) -> int:
     media_id = str(args.media_id).strip()
     if not media_id:
         raise ApprovalError("--media-id is required")
-    _verify_draft_record(args.account, media_id, title, article_path)
+    _verify_draft_record(args.account, media_id, title, article_path, metadata_path)
     ensure_no_active_approval(args.account, media_id)
 
     execute_at = _parse_aware_datetime(args.execute_at, "execute_at")
@@ -352,7 +369,7 @@ def _execute_approval_locked(args) -> int:
     if str(metadata.get("title", "")).strip() != payload.get("article_title"):
         raise ApprovalError("Article title no longer matches approval")
     _verify_draft_record(account_key, str(payload.get("media_id", "")),
-                         str(payload.get("article_title", "")), article_path)
+                         str(payload.get("article_title", "")), article_path, metadata_path)
 
     now = datetime.now(timezone.utc)
     execute_at = _parse_aware_datetime(str(payload.get("execute_at", "")), "execute_at")
