@@ -75,6 +75,12 @@ class BrowserControlTests(unittest.TestCase):
             base = browser_draft_attempt_path("account-a", "Title", "<p>Body</p>")
             path = Path(temp) / base.name
             ensure_browser_draft_not_attempted(path)
+            write_browser_draft_attempt(path, "editing_started", "account-a", "Title", "<p>Body</p>")
+            with self.assertRaises(RuntimeError):
+                ensure_browser_draft_not_attempted(path)
+            write_browser_draft_attempt(path, "editing_interrupted", "account-a", "Title", "<p>Body</p>")
+            with self.assertRaises(RuntimeError):
+                ensure_browser_draft_not_attempted(path)
             write_browser_draft_attempt(path, "submitting", "account-a", "Title", "<p>Body</p>")
             with self.assertRaises(RuntimeError):
                 ensure_browser_draft_not_attempted(path)
