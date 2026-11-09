@@ -303,7 +303,7 @@ def _issue_approval_locked(args) -> int:
 
 
 def issue_approval(args) -> int:
-    with media_approval_issue_lock(str(args.account), str(args.media_id)):
+    with media_approval_issue_lock(str(args.account), str(args.media_id).strip()):
         return _issue_approval_locked(args)
 
 
