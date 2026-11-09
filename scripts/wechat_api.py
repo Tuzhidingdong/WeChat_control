@@ -119,12 +119,14 @@ def command_draft(args)->int:
     cover_path=(html_file.parent/cover).resolve()
     if not cover_path.is_file() or cover_path.stat().st_size>10*1024*1024:raise WeChatError("Cover image missing or larger than 10 MiB")
     import re
+    body_image_assets=[]
     for match in list(re.finditer(r'<img\b([^>]*)>',html_text,re.I)):
         tag=match.group(0);local=re.search(r'data-local-path=["\']([^"\']+)',tag)
         if not local:continue
         image=(html_file.parent/local.group(1)).resolve()
         if not image.is_file():raise WeChatError(f"Body image missing: {image}")
-        if image.suffix.lower() not in {".jpg",".jpeg",".png"} or image.stat().st_size>1024*1024:raise WeChatError(f"Body image must be jpg/png and <=1 MiB: {image}")
+        if image.suffix.lower() not in {".jpg",".jpeg",".png"} or image.stat().st_size>=1024*1024:raise WeChatError(f"Body image must be jpg/png and <1 MiB: {image}")
+        body_image_assets.append({"path":str(image),"sha256":hashlib.sha256(image.read_bytes()).hexdigest()})
         uploaded=client.upload("/cgi-bin/media/uploadimg",image)
         if not uploaded.get("url"):raise WeChatError("Body image upload response has no CDN URL")
         replacement=re.sub(r'\bsrc=["\'][^"\']*["\']',f'src="{uploaded["url"]}"',tag,count=1)
