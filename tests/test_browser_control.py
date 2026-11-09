@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, present_save_markers
 )
 
 
@@ -45,6 +45,24 @@ class BrowserControlTests(unittest.TestCase):
             verify_account_identity("My Research Account", "Other Account")
         with self.assertRaises(ValueError):
             verify_account_identity("Replace with your account name", "My Research Account")
+
+    def test_editor_dirty_guard_detects_title_body_and_dirty_marker(self):
+        self.assertFalse(editor_has_unsaved_content({"form_title":{"value":""},"body":{"text":""}}))
+        self.assertTrue(editor_has_unsaved_content({"form_title":{"value":"unsaved"},"body":{"text":""}}))
+        self.assertTrue(editor_has_unsaved_content({"form_title":{"value":""},"body":{"text":"draft"}}))
+        self.assertTrue(editor_has_unsaved_content({"dirty_visible":True}))
+
+    def test_assert_editor_empty_blocks_unsaved_content(self):
+        assert_editor_empty({"form_title":{"value":""},"body":{"text":""}})
+        with self.assertRaises(RuntimeError):
+            assert_editor_empty({"form_title":{"value":"changed"},"body":{"text":""}})
+
+    def test_readback_gate_and_stale_save_marker_detection(self):
+        assert_text_readback("A long paragraph", "A long paragraph", "body")
+        with self.assertRaises(RuntimeError):
+            assert_text_readback("expected content", "different content", "body")
+        self.assertEqual(present_save_markers("old saved toast", ["saved", "done"]), ["saved"])
+        self.assertEqual(present_save_markers("nothing yet", ["saved", "done"]), [])
 
     def test_normalize_text_collapses_layout_whitespace(self):
         self.assertEqual(normalize_text("A\n  B\tC"), "A B C")
