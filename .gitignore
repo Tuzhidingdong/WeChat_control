@@ -10,3 +10,4 @@ htmlcov/
 .playwright-profile/
 *.log
 config/browser.json
+config/schedule.json
