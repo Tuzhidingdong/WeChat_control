@@ -10,10 +10,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 try:
-    from .common import ROOT, html_to_text, read_json
+    from .common import ROOT, html_to_text, read_json, sha256_text, write_json
     from .wechat_api import WeChatError, load_account
 except ImportError:
-    from common import ROOT, html_to_text, read_json
+    from common import ROOT, html_to_text, read_json, sha256_text, write_json
     from wechat_api import WeChatError, load_account
 
 AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "验证码", "安全验证", "二维码", "登录后继续")
@@ -510,6 +510,35 @@ def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_c
                 except Exception: pass
 
 
+def browser_draft_attempt_path(account_key: str, title: str, article_html: str) -> Path:
+    key = sha256_text(account_key + "\\0" + title + "\\0" + article_html)
+    return ROOT / "data" / "browser-draft-ledger" / (key + ".json")
+
+
+def ensure_browser_draft_not_attempted(path: Path) -> None:
+    if not path.exists():
+        return
+    previous = read_json(path)
+    status = previous.get("status")
+    if status in {"submitting", "draft_saved_ui_confirmed", "outcome_unknown"}:
+        raise RuntimeError(
+            f"Browser draft with this account/title/content was already attempted ({status}); "
+            f"inspect WeChat draft box and ledger before any retry: {path}"
+        )
+
+
+def write_browser_draft_attempt(path: Path, status: str, account_key: str,
+                                title: str, article_html: str, detail: str = "") -> None:
+    write_json(path, {
+        "status": status,
+        "account": account_key,
+        "title": title,
+        "content_sha256": sha256_text(article_html),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "detail": detail[:240],
+    })
+
+
 def run_draft(account_key: str, accounts_config: Path | None, browser_config: Path,
               article_path: Path, metadata_path: Path, no_interactive: bool = False) -> int:
     cfg = read_json(browser_config, default={})
@@ -543,10 +572,17 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
     except (WeChatError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(str(exc),file=sys.stderr)
         return 2
+    ledger_path = browser_draft_attempt_path(account_key, title, article_html)
+    try:
+        ensure_browser_draft_not_attempted(ledger_path)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
     if not profile.is_absolute():
         profile = ROOT / profile
     context = None
+    save_attempt_started = False
     stage = "launch"
     try:
         from playwright.sync_api import sync_playwright
@@ -654,6 +690,10 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if already_visible:
                 raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
             save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
+            # Persist the attempt before the non-idempotent click; never blindly re-submit this draft.
+            write_browser_draft_attempt(ledger_path, "submitting", account_key, title, article_html,
+                                        "Save button click is about to be attempted")
+            save_attempt_started = True
             # Saving is deliberately a single non-retryable click.
             try:
                 save_button.click(timeout=8000)
@@ -669,6 +709,8 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                                         "Save may have been accepted but confirmation is unknown; do not retry blindly. " + str(exc)[:240]) from exc
             current = _query_summary(page, selectors)
             assert_text_readback(expected, str((current.get("body") or {}).get("text") or ""), "saved body")
+            write_browser_draft_attempt(ledger_path, "draft_saved_ui_confirmed", account_key, title, article_html,
+                                        "Configured WeChat UI save marker observed; API media_id not independently verified")
             print(json.dumps({
                 "status":"draft_saved_ui_confirmed","account":account_key,"title":title,
                 "profile":str(profile),"headless":True,"body_text_chars":len(actual),
@@ -678,6 +720,12 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             },ensure_ascii=False,indent=2))
             return 0
         except Exception as exc:
+            if save_attempt_started:
+                try:
+                    write_browser_draft_attempt(ledger_path, "outcome_unknown", account_key, title, article_html,
+                                                f"Save attempt did not reach a fully verified success state: {exc}")
+                except Exception:
+                    pass
             diagnostics = _save_diagnostics(page, account_key, stage, profile, selectors) if page else {}
             print(json.dumps({"status":"draft_failed","stage":stage,"error":str(exc)[:600],
                               "diagnostics":diagnostics,"profile":str(profile),
