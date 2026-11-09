@@ -80,16 +80,12 @@ def approval_ledger_path(approval_id: str) -> Path:
 
 
 @contextlib.contextmanager
-def approval_execution_lock(approval_id: str):
-    ledger_path = approval_ledger_path(approval_id)
-    ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = ledger_path.with_suffix(".lock")
+def exclusive_file_lock(lock_path: Path, detail: str):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         descriptor = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
-        raise ApprovalError(
-            "This approval is already executing or a previous process crashed while holding its lock; inspect the ledger before recovery"
-        ) from exc
+        raise ApprovalError(detail) from exc
     try:
         os.write(descriptor, str(os.getpid()).encode("ascii"))
         yield
@@ -99,6 +95,28 @@ def approval_execution_lock(approval_id: str):
             lock_path.unlink()
         except FileNotFoundError:
             pass
+
+
+@contextlib.contextmanager
+def approval_execution_lock(approval_id: str):
+    ledger_path = approval_ledger_path(approval_id)
+    with exclusive_file_lock(
+        ledger_path.with_suffix(".lock"),
+        "This approval is already executing or a previous process crashed while holding its lock; inspect the ledger before recovery"
+    ):
+        yield
+
+
+@contextlib.contextmanager
+def media_approval_issue_lock(account_key: str, media_id: str,
+                              ledger_dir: Path | None = None):
+    safe = hashlib.sha256((account_key + ":" + media_id).encode("utf-8")).hexdigest()[:24]
+    directory = ledger_dir or (ROOT / "data" / "schedule-approval-ledger")
+    with exclusive_file_lock(
+        directory / ("issue-" + safe + ".lock"),
+        "An approval for this account/media_id is already being issued; inspect the approval ledger before retrying"
+    ):
+        yield
 
 
 def load_schedule_config(path: Path | None) -> dict:
@@ -201,7 +219,7 @@ def _verify_draft_record(account_key: str, media_id: str, title: str,
     return ledger
 
 
-def issue_approval(args) -> int:
+def _issue_approval_locked(args) -> int:
     schedule_cfg = load_schedule_config(Path(args.schedule_config) if args.schedule_config else None)
     check_schedule_enabled(schedule_cfg, args.action)
     try:
@@ -282,6 +300,11 @@ def issue_approval(args) -> int:
         "note": "One-run approval only. The schedule runner is not installed or enabled by this command."
     }, ensure_ascii=False, indent=2))
     return 0
+
+
+def issue_approval(args) -> int:
+    with media_approval_issue_lock(str(args.account), str(args.media_id)):
+        return _issue_approval_locked(args)
 
 
 def _execute_approval_locked(args) -> int:
@@ -459,7 +482,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return args.func(args)
-    except (ApprovalError, WeChatError, OSError, ValueError, KeyError, TypeError) as exc:
+    except (ApprovalError, WeChatError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(json.dumps({"status":"blocked","error":str(exc)},ensure_ascii=False),file=sys.stderr)
         return 2
 
