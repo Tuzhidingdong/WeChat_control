@@ -134,8 +134,10 @@ def command_draft(args)->int:
     article={"title":title,"author":author,"digest":digest,"content":html_text,"thumb_media_id":thumb,
       "need_open_comment":int(bool(meta.get("need_open_comment",False))),"only_fans_can_comment":int(bool(meta.get("only_fans_can_comment",False)))}
     if meta.get("source_url"):article["content_source_url"]=meta["source_url"]
+    article_sha256=hashlib.sha256(html_file.read_bytes()).hexdigest()
     attempt={"account":account["key"],"draft_key":draft_key,"title":title,"status":"submitting",
-      "article_html":str(html_file),"started_at":datetime.now(timezone.utc).isoformat()}
+      "article_html":str(html_file),"article_sha256":article_sha256,"body_images":body_image_assets,
+      "started_at":datetime.now(timezone.utc).isoformat()}
     write_json(attempt_file,attempt)
     try:
         result=client.call_json("/cgi-bin/draft/add",{"articles":[article]})
@@ -148,7 +150,8 @@ def command_draft(args)->int:
         attempt["status"]="outcome_unknown";attempt["error"]="draft/add response did not contain media_id"
         write_json(attempt_file,attempt);raise WeChatError("draft/add returned no media_id; inspect draft box before retry")
     ledger={"account":account["key"],"media_id":media_id,"title":title,"status":"draft_created","created_at":datetime.now(timezone.utc).isoformat(),
-      "article_html":str(html_file),"cover_media_id":thumb,"mode":account.get("publish_mode"),"publish_id":None,"msg_id":None}
+      "article_html":str(html_file),"article_sha256":article_sha256,"body_images":body_image_assets,
+      "cover_media_id":thumb,"mode":account.get("publish_mode"),"publish_id":None,"msg_id":None}
     attempt.update({"status":"draft_created","media_id":media_id,"completed_at":datetime.now(timezone.utc).isoformat()})
     write_json(attempt_file,attempt)
     write_json(record_path(account["key"],media_id),ledger);write_json(html_file.parent/"publication.json",ledger)
