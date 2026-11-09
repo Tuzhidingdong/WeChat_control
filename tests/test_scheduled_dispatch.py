@@ -5,7 +5,7 @@ from scripts.scheduled_dispatch import (
     ApprovalError, canonical_payload, sign_payload, verify_envelope,
     _parse_aware_datetime, _validate_issue_window,
     check_schedule_enabled, validate_account_action, signing_key,
-    sha256_file, _verify_draft_record, ensure_no_active_approval, approval_execution_lock
+    sha256_file, _verify_draft_record, ensure_no_active_approval, approval_execution_lock, media_approval_issue_lock
 )
 
 
@@ -126,6 +126,17 @@ class ScheduledDispatchTests(unittest.TestCase):
                             pass
                 with approval_execution_lock("a" * 32):
                     pass
+
+    def test_issue_lock_prevents_two_approvals_for_same_account_media(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as temp:
+            with media_approval_issue_lock("acct", "media-1", ledger_dir=Path(temp)):
+                with self.assertRaises(ApprovalError):
+                    with media_approval_issue_lock("acct", "media-1", ledger_dir=Path(temp)):
+                        pass
+            with media_approval_issue_lock("acct", "media-1", ledger_dir=Path(temp)):
+                pass
 
     def test_schedule_disabled_by_default(self):
         with self.assertRaises(ApprovalError):
