@@ -28,6 +28,18 @@ This is not a content-spinning or full-article translation tool. Do not reproduc
 7. Stop on verification pages, account mismatch, permission errors, editor ambiguity, unknown modal dialogs, unsaved SPA state, or a third interaction failure. Preserve the page/profile and report the blocker.
 8. Never retry an API POST that creates a draft, publishes, or sends when the outcome is ambiguous. Record `outcome_unknown`, query status/records, then ask before another irreversible action.
 
+## Aequo-oriented editorial growth (mandatory)
+
+The primary business objective of this channel is qualified traffic to https://www.aequoai.com/, not broad AI-news reach. Follow docs/EDITORIAL_GROWTH_STRATEGY.md and config/editorial.json.
+
+- Select topics for researchers and R&D teams in chemistry, materials, energy, environmental science, computational modeling, scientific machine learning, research data, and domain-specific scientific agents.
+- Rank by website relevance and audience fit as well as freshness and source trust. Do not select unrelated consumer AI stories merely because they trend.
+- Each proposed topic must state its matching editorial pillar, target reader, scientific/technical problem, and why the story is relevant to Aequo's positioning.
+- If no candidate clears the relevance threshold, publish fewer articles or none; never weaken the threshold to fill a quota.
+- The article itself must deliver standalone value. Do not turn every post into a company advertorial. Use one contextual, restrained CTA only where it genuinely follows from the subject.
+- Use the generated UTM-tagged CTA URL in the editorial brief. Track the article-specific UTM content in website analytics. Do not invent deep-link paths; use the confirmed homepage until a landing page is verified.
+- Never claim Aequo offers a specific service, product, customer case, benchmark, or result unless supported by the website or materials explicitly supplied by the user.
+
 ## Daily workflow
 
 ### A. Prepare the research run
@@ -49,7 +61,7 @@ Read the run's `source_health.json`, `editorial_brief.md`, `ranked.json`, and `s
 
 ### B. Editorial composition
 
-Write `article.md` in Chinese. Standard format:
+Write `article.md` in Chinese. Before drafting, identify the target reader, reader problem, Aequo content pillar, and one natural conversion path. Standard format:
 
 - Clear, informative title; avoid sensationalism.
 - A short abstract / lead paragraph that states the main development and why it matters.
@@ -58,7 +70,7 @@ Write `article.md` in Chinese. Standard format:
 - Preserve original names, dates, versions, units, and numerical values. Check all derived percentages and comparisons.
 - Separate confirmed facts, source claims, and the editor's analysis. Use “据…报道/论文称” when a claim is source-attributed rather than independently established.
 - Mention material limitations, caveats, uncertainty, and conflicting reports.
-- Link every material claim to a source. Include the original paper, company release, institutional page, or official documentation where possible.
+- Link every material claim to a source. Include the original paper, company release, institutional page, or official documentation where possible. Add the configured Aequo CTA near the end only when topic-fit is clear; use its UTM URL and do not add unsupported service promises.
 - Never invent quotations, experiments, benchmarks, people, funding, or first-hand experience.
 - Do not translate an entire paywalled or copyrighted article. Summarize only what is necessary and use original analysis.
 - Article size and item count should follow evidence quality. Do not fill a quota with weak stories.
