@@ -84,6 +84,7 @@ def ensure_not_submitted(account:str,media_id:str)->None:
 def ensure_explicit(action:str,account:dict[str,Any],expected_account:str|None,confirmed:bool,scheduled:bool)->None:
     if expected_account!=account["key"]:raise WeChatError(f"--expected-account must exactly equal {account['key']!r}")
     if not confirmed:raise WeChatError(f"{action} requires its explicit confirmation flag")
+    if scheduled:raise WeChatError("Scheduled publication and mass-send are blocked in Phase 1; one-run approval artifacts and scheduler integration are not implemented yet")
     if action=="publish":
         if not account.get("allow_api_publish",False):raise WeChatError("Account config does not allow API publication")
         if account.get("publish_mode")!="publish":raise WeChatError("Account publish_mode is not 'publish'")
