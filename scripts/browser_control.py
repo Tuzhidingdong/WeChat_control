@@ -44,6 +44,7 @@ class CircuitBreaker:
             raise RuntimeError(f"CIRCUIT_OPEN stage={stage} failures={self.failures}; {detail}")
 
     def run(self, stage: str, selector: str, action, retryable: bool = True):
+        self.failures = 0
         for attempt in range(1, self.max_retries + 2):
             try:
                 return action()
@@ -136,8 +137,9 @@ def _query_summary(page, selectors: dict) -> dict:
       const dirty = read(s.dirty_marker);
       const body = read(s.body);
       return {url:location.href,title:document.title,form_title:read(s.title),body,
-        dirty_visible:!!(dirty && dirty.visible),dialogs,
-        account_name:read(s.account_name),
+        dirty_visible:!!(dirty && dirty.visible),
+        dirty_selector_error:dirty && dirty.error ? dirty.error : null,
+        dialogs,account_name:read(s.account_name),
         body_image_urls: body && body.count === 1
           ? [...document.querySelector(s.body).querySelectorAll('img')].map(e=>e.currentSrc||e.src||'')
           : []};
@@ -368,6 +370,8 @@ def _save_diagnostics(page, account_key: str, stage: str, profile: Path, selecto
 
 def _guard_navigation(page, selectors: dict) -> None:
     state = _query_summary(page, selectors)
+    if state.get("dirty_selector_error"):
+        raise RuntimeError(f"Configured dirty_marker selector is invalid: {state['dirty_selector_error']}")
     assert_editor_empty(state)
 
 
