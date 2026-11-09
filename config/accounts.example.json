@@ -1,0 +1,23 @@
+{
+  "default_account": "research_subscription",
+  "accounts": {
+    "research_subscription": {
+      "display_name": "Replace with your account name",
+      "account_type": "subscription",
+      "entity_type": "individual_or_organization",
+      "certification": "unknown",
+      "publish_mode": "publish",
+      "app_id_env": "WECHAT_DEFAULT_APP_ID",
+      "app_secret_env": "WECHAT_DEFAULT_APP_SECRET",
+      "allow_api_draft": true,
+      "allow_api_publish": false,
+      "allow_api_mass_send": false,
+      "allow_scheduled_publish": false,
+      "allow_scheduled_mass_send": false,
+      "require_manual_approval": true,
+      "timezone": "Asia/Shanghai",
+      "author": "",
+      "profile_dir": "data/browser-profiles/research_subscription"
+    }
+  }
+}
