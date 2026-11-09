@@ -187,6 +187,13 @@ def assert_focus(page, selector: str) -> None:
         raise RuntimeError(f"focus assertion failed for selector={selector}: {focused}")
 
 
+def validate_editor_url(value: str) -> str:
+    parts = urlsplit(value or "")
+    if parts.scheme != "https" or parts.hostname != "mp.weixin.qq.com":
+        raise ValueError("editor_url must be an HTTPS URL on mp.weixin.qq.com")
+    return value
+
+
 def _article_body(html: str) -> str:
     match = re.search(r"<body\b[^>]*>(.*?)</body\s*>", html, re.IGNORECASE | re.DOTALL)
     return match.group(1) if match else html
@@ -268,7 +275,7 @@ def _upload_image_at_caret(page, body_selector: str, file_selector: str, image_p
         let host=''; try { host=new URL(src).hostname.toLowerCase(); } catch(e) {}
         return src.startsWith('https://') && !before.includes(src) &&
           hosts.some(h => host===h || host.endsWith('.'+h)) &&
-          (img.complete ? img.naturalWidth > 0 : true);
+          img.complete && img.naturalWidth > 0;
       });
     }""", {"selector": body_selector, "before": before, "hosts": list(allowed_image_hosts)}, timeout=30000)
     after = page.evaluate("""(selector) => {
@@ -277,8 +284,8 @@ def _upload_image_at_caret(page, body_selector: str, file_selector: str, image_p
     }""", body_selector)
     old = set(before)
     candidates = [item for item in after if item["src"] not in old]
-    if not candidates:
-        raise RuntimeError("Image upload event completed without a new editor image")
+    if not candidates or candidates[-1]["width"] <= 0:
+        raise RuntimeError("Image upload event completed without a decoded editor image")
     src = candidates[-1]["src"]
     host = (urlsplit(src).hostname or "").lower()
     if not any(host == allowed or host.endswith("." + allowed) for allowed in allowed_image_hosts):
@@ -439,7 +446,7 @@ def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_c
                     input("Complete QR/2FA verification in the visible browser, then press Enter...")
                     page.reload(wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(1000)
-            target = cfg.get("editor_url")
+            target = validate_editor_url(cfg["editor_url"]) if cfg.get("editor_url") else None
             if target and target not in page.url:
                 page.goto(target, wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(800)
@@ -478,6 +485,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             raise ValueError("metadata.title is required")
         body_html = _article_body(article_html)
         hosts = tuple(cfg.get("allowed_image_hosts") or DEFAULT_IMAGE_HOSTS)
+        validate_editor_url(cfg.get("editor_url", ""))
         image_paths = validate_article_html(body_html, article_path.parent, hosts)
         if image_paths and not selectors.get("image_file_input"):
             raise ValueError("Local images are present but selectors.image_file_input is not configured")
