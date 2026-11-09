@@ -70,20 +70,30 @@ class ScheduledDispatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             article = Path(temp) / "article.html"
             image = Path(temp) / "figure.png"
+            cover = Path(temp) / "cover.png"
+            metadata = Path(temp) / "metadata.json"
             ledger_path = Path(temp) / "draft-ledger.json"
             article.write_text("<p>Approved article</p>", encoding="utf-8")
             image.write_bytes(b"figure-bytes")
+            cover.write_bytes(b"cover-bytes")
+            write_json(metadata, {"title": "Title", "cover_image": "cover.png"})
             write_json(ledger_path, {
                 "account": "acct", "media_id": "media-1", "title": "Title",
                 "status": "draft_created", "article_html": str(article.resolve()),
                 "article_sha256": sha256_file(article),
-                "body_images": [{"path": str(image), "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}]
+                "body_images": [{"path": str(image), "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}],
+                "metadata_path": str(metadata.resolve()), "metadata_sha256": sha256_file(metadata),
+                "cover_image_path": str(cover.resolve()), "cover_image_sha256": sha256_file(cover)
             })
             with patch("scripts.scheduled_dispatch.record_path", return_value=ledger_path):
-                _verify_draft_record("acct", "media-1", "Title", article.resolve())
+                _verify_draft_record("acct", "media-1", "Title", article.resolve(), metadata.resolve())
                 image.write_bytes(b"changed")
                 with self.assertRaises(ApprovalError):
-                    _verify_draft_record("acct", "media-1", "Title", article.resolve())
+                    _verify_draft_record("acct", "media-1", "Title", article.resolve(), metadata.resolve())
+                image.write_bytes(b"figure-bytes")
+                cover.write_bytes(b"changed")
+                with self.assertRaises(ApprovalError):
+                    _verify_draft_record("acct", "media-1", "Title", article.resolve(), metadata.resolve())
 
     def test_existing_active_approval_blocks_second_issue_for_same_media(self):
         import tempfile
