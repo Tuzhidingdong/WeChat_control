@@ -136,6 +136,8 @@ def check_schedule_enabled(schedule_cfg: dict, action: str) -> None:
 def validate_account_action(account: dict, action: str) -> None:
     if not account.get("display_name") or "replace with" in str(account["display_name"]).casefold():
         raise ApprovalError("Replace the example account display_name before approving scheduled delivery")
+    if not account.get("app_id") or not account.get("app_secret"):
+        raise ApprovalError("The scheduled target account must have its AppID and AppSecret configured")
     if account.get("publish_mode") != action:
         raise ApprovalError(f"Account publish_mode must equal the approved action {action!r}")
     permission = "allow_api_publish" if action == "publish" else "allow_api_mass_send"
@@ -195,7 +197,8 @@ def ensure_no_active_approval(account_key: str, media_id: str,
 
 def _verify_draft_record(account_key: str, media_id: str, title: str,
                          article_path: Path | None = None,
-                         metadata_path: Path | None = None) -> dict:
+                         metadata_path: Path | None = None,
+                         app_id: str | None = None) -> dict:
     ledger_path = record_path(account_key, media_id)
     if not ledger_path.is_file():
         raise ApprovalError("The media_id has no local draft-created ledger; create and inspect the WeChat draft first")
@@ -206,6 +209,10 @@ def _verify_draft_record(account_key: str, media_id: str, title: str,
         raise ApprovalError(f"Only a ledger state of draft_created can be scheduled; found {ledger.get('status')!r}")
     if ledger.get("title") != title:
         raise ApprovalError("metadata.title does not match the title recorded for this draft media_id")
+    if app_id is not None:
+        expected_app_id_hash = hashlib.sha256(app_id.encode("utf-8")).hexdigest()
+        if ledger.get("app_id_sha256") != expected_app_id_hash:
+            raise ApprovalError("The configured AppID differs from the AppID that created this draft media_id")
     if article_path is not None:
         recorded_path = ledger.get("article_html")
         if not recorded_path or Path(recorded_path).expanduser().resolve() != article_path.resolve():
@@ -262,7 +269,7 @@ def _issue_approval_locked(args) -> int:
     media_id = str(args.media_id).strip()
     if not media_id:
         raise ApprovalError("--media-id is required")
-    _verify_draft_record(args.account, media_id, title, article_path, metadata_path)
+    _verify_draft_record(args.account, media_id, title, article_path, metadata_path, account["app_id"])
     ensure_no_active_approval(args.account, media_id)
 
     execute_at = _parse_aware_datetime(args.execute_at, "execute_at")
@@ -369,7 +376,7 @@ def _execute_approval_locked(args) -> int:
     if str(metadata.get("title", "")).strip() != payload.get("article_title"):
         raise ApprovalError("Article title no longer matches approval")
     _verify_draft_record(account_key, str(payload.get("media_id", "")),
-                         str(payload.get("article_title", "")), article_path, metadata_path)
+                         str(payload.get("article_title", "")), article_path, metadata_path, account["app_id"])
 
     now = datetime.now(timezone.utc)
     execute_at = _parse_aware_datetime(str(payload.get("execute_at", "")), "execute_at")
