@@ -37,7 +37,7 @@
 ## Phase 3 — Scheduling, callbacks and production monitoring
 
 - [ ] Scheduler integration that calls an installed Agent runtime for editorial composition
-- [x] HMAC-signed, one-run, expiring approval artifacts bound to account, media_id, article HTML and metadata
+- [x] HMAC-signed, one-run, expiring approval artifacts bound to account, media_id, source HTML, metadata, cover image and body-image hashes
 - [x] One-time approval consumption, revocation, and fail-closed duplicate/ambiguous execution guard
 - [ ] Install and qualify an OS/cloud scheduler trigger that invokes the Agent runtime and due approvals
 - [ ] WeChat callback receiver for publish/mass-send completion where enabled
