@@ -42,7 +42,18 @@ To enable a specific scheduled action, the account owner must:
 1. Copy config/schedule.example.json to local config/schedule.json.
 2. Set enabled=true and mode to exactly publish or mass_send.
 3. Set the matching per-account allow_api_* and allow_scheduled_* flags only after checking actual WeChat permissions.
-4. Set WECHAT_SCHEDULE_APPROVAL_KEY to a random secret of at least 32 UTF-8 bytes. Keep it in the local environment/secret manager; never commit or print it.
+4. Set WECHAT_SCHEDULE_APPROVAL_KEY to a random secret of at least 32 UTF-8 bytes. On Windows PowerShell, this creates a random key and stores it for the current user and current session without printing the value:
+
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] 32
+    $rng.GetBytes($bytes)
+    $key = [Convert]::ToBase64String($bytes)
+    [Environment]::SetEnvironmentVariable("WECHAT_SCHEDULE_APPROVAL_KEY", $key, "User")
+    $env:WECHAT_SCHEDULE_APPROVAL_KEY = $key
+    $rng.Dispose()
+    Remove-Variable key, bytes, rng
+
+Keep the key in the local environment/secret manager; never commit or print it.
 5. Review the target article and issue a one-run approval for the exact account, action, media_id, article HTML and metadata hashes.
 
 Example for an approved send-to-all operation (the account must already have a confirmed draft-created ledger):
@@ -51,7 +62,7 @@ Example for an approved send-to-all operation (the account must already have a c
 
 For public publication, use --action publish and --confirm-publish-scheduled instead. The approval window must be no longer than the configured maximum (24 hours by default), and the execution time must be within the configured horizon (30 days by default).
 
-The signed artifact is bound to the account key/display name, action, recipient scope, media_id, title, exact source HTML hash, metadata hash, and the body-image hashes recorded when the API draft was created. Changing any bound file invalidates execution. The local one-time ledger consumes approval before the API POST; a process crash or ambiguous response blocks reuse.
+The signed artifact is bound to the account key/display name, action, recipient scope, media_id, title, exact source HTML hash, metadata hash, and the body-image hashes recorded when the API draft was created. An atomic execution lock prevents two scheduler processes or a revoke/execute race from using one approval at the same time. Changing any bound file invalidates execution. The local one-time ledger consumes approval before the API POST; a process crash or ambiguous response blocks reuse. A stale .lock file is a deliberate fail-closed signal: first confirm no runner process is still active and inspect WeChat plus the approval/API ledgers. Never delete a lock or reset an executing/outcome_unknown ledger merely to force a retry.
 
 A Windows Task Scheduler or another external scheduler can invoke the due-time command on the same machine:
 
