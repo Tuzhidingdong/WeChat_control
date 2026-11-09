@@ -32,7 +32,7 @@ The command:
 
 Local body images emitted by render_wechat.py using data-local-path are validated as JPG/JPEG/PNG below 1 MiB and uploaded at the current editor caret with a configured input[type=file] selector plus Playwright set_input_files(). Each upload is single-attempt (no blind retry) and must produce a new HTTPS URL on an allow-listed WeChat CDN host. This behavior and the exact selectors must be verified on the actual account.
 
-Before the non-idempotent save click, the adapter writes a local attempt ledger keyed by account + title + HTML content. A repeated run for the same content is blocked when the state is submitting, draft_saved_ui_confirmed, or outcome_unknown. Inspect the WeChat draft box and the ledger before any manual recovery; never delete the ledger just to force a retry.\n\nAn article with remote images is accepted only when their hosts are in allowed_image_hosts. The browser route does not silently leave local file paths or external image URLs in the draft.
+Before entering content, the adapter writes a local attempt ledger keyed by account + title + HTML content immediately before content entry. A repeated run for the same content is blocked when the state is editing_started, editing_interrupted, submitting, draft_saved_ui_confirmed, or outcome_unknown. Inspect the WeChat draft box and the ledger before any manual recovery; never delete the ledger just to force a retry.\n\nAn article with remote images is accepted only when their hosts are in allowed_image_hosts. The browser route does not silently leave local file paths or external image URLs in the draft.
 
 ## SPA and unsaved-state protection
 
