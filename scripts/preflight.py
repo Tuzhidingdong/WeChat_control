@@ -25,7 +25,7 @@ def main()->int:
             candidate=(f.parent/local.group(1)).resolve()
             if not candidate.is_file():errors.append(f"WX029: local image missing: {local.group(1)}")
             elif candidate.suffix.lower() not in {".jpg",".jpeg",".png"}:errors.append(f"WX030: body image must be jpg/png: {local.group(1)}")
-            elif candidate.stat().st_size>10*1024*1024:errors.append(f"WX031: body image exceeds 10 MiB: {local.group(1)}")
+            elif candidate.stat().st_size>1024*1024:errors.append(f"WX031: body image exceeds 1 MiB upload limit: {local.group(1)}")
         elif not src or not src.group(1):errors.append("WX106: image has neither src nor data-local-path")
     cover=meta.get("cover_image","")
     if not cover:warnings.append("WX040: no cover_image configured; news draft usually requires a permanent cover media_id")
