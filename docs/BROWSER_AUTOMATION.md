@@ -15,7 +15,7 @@ Copy config/browser.example.json to config/browser.json, then run:
 
 The inspection command returns a batched list of visible inputs, text boxes, buttons, and contenteditable candidates. It does not change content. Select the title, body, save-draft, and (when used) file-input selectors from the real authenticated account page and enter them in the ignored local config file. Do not copy selectors from screenshots, old tutorials, or another publisher's code without checking the live page.
 
-Each action requires the configured selector to match exactly one element. Ambiguous or missing selectors stop the run. editor_url must be copied from the exact new-draft page in the user's authenticated session. save_success_markers must be text actually observed after saving.
+Each action requires the configured selector to match exactly one element. Ambiguous or missing selectors stop the run. editor_url must be copied from the exact new-draft page in the user's authenticated session and must use HTTPS on mp.weixin.qq.com. save_success_markers must be text actually observed after saving.
 
 ## Guarded draft creation
 
