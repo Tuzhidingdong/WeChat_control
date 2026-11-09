@@ -363,13 +363,23 @@ def run_status(account_key: str, accounts_config: Path | None, force_headed: boo
             page = context.pages[0] if context.pages else context.new_page()
             page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
-            if needs_human(page_probe(page)) and not force_headed:
-                context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
-                if blocked:
+            if needs_human(page_probe(page)):
+                if not force_headed:
+                    context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    if blocked:
+                        print(json.dumps({"status":"human_verification_required","profile":str(profile),
+                                          "action":"rerun interactively or with --headed; verification was not bypassed"},
+                                         ensure_ascii=False, indent=2))
+                        return 3
+                elif no_interactive or not sys.stdin.isatty():
                     print(json.dumps({"status":"human_verification_required","profile":str(profile),
-                                      "action":"rerun interactively or with --headed; verification was not bypassed"},
+                                      "action":"run --headed from an interactive terminal and complete verification"},
                                      ensure_ascii=False, indent=2))
                     return 3
+                else:
+                    input("Complete QR/2FA verification in the visible browser, then press Enter...")
+                    page.reload(wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(1000)
             if needs_human(page_probe(page)):
                 print(json.dumps({"status":"human_verification_required","profile":str(profile)},
                                  ensure_ascii=False, indent=2))
@@ -415,11 +425,24 @@ def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_c
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(cfg.get("editor_url") or "https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
-            if needs_human(page_probe(page)) and not headed:
-                context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
-                if blocked:
-                    print(json.dumps({"status":"human_verification_required","profile":str(profile)},ensure_ascii=False,indent=2))
+            if needs_human(page_probe(page)):
+                if not headed:
+                    context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    if blocked:
+                        print(json.dumps({"status":"human_verification_required","profile":str(profile)},ensure_ascii=False,indent=2))
+                        return 3
+                elif no_interactive or not sys.stdin.isatty():
+                    print(json.dumps({"status":"human_verification_required","profile":str(profile),
+                                      "action":"complete verification in a headed interactive session"},ensure_ascii=False,indent=2))
                     return 3
+                else:
+                    input("Complete QR/2FA verification in the visible browser, then press Enter...")
+                    page.reload(wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(1000)
+            target = cfg.get("editor_url")
+            if target and target not in page.url:
+                page.goto(target, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(800)
             report = inspect_editor_page(page)
             report["status"] = "editor_inspection_only"
             report["instruction"] = "Select exact selectors from candidates and save them in the local browser config; no content was changed."
@@ -540,6 +563,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                     assert_focus(page, selectors["body"])
                     _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
                 else:
+                    assert_focus(page, selectors["body"])
                     _write_clipboard_html(page, context, fragment)
             expected = normalize_text(html_to_text(body_html))
             current = _query_summary(page, selectors)
