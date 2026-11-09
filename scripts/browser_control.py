@@ -136,7 +136,8 @@ def _query_summary(page, selectors: dict) -> dict:
         .map(e => (e.innerText || '').slice(0,180));
       const dirty = read(s.dirty_marker);
       const body = read(s.body);
-      return {url:location.href,title:document.title,form_title:read(s.title),body,
+      return {url:location.href,title:document.title,form_title:read(s.title),
+        form_author:read(s.author),form_digest:read(s.digest),body,
         dirty_visible:!!(dirty && dirty.visible),
         dirty_selector_error:dirty && dirty.error ? dirty.error : null,
         dialogs,account_name:read(s.account_name),
@@ -214,6 +215,13 @@ def assert_text_readback(expected: str, actual: str, field: str) -> None:
     normalized_actual = normalize_text(actual)
     if normalized_expected and normalized_expected not in normalized_actual:
         raise RuntimeError(f"{field} read-back mismatch; expected_chars={len(normalized_expected)}, actual_chars={len(normalized_actual)}")
+
+
+def assert_exact_readback(expected: str, actual: str, field: str) -> None:
+    normalized_expected = normalize_text(expected)
+    normalized_actual = normalize_text(actual)
+    if normalized_expected != normalized_actual:
+        raise RuntimeError(f"{field} exact read-back mismatch")
 
 
 def present_save_markers(body_text: str, markers: list[str]) -> list[str]:
@@ -569,6 +577,10 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
         image_paths = validate_article_html(body_html, article_path.parent, hosts)
         if image_paths and not selectors.get("image_file_input"):
             raise ValueError("Local images are present but selectors.image_file_input is not configured")
+        if metadata.get("author") and not selectors.get("author"):
+            raise ValueError("metadata.author is set but selectors.author is not configured")
+        if metadata.get("digest") and not selectors.get("digest"):
+            raise ValueError("metadata.digest is set but selectors.digest is not configured")
     except (WeChatError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(str(exc),file=sys.stderr)
         return 2
@@ -632,19 +644,23 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             assert_focus(page, selectors["title"])
             breaker.run(stage, selectors["title"], lambda: title_locator.fill(title, timeout=10000))
             current = _query_summary(page, selectors)
-            assert_text_readback(title, str((current.get("form_title") or {}).get("value") or ""), "title")
+            assert_exact_readback(title, str((current.get("form_title") or {}).get("value") or ""), "title")
             stage = "fill_author"
             if metadata.get("author") and selectors.get("author"):
                 author = _is_selector_unique_visible(page, selectors["author"], "author")
                 breaker.run(stage, selectors["author"], lambda: author.click(timeout=5000))
                 assert_focus(page, selectors["author"])
                 breaker.run(stage, selectors["author"], lambda: author.fill(str(metadata["author"]), timeout=8000))
+                current = _query_summary(page, selectors)
+                assert_exact_readback(str(metadata["author"]), str((current.get("form_author") or {}).get("value") or ""), "author")
             stage = "fill_digest"
             if metadata.get("digest") and selectors.get("digest"):
                 digest = _is_selector_unique_visible(page, selectors["digest"], "digest")
                 breaker.run(stage, selectors["digest"], lambda: digest.click(timeout=5000))
                 assert_focus(page, selectors["digest"])
                 breaker.run(stage, selectors["digest"], lambda: digest.fill(str(metadata["digest"]), timeout=8000))
+                current = _query_summary(page, selectors)
+                assert_exact_readback(str(metadata["digest"]), str((current.get("form_digest") or {}).get("value") or ""), "digest")
             stage = "focus_body"
             body = _is_selector_unique_visible(page, selectors["body"], "body")
             breaker.run(stage, selectors["body"], lambda: body.click(timeout=5000))
