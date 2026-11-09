@@ -122,6 +122,20 @@ python scripts/wechat_api.py status --account <account-key> --kind mass-send --t
 
 A task-accepted response is not a final success. Mark `published` / `mass_send_complete` only after the WeChat result confirms it. If the API does not provide a definitive state, report `pending` or `needs_manual_verification`.
 
+## Scheduled publish or mass-send
+
+Scheduled delivery is disabled by default. Do not enable it or issue an approval merely because the schedule config exists. A specific article must have been reviewed, preflighted, and created as a WeChat API draft first. Obtain the user's explicit current-run approval for the exact account, action, article, recipient scope, execution time, and expiry.
+
+The local schedule config must have enabled=true and mode exactly matching the action. The account must independently allow both the API action and the matching scheduled action. The environment must contain the configured HMAC key (32 UTF-8 bytes minimum). The signed approval binds account/display name, media_id, title, exact article HTML and metadata hashes, body-image hashes, execution time, expiry, and recipient scope. See docs/WECHAT_OPERATIONS.md.
+
+Issue only after the user has approved the reviewed draft:
+
+```bash
+python scripts/scheduled_dispatch.py issue --account <account-key> --expected-account <account-key> --action publish --media-id <media-id> --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json --execute-at <ISO-8601-with-offset> --expires-at <ISO-8601-with-offset> --confirm-publish-scheduled
+```
+
+For mass_send, set --action mass_send and use --confirm-mass-send-scheduled. A Windows Task Scheduler or external scheduler may invoke scheduled_dispatch.py execute at the due time. This repository does not install or enable such a scheduler. Approvals are one-use; they are consumed before the API POST, and a timeout/crash blocks reuse. Execute returns submitted, never published or mass_send_complete. Query the WeChat task status afterward. The ordinary wechat_api.py --scheduled option remains blocked.
+
 ## Browser controls
 
 The browser adapter is a guarded alternative for UI-only operations and manual login recovery. It is not a bypass around API permissions. Use a dedicated profile_dir per account and never start two browser contexts against the same profile.
