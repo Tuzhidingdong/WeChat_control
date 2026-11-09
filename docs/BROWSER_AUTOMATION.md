@@ -13,7 +13,7 @@ Copy config/browser.example.json to config/browser.json, then run:
 
     python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 
-The inspection command returns a batched list of visible inputs, text boxes, buttons, contenteditable candidates, hidden file inputs, and iframe metadata. It does not change content. Select the title, body, save-draft, and (when used) file-input selectors from the real authenticated account page and enter them in the ignored local config file. Do not copy selectors from screenshots, old tutorials, or another publisher's code without checking the live page.
+The inspection command returns a batched list of visible inputs, text boxes, buttons, contenteditable candidates, hidden file inputs, and iframe metadata. The current draft adapter does not edit iframe-contained editors; if the body editor is inside an iframe, stop and implement/test a frame-aware adapter before configuring selectors. It does not change content. Select the title, body, save-draft, and (when used) file-input selectors from the real authenticated account page and enter them in the ignored local config file. Do not copy selectors from screenshots, old tutorials, or another publisher's code without checking the live page.
 
 Each action requires the configured selector to match exactly one element. Browser draft creation also requires selectors.account_name to identify the visible official-account name and compares it with the real display_name in config/accounts.json. A mismatch or placeholder account name stops the run. Ambiguous or missing selectors stop the run. editor_url must be copied from the exact new-draft page in the user's authenticated session and must use HTTPS on mp.weixin.qq.com. save_success_markers must be text actually observed after saving and must be absent immediately before the save click (to prevent a stale toast from being treated as success).
 
@@ -32,7 +32,7 @@ The command:
 
 Local body images emitted by render_wechat.py using data-local-path are validated as JPG/JPEG/PNG below 1 MiB and uploaded at the current editor caret with a configured input[type=file] selector plus Playwright set_input_files(). Each upload is single-attempt (no blind retry) and must produce a new HTTPS URL on an allow-listed WeChat CDN host. This behavior and the exact selectors must be verified on the actual account.
 
-An article with remote images is accepted only when their hosts are in allowed_image_hosts. The browser route does not silently leave local file paths or external image URLs in the draft.
+Before the non-idempotent save click, the adapter writes a local attempt ledger keyed by account + title + HTML content. A repeated run for the same content is blocked when the state is submitting, draft_saved_ui_confirmed, or outcome_unknown. Inspect the WeChat draft box and the ledger before any manual recovery; never delete the ledger just to force a retry.\n\nAn article with remote images is accepted only when their hosts are in allowed_image_hosts. The browser route does not silently leave local file paths or external image URLs in the draft.
 
 ## SPA and unsaved-state protection
 
@@ -45,7 +45,7 @@ An article with remote images is accepted only when their hosts are in allowed_i
 
 - Passive DOM inspection uses one compact page.evaluate() snapshot.
 - Never loop over nodes with get_attribute() calls.
-- Before title/body input, assert that document.activeElement is the configured editor or a descendant.
+- Before title/body/author/digest input, assert that document.activeElement is the configured editor or a descendant. Title, author, and digest values are read back exactly before continuing.
 - After insertion, read committed title/body text back through the editor DOM. A mismatch blocks saving.
 
 ## Three-strike circuit breaker
