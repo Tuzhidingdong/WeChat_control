@@ -4,9 +4,9 @@ An agent skill and deterministic toolkit for discovering global AI/science news,
 
 **Status:** Phase 1 foundation in progress. The current release prepares source-backed article workspaces and can create API drafts when account credentials and permissions are available. Browser automation is an optional, headless-first adapter; final publication and mass sending remain separate, strongly guarded operations.
 
-## Design principles
+## Growth objective\n\nThe WeChat channel is designed to bring qualified researchers and R&D decision-makers to [Aequo](https://www.aequoai.com/). Editorial selection prioritizes scientific agents, computational chemistry, multiscale simulation, scientific machine learning, research data workflows, literature synthesis, and industrial R&D. Generic AI trends are included only when they connect credibly to these audiences. See [EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).\n\n## Design principles
 
-- **Research before rewriting:** aggregate RSS/Atom/JSON Feed sources, preserve canonical URLs and publication dates, deduplicate, score, and prepare a source-backed editorial brief.
+- **Qualified traffic over vanity reach:** score topics by Aequo relevance and target-audience fit; do not fill quotas with unrelated trending stories.\n- **Research before rewriting:** aggregate RSS/Atom/JSON Feed sources, preserve canonical URLs and publication dates, deduplicate, score, and prepare a source-backed editorial brief.
 - **No wholesale republication:** translate and explain facts, not entire copyrighted news articles. Keep source attribution and distinguish reported facts from editorial analysis.
 - **Draft is not publish:** draft creation, public publication, and fan mass-send are separate operations with different permissions and safety gates.
 - **Per-account policy:** every account has a configured preferred mode (publish or mass_send), verified capabilities, and explicit automation permissions.
