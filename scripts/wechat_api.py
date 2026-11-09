@@ -118,6 +118,8 @@ def command_draft(args)->int:
     if not cover:raise WeChatError("metadata.json must set cover_image to a local image before creating a draft")
     cover_path=(html_file.parent/cover).resolve()
     if not cover_path.is_file() or cover_path.stat().st_size>10*1024*1024:raise WeChatError("Cover image missing or larger than 10 MiB")
+    metadata_sha256=hashlib.sha256(metadata_path.read_bytes()).hexdigest()
+    cover_image_sha256=hashlib.sha256(cover_path.read_bytes()).hexdigest()
     import re
     body_image_assets=[]
     for match in list(re.finditer(r'<img\b([^>]*)>',html_text,re.I)):
@@ -139,6 +141,8 @@ def command_draft(args)->int:
     article_sha256=hashlib.sha256(html_file.read_bytes()).hexdigest()
     attempt={"account":account["key"],"draft_key":draft_key,"title":title,"status":"submitting",
       "article_html":str(html_file),"article_sha256":article_sha256,"body_images":body_image_assets,
+      "metadata_path":str(metadata_path),"metadata_sha256":metadata_sha256,
+      "cover_image_path":str(cover_path),"cover_image_sha256":cover_image_sha256,
       "started_at":datetime.now(timezone.utc).isoformat()}
     write_json(attempt_file,attempt)
     try:
@@ -153,6 +157,8 @@ def command_draft(args)->int:
         write_json(attempt_file,attempt);raise WeChatError("draft/add returned no media_id; inspect draft box before retry")
     ledger={"account":account["key"],"media_id":media_id,"title":title,"status":"draft_created","created_at":datetime.now(timezone.utc).isoformat(),
       "article_html":str(html_file),"article_sha256":article_sha256,"body_images":body_image_assets,
+      "metadata_path":str(metadata_path),"metadata_sha256":metadata_sha256,
+      "cover_image_path":str(cover_path),"cover_image_sha256":cover_image_sha256,
       "cover_media_id":thumb,"mode":account.get("publish_mode"),"publish_id":None,"msg_id":None}
     attempt.update({"status":"draft_created","media_id":media_id,"completed_at":datetime.now(timezone.utc).isoformat()})
     write_json(attempt_file,attempt)
