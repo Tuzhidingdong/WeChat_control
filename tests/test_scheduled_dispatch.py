@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 from scripts.scheduled_dispatch import (
     ApprovalError, canonical_payload, sign_payload, verify_envelope,
     _parse_aware_datetime, _validate_issue_window,
-    check_schedule_enabled, validate_account_action
+    check_schedule_enabled, validate_account_action, signing_key,
+    sha256_file, _verify_draft_record
 )
 
 
@@ -50,6 +51,39 @@ class ScheduledDispatchTests(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             _validate_issue_window(self.now + timedelta(hours=1), self.now + timedelta(hours=26),
                                    self.now, {"approval_max_window_hours": 24})
+
+    def test_signing_key_requires_at_least_32_bytes(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"WECHAT_SCHEDULE_APPROVAL_KEY": "short"}):
+            with self.assertRaises(ApprovalError):
+                signing_key({"approval_secret_env": "WECHAT_SCHEDULE_APPROVAL_KEY"})
+        with patch.dict(os.environ, {"WECHAT_SCHEDULE_APPROVAL_KEY": "x" * 32}):
+            self.assertEqual(len(signing_key({})), 32)
+
+    def test_draft_ledger_binds_original_html_and_images(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts.common import write_json
+        with tempfile.TemporaryDirectory() as temp:
+            article = Path(temp) / "article.html"
+            image = Path(temp) / "figure.png"
+            ledger_path = Path(temp) / "draft-ledger.json"
+            article.write_text("<p>Approved article</p>", encoding="utf-8")
+            image.write_bytes(b"figure-bytes")
+            write_json(ledger_path, {
+                "account": "acct", "media_id": "media-1", "title": "Title",
+                "status": "draft_created", "article_html": str(article.resolve()),
+                "article_sha256": sha256_file(article),
+                "body_images": [{"path": str(image), "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}]
+            })
+            with patch("scripts.scheduled_dispatch.record_path", return_value=ledger_path):
+                _verify_draft_record("acct", "media-1", "Title", article.resolve())
+                image.write_bytes(b"changed")
+                with self.assertRaises(ApprovalError):
+                    _verify_draft_record("acct", "media-1", "Title", article.resolve())
 
     def test_schedule_disabled_by_default(self):
         with self.assertRaises(ApprovalError):
