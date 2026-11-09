@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url
 )
 
 
@@ -29,6 +29,13 @@ class BrowserControlTests(unittest.TestCase):
         with self.assertRaises(BrowserStageError):
             breaker.run("upload", "input[type=file]", fail, retryable=False)
         self.assertEqual(len(calls), 1)
+
+    def test_editor_url_must_be_official_wechat_origin(self):
+        self.assertEqual(validate_editor_url("https://mp.weixin.qq.com/cgi-bin/appmsg"), "https://mp.weixin.qq.com/cgi-bin/appmsg")
+        with self.assertRaises(ValueError):
+            validate_editor_url("https://example.org/editor")
+        with self.assertRaises(ValueError):
+            validate_editor_url("http://mp.weixin.qq.com/editor")
 
     def test_normalize_text_collapses_layout_whitespace(self):
         self.assertEqual(normalize_text("A\n  B\tC"), "A B C")
