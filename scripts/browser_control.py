@@ -430,7 +430,8 @@ def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_c
         try:
             context = _start_context(pw, profile, headless=not headed)
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(cfg.get("editor_url") or "https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            inspection_target = validate_editor_url(cfg["editor_url"]) if cfg.get("editor_url") else "https://mp.weixin.qq.com/"
+            page.goto(inspection_target, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
             if needs_human(page_probe(page)):
                 if not headed:
@@ -562,14 +563,17 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                     continue
                 if LOCAL_IMAGE_RE.fullmatch(fragment):
                     raw_path = _img_attribute(fragment, "data-local-path")
-                    if not raw_path:
-                        raise ValueError("Image fragment lost its data-local-path marker")
-                    path = Path(raw_path).expanduser()
-                    if not path.is_absolute():
-                        path = article_path.parent / path
-                    image_path = path.resolve()
-                    assert_focus(page, selectors["body"])
-                    _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
+                    if raw_path:
+                        path = Path(raw_path).expanduser()
+                        if not path.is_absolute():
+                            path = article_path.parent / path
+                        image_path = path.resolve()
+                        assert_focus(page, selectors["body"])
+                        _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
+                    else:
+                        # Already-hosted allow-listed WeChat CDN images may be pasted as HTML.
+                        assert_focus(page, selectors["body"])
+                        _write_clipboard_html(page, context, fragment)
                 else:
                     assert_focus(page, selectors["body"])
                     _write_clipboard_html(page, context, fragment)
