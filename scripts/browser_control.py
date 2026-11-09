@@ -530,6 +530,9 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
         body_html = _article_body(article_html)
         hosts = tuple(cfg.get("allowed_image_hosts") or DEFAULT_IMAGE_HOSTS)
         validate_editor_url(cfg.get("editor_url", ""))
+        expected_body_text = normalize_text(html_to_text(body_html))
+        if not expected_body_text:
+            raise ValueError("Article HTML has no readable body text")
         image_paths = validate_article_html(body_html, article_path.parent, hosts)
         if image_paths and not selectors.get("image_file_input"):
             raise ValueError("Local images are present but selectors.image_file_input is not configured")
@@ -574,7 +577,8 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if any(item["action"] == "preserved_unknown" for item in modal_result):
                 raise RuntimeError(f"Unknown modal dialog preserved: {modal_result}")
             state = _query_summary(page, selectors)
-            if (state.get("account_name") or {}).get("count") != 1:
+            if ((state.get("account_name") or {}).get("count") != 1 or
+                    (state.get("account_name") or {}).get("visible") != 1):
                 raise RuntimeError("Configured account_name selector must match exactly one visible account identity")
             verify_account_identity(str(account.get("display_name", "")),
                                     str((state.get("account_name") or {}).get("value") or ""))
@@ -622,7 +626,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 else:
                     assert_focus(page, selectors["body"])
                     _write_clipboard_html(page, context, fragment)
-            expected = normalize_text(html_to_text(body_html))
+            expected = expected_body_text
             current = _query_summary(page, selectors)
             actual = normalize_text((current.get("body") or {}).get("text") or "")
             assert_text_readback(expected, actual, "body")
