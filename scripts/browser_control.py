@@ -19,7 +19,7 @@ except ImportError:
 AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "验证码", "安全验证", "二维码", "登录后继续")
 KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱")
 DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
-LOCAL_IMAGE_RE = re.compile(r"<img\\b[^>]*>", re.IGNORECASE | re.DOTALL)
+LOCAL_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
 
 
 class BrowserStageError(RuntimeError):
@@ -113,7 +113,7 @@ def _start_context(playwright, profile: Path, headless: bool):
 
 
 def normalize_text(value: str) -> str:
-    return re.sub(r"\\s+", " ", value or "").strip()
+    return re.sub(r"\s+", " ", value or "").strip()
 
 
 def _query_summary(page, selectors: dict) -> dict:
@@ -188,12 +188,12 @@ def assert_focus(page, selector: str) -> None:
 
 
 def _article_body(html: str) -> str:
-    match = re.search(r"<body\\b[^>]*>(.*?)</body\\s*>", html, re.IGNORECASE | re.DOTALL)
+    match = re.search(r"<body\b[^>]*>(.*?)</body\s*>", html, re.IGNORECASE | re.DOTALL)
     return match.group(1) if match else html
 
 
 def _img_attribute(tag: str, name: str) -> str | None:
-    match = re.search(r"\\b" + re.escape(name) + r"""\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))""", tag, re.IGNORECASE)
+    match = re.search(r"\b" + re.escape(name) + r"""\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.IGNORECASE)
     if not match:
         return None
     return unescape(next((v for v in match.groups() if v is not None), ""))
@@ -201,9 +201,9 @@ def _img_attribute(tag: str, name: str) -> str | None:
 
 def validate_article_html(html: str, source_dir: Path, allowed_image_hosts: tuple[str, ...] = DEFAULT_IMAGE_HOSTS) -> list[Path]:
     lower = html.lower()
-    if re.search(r"<\\s*(script|iframe|object|embed|form)\\b", lower):
+    if re.search(r"<\s*(script|iframe|object|embed|form)\b", lower):
         raise ValueError("HTML contains a prohibited active/embedded element")
-    if re.search(r"\\son[a-z]+\\s*=", lower) or "javascript:" in lower:
+    if re.search(r"\son[a-z]+\s*=", lower) or "javascript:" in lower:
         raise ValueError("HTML contains an event-handler attribute or javascript URL")
     images = []
     for tag in LOCAL_IMAGE_RE.findall(html):
@@ -222,9 +222,9 @@ def validate_article_html(html: str, source_dir: Path, allowed_image_hosts: tupl
             suffix = path.suffix.lower()
             if suffix not in {".jpg", ".jpeg", ".png"}:
                 raise ValueError(f"Body image must be JPG/JPEG/PNG: {path.name}")
-            if suffix in {".jpg", ".jpeg"} and not data.startswith(b"\\xff\\xd8\\xff"):
+            if suffix in {".jpg", ".jpeg"} and not data.startswith(b"\xff\xd8\xff"):
                 raise ValueError(f"Image extension/content mismatch: {path.name}")
-            if suffix == ".png" and not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+            if suffix == ".png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError(f"Image extension/content mismatch: {path.name}")
             images.append(path)
         else:
@@ -438,7 +438,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
               article_path: Path, metadata_path: Path, no_interactive: bool = False) -> int:
     cfg = read_json(browser_config, default={})
     selectors = cfg.get("selectors", {})
-    required = ("title", "body", "save_draft", "image_file_input")
+    required = ("title", "body", "save_draft")
     missing = [key for key in required if not selectors.get(key)]
     if not cfg.get("editor_url") or not cfg.get("save_success_markers") or missing:
         print(json.dumps({"status":"configuration_incomplete","missing_selectors":missing,
@@ -456,6 +456,8 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
         body_html = _article_body(article_html)
         hosts = tuple(cfg.get("allowed_image_hosts") or DEFAULT_IMAGE_HOSTS)
         image_paths = validate_article_html(body_html, article_path.parent, hosts)
+        if image_paths and not selectors.get("image_file_input"):
+            raise ValueError("Local images are present but selectors.image_file_input is not configured")
     except (WeChatError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(str(exc),file=sys.stderr)
         return 2
@@ -535,6 +537,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                     if not path.is_absolute():
                         path = article_path.parent / path
                     image_path = path.resolve()
+                    assert_focus(page, selectors["body"])
                     _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
                 else:
                     _write_clipboard_html(page, context, fragment)
