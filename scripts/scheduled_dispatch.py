@@ -121,6 +121,37 @@ def _validate_issue_window(execute_at: datetime, expires_at: datetime,
         raise ApprovalError("Approval would already be expired")
 
 
+def ensure_no_active_approval(account_key: str, media_id: str,
+                              now: datetime | None = None,
+                              ledger_dir: Path | None = None) -> None:
+    now = now or datetime.now(timezone.utc)
+    directory = ledger_dir or (ROOT / "data" / "schedule-approval-ledger")
+    if not directory.exists():
+        return
+    for path in directory.glob("*.json"):
+        try:
+            item = read_json(path)
+        except Exception as exc:
+            raise ApprovalError(f"Cannot inspect existing approval ledger {path}: {exc}") from exc
+        if item.get("account") != account_key or item.get("media_id") != media_id:
+            continue
+        status = item.get("status")
+        if status == "issued":
+            try:
+                expiry = _parse_aware_datetime(str(item.get("expires_at", "")), "expires_at")
+            except ApprovalError:
+                raise ApprovalError(f"Existing approval ledger has no valid expiry and blocks another approval: {path}")
+            if now >= expiry:
+                item["status"] = "expired"
+                item["expired_at"] = now.isoformat()
+                write_json(path, item)
+                continue
+        if status in {"issued", "executing", "submitted", "outcome_unknown"}:
+            raise ApprovalError(
+                f"An active/consumed approval already exists for this account and media_id ({status}); inspect it first: {path}"
+            )
+
+
 def _verify_draft_record(account_key: str, media_id: str, title: str,
                          article_path: Path | None = None) -> dict:
     ledger_path = record_path(account_key, media_id)
@@ -172,6 +203,7 @@ def issue_approval(args) -> int:
     if not media_id:
         raise ApprovalError("--media-id is required")
     _verify_draft_record(args.account, media_id, title, article_path)
+    ensure_no_active_approval(args.account, media_id)
 
     execute_at = _parse_aware_datetime(args.execute_at, "execute_at")
     expires_at = _parse_aware_datetime(args.expires_at, "expires_at")
