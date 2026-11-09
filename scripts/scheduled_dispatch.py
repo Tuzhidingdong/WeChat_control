@@ -121,7 +121,8 @@ def _validate_issue_window(execute_at: datetime, expires_at: datetime,
         raise ApprovalError("Approval would already be expired")
 
 
-def _verify_draft_record(account_key: str, media_id: str, title: str) -> dict:
+def _verify_draft_record(account_key: str, media_id: str, title: str,
+                         article_path: Path | None = None) -> dict:
     ledger_path = record_path(account_key, media_id)
     if not ledger_path.is_file():
         raise ApprovalError("The media_id has no local draft-created ledger; create and inspect the WeChat draft first")
@@ -132,6 +133,17 @@ def _verify_draft_record(account_key: str, media_id: str, title: str) -> dict:
         raise ApprovalError(f"Only a ledger state of draft_created can be scheduled; found {ledger.get('status')!r}")
     if ledger.get("title") != title:
         raise ApprovalError("metadata.title does not match the title recorded for this draft media_id")
+    if article_path is not None:
+        recorded_path = ledger.get("article_html")
+        if not recorded_path or Path(recorded_path).expanduser().resolve() != article_path.resolve():
+            raise ApprovalError("Article path does not match the source path recorded when this media_id was drafted")
+        recorded_hash = ledger.get("article_sha256")
+        if not recorded_hash or sha256_file(article_path) != recorded_hash:
+            raise ApprovalError("Article HTML hash is missing or changed since draft creation; create a fresh reviewed draft")
+        for asset in ledger.get("body_images", []):
+            image_path = Path(asset.get("path", "")).expanduser()
+            if not image_path.is_file() or sha256_file(image_path) != asset.get("sha256"):
+                raise ApprovalError(f"Body image is missing or changed since draft creation: {image_path}")
     return ledger
 
 
@@ -159,7 +171,7 @@ def issue_approval(args) -> int:
     media_id = str(args.media_id).strip()
     if not media_id:
         raise ApprovalError("--media-id is required")
-    _verify_draft_record(args.account, media_id, title)
+    _verify_draft_record(args.account, media_id, title, article_path)
 
     execute_at = _parse_aware_datetime(args.execute_at, "execute_at")
     expires_at = _parse_aware_datetime(args.expires_at, "expires_at")
@@ -225,10 +237,19 @@ def execute_approval(args) -> int:
     check_schedule_enabled(schedule_cfg, action)
 
     approval_id = str(payload.get("approval_id", ""))
+    if len(approval_id) != 32 or any(ch not in "0123456789abcdef" for ch in approval_id):
+        raise ApprovalError("Approval ID is malformed")
     ledger_path = approval_ledger_path(approval_id)
     if not ledger_path.is_file():
         raise ApprovalError("Approval ledger is missing; this artifact is not executable")
     approval_ledger = read_json(ledger_path)
+    for field, expected in (("account", payload.get("account_key")),
+                            ("action", payload.get("action")),
+                            ("media_id", payload.get("media_id")),
+                            ("execute_at", payload.get("execute_at")),
+                            ("expires_at", payload.get("expires_at"))):
+        if approval_ledger.get(field) != expected:
+            raise ApprovalError(f"Approval ledger mismatch for {field}")
     if approval_ledger.get("status") != "issued":
         raise ApprovalError(f"Approval is one-use and already consumed/blocked: {approval_ledger.get('status')!r}")
 
@@ -250,7 +271,8 @@ def execute_approval(args) -> int:
     metadata = read_json(metadata_path)
     if str(metadata.get("title", "")).strip() != payload.get("article_title"):
         raise ApprovalError("Article title no longer matches approval")
-    _verify_draft_record(account_key, str(payload.get("media_id", "")), str(payload.get("article_title", "")))
+    _verify_draft_record(account_key, str(payload.get("media_id", "")),
+                         str(payload.get("article_title", "")), article_path)
 
     now = datetime.now(timezone.utc)
     execute_at = _parse_aware_datetime(str(payload.get("execute_at", "")), "execute_at")
