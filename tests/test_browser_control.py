@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity
 )
 
 
@@ -36,6 +36,13 @@ class BrowserControlTests(unittest.TestCase):
             validate_editor_url("https://example.org/editor")
         with self.assertRaises(ValueError):
             validate_editor_url("http://mp.weixin.qq.com/editor")
+
+    def test_account_identity_must_match_local_account_config(self):
+        verify_account_identity("My Research Account", "My Research Account")
+        with self.assertRaises(RuntimeError):
+            verify_account_identity("My Research Account", "Other Account")
+        with self.assertRaises(ValueError):
+            verify_account_identity("Replace with your account name", "My Research Account")
 
     def test_normalize_text_collapses_layout_whitespace(self):
         self.assertEqual(normalize_text("A\n  B\tC"), "A B C")
