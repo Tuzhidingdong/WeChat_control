@@ -155,7 +155,8 @@ def command_draft(args)->int:
     if not media_id:
         attempt["status"]="outcome_unknown";attempt["error"]="draft/add response did not contain media_id"
         write_json(attempt_file,attempt);raise WeChatError("draft/add returned no media_id; inspect draft box before retry")
-    ledger={"account":account["key"],"media_id":media_id,"title":title,"status":"draft_created","created_at":datetime.now(timezone.utc).isoformat(),
+    ledger={"account":account["key"],"app_id_sha256":hashlib.sha256(account["app_id"].encode("utf-8")).hexdigest(),
+      "media_id":media_id,"title":title,"status":"draft_created","created_at":datetime.now(timezone.utc).isoformat(),
       "article_html":str(html_file),"article_sha256":article_sha256,"body_images":body_image_assets,
       "metadata_path":str(metadata_path),"metadata_sha256":metadata_sha256,
       "cover_image_path":str(cover_path),"cover_image_sha256":cover_image_sha256,
