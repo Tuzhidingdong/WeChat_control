@@ -151,11 +151,19 @@ def inspect_editor_page(page) -> dict:
       return {
         url:location.href,title:document.title,
         candidates:nodes.slice(0,100).map(e => ({
-          tag:e.tagName,type:e.getAttribute('type'),role:e.getAttribute('role'),
+          tag:e.tagName,id:e.id||null,type:e.getAttribute('type'),role:e.getAttribute('role'),
           placeholder:e.getAttribute('placeholder'),ariaLabel:e.getAttribute('aria-label'),
           title:e.getAttribute('title'),name:e.getAttribute('name'),
-          contenteditable:e.getAttribute('contenteditable'),
+          testId:e.getAttribute('data-testid'),contenteditable:e.getAttribute('contenteditable'),
           text:(e.innerText||e.value||'').trim().slice(0,90),
+          className:typeof e.className === 'string' ? e.className.slice(0,140) : ''
+        })),
+        fileInputs:[...document.querySelectorAll('input[type=file]')].map(e => ({
+          id:e.id||null,name:e.getAttribute('name'),accept:e.getAttribute('accept'),
+          multiple:e.multiple,className:typeof e.className === 'string' ? e.className.slice(0,140) : ''
+        })),
+        frames:[...document.querySelectorAll('iframe')].map(e => ({
+          id:e.id||null,title:e.title||null,name:e.name||null,
           className:typeof e.className === 'string' ? e.className.slice(0,140) : ''
         }))
       };
