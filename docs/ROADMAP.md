@@ -20,12 +20,17 @@
 
 - [x] Optional Playwright persistent-profile bootstrap
 - [x] Headless-first session probe with headed human-verification fallback
-- [x] Batched DOM session probe and known-safe notice guard
-- [ ] Actual WeChat editor automation with unique editor identity and SPA dirty-state gate
-- [ ] Deterministic focus validation and editor-specific rich-text injection
-- [ ] File-input direct upload and CDN-ready image verification
-- [ ] Three-strike circuit breaker integrated into every UI interaction
-- [ ] Browser screenshots and sanitized failure artifacts
+- [x] Batched DOM inspection and allow-listed harmless-notice guard
+- [x] Selector-driven editor inspection command (live selectors are never guessed)
+- [x] Unique title/body/save selector checks and non-empty-editor overwrite guard
+- [x] SPA navigation guard for configured dirty marker and substantive editor content
+- [x] Active-element focus assertion before title/body input
+- [x] Native HTML clipboard paste with title/body read-back checks
+- [x] Local JPG/PNG body-image validation, direct file-input upload, and CDN URL verification
+- [x] Single-click save-draft action with configurable UI success-marker verification
+- [x] Three-attempt cap for idempotent interactions; no blind retries for upload/save
+- [x] Screenshot plus sanitized diagnostic JSON on failed draft runs
+- [ ] Live-account validation of exact selectors, upload insertion behavior, save marker, and editor state model
 - [ ] Headless stability qualification across repeated account sessions
 
 ## Phase 3 — Scheduling, callbacks and production monitoring
