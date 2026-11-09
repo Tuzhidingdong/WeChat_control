@@ -132,7 +132,7 @@ Install Playwright and copy config/browser.example.json to config/browser.json. 
 python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 ```
 
-Set the exact editor_url, title, body, save_draft, and (when local images are present) image_file_input selectors based on the current account page. Configure a save_success_marker observed after a real save. Then the UI draft workflow is:
+Set the exact editor_url, account_name, title, body, save_draft, and (when local images are present) image_file_input selectors based on the current account page. Also replace the example display_name in config/accounts.json with the exact account name shown in WeChat; the browser draft command compares both values before writing. Configure a save_success_marker observed after a real save. Then the UI draft workflow is:
 
 ```bash
 python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
