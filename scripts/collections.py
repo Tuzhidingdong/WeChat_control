@@ -143,12 +143,13 @@ def ensure_publication_footer(article_html: str, account_key: str, pillar_id: st
         raise CollectionConfigError(f"No album_id in collection mapping: {account_key}/{pillar_id}")
 
     album_count = article_html.count(album_id)
+    expected_album_href = html.escape(collection["url"], quote=True)
     card_count = article_html.count(PROFILE_CARD_CLASS)
     if album_count > 1 or card_count > 1:
         raise CollectionConfigError("Article contains duplicate collection URLs or native profile cards")
 
-    if album_count == 1 and account.get("biz_id", "") not in article_html:
-        raise CollectionConfigError("Existing collection link belongs to a different Official Account")
+    if album_count == 1 and expected_album_href not in article_html:
+        raise CollectionConfigError("Existing album URL does not exactly match the selected account and collection")
     if card_count == 1 and card_html not in article_html:
         raise CollectionConfigError("Existing native profile card does not match the selected account template")
 
