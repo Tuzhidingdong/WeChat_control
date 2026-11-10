@@ -63,7 +63,7 @@ def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, 
         if stripped.startswith("# ") and title == fallback_title:
             title = stripped[2:].strip()
             continue
-        if re.match(r"<!--\\s*COLLECTION_PILLAR_ID:", stripped, re.I):
+        if stripped.startswith("<!--") and "COLLECTION_PILLAR_ID:" in stripped:
             continue
         if stripped.startswith("> ") and not digest:
             digest = stripped[2:].strip()
