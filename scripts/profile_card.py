@@ -25,6 +25,7 @@ class _ProfileCardParser(HTMLParser):
         self.active = False
         self.stack: list[str] = []
         self.buffer: list[str] = []
+        self.malformed = False
 
     def _is_wrapper(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         values = dict(attrs)
@@ -60,9 +61,10 @@ class _ProfileCardParser(HTMLParser):
             return
         self.buffer.append(f"</{tag}>")
         tag = tag.lower()
-        if tag in self.stack:
-            index = len(self.stack) - 1 - self.stack[::-1].index(tag)
-            del self.stack[index:]
+        if not self.stack or self.stack[-1] != tag:
+            self.malformed = True
+            return
+        self.stack.pop()
         if not self.stack:
             self.matches.append("".join(self.buffer))
             self.buffer = []
@@ -94,6 +96,8 @@ def extract_native_profile_card(body_html: str) -> str:
     parser = _ProfileCardParser()
     parser.feed(body_html or "")
     parser.close()
+    if parser.malformed:
+        raise ValueError("Native profile-card wrapper has mismatched or unbalanced HTML tags")
     if parser.active and parser.buffer:
         # Malformed/incomplete wrapper: do not save a truncated native component.
         raise ValueError("Native profile-card wrapper is incomplete in the source draft")
