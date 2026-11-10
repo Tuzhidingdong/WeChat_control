@@ -3,7 +3,7 @@ import argparse,json,re
 from pathlib import Path
 try:
     from .common import read_json,write_json
-    from .collections import resolve_collection
+    from .collections import resolve_collection, CollectionConfigError
 except ImportError:
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -11,7 +11,7 @@ except ImportError:
     from scripts.collections import resolve_collection, CollectionConfigError
 def main()->int:
     p=argparse.ArgumentParser(description="Local WeChat article preflight; no network calls")
-    p.add_argument("html_file");p.add_argument("--metadata");p.add_argument("--report");p.add_argument("--account");p.add_argument("--collections-config");a=p.parse_args()
+    p.add_argument("html_file");p.add_argument("--metadata");p.add_argument("--report");p.add_argument("--account");p.add_argument("--collections-config",default=str(Path(__file__).resolve().parents[1]/"config"/"collections.json"));a=p.parse_args()
     f=Path(a.html_file).resolve();raw=f.read_text(encoding="utf-8");meta=read_json(a.metadata or f.with_name("metadata.json"),default={})
     errors=[];warnings=[];title=meta.get("title","").strip();author=meta.get("author","");digest=meta.get("digest","")
     if not title:errors.append("WX010: title is empty in metadata.json")
