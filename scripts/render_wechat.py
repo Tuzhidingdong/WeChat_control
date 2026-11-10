@@ -104,8 +104,9 @@ def _extract_group(source: str, index: int, opener: str = "{", closer: str = "}"
             if depth == 0:
                 return source[start:j], j + 1
         j += 1
-    # Malformed input: keep the unmatched opening delimiter visible.
-    return source[index:], len(source)
+    # Malformed input: preserve the unmatched opener as escaped literal text.
+    literal_opener = r"\{" if opener == "{" else opener
+    return literal_opener + source[index + 1:], len(source)
 
 
 def _fraction_html(numerator: str, denominator: str) -> str:
