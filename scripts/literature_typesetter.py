@@ -80,18 +80,30 @@ def get_or_upload_figures(account_name: str, bundle_path: Path) -> dict[str, str
                 print(f"  [Cached] Found existing {abs_p.name} -> {cdn_url[:65]}...")
             else:
                 print(f"  Uploading {abs_p.name} ({abs_p.stat().st_size} bytes)...")
+                file_input = page.locator('input[type="file"]').first
                 file_input.set_input_files(str(abs_p))
-                page.wait_for_timeout(3500)
-                # Re-fetch
-                res_up = page.evaluate("""async (t) => {
-                    const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=5');
-                    return await resp.json();
-                }""", token)
-                latest_items = res_up.get("page_info", {}).get("file_item", [])
-                if latest_items:
-                    cdn_url = latest_items[0].get("cdn_url", "")
-                    cdn_map[local_p] = cdn_url
-                    print(f"    -> Uploaded! CDN: {cdn_url[:65]}...")
+                page.wait_for_timeout(4000)
+                res_up = None
+                for _ in range(3):
+                    try:
+                        res_up = page.evaluate("""async (t) => {
+                            const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=5');
+                            return await resp.json();
+                        }""", token)
+                        break
+                    except Exception:
+                        page.wait_for_timeout(2000)
+                        try:
+                            page.goto(filepage_url, wait_until="domcontentloaded")
+                            page.wait_for_timeout(2000)
+                        except Exception:
+                            pass
+                if res_up:
+                    latest_items = res_up.get("page_info", {}).get("file_item", [])
+                    if latest_items:
+                        cdn_url = latest_items[0].get("cdn_url", "")
+                        cdn_map[local_p] = cdn_url
+                        print(f"    -> Uploaded! CDN: {cdn_url[:65]}...")
                     
         ctx.close()
     return cdn_map
@@ -198,7 +210,9 @@ def main():
     print("  EXECUTING ACADEMIC PAPER TYPESETTER & MULTI-ARTICLE INGESTION")
     print("=================================================================")
 
-    bundle_path = Path("data/literature_cache/10_1038_s41563-023-01792-x/paper_bundle.json")
+    bundle_path = Path("data/literature_cache/10_1038_s41563-023-01792-x/pdf_extracted/paper_bundle.json")
+    if not bundle_path.exists():
+        bundle_path = Path("data/literature_cache/10_1038_s41563-023-01792-x/paper_bundle.json")
     if not bundle_path.exists():
         print(f"[!] Bundle file not found at {bundle_path}")
         return
@@ -212,12 +226,12 @@ def main():
     print(f"\n[Validation] Generated academic literature article: {chars} Chinese chars (Required >= 1500) [PASS]")
     
     # Save formatted markdown
-    out_md_path = Path("data/literature_cache/10_1038_s41563-023-01792-x/article_academic_wechat.md")
+    out_md_path = bundle_path.parent / "article_academic_wechat.md"
     out_md_path.write_text(md_text, encoding="utf-8")
     
     # 3. Render HTML
     html_body = render(md_text)
-    out_html_path = Path("data/literature_cache/10_1038_s41563-023-01792-x/article_academic_wechat.html")
+    out_html_path = bundle_path.parent / "article_academic_wechat.html"
     out_html_path.write_text(html_body, encoding="utf-8")
     print(f"[+] Rendered WeChat HTML ({len(html_body.encode('utf-8'))} bytes)")
 

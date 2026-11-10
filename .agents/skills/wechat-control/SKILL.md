@@ -98,19 +98,52 @@ Implements the zero-token-waste pattern verified in `chem-literacy`:
 
 ---
 
-## Structured Literature Harvesting & Typesetting Engine (chem-literature Integration)
+## PDF-Native Scientific Literature Decomposition & Typesetting Engine (chem-literature Integration)
 
-Follows the programmatic decomposition strategy proven in chem-literature:
-1. **Scholarly Discovery & WebVPN Penetration (scripts/literature_harvester.py)**:
-   - Discovers authentic 2024-2026 original research from top publishers (Nature, Science, Wiley, Elsevier, ACS) via OpenAlex / Crossref.
-   - Bypasses subscription barriers using institutional WebVPN cookies (cookies/*.json) or direct headless CDP rendering.
-2. **Programmatic Asset Decomposition**:
-   - Dissects target paper into structured paper_bundle.json: Metadata, Abstract, Structured Sections, High-Res Figures, and Original Captions.
-   - Eliminates LLM hallucination and guesswork by providing exact ground-truth figures and subpanel captions.
-3. **Automated WeChat CDN Ingestion & Typesetting (scripts/literature_typesetter.py)**:
-   - Automatically uploads local figures to the WeChat media library (/cgi-bin/filetransfer), securing permanent official https://mmbiz.qpic.cn/... URLs.
-   - Translates and formats full-depth articles with embedded figures, Chinese translated subpanel captions, LaTeX formula cards, and clean human by-lines (Header strictly >= 1500 chars).
-   - Ingests atomically into WeChat Draft Box without DOM flakiness.
+Strictly adheres to the deterministic, zero-token-waste PDF deconstruction architecture proven in `chem-literature`:
+
+```mermaid
+flowchart TD
+    A["DOI / 学术论文检索"] --> B["Stage 1: 物理 PDF 下载<br/>(WebVPN / 出版商端点，%PDF- 校验)"]
+    B --> C["Stage 2: PyMuPDF 原生解构器<br/>(literature_pdf_extractor.py)"]
+    C --> D["_infer_figure_bbox 几何图层联合分析<br/>250 DPI 高保真复合图表提取"]
+    C --> E["CAPTION_RE 正则与文本块解析<br/>全量摘要与段落提取"]
+    D & E --> F["标准化 paper_bundle.json"]
+    F --> G["Stage 3: 微信图文排版装配<br/>(literature_typesetter.py)"]
+    G --> H["微信素材库 CDN 上传 (mmbiz.qpic.cn)"]
+    H --> I["学术精读正文装配 (居中图+图注卡片+公式卡+免责声明)"]
+    I --> J["原子化草稿箱写入 (Slot 1 头条, >=1500字)"]
+```
+
+### 1. Stage 1: Authentic Full-Text PDF Acquisition (`scripts/literature_harvester.py`)
+- Resolves DOIs to direct PDF download endpoints or institutional WebVPN sessions (`cookies/*.json`).
+- Enforces `%PDF-` magic byte validation to prevent saving HTML error or redirection pages.
+- Saves the authentic publication document to `data/literature_cache/<doi>/paper.pdf`.
+
+### 2. Stage 2: Deterministic PDF-Native Deconstruction (`scripts/literature_pdf_extractor.py`)
+- Directly localized from `chem-literature`'s `SourcePreprocessor` (`source_preprocessor.py`).
+- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` (PyMuPDF 2.1). Completely immune to publisher frontend redesigns, DOM anti-scraping, and Cookie overlay masks.
+- **Figure Geometry Inference (`_infer_figure_bbox` & `_clamp`)**:
+  - Traverses drawing vector paths (`page.get_drawings()`) and raster images (`page.get_images()`).
+  - Automatically unions subpanel vectors, axes, and micrograph bounding boxes above each figure caption top boundary.
+  - High-res rasterization at 250 DPI (`_render`), exporting pristine composite figures (`fig_{i}_pdf.png`).
+- **Text & Caption Matching**:
+  - Extracts text blocks via `page.get_text("blocks")`.
+  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?)", re.I)`.
+  - Captures full untruncated Abstract on page 1.
+- **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
+
+### 3. Stage 3: Automated WeChat CDN Ingestion & Academic Typesetting (`scripts/literature_typesetter.py`)
+- **Media CDN Upload**: Automates headless Playwright upload to `/cgi-bin/filepage?type=2`, obtaining official permanent `https://mmbiz.qpic.cn/...` URLs.
+- **Decoupled Cover Protection**: All in-article figures are prefixed with `fig_`, ensuring `multi_draft_builder.py` never binds them as draft card covers.
+- **Academic Typography Invariants**:
+  1. **Full Untruncated Abstract**: Prominently displayed in an academic quote block (`> 【摘要】...`).
+  2. **Condensed Background & Mechanism Sections**: Interleaves scientific explanation, formula cards, and high-res figures.
+  3. **Strict DOM Tree Image Alignment**: WeChat ProseMirror requires top-level `<p style="text-align:center;"><img .../></p>` immediately followed by an independent caption `<p>` card (`background: #fafbfc; border-left: 3px solid #2e7d32; border: 1px solid #e1e8ed;`).
+  4. **Universal Academic Disclaimer**:
+     `> 【版权声明】本文仅用于学术分享，转载请注明出处，如有侵权，请联系后台小编删除。`
+  5. **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
+- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters) and saves atomically via `/cgi-bin/operate_appmsg`.
 
 ---
 ## Daily Scheduled Execution & Safety Invariant
