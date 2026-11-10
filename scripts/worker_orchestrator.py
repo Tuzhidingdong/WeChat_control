@@ -43,7 +43,7 @@ def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path
     prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
 You are an authoritative science & technology editor writing for the WeChat Official Account.
 Topic: {topic} ({slot_type.upper()})
-Required collection pillar id: {slot_info.get("collection_pillar_id", slot_info.get("pillar_id", "MISSING - must be assigned by the editorial planner"))}
+Planned collection pillar id: {slot_info.get("collection_pillar_id", "NOT_ASSIGNED - classify the finished article")}
 Use this exact collection pillar id in the generated metadata; do not invent or infer a different id.
 Domain: {micro_tags.get('domain', '')}
 Angle: {micro_tags.get('angle', '')}
