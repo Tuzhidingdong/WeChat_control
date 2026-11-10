@@ -78,6 +78,14 @@ Before rendering, `metadata.json` must contain:
 
 The renderer reads this metadata automatically and appends the matching account-specific public album link. It then appends the native Official Account card captured for that same account. Do not hard-code album URLs in article prose or select a collection using topic text alone; the structured `pillar_id` and target account are authoritative. Missing or cross-account mappings are errors.
 
+
+### Daily writer collection classification
+The daily writer must add exactly one hidden comment to every generated article:
+
+    <!-- COLLECTION_PILLAR_ID: scientific_agents -->
+
+Use one of the seven valid IDs listed above. The marker is consumed by scripts/run_daily_draft.py and removed before rendering; it must not appear to readers. Legacy topic-taxonomy IDs are not collection IDs and must not be copied into this field. If a slot's final topic does not match the plan, classify the actual finished article.
+
 ### One-time native profile-card capture
 Each account has a dedicated local persistent browser profile and a test-draft `appmsgid` recorded in `config/collections.json`. The test drafts are read-only sources; extraction never clicks Save, Publish, or Mass-send.
 
@@ -86,7 +94,7 @@ Each account has a dedicated local persistent browser profile and a test-draft `
        python scripts/browser_control.py extract-profile-card --account guoke_lowcarbon
        python scripts/browser_control.py extract-profile-card --account research_subscription
 
-2. If the command reports `selectors_required`, use the returned visible editor candidates to set `selectors.account_name` and `selectors.body` in the local, gitignored `config/browser.json`. The account selector must match the configured `display_name` in `config/accounts.json`; the body selector must identify the editable article body. If the editor is iframe-based, stop; do not guess a selector or bypass the frame restriction.
+2. If the command reports `selectors_required`, use the returned visible editor candidates to set `selectors.account_name` and `selectors.profile_card_body` (or `selectors.body`) in the local, gitignored `config/browser.json`. The account selector must match the configured `display_name` in `config/accounts.json`; the profile-card body selector must identify the editable body of the specified test draft, not the surrounding editor shell. If the editor is iframe-based, stop; do not guess a selector or bypass the frame restriction.
 3. Rerun the extraction command. It opens the configured test draft through the already authenticated local session, reads its HTML, extracts exactly one `.mp_profile_iframe_wrp` component, and saves it under `data/profile-cards/`. The session token is used transiently in memory and is never saved or printed.
 4. Repeat for the other account. Each account must have its own native card template.
 
