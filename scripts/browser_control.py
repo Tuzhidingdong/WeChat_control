@@ -12,6 +12,7 @@ import argparse
 import json
 import re
 import sys
+import subprocess
 from datetime import datetime, timezone
 from html import unescape
 from pathlib import Path
@@ -591,6 +592,13 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
         account = load_account(account_key, accounts_config)
         metadata = read_json(metadata_path)
         article_html = article_path.read_text(encoding="utf-8")
+        validator = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "preflight.py"), str(article_path),
+             "--metadata", str(metadata_path), "--account", account_key],
+            capture_output=True, text=True
+        )
+        if validator.returncode != 0:
+            raise ValueError("Preflight blocked browser draft creation: " + validator.stdout[-1200:])
         title = str(metadata.get("title","")).strip()
         if not title:
             raise ValueError("metadata.title is required")
