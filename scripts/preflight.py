@@ -18,6 +18,9 @@ def main()->int:
     placeholders=("待编辑","请根据来源撰写","请先确定","（由编辑根据","仅供核验，不代表已核实全文","TODO","TBD")
     if any(marker in raw or marker in title for marker in placeholders):errors.append("WX900: article still contains template/agent placeholder text")
     account_key=(a.account or meta.get("account_key") or "").strip()
+    configured_account=(meta.get("account_key") or "").strip()
+    if a.account and configured_account and a.account != configured_account:
+        errors.append("WX056: metadata.account_key does not match the account selected for this draft")
     pillar_id=(meta.get("pillar_id") or "").strip()
     if account_key:
         if not pillar_id:
