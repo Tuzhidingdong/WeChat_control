@@ -730,10 +730,10 @@ def assemble_and_ingest():
     for k, v in GUOKE_FIGS.items():
         g_md1 = g_md1.replace(f"__GUOKE_{k}__", v)
         
-    art1_html = render(g_md1)
-    art2_html = render(GUOKE_SLOT2_MD)
-    art3_html = render(GUOKE_SLOT3_MD)
-    art4_html = render(GUOKE_SLOT4_MD)
+    art1_html = render(g_md1, metadata={"account_key": "guoke_lowcarbon", "pillar_id": "literature_manuscript"})
+    art2_html = render(GUOKE_SLOT2_MD, metadata={"account_key": "guoke_lowcarbon", "pillar_id": "industrial_rd"})
+    art3_html = render(GUOKE_SLOT3_MD, metadata={"account_key": "guoke_lowcarbon", "pillar_id": "research_data"})
+    art4_html = render(GUOKE_SLOT4_MD, metadata={"account_key": "guoke_lowcarbon", "pillar_id": "computational_chemistry"})
     
     c1 = count_chinese(GUOKE_SLOT1_MD)
     c2 = count_chinese(GUOKE_SLOT2_MD)
@@ -753,6 +753,7 @@ def assemble_and_ingest():
             "title": "Nat. Commun. 顶刊精读 ｜ 碳基面内本征拓扑缺陷长程调控 Fe-N4 位点强化环境电催化",
             "author": "国科低碳视界",
             "digest": "中科大高敏锐团队最新 Nature Communications 成果：构筑碳基体本征拓扑缺陷与 Fe-N4 位点形成长程电子耦合，优化 d 带中心，实现高活性、长寿命催化。",
+            "pillar_id": "literature_manuscript",
             "html_body": art1_html,
             "file_id": GUOKE_COVER_INFO["file_id"],
             "cdn_url": GUOKE_COVER_INFO["cdn_url"],
@@ -762,18 +763,21 @@ def assemble_and_ingest():
             "title": "阴离子交换膜（AEM）兆瓦级电解水制氢工业化攻关：膜电极耐压与衰减机制破局",
             "author": "国科低碳视界",
             "digest": "针对高电流密度下 AEM 电解槽阳极脱落与离子交换容量快速衰减的行业痛点，国内团队联合攻关，实现 2.0 A/cm² 稳定运行 5000 小时。",
+            "pillar_id": "industrial_rd",
             "html_body": art2_html
         },
         {
             "title": "2026 年度国家自然科学基金“面向碳中和的电化学能源系统”重大项目申报指南深度解析",
             "author": "国科低碳视界",
             "digest": "解析 2026 年度基金委重大研究计划优先资助方向、交叉学科属性考核重点与答辩申报关键要点。",
+            "pillar_id": "research_data",
             "html_body": art3_html
         },
         {
             "title": "机器学习原子势（MLP）在电催化固-液相界重构与反应自由能面计算中的实战指南",
             "author": "国科低碳视界",
             "digest": "基于 DP-GEN 与 DeePMD-kit 构建第一性原理精度神经网络势能面，实现百皮秒级常温常压电化学双电层真实动态演化模拟。",
+            "pillar_id": "computational_chemistry",
             "html_body": art4_html
         }
     ]
@@ -791,10 +795,10 @@ def assemble_and_ingest():
     for k, v in CHENGHUE_FIGS.items():
         c_md1 = c_md1.replace(f"__CHENGHUE_{k}__", v)
         
-    c_art1_html = render(c_md1)
-    c_art2_html = render(CHENGHUE_SLOT2_MD)
-    c_art3_html = render(CHENGHUE_SLOT3_MD)
-    c_art4_html = render(CHENGHUE_SLOT4_MD)
+    c_art1_html = render(c_md1, metadata={"account_key": "research_subscription", "pillar_id": "literature_manuscript"})
+    c_art2_html = render(CHENGHUE_SLOT2_MD, metadata={"account_key": "research_subscription", "pillar_id": "multiscale_simulation"})
+    c_art3_html = render(CHENGHUE_SLOT3_MD, metadata={"account_key": "research_subscription", "pillar_id": "research_data"})
+    c_art4_html = render(CHENGHUE_SLOT4_MD, metadata={"account_key": "research_subscription", "pillar_id": "computational_chemistry"})
     
     cc1 = count_chinese(CHENGHUE_SLOT1_MD)
     cc2 = count_chinese(CHENGHUE_SLOT2_MD)
@@ -814,6 +818,7 @@ def assemble_and_ingest():
             "title": "Nat. Commun. 顶刊精读 ｜ 调控金属锂-固态电解质相界扩散能垒构筑无枝晶固态电池",
             "author": "成核生长",
             "digest": "中科院宁波材料所姚霞银团队与德州大学奥斯汀分校合作最新成果：四甲基乙二胺调控锂负极固相界面构筑超薄 Li3N 保护层，彻底消除枝晶隐患。",
+            "pillar_id": "literature_manuscript",
             "html_body": c_art1_html,
             "file_id": CHENGHUE_COVER_INFO["file_id"],
             "cdn_url": CHENGHUE_COVER_INFO["cdn_url"],
@@ -823,18 +828,21 @@ def assemble_and_ingest():
             "title": "原位液相透射电镜（Liquid-cell TEM）超快成像：原子级解析金属锂两步成核序参量演化动力学",
             "author": "成核生长",
             "digest": "超低剂量液相 TEM 首次在原子尺度捕捉到固-液相界无序预成核团簇向晶核突变的结构序参量演化电影。",
+            "pillar_id": "multiscale_simulation",
             "html_body": c_art2_html
         },
         {
             "title": "2026 年度国家自然科学基金交叉科学部“相变非平衡态与成核生长前沿”重点项目立项要点与申报解析",
             "author": "成核生长",
             "digest": "详解国家自然科学基金交叉科学部关于结晶成核热力学非平衡动力学、跨尺度微观结构演化及原位实验表征的资助导向与答辩策略。",
+            "pillar_id": "research_data",
             "html_body": c_art3_html
         },
         {
             "title": "VASPKIT 1.5 固体晶体生长表面能、吸附能与 Wulff 晶面平衡构型自动化计算实战",
             "author": "成核生长",
             "digest": "详述利用 VASPKIT 自动化计算低指数晶面表面能、吸附自由能校正及 Wulff 晶体平衡生长形态构型绘制完整流程。",
+            "pillar_id": "computational_chemistry",
             "html_body": c_art4_html
         }
     ]

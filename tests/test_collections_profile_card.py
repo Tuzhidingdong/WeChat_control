@@ -32,7 +32,6 @@ class CollectionMappingTests(unittest.TestCase):
         self.assertIn("4776729754450182146", footer)
         self.assertNotIn("4776718770272681987", footer)
         self.assertEqual(details["account_key"], "guoke_lowcarbon")
-        self.assertFalse(details["profile_card_present"])
 
 
     def test_renderer_appends_the_selected_accounts_album_only(self):

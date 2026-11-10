@@ -153,19 +153,26 @@ def ensure_publication_footer(article_html: str, account_key: str, pillar_id: st
     if card_count == 1 and card_html not in article_html:
         raise CollectionConfigError("Existing native profile card does not match the selected account template")
 
-    additions = []
-    if album_count == 0:
-        additions.append(link_html)
-    if card_count == 0:
-        additions.append(card_html)
+    if card_count == 0 and card_html:
+        open_section = re.search(r"<section\b[^>]*>", article_html, flags=re.IGNORECASE)
+        open_body = re.search(r"<body\b[^>]*>", article_html, flags=re.IGNORECASE)
+        if open_section:
+            article_html = article_html[:open_section.end()] + card_html + article_html[open_section.end():]
+        elif open_body:
+            article_html = article_html[:open_body.end()] + card_html + article_html[open_body.end():]
+        else:
+            article_html = card_html + article_html
 
-    if additions:
-        addition_html = "".join(additions)
+    if album_count == 0:
+        closing_section = re.search(r"</section\s*>$", article_html.rstrip(), flags=re.IGNORECASE)
         closing_body = re.search(r"</body\s*>", article_html, flags=re.IGNORECASE)
         if closing_body:
-            article_html = article_html[:closing_body.start()] + addition_html + article_html[closing_body.start():]
+            article_html = article_html[:closing_body.start()] + link_html + article_html[closing_body.start():]
+        elif closing_section:
+            idx = article_html.rstrip().rfind("</section>")
+            article_html = article_html[:idx] + link_html + article_html[idx:]
         else:
-            article_html = article_html.rstrip() + addition_html
+            article_html = article_html.rstrip() + link_html
 
     details.update({
         "profile_card_present": True,

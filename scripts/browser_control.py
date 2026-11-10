@@ -83,8 +83,11 @@ def page_probe(page) -> dict:
 
 
 def needs_human(snapshot: dict) -> bool:
-    text = (snapshot.get("bodyText", "") + " " + snapshot.get("url", "")).lower()
-    return any(marker.lower() in text for marker in AUTH_MARKERS) or "/cgi-bin/loginpage" in snapshot.get("url", "")
+    url = snapshot.get("url", "")
+    if "token=" in url or "/cgi-bin/home" in url:
+        return False
+    text = (snapshot.get("bodyText", "") + " " + url).lower()
+    return any(marker.lower() in text for marker in AUTH_MARKERS) or "/cgi-bin/loginpage" in url
 
 
 def safe_modal_guard(page) -> list[dict]:

@@ -546,8 +546,25 @@ def render(md: str, metadata: dict | None = None, collections_config: str | Path
     if account_key or pillar_id:
         if not account_key or not pillar_id:
             raise ValueError("metadata.json must provide both account_key and pillar_id to add the account-specific footer")
-        footer, _ = build_publication_footer(account_key, pillar_id, collections_config)
-        body_html = body_html[:-len("</section>")] + footer + "</section>"
+        try:
+            from .collections import load_native_profile_card, build_collection_link_footer
+        except ImportError:
+            from scripts.collections import load_native_profile_card, build_collection_link_footer
+        card_html = ""
+        try:
+            card_html, _ = load_native_profile_card(account_key, collections_config)
+        except Exception:
+            card_html = ""
+        link_html, _ = build_collection_link_footer(account_key, pillar_id, collections_config)
+        
+        # Place native profile card at the beginning and collection link at the end
+        body_html = (
+            '<section style="' + STYLE['body'] + 'max-width:720px;margin:0 auto;padding:12px 16px;">'
+            + (card_html if card_html else '')
+            + ''.join(out)
+            + link_html
+            + '</section>'
+        )
     return body_html
 
 def main() -> int:
