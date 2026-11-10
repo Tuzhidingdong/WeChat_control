@@ -881,7 +881,17 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                     page.reload(wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(1000)
 
-            token = parse_qs(urlsplit(page.url).query).get("token", [""])[0]
+            token = page.evaluate("""() => {
+              const current = new URL(location.href).searchParams.get("token");
+              if (current) return current;
+              for (const link of document.querySelectorAll('a[href*="token="]')) {
+                try {
+                  const value = new URL(link.href, location.href).searchParams.get("token");
+                  if (value) return value;
+                } catch (_) {}
+              }
+              return "";
+            }""")
             if not token:
                 print(json.dumps({
                     "status": "session_token_unavailable",
@@ -905,6 +915,15 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
             editor_url = "https://mp.weixin.qq.com/cgi-bin/appmsg?" + editor_query
             page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1400)
+            opened_appmsgid = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
+            if opened_appmsgid != appmsgid:
+                print(json.dumps({
+                    "status": "source_draft_not_opened",
+                    "account": account_key,
+                    "source_appmsgid": appmsgid,
+                    "action": "The configured test draft did not open in the authenticated account; verify the draft exists and the correct profile is selected."
+                }, ensure_ascii=False, indent=2))
+                return 3
             if needs_human(page_probe(page)):
                 print(json.dumps({
                     "status": "human_verification_required",
