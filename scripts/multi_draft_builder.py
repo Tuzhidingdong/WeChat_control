@@ -78,9 +78,23 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
                 cdn = m_item.get("cdn_url", "")
                 chosen_name = m_item.get("name", "")
 
-            # Hard Security Assertion: Article cover MUST NEVER be an in-article figure!
+            # Hard Security Assertion 1: Article cover MUST NEVER be an in-article figure!
             if chosen_name.startswith("fig_"):
                 raise AssertionError(f"[CRITICAL PROTOCOL VIOLATION] In-article figure '{chosen_name}' cannot be used as cover!")
+
+            # Hard Security Assertion 2: Literature review articles MUST execute Stage 1-3 with authentic in-article figures!
+            art_title = art.get("title", "")
+            art_content = art.get("html_body", "")
+            if "论文精读" in art_title or "顶刊直译" in art_title or "【论文精读】" in art_content:
+                in_article_figs = re.findall(r'<img[^>]+src=["'](https?://[^"']+)["']', art_content)
+                if len(in_article_figs) < 2:
+                    raise AssertionError(
+                        f"[ACADEMIC INTEGRITY VIOLATION] Slot {idx+1} '{art_title}' is marked as '论文精读' "
+                        f"but only contains {len(in_article_figs)} in-article figures!\n"
+                        f"MANDATORY REQUIREMENT: Every literature review article MUST strictly execute Stage 1 (PDF acquisition), "
+                        f"Stage 2 (native PyMuPDF figure extraction), and Stage 3 (figure CDN upload + faithful translation typesetting). "
+                        f"Pure-text shortcuts or omitting figures is strictly prohibited by specification!"
+                    )
 
             prepared_articles.append({
                 "title": art.get("title", f"文章 {idx+1}"),

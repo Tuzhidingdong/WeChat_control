@@ -110,6 +110,21 @@ Implements the zero-token-cost pattern verified across our production workflows:
 
 ---
 
+## Mandatory 3-Stage Pipeline for Literature Articles (论文精读全流程硬性门禁)
+
+### 🚨 绝不妥协的铁律（Non-Negotiable Hard Invariant）
+凡是在任何公众号作为头条主篇（Slot 1）发布的“论文精读”类文章，**绝对禁止使用任何无图纯文本、静态套话或偷工减料的伪精读！**
+**每一篇论文精读文章，必须且只能 100% 严格执行以下确立的三个 Stage，缺一不可：**
+
+1. **Stage 1: 物理 PDF 真实获取与 `%PDF-` 标头校验**（`scripts/literature_harvester.py`）；
+2. **Stage 2: PyMuPDF 250 DPI 原生图文解构**（`scripts/literature_pdf_extractor.py`），提取全部无损正文图表（`fig_{1..n}.png`）与双栏拼接完整图注；
+3. **Stage 3: 1:1 学术直译、微信素材库 CDN 上传与图文并茂装配**（`scripts/literature_typesetter.py`），将所有原生大图嵌入正文并匹配独立图注卡片。
+
+### 🛡️ 代码级运行时硬门禁拦截（Runtime Code-Level Enforcement）
+在 `scripts/multi_draft_builder.py` 提交草稿箱前，系统强制执行物理断言：
+- 任何命中“论文精读”或“顶刊直译”标签的文章，必须在正文中包含 $\ge 2$ 张（标准 4~5 张）来自 `mmbiz.qpic.cn` 的正文插图；
+- 违者直接抛出 `AssertionError` 阻断执行并报警，在代码编译/运行层面彻底杜绝任何人工或程序上的偷懒与侥幸心理！
+
 ## PDF-Native Scientific Literature Decomposition & Typesetting Engine (chem-literature Integration)
 
 Strictly adheres to the deterministic, zero-token-waste PDF deconstruction architecture proven in `chem-literature`:
