@@ -1,8 +1,9 @@
+from __future__ import annotations
+
 """End-to-End Daily Multi-Article Draft Automation Script
 Chains: UCB Topic Selection -> Free Dual-Worker Drafting & Audit -> WeChat Multi-Article Ingestion
 Scheduled for daily 08:00 AM execution via Windows Task Scheduler.
 """
-from __future__ import annotations
 
 import re
 import sys
