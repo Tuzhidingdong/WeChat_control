@@ -1,14 +1,10 @@
-import re
-
-def count_chinese_chars(text: str) -> int:
-    """Counts Chinese characters (CJK Unified Ideographs)."""
-    return len(re.findall(r'[一-鿿]', text))
-
 """End-to-End Daily Multi-Article Draft Automation Script
 Chains: UCB Topic Selection -> Free Dual-Worker Drafting & Audit -> WeChat Multi-Article Ingestion
 Scheduled for daily 08:00 AM execution via Windows Task Scheduler.
 """
 from __future__ import annotations
+
+import re
 import sys
 import os
 import argparse
@@ -23,6 +19,11 @@ from scripts.topic_rotator import select_daily_bundle
 from scripts.render_wechat import render
 from scripts.multi_draft_builder import build_multi_article_draft
 from scripts.worker_orchestrator import orchestrate_daily_bundle, HAS_OPENCODE
+
+def count_chinese_chars(text: str) -> int:
+    """Counts Chinese characters (CJK Unified Ideographs)."""
+    return len(re.findall(r'[一-鿿]', text))
+
 
 
 COLLECTION_PILLAR_IDS = {
