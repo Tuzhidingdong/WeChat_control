@@ -97,7 +97,7 @@ def build_publication_footer(account_key: str, pillar_id: str,
             raise CollectionConfigError(
                 f"Saved profile-card template is missing .{PROFILE_CARD_CLASS}: {card_path}"
             )
-        if "<script" in card_html.lower() or " onerror=" in card_html.lower() or " onclick=" in card_html.lower():
+        if re.search(r"<\\s*script|\\son[a-z]+\\s*=|javascript:", card_html, flags=re.IGNORECASE):
             raise CollectionConfigError("Profile-card template contains active script/event markup")
         footer += card_html
     return footer, {
@@ -130,7 +130,7 @@ def ensure_publication_footer(article_html: str, account_key: str, pillar_id: st
     card_count = article_html.count(PROFILE_CARD_CLASS)
 
     if has_album or card_count:
-        if has_album and has_account_biz and card_count == 1:
+        if has_album and article_html.count(album_id) == 1 and has_account_biz and card_count == 1:
             return article_html, details
         raise CollectionConfigError(
             "Article already contains a partial, duplicate, or cross-account footer; "
