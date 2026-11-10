@@ -144,6 +144,15 @@ class LiteratureHarvester:
                 bundle["abstract"] = text_info.get("abstract", "")
                 bundle["sections"] = text_info.get("sections", [])
                 
+                # Dismiss cookie banners / backdrops to prevent gray overlays
+                page.evaluate("""() => {
+                    const selectors = ['#onetrust-consent-sdk', '.cc-banner', '.overlay', '[id*="cookie"]', '.cookie-banner'];
+                    selectors.forEach(s => {
+                        document.querySelectorAll(s).forEach(el => el.remove());
+                    });
+                }""")
+                page.wait_for_timeout(500)
+                
                 # 3. Capture high-res figures and extract exact captions
                 fig_locators = page.locator('figure').all()
                 print(f"[*] Located {len(fig_locators)} figure elements in DOM.")
@@ -170,20 +179,47 @@ class LiteratureHarvester:
                         fig_num = m_fig.group(1)
                     
                     out_img_path = figs_dir / f"fig_{fig_idx + 1}.png"
+                    downloaded = False
+                    
+                    # Method A: Try direct publisher CDN high-res asset download (pure, unshaded)
                     try:
-                        img.screenshot(path=str(out_img_path))
-                        # Validate size
-                        if out_img_path.stat().st_size > 20000:
-                            fig_idx += 1
-                            bundle["figures"].append({
-                                "fig_id": fig_idx,
-                                "label": fig_num,
-                                "local_path": str(out_img_path),
-                                "en_caption": cap_text
-                            })
-                            print(f"  [+] Captured {fig_num}: {out_img_path.name} ({out_img_path.stat().st_size} bytes)")
+                        raw_src = img.get_attribute("src") or ""
+                        source_el = f_el.locator('source').first
+                        if source_el.count() > 0:
+                            raw_src = source_el.get_attribute("srcset") or raw_src
+                        
+                        if raw_src:
+                            if raw_src.startswith("//"):
+                                raw_src = "https:" + raw_src
+                            full_res_url = re.sub(r'/lw\d+/', '/full/', raw_src)
+                            full_res_url = re.sub(r'\?as=webp.*$', '', full_res_url)
+                            
+                            img_resp = requests.get(full_res_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+                            if img_resp.status_code == 200 and len(img_resp.content) > 20000:
+                                out_img_path.write_bytes(img_resp.content)
+                                downloaded = True
+                                print(f"  [+] Direct high-res downloaded {fig_num}: {out_img_path.name} ({len(img_resp.content)} bytes)")
                     except Exception as err:
-                        print(f"  [!] Failed to screenshot figure: {err}")
+                        print(f"  [!] Direct asset download error: {err}")
+                    
+                    # Method B: Fallback to DOM screenshot if direct download unavailable
+                    if not downloaded:
+                        try:
+                            img.screenshot(path=str(out_img_path))
+                            if out_img_path.stat().st_size > 20000:
+                                downloaded = True
+                                print(f"  [+] Captured DOM screenshot {fig_num}: {out_img_path.name} ({out_img_path.stat().st_size} bytes)")
+                        except Exception as err:
+                            print(f"  [!] Failed to screenshot figure: {err}")
+                    
+                    if downloaded:
+                        fig_idx += 1
+                        bundle["figures"].append({
+                            "fig_id": fig_idx,
+                            "label": fig_num,
+                            "local_path": str(out_img_path),
+                            "en_caption": cap_text
+                        })
 
             finally:
                 browser.close()

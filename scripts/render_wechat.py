@@ -234,7 +234,7 @@ def render(md: str) -> str:
                 img_src = u if u.startswith(('http://', 'https://', '//')) else ''
                 img_p = f'<p style="text-align:center;margin:22px 0 6px 0;"><img data-src="{img_src}" src="{img_src}" style="max-width:100%;height:auto;display:block;margin:0 auto;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,0.06);"/></p>'
                 if cap:
-                    cap_p = f'<p style="font-size:13.5px;line-height:1.65;color:#555;margin:0 auto 22px auto;padding:8px 12px;background:#f8faf9;border-radius:4px;text-align:justify;border:1px solid #edf2ef;letter-spacing:0.2px;"><strong>{inline(cap)}</strong></p>'
+                    cap_p = f'<p style="font-size:13.5px;line-height:1.65;color:#2c3e50;margin:0 auto 22px auto;padding:8px 12px;background:#fafbfc;border-radius:4px;text-align:justify;border:1px solid #e1e8ed;letter-spacing:0.2px;"><strong>{inline(cap)}</strong></p>'
                     out.append(img_p + cap_p)
                 else:
                     out.append(img_p)
