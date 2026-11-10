@@ -915,7 +915,7 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
 
             selectors = browser_cfg.get("selectors", {})
             account_selector = selectors.get("account_name", "")
-            body_selector = selectors.get("body", "")
+            body_selector = selectors.get("profile_card_body") or selectors.get("body", "")
             if not account_selector or not body_selector:
                 report = inspect_editor_page(page)
                 print(json.dumps({
@@ -924,7 +924,7 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                     "source_appmsgid": appmsgid,
                     "candidates": report.get("candidates", []),
                     "frames": report.get("frames", []),
-                    "required_local_browser_selectors": ["account_name", "body"],
+                    "required_local_browser_selectors": ["account_name", "profile_card_body (or body)"],
                     "instruction": "Set these two selectors in config/browser.json from this authenticated editor page, then rerun. No draft content was changed."
                 }, ensure_ascii=False, indent=2))
                 return 4
