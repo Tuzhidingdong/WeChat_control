@@ -21,10 +21,16 @@ try:
 except ImportError:
     HAS_OPENCODE = False
 
-FREE_MODELS = ["crouton-alpha-free", "beam-free", "iceman-contributor-free"]
+# All 4 verified active free models in user's OpenCode Go subscription ($0.00 / token)
+FREE_MODELS = [
+    "crouton-alpha-free",      # 1024k context, 270k max output (Primary Writer)
+    "longcat-2.5-free",        # 1000k context, 262k max output (Ultra-long Document & Writer Backup 1)
+    "beam-free",               # 1024k context, 131k max output (High-speed Reviewer / Auditor)
+    "iceman-contributor-free"  # 256k context, 131k max output (Lightweight Disaster Recovery Backup)
+]
 
-def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path, model_id: str = "crouton-alpha-free") -> dict:
-    """Dispatches Worker A (writer) to author an article directly to output_file."""
+def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path, preferred_model: str = "crouton-alpha-free") -> dict:
+    """Dispatches Worker A (writer) with automatic 4-stage cascade fallback across all free models."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
 
@@ -32,10 +38,8 @@ def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path
     slot_type = slot_info.get("slot_type", "header")
     topic = slot_info.get("topic_name", "")
     micro_tags = slot_info.get("micro_tags", {})
-    
     min_chars = 1500 if slot_type == "header" else 1000
 
-    
     prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
 You are an authoritative science & technology editor writing for the WeChat Official Account.
 Topic: {topic} ({slot_type.upper()})
@@ -68,32 +72,50 @@ IMPORTANT: Write the entire markdown directly into the target file:
 Target file path: {output_file.resolve()}
 Do NOT output large blocks of text in your reply message. Simply confirm the file is saved."""
 
-    start_res = core.CLIENT.start_worker(
-        raw_root=project_root,
-        role="writer",
-        task=prompt,
-        model_id=model_id,
-        worker_slot=f"writer_slot_{slot_num}",
-        session_strategy="new"
-    )
-    job_id = start_res.get("job_id")
-    if not job_id:
-        return {"success": False, "error": "Failed to start writer worker", "raw": start_res}
+    # Automatic cascade retry chain across free models
+    cascade_chain = [preferred_model] + [m for m in FREE_MODELS if m != preferred_model]
+    last_error = ""
 
-    print(f"  [Worker Writer] Job {job_id} started with model {model_id} for Slot {slot_num}...")
-    wait_res = core.CLIENT.wait_result(project_root, job_id, timeout_seconds=180, poll_interval=3.0)
-    term_res = core.CLIENT.job_result(project_root, job_id)
-    return {
-        "success": term_res.get("terminal_state") == "completed",
-        "job_id": job_id,
-        "model": model_id,
-        "terminal_state": term_res.get("terminal_state"),
-        "output_file": str(output_file),
-        "usage": term_res.get("usage", {})
-    }
+    for attempt_idx, model_id in enumerate(cascade_chain, 1):
+        try:
+            print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying free model '{model_id}' for Slot {slot_num}...")
+            start_res = core.CLIENT.start_worker(
+                raw_root=project_root,
+                role="writer",
+                task=prompt,
+                model_id=model_id,
+                worker_slot=f"writer_slot_{slot_num}",
+                session_strategy="new"
+            )
+            job_id = start_res.get("job_id")
+            if not job_id:
+                print(f"  [Worker Writer Warning] Failed to start with {model_id}: {start_res.get('error')}. Cascading...")
+                last_error = str(start_res)
+                continue
 
-def run_free_reviewer_worker(project_root: str, run_dir: Path, model_id: str = "beam-free") -> dict:
-    """Dispatches Worker B (reviewer) to audit the written articles and write review_report.md."""
+            wait_res = core.CLIENT.wait_result(project_root, job_id, timeout_seconds=180, poll_interval=3.0)
+            term_res = core.CLIENT.job_result(project_root, job_id)
+            if term_res.get("terminal_state") == "completed" and output_file.exists() and output_file.stat().st_size > 50:
+                print(f"  [Worker Writer SUCCESS] Article authored successfully by {model_id} ({output_file.stat().st_size} bytes)!")
+                return {
+                    "success": True,
+                    "job_id": job_id,
+                    "model": model_id,
+                    "terminal_state": "completed",
+                    "output_file": str(output_file),
+                    "usage": term_res.get("usage", {})
+                }
+            else:
+                print(f"  [Worker Writer Warning] {model_id} completed with state '{term_res.get('terminal_state')}'. Falling back to next free model...")
+                last_error = f"Terminal state: {term_res.get('terminal_state')}"
+        except Exception as e:
+            print(f"  [Worker Writer Exception] {model_id} failed with {e}. Cascading...")
+            last_error = str(e)
+
+    return {"success": False, "error": f"All free models exhausted. Last error: {last_error}"}
+
+def run_free_reviewer_worker(project_root: str, run_dir: Path, preferred_model: str = "beam-free") -> dict:
+    """Dispatches Worker B (reviewer) with automatic cascade fallback across free models."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
 
@@ -126,29 +148,46 @@ Drop your structured inspection report directly into:
 {report_file.resolve()}
 Confirm completion with a concise status message (<= 50 words)."""
 
-    start_res = core.CLIENT.start_worker(
-        raw_root=project_root,
-        role="reviewer",
-        task=prompt,
-        model_id=model_id,
-        worker_slot="lead_reviewer",
-        session_strategy="new"
-    )
-    job_id = start_res.get("job_id")
-    if not job_id:
-        return {"success": False, "error": "Failed to start reviewer worker", "raw": start_res}
+    cascade_chain = [preferred_model] + [m for m in FREE_MODELS if m != preferred_model]
+    last_error = ""
 
-    print(f"  [Worker Reviewer] Job {job_id} started with model {model_id} for Run Dir Review...")
-    wait_res = core.CLIENT.wait_result(project_root, job_id, timeout_seconds=150, poll_interval=3.0)
-    term_res = core.CLIENT.job_result(project_root, job_id)
-    return {
-        "success": term_res.get("terminal_state") == "completed",
-        "job_id": job_id,
-        "model": model_id,
-        "terminal_state": term_res.get("terminal_state"),
-        "report_file": str(report_file),
-        "usage": term_res.get("usage", {})
-    }
+    for attempt_idx, model_id in enumerate(cascade_chain, 1):
+        try:
+            print(f"  [Worker Reviewer Attempt {attempt_idx}/{len(cascade_chain)}] Auditing with free model '{model_id}'...")
+            start_res = core.CLIENT.start_worker(
+                raw_root=project_root,
+                role="reviewer",
+                task=prompt,
+                model_id=model_id,
+                worker_slot="lead_reviewer",
+                session_strategy="new"
+            )
+            job_id = start_res.get("job_id")
+            if not job_id:
+                print(f"  [Worker Reviewer Warning] Failed to start with {model_id}. Cascading...")
+                last_error = str(start_res)
+                continue
+
+            wait_res = core.CLIENT.wait_result(project_root, job_id, timeout_seconds=150, poll_interval=3.0)
+            term_res = core.CLIENT.job_result(project_root, job_id)
+            if term_res.get("terminal_state") == "completed" and report_file.exists():
+                print(f"  [Worker Reviewer SUCCESS] Safety audit report generated by {model_id}!")
+                return {
+                    "success": True,
+                    "job_id": job_id,
+                    "model": model_id,
+                    "terminal_state": "completed",
+                    "report_file": str(report_file),
+                    "usage": term_res.get("usage", {})
+                }
+            else:
+                print(f"  [Worker Reviewer Warning] {model_id} returned state '{term_res.get('terminal_state')}'. Cascading...")
+                last_error = f"Terminal state: {term_res.get('terminal_state')}"
+        except Exception as e:
+            print(f"  [Worker Reviewer Exception] {model_id} failed with {e}. Cascading...")
+            last_error = str(e)
+
+    return {"success": False, "error": f"All free models exhausted for reviewer. Last error: {last_error}"}
 
 def orchestrate_daily_bundle(project_root: str, bundle_plan: list[dict], target_dir: Path) -> dict:
     """Orchestrates dual-worker generation for 1 Header + 3 Sub articles."""
@@ -159,11 +198,11 @@ def orchestrate_daily_bundle(project_root: str, bundle_plan: list[dict], target_
     for idx, item in enumerate(bundle_plan, 1):
         slot_file = target_dir / f"slot{idx}.md"
         print(f"\n[Orchestrator] Dispatching Writer for Slot {idx}: {item.get('topic_name')}...")
-        writer_res = run_free_writer_worker(project_root, item, slot_file, model_id="crouton-alpha-free")
+        writer_res = run_free_writer_worker(project_root, item, slot_file, preferred_model="crouton-alpha-free")
         results["slots"].append(writer_res)
         
     print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance...")
-    rev_res = run_free_reviewer_worker(project_root, target_dir, model_id="beam-free")
+    rev_res = run_free_reviewer_worker(project_root, target_dir, preferred_model="beam-free")
     results["reviewer"] = rev_res
     return results
 
