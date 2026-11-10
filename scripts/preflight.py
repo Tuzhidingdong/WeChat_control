@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse,json,re
+import argparse,html,json,re
 from pathlib import Path
 try:
     from .common import read_json,write_json
@@ -29,8 +29,9 @@ def main()->int:
             try:
                 _,collection_account,collection=resolve_collection(account_key,pillar_id,a.collections_config)
                 album_id=re.search(r"[?&]album_id=([^&#]+)",collection["url"])
-                if not album_id or album_id.group(1) not in raw:
-                    errors.append("WX050: rendered article is missing the selected account's collection link")
+                expected_album_href=html.escape(collection["url"],quote=True)
+                if not album_id or album_id.group(1) not in raw or expected_album_href not in raw:
+                    errors.append("WX050: rendered article is missing the exact selected account collection URL")
                 if collection_account.get("biz_id") not in raw:
                     errors.append("WX053: collection footer does not match the selected Official Account")
                 if raw.count("mp_profile_iframe_wrp") != 1:
