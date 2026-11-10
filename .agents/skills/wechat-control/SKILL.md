@@ -134,16 +134,24 @@ flowchart TD
 - **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
 
 ### 3. Stage 3: Automated WeChat CDN Ingestion & Academic Typesetting (`scripts/literature_typesetter.py`)
+- **Faithful Direct-Translation Mandate (原文逐节精准对译，取缔 LLM 自由发挥与幻觉)**:
+  - 严禁让 LLM 进行所谓“自由发挥、概括润色”，科技文献具有严格的因果与数据绑定，模型自由发挥是虚构子图（如捏造不存在的插图）与偷工减料的根源。
+  - 正文严格对应 Stage 2 解构出的 `full_text_extracted.md` 核心章节进行精准学术直译，保留所有真实实验量化参数（电导率、动力学斜率 $k'$、扩散系数、容量保持率）。
+  - 图注严格 1:1 直译 `full_paper_bundle.json` 中的 `full_caption`，严格按子图标号（a, b, c...）逐字母对齐，原文没有的内容一个字都不准添加。
+- **Hard Cover Isolation Barrier (专属独立封面物理隔离与硬防线)**:
+  - 头条草稿必须使用专用科技封面（如 `data/covers/slot1_academic_cover.png`），并在脚本中显式绑定 `file_id` 与 `cdn_url`。
+  - `multi_draft_builder.py` 查询素材库时扩展至 100 条以绕过密集图表上传，严格过滤 `fig_*` 图表。
+  - 彻底删除“当非图表素材为空时回退至 materials[0]”的致命代码，并加入前置硬性断言：`assert not chosen_cover_name.startswith("fig_")`，违者直接阻断并抛错。
+- **Nature-Grade Academic Typography & Punctuation Rules (排版避头尾与图注分离规范)**:
+  1. **竖线分割替代冒号**：全篇图注采用 `图 X ｜ 标题` 格式（如 `图 1 ｜ 复合 Si/LPSCl 负极的（电）化学稳定性`），坚决不用 `图 1：`，彻底根除因冒号单独折行导致的“段首冒号”排版缺陷。
+  2. **行内冒号吸收与括号包裹**：列表项与段首强调一律使用 `【核心发现】：` 或 `**核心标题：**`（将冒号包裹在内联标签内部），防止排版引擎将冒号切断至下一行行首。
+  3. **图注分层排版**：标题与详细图注分离渲染，标题加粗置顶（`font-weight: 700; color: #1e293b`），子图文字以常规字重两端对齐（`color: #475569; text-align: justify;`），严禁全段加粗。
+  4. **两端对齐与断字规则**：容器样式注入 `word-break: normal; overflow-wrap: break-word; text-align: justify; text-justify: inter-ideograph; line-break: strict;`。
 - **Media CDN Upload**: Automates headless Playwright upload to `/cgi-bin/filepage?type=2`, obtaining official permanent `https://mmbiz.qpic.cn/...` URLs.
-- **Decoupled Cover Protection**: All in-article figures are prefixed with `fig_`, ensuring `multi_draft_builder.py` never binds them as draft card covers.
-- **Academic Typography Invariants**:
-  1. **Full Untruncated Abstract**: Prominently displayed in an academic quote block (`> 【摘要】...`).
-  2. **Condensed Background & Mechanism Sections**: Interleaves scientific explanation, formula cards, and high-res figures.
-  3. **Strict DOM Tree Image Alignment**: WeChat ProseMirror requires top-level `<p style="text-align:center;"><img .../></p>` immediately followed by an independent caption `<p>` card (`background: #fafbfc; border-left: 3px solid #2e7d32; border: 1px solid #e1e8ed;`).
-  4. **Universal Academic Disclaimer**:
-     `> 【版权声明】本文仅用于学术分享，转载请注明出处，如有侵权，请联系后台小编删除。`
-  5. **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
-- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters) and saves atomically via `/cgi-bin/operate_appmsg`.
+- **Universal Academic Disclaimer**:
+  `> 【版权声明】本文仅用于学术交流与科研传播，转载请注明出处，如有侵权，请联系后台删除。`
+- **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
+- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters, standard 4500-6500 words) and saves atomically via `/cgi-bin/operate_appmsg`.
 
 ---
 ## Daily Scheduled Execution & Safety Invariant

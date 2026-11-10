@@ -48,21 +48,21 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
         token = m.group(1)
         print(f"[MultiDraft] Session verified. Token: {token}")
 
-        # 1. Fetch backend material items for cover binding
+        # 1. Fetch backend material items for cover binding (query up to 100 items to bypass figure uploads)
         res_mat = page.evaluate("""async (tok) => {
-            const url = '/cgi-bin/filepage?token=' + tok + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=20';
+            const url = '/cgi-bin/filepage?token=' + tok + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=100';
             const resp = await fetch(url);
             return await resp.json();
         }""", token)
         materials = res_mat.get("page_info", {}).get("file_item", [])
         if not materials:
             print("[MultiDraft] Warning: No materials found in account library, using default placeholders.")
-            materials = [{"file_id": 0, "cdn_url": ""}]
+            materials = [{"file_id": 0, "cdn_url": "", "name": "placeholder"}]
 
         # Strictly exclude in-article figures (named fig_*.png) from being used as article covers!
         cover_materials = [m for m in materials if not m.get("name", "").startswith("fig_")]
         if not cover_materials:
-            cover_materials = materials
+            raise RuntimeError("[MultiDraft Security] No valid non-figure covers found in media library! Fallback to fig_ is forbidden.")
 
         prepared_articles = []
         for idx, art in enumerate(articles):
@@ -71,10 +71,16 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
             if explicit_fid and explicit_cdn:
                 fid = explicit_fid
                 cdn = explicit_cdn
+                chosen_name = art.get("cover_name", "explicit_cover")
             else:
                 m_item = cover_materials[idx % len(cover_materials)]
                 fid = m_item.get("file_id", 0)
                 cdn = m_item.get("cdn_url", "")
+                chosen_name = m_item.get("name", "")
+
+            # Hard Security Assertion: Article cover MUST NEVER be an in-article figure!
+            if chosen_name.startswith("fig_"):
+                raise AssertionError(f"[CRITICAL PROTOCOL VIOLATION] In-article figure '{chosen_name}' cannot be used as cover!")
 
             prepared_articles.append({
                 "title": art.get("title", f"文章 {idx+1}"),

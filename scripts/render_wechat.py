@@ -3,13 +3,13 @@ import argparse, html, re
 from pathlib import Path
 
 STYLE = {
-    "body": "font-family:Arial,'Microsoft YaHei',sans-serif;color:#242424;font-size:16px;line-height:1.85;letter-spacing:.2px;word-break:break-word;",
-    "p": "margin:0 0 18px 0;line-height:1.85;",
+    "body": "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;color:#242424;font-size:16px;line-height:1.85;letter-spacing:.2px;word-break:normal;overflow-wrap:break-word;text-align:justify;text-justify:inter-ideograph;line-break:strict;",
+    "p": "margin:0 0 18px 0;line-height:1.85;text-align:justify;text-justify:inter-ideograph;",
     "h2": "font-size:20px;line-height:1.5;font-weight:700;color:#202020;margin:30px 0 14px 0;padding-left:10px;border-left:3px solid #218c72;",
     "h3": "font-size:17px;line-height:1.5;font-weight:700;color:#333;margin:22px 0 10px 0;",
-    "blockquote": "margin:16px 0;padding:10px 14px;border-left:3px solid #9aa8a2;background:#f6f8f7;color:#555;",
+    "blockquote": "margin:16px 0;padding:10px 14px;border-left:3px solid #9aa8a2;background:#f6f8f7;color:#555;text-align:justify;text-justify:inter-ideograph;",
     "img": "max-width:100%;height:auto;display:block;margin:18px auto;",
-    "li": "margin:0 0 8px 0;",
+    "li": "margin:0 0 8px 0;text-align:justify;text-justify:inter-ideograph;",
     "table": "width:100%;border-collapse:collapse;margin:18px 0;font-size:14px;",
     "math_block": "margin:20px 0;padding:16px 20px;background:#f6f8f7;border-radius:8px;border:1px solid #e2eae5;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,0.02);",
     "math_font": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:18px;color:#1c2e2a;letter-spacing:.3px;line-height:1.6;",
@@ -70,6 +70,7 @@ def inline(text: str) -> str:
 
     s = html.escape(text_sub, quote=False)
     s = re.sub(r'`([^`]+)`', r'<code style="background:#f3f4f4;padding:2px 4px;border-radius:3px;font-family:Consolas,monospace;">\1</code>', s)
+    s = re.sub(r'\*\*([^*]+?)\*\*[:：]', r'<strong>\1：</strong>', s)
     s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
     s = re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<em>\1</em>', s)
     s = re.sub(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', r'<a href="\2" style="color:#1677a8;text-decoration:none;">\1</a>', s)
@@ -234,7 +235,17 @@ def render(md: str) -> str:
                 img_src = u if u.startswith(('http://', 'https://', '//')) else ''
                 img_p = f'<p style="text-align:center;margin:22px 0 6px 0;"><img data-src="{img_src}" src="{img_src}" style="max-width:100%;height:auto;display:block;margin:0 auto;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,0.06);"/></p>'
                 if cap:
-                    cap_p = f'<p style="font-size:13.5px;line-height:1.65;color:#2c3e50;margin:0 auto 22px auto;padding:8px 12px;background:#fafbfc;border-radius:4px;text-align:justify;border:1px solid #e1e8ed;letter-spacing:0.2px;"><strong>{inline(cap)}</strong></p>'
+                    m_title = re.match(r'^(图\s*\d+\s*[｜|]\s*[^。.]+?[。.]\s*)(.*)$', cap, re.DOTALL)
+                    if m_title:
+                        title_part = m_title.group(1).strip()
+                        desc_part = m_title.group(2).strip()
+                        cap_inner = (
+                            f'<div style="font-size:14px;font-weight:700;color:#1e293b;line-height:1.55;margin-bottom:6px;">{inline(title_part)}</div>'
+                            f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(desc_part)}</div>'
+                        )
+                    else:
+                        cap_inner = f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(cap)}</div>'
+                    cap_p = f'<div style="max-width:100%;margin:0 auto 22px auto;padding:10px 14px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;box-sizing:border-box;">{cap_inner}</div>'
                     out.append(img_p + cap_p)
                 else:
                     out.append(img_p)
