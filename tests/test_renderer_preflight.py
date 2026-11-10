@@ -26,7 +26,7 @@ class RendererTests(unittest.TestCase):
         self.assertIn("<sup", output)
 
     def test_display_latex_delimiter_is_rendered(self):
-        output = render("\\\\[\\\\Delta G = \\\\frac{a}{b}\\\\]")
+        output = render(r"\[\Delta G = \frac{a}{b}\]")
         self.assertIn("Δ", output)
         self.assertNotIn(r"\frac", output)
         self.assertIn("text-align:center", output)
