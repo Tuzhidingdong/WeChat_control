@@ -45,7 +45,8 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/preflight.py work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
    ```
 
-6. Create a draft with the WeChat API adapter when the account has the relevant API permission:
+6. The two-account album mapping is committed in config/collections.json. Set metadata.json with account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
+7. Create a draft with the WeChat API adapter when the account has the relevant API permission:
 
    ```powershell
    python scripts/wechat_api.py doctor --account <account-key>
