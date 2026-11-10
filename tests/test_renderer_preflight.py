@@ -31,6 +31,18 @@ class RendererTests(unittest.TestCase):
         self.assertNotIn(r"\frac", output)
         self.assertIn("text-align:center", output)
 
+
+    def test_bare_greek_equation_without_fraction_is_recovered(self):
+        output = render(r"\Delta G^* = \Delta H - T\Delta S")
+        self.assertNotIn(r"\Delta", output)
+        self.assertIn("Δ", output)
+        self.assertIn("<sup", output)
+
+    def test_bare_fraction_inside_prose_is_recovered(self):
+        output = render(r"The normalized term is \frac{a}{b} in this expression.")
+        self.assertNotIn(r"\frac", output)
+        self.assertIn("border-bottom:1px solid #1c2e2a", output)
+
     def test_preflight_passes_local_assets(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);(root/"assets").mkdir();(root/"assets"/"body.png").write_bytes(b"png");(root/"cover.jpg").write_bytes(b"jpg")
