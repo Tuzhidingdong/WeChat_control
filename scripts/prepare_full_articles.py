@@ -273,6 +273,7 @@ conda create -n deepmd deepmd-kit=*=*gpu libdeepmd=*=*gpu lammps -c https://cond
         {
             "slot": 1,
             "type": "header",
+            "pillar_id": "literature_manuscript",
             "title": "清华大学张强团队最新 Nature Energy：揭示全固态锂电池界面非经典演化动力学",
             "author": "国科低碳视界",
             "digest": "聚焦空间电荷层极化、晶界枝晶穿透与接触应力退化，系统推演三项竞争自由能势垒与纳米尺度原位界面相变演化规律。",
@@ -282,6 +283,7 @@ conda create -n deepmd deepmd-kit=*=*gpu libdeepmd=*=*gpu lammps -c https://cond
         {
             "slot": 2,
             "type": "secondary",
+            "pillar_id": "industrial_rd",
             "title": "中国科学院大连化物所包信和院士团队突破：兆瓦级电解水制氢实现工业级长效运行",
             "author": "国科低碳视界",
             "digest": "解析百兆瓦级电解槽集群商业试运行技术细节，探讨非贵金属AEM阴离子交换膜创新与低能耗阳极设计。",
@@ -291,6 +293,7 @@ conda create -n deepmd deepmd-kit=*=*gpu libdeepmd=*=*gpu lammps -c https://cond
         {
             "slot": 3,
             "type": "secondary",
+            "pillar_id": "industrial_rd",
             "title": "2026年国家自然科学基金重大专项申报要点解析：储能与双碳领域的资助导向",
             "author": "国科低碳视界",
             "digest": "国自然基金委聚焦双碳重大基础研究，明确四大优先资助方向，全面破除单纯拼指标导向，详解核心评审逻辑。",
@@ -300,6 +303,7 @@ conda create -n deepmd deepmd-kit=*=*gpu libdeepmd=*=*gpu lammps -c https://cond
         {
             "slot": 4,
             "type": "secondary",
+            "pillar_id": "scientific_ml",
             "title": "深势科技团队开源 DeepMD-kit 3.0：实现第一性原理精度的百亿原子动力学模拟",
             "author": "国科低碳视界",
             "digest": "高通量工作流管理与能带/态密度分析开源套件，轻量化打通从晶体建模、超算调度到顶级期刊矢量出图全流程。",
@@ -552,6 +556,7 @@ export PATH=$HOME/vaspkit/bin:$PATH
         {
             "slot": 1,
             "type": "header",
+            "pillar_id": "literature_manuscript",
             "title": "中国科学技术大学余彦团队 Science：攻克全固态电池千次循环界面阻抗退化瓶颈",
             "author": "成核生长",
             "digest": "原位构建双相共晶自愈合界面，攻克全固态体系界面相变阻抗剧烈退化瓶颈，揭示非经典成核演化新范式。",
@@ -561,6 +566,7 @@ export PATH=$HOME/vaspkit/bin:$PATH
         {
             "slot": 2,
             "type": "secondary",
+            "pillar_id": "literature_manuscript",
             "title": "中国科学院化学所郭玉国团队 Angew：破解固态电解质晶界锂枝晶穿透的力-电耦合难题",
             "author": "成核生长",
             "digest": "揭示多晶固态电解质晶界深能级电子捕获态与局部电导率反常，提出气相原位氟化重构与晶界钝化新方案。",
@@ -570,6 +576,7 @@ export PATH=$HOME/vaspkit/bin:$PATH
         {
             "slot": 3,
             "type": "secondary",
+            "pillar_id": "industrial_rd",
             "title": "2026年国家自然科学基金交叉科学部申报策略：面向相变与动力学模拟的项目设计",
             "author": "成核生长",
             "digest": "聚焦微尺度相变动力学、多尺度仿真理论与AI驱动计算模拟，详解交叉学部优先资助导向与立项撰写避坑指南。",
@@ -579,6 +586,7 @@ export PATH=$HOME/vaspkit/bin:$PATH
         {
             "slot": 4,
             "type": "secondary",
+            "pillar_id": "computational_chemistry",
             "title": "中国科学院半导体研究所王伟团队开发 VASPKIT 1.5：第一性原理能带与电荷分析神器",
             "author": "成核生长",
             "digest": "第一性原理高通量后处理必备开源套件，一键搞定高对称路径生成、投影能带加权、有效质量张量及功函数计算。",
