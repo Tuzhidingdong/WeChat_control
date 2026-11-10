@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -108,3 +109,37 @@ def build_publication_footer(account_key: str, pillar_id: str,
         "profile_card_present": card_present,
         "profile_card_path": str(card_path),
     }
+
+
+
+def ensure_publication_footer(article_html: str, account_key: str, pillar_id: str,
+                              config_path: str | Path | None = None) -> tuple[str, dict]:
+    """Guarantee one correct account-specific album link and native profile card."""
+    footer, details = build_publication_footer(account_key, pillar_id, config_path)
+    if not details["profile_card_present"]:
+        raise CollectionConfigError(
+            f"Native profile card has not been captured for account {account_key}; "
+            f"run browser_control.py extract-profile-card --account {account_key}"
+        )
+
+    _, account, collection = resolve_collection(account_key, pillar_id, config_path)
+    album_match = re.search(r"[?&]album_id=([^&#]+)", collection["url"])
+    album_id = album_match.group(1) if album_match else ""
+    has_album = bool(album_id and album_id in article_html)
+    has_account_biz = account.get("biz_id", "") in article_html
+    card_count = article_html.count(PROFILE_CARD_CLASS)
+
+    if has_album or card_count:
+        if has_album and has_account_biz and card_count == 1:
+            return article_html, details
+        raise CollectionConfigError(
+            "Article already contains a partial, duplicate, or cross-account footer; "
+            "refusing to append another one."
+        )
+
+    closing_body = re.search(r"</body\s*>", article_html, flags=re.IGNORECASE)
+    if closing_body:
+        result = article_html[:closing_body.start()] + footer + article_html[closing_body.start():]
+    else:
+        result = article_html.rstrip() + footer
+    return result, details
