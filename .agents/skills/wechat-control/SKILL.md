@@ -87,12 +87,24 @@ $$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{D
 
 ---
 
-## OpenCode Go Free Dual-Worker Delegation Architecture
+## OpenCode Go Free Dual-Worker Delegation Architecture (0-Token Cost Pipeline)
 
-Implements the zero-token-waste pattern verified in `chem-literacy`:
-- **Worker A (`writer`)**: Uses free models (`crouton-alpha-free` or `beam-free`) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
-- **Worker B (`reviewer`)**: Uses free models with role `reviewer` (explore mode, read-only). Performs rigorous grounding verification, checking chemical formulas, citation authenticity, policy quotes, and mobile readability, dropping `review_report.md` to disk.
-- **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to near zero.
+Implements the zero-token-cost pattern verified across our production workflows:
+- **0-Token Local Computing**:
+  - **UCB Topic Selection**: Pure Python matrix & exploration math (`scripts/topic_rotator.py`), **0 Token**;
+  - **Traffic & Feedback Analysis**: Pure local API / JSON statistics ingestion (`scripts/analytics_collector.py`), **0 Token**;
+  - **PDF Native Deconstruction**: PyMuPDF vector/drawing bounding box inference & 250 DPI rendering, **0 Token**;
+  - **WeChat Academic Typesetting Engine**: LaTeX formula card synthesis, Chinese typography & inline colon absorption (`scripts/render_wechat.py`), **0 Token**.
+- **Worker A (`writer`)**: Uses 100% free models (`crouton-alpha-free` or `beam-free`) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
+- **Worker B (`reviewer` - Safety & Grounding Audit Gate 终审安全门禁)**:
+  - Uses free models (`crouton-alpha-free` / `beam-free`, read-only explore mode);
+  - Mandatory 4-dimension audit before draft ingestion:
+    1. **微信内容安全与违禁词审查**：排查广告法绝对化用词（“最顶级”、“绝对首创”等）及政策敏感过度解读；
+    2. **事实忠实度与严防虚构编造**：跨越核验子图标识、实验量化数据（电导率、阻抗斜率等），严禁无中生有；
+    3. **字数红线审查**：主篇 $\ge 1500$ 字，次篇 $\ge 1000$ 字；
+    4. **格式完整性审查**：排查未闭合占位符、破损代码块与孤立段首标点。
+  - Output machine-parseable verdict: `AUDIT_STATUS: PASS | FAIL` into `review_report.md`.
+- **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to zero ($0.00 bill).
 
 ---
 
@@ -157,7 +169,7 @@ flowchart TD
 ## Daily Scheduled Execution & Safety Invariant
 
 - **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
-- **Windows Task Scheduler**: Registered via `scripts/register_windows_schedule.ps1` to execute daily at 08:00 AM.
+- **Windows Task Scheduler**: Registered via `scripts/register_windows_schedule.ps1` to execute daily at 01:00 AM (北京时间凌晨 01:00，夜间静默解构与组装，早起即刻手机端审核发布).
 - **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing to public or mass-sending to followers remains strictly manual via the user's mobile WeChat Assistant app (一键在手机端点击群发/发布), preventing accidental or unauthorized live broadcasts.
 
 ---

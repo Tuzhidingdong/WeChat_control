@@ -100,24 +100,31 @@ def run_free_reviewer_worker(project_root: str, run_dir: Path, model_id: str = "
     report_file = run_dir / "review_report.md"
     prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
 Inspect all slot markdown files in {run_dir.resolve()} (slot1.md, slot2.md, slot3.md, slot4.md).
-Perform an exhaustive editorial and compliance review:
-1. WORD COUNT COMPLIANCE (STRICT INVARIANT):
-   - slot1.md (Header): Chinese characters MUST be >= 1500.
-   - slot2.md, slot3.md, slot4.md (Secondary): Chinese characters MUST each be >= 1000.
-   - If any slot fails the character count threshold, flag as [WORD_COUNT_VIOLATION] with exact count.
-2. CITATION & ZERO LEAKAGE AUDIT:
-   - Verify all DOI links, paper authors, and GitHub repos are authentic.
-   - Strict Zero Disclosure: Ensure NO private user handles or local file paths appear anywhere.
-   - Confirm absence of artificial prompt tips ("长按复制" etc.).
-3. HEADLINE & HUMAN TONE AUDIT:
-   - Check title uses authentic scholar/journal format [知名团队]+[顶刊]+[核心突破].
-   - Ensure byline uses natural human names (e.g. 撰文：林晨  审核：张斌), free of artificial nicknames.
-4. Check accuracy of chemical/physical formulas (superscripts, subscripts, balanced equations).
-5. Confirm formatting suitability for mobile WeChat reading.
+Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory dimensions:
+
+1. 微信内容安全与合规词审查 (CONTENT SAFETY & COMPLIANCE):
+   - 广告法绝对化违规词过滤：严禁出现“最顶级”、“绝对首创”、“天花板”、“国家级绝密”等夸大性词汇。
+   - 政策与学术严肃性：杜绝任何对国家未公开政策的妄自揣测、涉政敏感隐喻或商业引流误导。
+2. 事实忠实度与严防虚构编造 (GROUNDING & ZERO-HALLUCINATION):
+   - 严禁凭空捏造任何子图、插图或未在原文出现的实验发现（如虚构插图对比模型、虚构非原文子图标号）。
+   - 核验所有实验量化指标（电导率、阻抗斜率、容量保持率、扩散系数）必须真实自洽，人名机构不得张冠李戴。
+3. 严格字数红线审查 (WORD COUNT COMPLIANCE):
+   - slot1.md (主篇头条): 中文字符必须严格 >= 1500 字。
+   - slot2.md, slot3.md, slot4.md (次篇次条): 每篇中文字符必须严格 >= 1000 字。
+   - 任何字数不达标者，直接标记为 [WORD_COUNT_VIOLATION]。
+4. 微信排版与格式完整性审查 (TYPOGRAPHY & FORMATTING):
+   - 标点排版规范：严禁段首/行首出现孤立全角冒号；图注必须遵循 Nature 级竖线标准（图 X ｜ 标题）。
+   - 格式闭合性：严禁出现未闭合的占位符（如 {{FIG_URL}}）、破损代码块或 LaTeX 语法断裂。
+
+AUDIT VERDICT MANDATE:
+At the very top of your report, provide an unambiguous machine-parseable verdict:
+AUDIT_STATUS: PASS (if all slots pass all 4 dimensions)
+or
+AUDIT_STATUS: FAIL (with explicit bullet points detailing violations)
 
 Drop your structured inspection report directly into:
 {report_file.resolve()}
-Confirm completion with a concise health status (<= 50 words)."""
+Confirm completion with a concise status message (<= 50 words)."""
 
     start_res = core.CLIENT.start_worker(
         raw_root=project_root,

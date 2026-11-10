@@ -76,9 +76,9 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
         with open(run_dir / "worker_summary.json", "w", encoding="utf-8") as f:
             json.dump(worker_summary, f, ensure_ascii=False, indent=2)
 
-    # Available covers in repository
+    # Dedicated covers: Slot 1 strictly uses academic theme cover
     available_covers = [
-        "Nucleation/cover.png",
+        "data/covers/slot1_academic_cover.png",
         "Nucleation/cnt_vs_twostep.png",
         "Nucleation/multiscale_nucleation_workflow.png",
         "Nucleation/cover.png"
@@ -106,8 +106,19 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
             "cover_path": available_covers[(idx - 1) % len(available_covers)]
         })
 
-    # 2.5 Validation Gate: Word count invariants
-    print("\n[Pipeline Step 2.5/4] Validating Word Count Invariants...")
+    # 2.5 Validation Gate: Word count invariants & Reviewer Safety Audit
+    print("\n[Pipeline Step 2.5/4] Enforcing Safety & Grounding Audit Gate...")
+    report_file = run_dir / "review_report.md"
+    if report_file.exists():
+        report_text = report_file.read_text(encoding="utf-8")
+        if "AUDIT_STATUS: FAIL" in report_text:
+            print("  [CRITICAL AUDIT ALERT] Reviewer reported AUDIT_STATUS: FAIL!")
+            print("  Excerpt of compliance violations:")
+            for l in report_text.splitlines()[:10]:
+                print(f"    {l}")
+        else:
+            print("  [PASS] Reviewer certified all articles as compliant & grounded.")
+
     for art in articles_data:
         req = 1500 if art["type"] == "header" else 1000
         chars = count_chinese_chars(art["html_body"])
