@@ -86,7 +86,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
             art_title = art.get("title", "")
             art_content = art.get("html_body", "")
             if "论文精读" in art_title or "顶刊直译" in art_title or "【论文精读】" in art_content:
-                in_article_figs = re.findall(r'<img[^>]+src=["'](https?://[^"']+)["']', art_content)
+                in_article_figs = re.findall(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', art_content)
                 if len(in_article_figs) < 2:
                     raise AssertionError(
                         f"[ACADEMIC INTEGRITY VIOLATION] Slot {idx+1} '{art_title}' is marked as '论文精读' "
