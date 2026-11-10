@@ -43,6 +43,12 @@ class RendererTests(unittest.TestCase):
         self.assertNotIn(r"\frac", output)
         self.assertIn("border-bottom:1px solid #1c2e2a", output)
 
+
+    def test_malformed_fraction_does_not_crash_or_recurse(self):
+        output = render(r"Malformed formula: $\frac{a}{b$")
+        self.assertIn("Malformed formula:", output)
+        self.assertIn("display:inline-block", output)
+
     def test_preflight_passes_local_assets(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);(root/"assets").mkdir();(root/"assets"/"body.png").write_bytes(b"png");(root/"cover.jpg").write_bytes(b"jpg")
