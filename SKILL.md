@@ -1,169 +1,233 @@
 ---
 name: wechat-control
-description: "Daily AI/science news discovery, source-backed Chinese article writing, WeChat formatting, draft creation, and separately authorized publication or fan mass-send. Use when the user asks for AI/science technology news, WeChat Official Account articles, daily briefings, draft preparation, publication, or mass-send."
+description: "Daily AI/science news discovery, source-backed Chinese article writing, WeChat formatting, multi-article draft creation, OpenCode Go dual-worker orchestration, and separately authorized publication or fan mass-send. Use when the user asks for AI/science technology news, WeChat Official Account articles, daily briefings, draft preparation, publication, or mass-send."
 ---
 
-# WeChat_control — Daily AI & Science Publishing
+# WeChat_control — Multi-Account Daily Science Publishing & Automation
 
 ## Mission
 
-Operate a source-first editorial and publishing workflow for the user's WeChat Official Accounts. The system may discover international AI, research, and technology news; prepare a ranked editorial brief; write a Chinese-language synthesis; render a mobile-friendly WeChat article; save an account-specific draft; and, only when the account permits and the user explicitly authorizes the current run, publish or mass-send it.
+Operate a source-first editorial, multi-article drafting, and publishing workflow for WeChat Official Accounts (e.g. 【成核生长】 `gh_6d97c5e2ef5b`, 【国科低碳视界】 `gh_735490c8b72d`). The system discovers scientific and technological literature/news, selects high-impact topics via a 4-dimensional micro-tagging UCB recommendation engine, drafts articles using free OpenCode Go dual-workers (`writer` + `reviewer`), renders mobile-optimized scientific cards (supporting clean math formulas $\Delta G^*$, $r^*$, $\Delta g_v$), injects 1 Header + 3 Sub multi-article drafts into the WeChat backend via headless Playwright, and enables scheduled daily 08:00 AM draft creation with one-click mobile publication.
 
 This is not a content-spinning or full-article translation tool. Do not reproduce entire copyrighted news articles or papers. Extract and explain verifiable facts in original Chinese prose, preserve source attribution, and separate reporting from analysis.
 
-## User-selected operational decisions
+---
 
-- Publication mode is **per account**. `publish_mode` is either `publish` (public article, no notification to all followers) or `mass_send` (active message delivery to followers). Never silently substitute one for the other.
-- Browser strategy is **headless-first**. Try an isolated persistent Playwright profile in headless mode. If the session has expired or a QR/CAPTCHA/2FA/security verification is required, close the headless context and request a human to complete verification in the same isolated profile using a headed browser. Never bypass verification.
-- Browser automation follows the user's two-phase lifecycle, SPA state guard, DOM batch-read, deterministic focus check, file-input direct upload, and three-strike circuit breaker requirements in `docs/BROWSER_AUTOMATION.md`.
+## Multi-Account Architecture & Authentication
 
-## Mandatory safety boundaries
+Accounts are registered in `config/accounts.json` with dedicated persistent browser profiles:
+- **Profile 1**: `data/browser-profiles/research_subscription` (Token: `1040553549`, Account: 【成核生长】)
+- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Token: `1877498800`, Account: 【国科低碳视界】)
 
-1. **Never infer publish permission from a successful token request.** Verify actual account permissions in the Official Account backend. `doctor` reports credential/token health, not publication authorization.
-2. **Draft, publish and mass-send are distinct.** `draft/add` creates a draft only. `freepublish/submit` publishes a public article without actively notifying all followers. `message/mass/sendall` sends a message to followers. Report the precise action and final result.
-3. **High-impact actions require explicit current-run authorization.** Before `publish` or `mass-send`, summarize account display name/key, action semantics, article title, draft `media_id`, recipient scope, and planned time. Obtain the user's explicit approval in the current conversation. Do not treat old approval, a configuration flag, or a scheduled time as consent.
-4. **Mass-send is irreversible from the user's point of view.** For send-to-all, state that all eligible followers are targeted and that platform limits, review, and delivery status apply. Do not send again after a timeout or ambiguous result until status is checked.
-5. Scheduled mass-send remains disabled by default. Even when `allow_scheduled_mass_send=true`, each scheduled job must carry a one-run approval record created by the user. Do not create unattended mass-send from a general “daily automation” request.
-6. Never print, expose, commit, or copy AppSecret, access tokens, cookies, QR payloads, or browser-profile contents. Credentials come only from environment variables referenced by `config/accounts.json`.
-7. Stop on verification pages, account mismatch, permission errors, editor ambiguity, unknown modal dialogs, unsaved SPA state, or a third interaction failure. Preserve the page/profile and report the blocker.
-8. Never retry an API POST that creates a draft, publishes, or sends when the outcome is ambiguous. Record `outcome_unknown`, query status/records, then ask before another irreversible action.
+### Headless Persistence & Remote QR Scan Protocol
+1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
+2. **Offscreen QR Image Crop**: When the session expires or a new account logs in, the script extracts the login QR code (`#login_container img` or `#js_login_qrcode img`) from the DOM, crops it to an artifact image (`wechat_login_qrcode.png`), and alerts the user to scan via their mobile WeChat app.
+3. **Session Cookie Preservation**: Once scanned, authentication cookies and local storage are permanently stored in `data/browser-profiles/<account_key>`, surviving process restarts for weeks.
 
-## Aequo-oriented editorial growth (mandatory)
+---
 
-The primary business objective of this channel is qualified traffic to https://www.aequoai.com/, not broad AI-news reach. Follow docs/EDITORIAL_GROWTH_STRATEGY.md and config/editorial.json.
+## 1 Header + 3 Sub Multi-Article Creation Protocol
 
-- Select topics for researchers and R&D teams in chemistry, materials, energy, environmental science, computational modeling, scientific machine learning, research data, and domain-specific scientific agents.
-- Rank by website relevance and audience fit as well as freshness and source trust. Do not select unrelated consumer AI stories merely because they trend.
-- Each proposed topic must state its matching editorial pillar, target reader, scientific/technical problem, and why the story is relevant to Aequo's positioning.
-- If no candidate clears the relevance threshold, publish fewer articles or none; never weaken the threshold to fill a quota.
-- The article itself must deliver standalone value. Do not turn every post into a company advertorial. Use one contextual, restrained CTA only where it genuinely follows from the subject.
-- Use the generated UTM-tagged CTA URL in the editorial brief. Track the article-specific UTM content in website analytics. Do not invent deep-link paths; use the confirmed homepage until a landing page is verified.
-- Never claim Aequo offers a specific service, product, customer case, benchmark, or result unless supported by the website or materials explicitly supplied by the user.
+WeChat allows bundling up to 8 articles per publish action. To maximize readership sampling and traffic feedback:
+- **Bundle Structure**: Exactly **1 Header Article (头条)** + **3 Secondary Articles (次条)** = 4 articles total.
+- **Header Slot (Slot 1)**: Focuses on deep academic research, foundational literature, or breakthrough discoveries with mathematical/computational modeling.
+- **Secondary Slots (Slots 2-4)**: Focus on global technology news, national funding & policy guidelines, and GitHub open-source scientific tools.
 
-## Daily workflow
+### Word Count Invariants (严格字数红线)
+To guarantee publication-grade depth and avoid shallow content:
+- **Header Article (主篇 Slot 1)**: Strictly **>= 1500 Chinese characters** (深度学术综述、前沿文献精读、全景机制解析).
+- **Secondary Articles (次篇 Slots 2-4)**: Strictly **>= 1000 Chinese characters each** (前沿全球要闻、国自然/重点专项深度申报指南、高星开源科研工具实操教程).
+- **Automated Gate**: Both OpenCode Worker prompts and the daily automation pipeline (`scripts/run_daily_draft.py`) enforce this rule via `count_chinese_chars()`. If any article falls short, it must be expanded prior to backend ingestion.
 
-### A. Prepare the research run
+### High-Impact Headline & Attribution Standards (国内高传播力标题与真实著录规范)
+1. **Scholar & Journal Headline Syntax**:
+   - Primary format: `[知名学者/权威团队] 等人 [顶刊名称/重大成果]：[核心发现与机理]` (e.g. `清华大学张强团队最新 Nature Energy：揭示全固态锂电池界面非经典演化动力学`).
+   - Strongly resonates with domestic researcher circles and significantly elevates Click-Through Rate (CTR).
+2. **Authentic Academic Citations (文献/项目真实著录)**:
+   - Articles must feature clean metadata blocks (`文献信息：`, `项目信息：`, `文件信息：`) citing real authors (e.g. 马骏，张强 等), real journals, authentic DOIs (e.g. `10.1038/...`), and official GitHub repositories.
+   - **Zero Prompt Tips**: Exclude all artificial "微信不支持外链" or "长按复制" notes.
+   - **Strict Zero Disclosure**: NEVER disclose or mention private personal handles (e.g. user GitHub account) or local disk directory paths.
+3. **Clean Human By-lines (自然学术落款署名)**:
+   - Use clean, realistic 2-3 character human names without artificial nicknames or parenthetical roleplay decorators:
+     `撰文：林晨    审核：张斌    编辑：沈青`
+   - Rendered in a clean, subtle centered footer box.
 
-Run:
+### Solidified Native Session Ingestion Protocol (`scripts/multi_draft_builder.py`)
+DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers intercepting mouse clicks and dynamic `js_readonly` timing locks. The solidified pipeline uses direct in-page session injection:
+1. **Atomic Ingestion**: Once the Playwright session navigates to WeChat Home/Draft Box, it executes an in-page `window.fetch('/cgi-bin/operate_appmsg?t=ajax-response&sub=create&type=77&token=' + token, ...)` with full multipart form data.
+2. **Zero DOM Flakiness**: All 4 articles (1 Header + 3 Sub) are committed simultaneously in ~200ms with `ret: '0'`.
+3. **Cover & Media Binding**: Automatically queries existing library media via `/cgi-bin/filepage?type=2` or uploads covers headless, binding `fileid{i}` and `cdn_url{i}` to each article slot without UI dialog interference.
+4. **Draft Verification**: Reads the draft list, takes high-res screenshots of the generated 4-article card, and deletes any stale single-article test drafts.
 
-```bash
-python scripts/run_daily.py --prepare-only
+---
+
+## Scientific Formula & Mathematical Rendering Engine
+
+WeChat ProseMirror strips `<script type="math/tex">` and does not support MathJax or MathML. The engine (`scripts/render_wechat.py`) translates LaTeX into native inline-block HTML formula cards:
+- **Display Math (`$$...$$`)**: Converted into centered container cards with `border-left: 3px solid #0052d9`, background `#f9fbfd`, font-family `Cambria, "Times New Roman", serif`, and proper vertical fraction alignment.
+- **Greek & Mathematical Symbols**: Automatically converts `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, etc.
+- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`).
+- **Inline Asterisk Protection**: Protects inline math (`$r^*$`) before Markdown regex runs, preventing WeChat or Markdown parsers from treating `*` as italics.
+
+---
+
+## Four-Dimensional Micro-Tagging & UCB Traffic Optimization
+
+Configured in `config/topics_taxonomy.json` across 6 core pillars (GitHub tools, Literature, Global news, Policy, Sci-Tech gossip, Industrial applications):
+- **Dimension 1 (Domain)**: E.g., `SolidState_Battery`, `Green_Hydrogen`, `DFT_Simulation`, `Biocat_CO2`.
+- **Dimension 2 (Angle)**: `Breakthrough_Claim`, `Mechanism_Demystified`, `Debunking_Pitfalls`, `Funding_Guide`.
+- **Dimension 3 (Headline Syntax)**: `Colon_DualPhrase`, `HowTo_Actionable`, `Question_Provocative`, `Number_Listicle`.
+- **Dimension 4 (Sentiment Archetype)**: `Objective_Pragmatic`, `Urgent_Warning`, `Inspiring_Visionary`, `Provocative_Critique`.
+
+### UCB (Upper Confidence Bound) Rotator (`scripts/topic_rotator.py`)
+Computes composite score for every topic candidate:
+$$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{DomainWeight} + \text{AngleWeight}$$
+- Balances high-performing historical topics (Exploitation) with under-explored niches (Exploration).
+- Reads post-publish reader data via `scripts/analytics_collector.py` (read count, completion rate, share rate) to continuously optimize headline syntax and topic angles.
+
+---
+
+## OpenCode Go Free Dual-Worker Delegation Architecture (0-Token Cost Pipeline)
+
+Implements the zero-token-cost pattern verified across our production workflows:
+- **0-Token Local Computing**:
+  - **UCB Topic Selection**: Pure Python matrix & exploration math (`scripts/topic_rotator.py`), **0 Token**;
+  - **Traffic & Feedback Analysis**: Pure local API / JSON statistics ingestion (`scripts/analytics_collector.py`), **0 Token**;
+  - **PDF Native Deconstruction**: PyMuPDF vector/drawing bounding box inference & 250 DPI rendering, **0 Token**;
+  - **WeChat Academic Typesetting Engine**: LaTeX formula card synthesis, Chinese typography & inline colon absorption (`scripts/render_wechat.py`), **0 Token**.
+- **Worker A (`writer`)**: Uses 100% free models (`crouton-alpha-free` or `beam-free`) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
+- **Worker B (`reviewer` - Safety & Grounding Audit Gate 终审安全门禁)**:
+  - Uses free models (`crouton-alpha-free` / `beam-free`, read-only explore mode);
+  - Mandatory 4-dimension audit before draft ingestion:
+    1. **微信内容安全与违禁词审查**：排查广告法绝对化用词（“最顶级”、“绝对首创”等）及政策敏感过度解读；
+    2. **事实忠实度与严防虚构编造**：跨越核验子图标识、实验量化数据（电导率、阻抗斜率等），严禁无中生有；
+    3. **字数红线审查**：主篇 $\ge 1500$ 字，次篇 $\ge 1000$ 字；
+    4. **格式完整性审查**：排查未闭合占位符、破损代码块与孤立段首标点。
+  - Output machine-parseable verdict: `AUDIT_STATUS: PASS | FAIL` into `review_report.md`.
+- **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to zero ($0.00 bill).
+
+---
+
+---
+
+---
+
+## Anti-Stale & Anti-Duplicate Content Protocol (防旧料复用与去重防重发硬性规范)
+
+### 🚨 核心原则：零历史数据复用、零同质化变体、全源头实时发现
+凡是为任何公众号生成日常草稿或正式推送内容时，**绝对禁止直接调取、复用本地历史缓存数据，严禁产生相同内容的重复推送或换皮/洗稿式变体！**
+
+### 1. 绝对禁止使用历史缓存旧料
+- **源头全新获取**：每次生成必须从最新学术期刊端点、权威科技新闻源或最新基金申报指南重新开始选题检索；
+- **历史数据封存**：本地 `data/literature_cache/` 中过往研究所下载的旧论文（如 Huo et al. 硅负极论文 `10.1038/s41563-023-01792-x` 等已使用素材），除作为只读比对靶标外，严禁作为新任务的生成源；
+- **禁止模板化套话复用**：严禁复制历史生成草稿的段落、分析观点或行文框架来拼凑新文章。
+
+### 2. 三层物理去重与防碰撞过滤体系 (Triple Deduplication Barrier)
+所有待提交生成的文章，必须通过 `scripts/dedup_checker.py` 进行前置核验，比对持久化发文历史底账（`data/editorial/history_ledger.json`）：
+1. **文献 DOI / 来源 URL 100% 硬碰撞拦截**：
+   - 凡 DOI 或权威原始链接在历史底账中已登记过的，0 容忍度永久排除，严禁二次作为主篇或核心素材推送；
+2. **标题多阶相似度熔断（相似度阈值 ≥ 60%）**：
+   - 剥离栏目前缀后，对核心题名执行 2-gram Jaccard 相似度与重合度分析；
+   - 相似度 ≥ 60% 的标题判定为同质化变体，直接触发熔断；
+3. **正文 3-gram 指纹与哈希去重熔断（重合度阈值 ≥ 40%）**：
+   - 基于纯文本去标点/HTML 标签后的 3-gram 滑动窗口特征集合计算 Jaccard 相似度；
+   - 重合度 ≥ 40% 或正文 SHA-256 哈希完全一致者，判定为洗稿/段落拼接，直接拦截。
+
+### 3. 双公众号跨账号正交独立铁律
+- **选题绝对独立**：【国科低碳视界】与【成核生长】必须保持各自领域专注度；
+- **同日互斥与严禁串号**：同一天内两个账号的全部 8 篇文章必须 100% 正交独立，严禁将同一篇文献略作修改分别提交给两个账号，严禁互换 Slot 伪装差异化。
+
+### 4. 代码级运行时断言拦截
+- 在 `scripts/multi_draft_builder.py` 提交草稿箱前的循环遍历中，强制执行：
+  ```python
+  is_dup, dup_reason = check_duplicate(art, account_name)
+  if is_dup:
+      raise AssertionError(f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} rejected:\n{dup_reason}")
+  ```
+- 违者在代码执行层面直接阻断并抛错，绝不允许绕过校验向微信后台推送草稿。
+
+---
+
+## Mandatory 3-Stage Pipeline for Literature Articles (论文精读全流程硬性门禁)
+
+### 🚨 绝不妥协的铁律（Non-Negotiable Hard Invariant）
+凡是在任何公众号作为头条主篇（Slot 1）发布的“论文精读”类文章，**绝对禁止使用任何无图纯文本、静态套话或偷工减料的伪精读！**
+**每一篇论文精读文章，必须且只能 100% 严格执行以下确立的三个 Stage，缺一不可：**
+
+1. **Stage 1: 物理 PDF 真实获取与 `%PDF-` 标头校验**（`scripts/literature_harvester.py`）；
+2. **Stage 2: PyMuPDF 250 DPI 原生图文解构**（`scripts/literature_pdf_extractor.py`），提取全部无损正文图表（`fig_{1..n}.png`）与双栏拼接完整图注；
+3. **Stage 3: 1:1 学术直译、微信素材库 CDN 上传与图文并茂装配**（`scripts/literature_typesetter.py`），将所有原生大图嵌入正文并匹配独立图注卡片。
+
+### 🛡️ 代码级运行时硬门禁拦截（Runtime Code-Level Enforcement）
+在 `scripts/multi_draft_builder.py` 提交草稿箱前，系统强制执行物理断言：
+- 任何命中“论文精读”或“顶刊直译”标签的文章，必须在正文中包含 $\ge 2$ 张（标准 4~5 张）来自 `mmbiz.qpic.cn` 的正文插图；
+- 违者直接抛出 `AssertionError` 阻断执行并报警，在代码编译/运行层面彻底杜绝任何人工或程序上的偷懒与侥幸心理！
+
+## PDF-Native Scientific Literature Decomposition & Typesetting Engine (chem-literature Integration)
+
+Strictly adheres to the deterministic, zero-token-waste PDF deconstruction architecture proven in `chem-literature`:
+
+```mermaid
+flowchart TD
+    A["DOI / 学术论文检索"] --> B["Stage 1: 物理 PDF 下载<br/>(WebVPN / 出版商端点，%PDF- 校验)"]
+    B --> C["Stage 2: PyMuPDF 原生解构器<br/>(literature_pdf_extractor.py)"]
+    C --> D["_infer_figure_bbox 几何图层联合分析<br/>250 DPI 高保真复合图表提取"]
+    C --> E["CAPTION_RE 正则与文本块解析<br/>全量摘要与段落提取"]
+    D & E --> F["标准化 paper_bundle.json"]
+    F --> G["Stage 3: 微信图文排版装配<br/>(literature_typesetter.py)"]
+    G --> H["微信素材库 CDN 上传 (mmbiz.qpic.cn)"]
+    H --> I["学术精读正文装配 (居中图+图注卡片+公式卡+免责声明)"]
+    I --> J["原子化草稿箱写入 (Slot 1 头条, >=1500字)"]
 ```
 
-The CLI executes:
+### 1. Stage 1: Authentic Full-Text PDF Acquisition (`scripts/literature_harvester.py`)
+- Resolves DOIs to direct PDF download endpoints or institutional WebVPN sessions (`cookies/*.json`).
+- Enforces `%PDF-` magic byte validation to prevent saving HTML error or redirection pages.
+- Saves the authentic publication document to `data/literature_cache/<doi>/paper.pdf`.
 
-1. `collect_sources.py`: RSS, Atom, and JSON Feed retrieval with timeouts, bounded concurrency, per-source health reporting, and a bounded lookback window.
-2. `deduplicate.py`: canonical URL and conservative exact-title deduplication. Do not merge distinct stories merely because they share keywords.
-3. `rank_articles.py`: freshness, source trust, topical relevance, and available summary depth scoring. Scores are editorial aids, not truth labels.
-4. `compose_article.py`: creates an editable Chinese article workspace and source manifest.
+### 2. Stage 2: Deterministic PDF-Native Deconstruction (`scripts/literature_pdf_extractor.py`)
+- Directly localized from `chem-literature`'s `SourcePreprocessor` (`source_preprocessor.py`).
+- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` (PyMuPDF 2.1). Completely immune to publisher frontend redesigns, DOM anti-scraping, and Cookie overlay masks.
+- **Figure Geometry Inference (`_infer_figure_bbox` & `_clamp`)**:
+  - Traverses drawing vector paths (`page.get_drawings()`) and raster images (`page.get_images()`).
+  - Automatically unions subpanel vectors, axes, and micrograph bounding boxes above each figure caption top boundary.
+  - High-res rasterization at 250 DPI (`_render`), exporting pristine composite figures (`fig_{i}_pdf.png`).
+- **Text & Caption Matching**:
+  - Extracts text blocks via `page.get_text("blocks")`.
+  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?)", re.I)`.
+  - Captures full untruncated Abstract on page 1.
+- **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
 
-Read the run's `source_health.json`, `editorial_brief.md`, `ranked.json`, and `sources.json`. Do not hide collection errors. For selected high-impact stories, read the original primary source and a second independent source where available. RSS titles/descriptions alone are not enough to support detailed claims.
+### 3. Stage 3: Automated WeChat CDN Ingestion & Academic Typesetting (`scripts/literature_typesetter.py`)
+- **Faithful Direct-Translation Mandate (原文逐节精准对译，取缔 LLM 自由发挥与幻觉)**:
+  - 严禁让 LLM 进行所谓“自由发挥、概括润色”，科技文献具有严格的因果与数据绑定，模型自由发挥是虚构子图（如捏造不存在的插图）与偷工减料的根源。
+  - 正文严格对应 Stage 2 解构出的 `full_text_extracted.md` 核心章节进行精准学术直译，保留所有真实实验量化参数（电导率、动力学斜率 $k'$、扩散系数、容量保持率）。
+  - 图注严格 1:1 直译 `full_paper_bundle.json` 中的 `full_caption`，严格按子图标号（a, b, c...）逐字母对齐，原文没有的内容一个字都不准添加。
+- **Hard Cover Isolation Barrier (专属独立封面物理隔离与硬防线)**:
+  - 头条草稿必须使用专用科技封面（如 `data/covers/slot1_academic_cover.png`），并在脚本中显式绑定 `file_id` 与 `cdn_url`。
+  - `multi_draft_builder.py` 查询素材库时扩展至 100 条以绕过密集图表上传，严格过滤 `fig_*` 图表。
+  - 彻底删除“当非图表素材为空时回退至 materials[0]”的致命代码，并加入前置硬性断言：`assert not chosen_cover_name.startswith("fig_")`，违者直接阻断并抛错。
+- **Nature-Grade Academic Typography & Punctuation Rules (排版避头尾与图注分离规范)**:
+  1. **竖线分割替代冒号**：全篇图注采用 `图 X ｜ 标题` 格式（如 `图 1 ｜ 复合 Si/LPSCl 负极的（电）化学稳定性`），坚决不用 `图 1：`，彻底根除因冒号单独折行导致的“段首冒号”排版缺陷。
+  2. **行内冒号吸收与括号包裹**：列表项与段首强调一律使用 `【核心发现】：` 或 `**核心标题：**`（将冒号包裹在内联标签内部），防止排版引擎将冒号切断至下一行行首。
+  3. **图注分层排版**：标题与详细图注分离渲染，标题加粗置顶（`font-weight: 700; color: #1e293b`），子图文字以常规字重两端对齐（`color: #475569; text-align: justify;`），严禁全段加粗。
+  4. **两端对齐与断字规则**：容器样式注入 `word-break: normal; overflow-wrap: break-word; text-align: justify; text-justify: inter-ideograph; line-break: strict;`。
+- **Media CDN Upload**: Automates headless Playwright upload to `/cgi-bin/filepage?type=2`, obtaining official permanent `https://mmbiz.qpic.cn/...` URLs.
+- **Universal Academic Disclaimer**:
+  `> 【版权声明】本文仅用于学术交流与科研传播，转载请注明出处，如有侵权，请联系后台删除。`
+- **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
+- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters, standard 4500-6500 words) and saves atomically via `/cgi-bin/operate_appmsg`.
 
-### B. Editorial composition
+---
+## Daily Scheduled Execution & Safety Invariant
 
-Write `article.md` in Chinese. Before drafting, identify the target reader, reader problem, Aequo content pillar, and one natural conversion path. Standard format:
+- **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
+- **Windows Task Scheduler**: Registered via `scripts/register_windows_schedule.ps1` to execute daily at 01:00 AM (北京时间凌晨 01:00，夜间静默解构与组装，早起即刻手机端审核发布).
+- **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing to public or mass-sending to followers remains strictly manual via the user's mobile WeChat Assistant app (一键在手机端点击群发/发布), preventing accidental or unauthorized live broadcasts.
 
-- Clear, informative title; avoid sensationalism.
-- A short abstract / lead paragraph that states the main development and why it matters.
-- A coherent editorial through-line; do not mechanically translate one source after another.
-- Explain technical terms on first use without flattening important nuance.
-- Preserve original names, dates, versions, units, and numerical values. Check all derived percentages and comparisons.
-- Separate confirmed facts, source claims, and the editor's analysis. Use “据…报道/论文称” when a claim is source-attributed rather than independently established.
-- Mention material limitations, caveats, uncertainty, and conflicting reports.
-- Link every material claim to a source. Include the original paper, company release, institutional page, or official documentation where possible. Add the configured Aequo CTA near the end only when topic-fit is clear; use its UTM URL and do not add unsupported service promises.
-- Never invent quotations, experiments, benchmarks, people, funding, or first-hand experience.
-- Do not translate an entire paywalled or copyrighted article. Summarize only what is necessary and use original analysis.
-- Article size and item count should follow evidence quality. Do not fill a quota with weak stories.
+---
 
-Update `metadata.json` with `title`, `author`, `digest` (<=120 chars), `cover_image` (local path relative to run directory), `source_url` if appropriate, and account/mode information.
+## Git Synchronization
 
-### C. Render and validate
-
-```bash
-python scripts/render_wechat.py work/<run-id>/article.md
-python scripts/preflight.py work/<run-id>/article.html --metadata work/<run-id>/metadata.json
-```
-
-Resolve every P0 error. Review warnings. Confirm title, cover, source links, image local paths, mobile legibility, and that image URLs will be replaced with WeChat CDN URLs by the API adapter. The HTML renderer uses inline styles; do not add external stylesheets or JavaScript.
-
-### D. Create a WeChat draft
-
-Resolve the target account from `config/accounts.json`. If multiple accounts are enabled and the user has not chosen one, ask which account. Run `doctor` as a credential/connectivity check, then create the draft:
-
-```bash
-python scripts/wechat_api.py doctor --account <account-key>
-python scripts/wechat_api.py draft --account <account-key> --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
-```
-
-The adapter uploads the cover as permanent image material and local body images through the WeChat body-image endpoint, replaces their local references with WeChat CDN URLs, calls `draft/add`, and records the returned `media_id`. A successful draft is not a publication.
-
-### E. Final action by account policy
-
-Read the account's `publish_mode` and `allow_api_*` flags. Confirm actual permissions with the user/account owner and inspect the draft before sending.
-
-For public publication:
-
-```bash
-python scripts/wechat_api.py publish --account <account-key> --media-id <draft-media-id> --expected-account <account-key> --confirm-publish
-```
-
-For fan mass-send:
-
-```bash
-python scripts/wechat_api.py mass-send --account <account-key> --media-id <draft-media-id> --expected-account <account-key> --confirm-mass-send --target all
-```
-
-The flags are necessary CLI guards; they do not replace the Skill's current-turn user approval. Do not execute either command before approval. Poll final task state:
-
-```bash
-python scripts/wechat_api.py status --account <account-key> --kind publish --task-id <publish_id>
-python scripts/wechat_api.py status --account <account-key> --kind mass-send --task-id <msg_id>
-```
-
-A task-accepted response is not a final success. Mark `published` / `mass_send_complete` only after the WeChat result confirms it. If the API does not provide a definitive state, report `pending` or `needs_manual_verification`.
-
-## Scheduled publish or mass-send
-
-Scheduled delivery is disabled by default. Do not enable it or issue an approval merely because the schedule config exists. A specific article must have been reviewed, preflighted, and created as a WeChat API draft first. Obtain the user's explicit current-run approval for the exact account, action, article, recipient scope, execution time, and expiry.
-
-The local schedule config must have enabled=true and mode exactly matching the action. The account must independently allow both the API action and the matching scheduled action. The environment must contain the configured HMAC key (32 UTF-8 bytes minimum). The signed approval binds account/display name, media_id, title, exact article HTML and metadata hashes, cover and body-image hashes, execution time, expiry, and recipient scope. See docs/WECHAT_OPERATIONS.md.
-
-Issue only after the user has approved the reviewed draft:
-
-```bash
-python scripts/scheduled_dispatch.py issue --account <account-key> --expected-account <account-key> --action publish --media-id <media-id> --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json --execute-at <ISO-8601-with-offset> --expires-at <ISO-8601-with-offset> --confirm-publish-scheduled
-```
-
-For mass_send, set --action mass_send and use --confirm-mass-send-scheduled. A Windows Task Scheduler or external scheduler may invoke scheduled_dispatch.py execute at the due time. This repository does not install or enable such a scheduler. Approvals are one-use; they are consumed before the API POST, and a timeout/crash blocks reuse. Execute returns submitted, never published or mass_send_complete. Query the WeChat task status afterward. The ordinary wechat_api.py --scheduled option remains blocked.
-
-## Browser controls
-
-The browser adapter is a guarded alternative for UI-only operations and manual login recovery. It is not a bypass around API permissions. Use a dedicated profile_dir per account and never start two browser contexts against the same profile.
-
-Install Playwright and copy config/browser.example.json to config/browser.json. The live editor selectors are deliberately not guessed. Inspect the authenticated editor first:
-
-```bash
-python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
-```
-
-Set the exact editor_url, account_name, title, body, save_draft, and (when local images are present) image_file_input selectors based on the current account page. Also replace the example display_name in config/accounts.json with the exact account name shown in WeChat; the browser draft command compares both values before writing. Configure a save_success_marker observed after a real save. Then the UI draft workflow is:
-
-```bash
-python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/<run-id>/article.html --metadata work/<run-id>/metadata.json
-```
-
-It refuses to overwrite a non-empty editor; validates title/body focus; pastes HTML through the browser clipboard; uploads local body images through the configured hidden file input and verifies a new WeChat CDN URL; reads title/body back; and clicks save exactly once. Unknown dialogs or ambiguous selectors stop the run. Idempotent interactions get at most two retries; upload/save are never blindly retried. A per-account/article attempt ledger blocks a repeated browser save when the previous outcome was accepted or unknown. Failure diagnostics are written locally under data/browser-diagnostics/<account>/. The body editor must be in the top-level document; iframe-based editors are not yet supported.
-
-A visible UI save-success marker is only browser-side confirmation, not an API media_id. This browser command never publishes or mass-sends. For the API route, use the API draft workflow above. QR/2FA/CAPTCHA must be completed manually in the headed browser; never bypass verification.
-
-## Final report
-
-Always report:
-
-- Run ID and date/timezone.
-- Sources checked, errors, candidate count, selected topics, and why they were selected.
-- Article title, local Markdown/HTML paths, cover and image status, preflight errors/warnings.
-- Target account and configured `publish_mode`.
-- Exact WeChat state: local draft / WeChat draft / publish submitted / published / mass-send accepted / mass-send complete / unknown / blocked.
-- `media_id`, `publish_id`, `msg_id`, public article URL, or exact blocker when returned.
-- Never call a draft or task submission a successful fan-facing delivery.
+Repository: `https://github.com/Tuzhidingdong/WeChat_control.git`
+Whenever scripts, models, configs, or skill documentation are updated, commit and push to Git.

@@ -10,6 +10,7 @@ import json
 import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from scripts.dedup_checker import check_duplicate, record_draft_batch
 
 def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
@@ -96,6 +97,13 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
                         f"Pure-text shortcuts or omitting figures is strictly prohibited by specification!"
                     )
 
+            # Hard Security Assertion 3: Anti-Duplicate & Zero Historical Data Reuse Gate!
+            is_dup, dup_reason = check_duplicate(art, account_name)
+            if is_dup:
+                raise AssertionError(
+                    f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} '{art_title}' rejected by deduplication engine:\n{dup_reason}"
+                )
+
             prepared_articles.append({
                 "title": art.get("title", f"文章 {idx+1}"),
                 "author": art.get("author", account["display_name"]),
@@ -148,6 +156,8 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
             raise RuntimeError(f"WeChat backend returned error on save: {save_res}")
 
         appmsgid = save_res.get("appMsgId")
+        if appmsgid:
+            record_draft_batch(account_name, articles, appmsgid)
 
         # 3. Navigate to draft box and capture verification screenshot
         list_url = f"https://mp.weixin.qq.com/cgi-bin/appmsg?begin=0&count=10&type=77&action=list_card&token={token}&lang=zh_CN"

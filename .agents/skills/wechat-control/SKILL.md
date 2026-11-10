@@ -110,6 +110,44 @@ Implements the zero-token-cost pattern verified across our production workflows:
 
 ---
 
+---
+
+## Anti-Stale & Anti-Duplicate Content Protocol (防旧料复用与去重防重发硬性规范)
+
+### 🚨 核心原则：零历史数据复用、零同质化变体、全源头实时发现
+凡是为任何公众号生成日常草稿或正式推送内容时，**绝对禁止直接调取、复用本地历史缓存数据，严禁产生相同内容的重复推送或换皮/洗稿式变体！**
+
+### 1. 绝对禁止使用历史缓存旧料
+- **源头全新获取**：每次生成必须从最新学术期刊端点、权威科技新闻源或最新基金申报指南重新开始选题检索；
+- **历史数据封存**：本地 `data/literature_cache/` 中过往研究所下载的旧论文（如 Huo et al. 硅负极论文 `10.1038/s41563-023-01792-x` 等已使用素材），除作为只读比对靶标外，严禁作为新任务的生成源；
+- **禁止模板化套话复用**：严禁复制历史生成草稿的段落、分析观点或行文框架来拼凑新文章。
+
+### 2. 三层物理去重与防碰撞过滤体系 (Triple Deduplication Barrier)
+所有待提交生成的文章，必须通过 `scripts/dedup_checker.py` 进行前置核验，比对持久化发文历史底账（`data/editorial/history_ledger.json`）：
+1. **文献 DOI / 来源 URL 100% 硬碰撞拦截**：
+   - 凡 DOI 或权威原始链接在历史底账中已登记过的，0 容忍度永久排除，严禁二次作为主篇或核心素材推送；
+2. **标题多阶相似度熔断（相似度阈值 ≥ 60%）**：
+   - 剥离栏目前缀后，对核心题名执行 2-gram Jaccard 相似度与重合度分析；
+   - 相似度 ≥ 60% 的标题判定为同质化变体，直接触发熔断；
+3. **正文 3-gram 指纹与哈希去重熔断（重合度阈值 ≥ 40%）**：
+   - 基于纯文本去标点/HTML 标签后的 3-gram 滑动窗口特征集合计算 Jaccard 相似度；
+   - 重合度 ≥ 40% 或正文 SHA-256 哈希完全一致者，判定为洗稿/段落拼接，直接拦截。
+
+### 3. 双公众号跨账号正交独立铁律
+- **选题绝对独立**：【国科低碳视界】与【成核生长】必须保持各自领域专注度；
+- **同日互斥与严禁串号**：同一天内两个账号的全部 8 篇文章必须 100% 正交独立，严禁将同一篇文献略作修改分别提交给两个账号，严禁互换 Slot 伪装差异化。
+
+### 4. 代码级运行时断言拦截
+- 在 `scripts/multi_draft_builder.py` 提交草稿箱前的循环遍历中，强制执行：
+  ```python
+  is_dup, dup_reason = check_duplicate(art, account_name)
+  if is_dup:
+      raise AssertionError(f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} rejected:\n{dup_reason}")
+  ```
+- 违者在代码执行层面直接阻断并抛错，绝不允许绕过校验向微信后台推送草稿。
+
+---
+
 ## Mandatory 3-Stage Pipeline for Literature Articles (论文精读全流程硬性门禁)
 
 ### 🚨 绝不妥协的铁律（Non-Negotiable Hard Invariant）
