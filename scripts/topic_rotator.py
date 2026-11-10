@@ -101,6 +101,16 @@ def generate_daily_editorial_plan(account_key: str = "guoke_lowcarbon", day_inde
     print(f"[TopicRotator] Daily Plan generated: {plan_file}")
     return plan
 
+
+def select_daily_bundle(k_sub: int = 3, account_key: str = "guoke_lowcarbon") -> list[dict]:
+    """Compatibility wrapper used by the daily-draft pipeline."""
+    if k_sub < 1 or k_sub > 3:
+        raise ValueError("The current daily bundle supports one header plus one to three secondary articles.")
+    plan = generate_daily_editorial_plan(account_key=account_key)
+    slots = plan.get("slots", [])
+    return slots[:k_sub + 1]
+
+
 if __name__ == "__main__":
     p = generate_daily_editorial_plan()
     print(json.dumps(p, ensure_ascii=False, indent=2))

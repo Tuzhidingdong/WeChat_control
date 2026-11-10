@@ -12,17 +12,20 @@ import argparse
 import json
 import re
 import sys
+import subprocess
 from datetime import datetime, timezone
 from html import unescape
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 try:
     from .common import ROOT, html_to_text, read_json, sha256_text, write_json
     from .wechat_api import WeChatError, load_account
+    from .profile_card import extract_native_profile_card
 except ImportError:
     from common import ROOT, html_to_text, read_json, sha256_text, write_json
     from wechat_api import WeChatError, load_account
+    from profile_card import extract_native_profile_card
 
 AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "验证码", "安全验证", "二维码", "登录后继续")
 KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱", "我知道了", "插入话题卡片")
@@ -589,6 +592,13 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
         account = load_account(account_key, accounts_config)
         metadata = read_json(metadata_path)
         article_html = article_path.read_text(encoding="utf-8")
+        validator = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "preflight.py"), str(article_path),
+             "--metadata", str(metadata_path), "--account", account_key],
+            capture_output=True, text=True
+        )
+        if validator.returncode != 0:
+            raise ValueError("Preflight blocked browser draft creation: " + validator.stdout[-1200:])
         title = str(metadata.get("title","")).strip()
         if not title:
             raise ValueError("metadata.title is required")
@@ -791,6 +801,210 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 except Exception: pass
 
 
+
+def run_extract_profile_card(account_key: str, accounts_config: Path | None,
+                             collections_config: Path, browser_config: Path,
+                             headed: bool = False, no_interactive: bool = False,
+                             overwrite: bool = False) -> int:
+    """Read-only extraction of one native profile card from the configured test draft."""
+    try:
+        account = load_account(account_key, accounts_config)
+        collection_cfg = read_json(collections_config)
+        account_cfg = collection_cfg.get("accounts", {}).get(account_key)
+        if not account_cfg:
+            raise ValueError(f"No collection settings for account key: {account_key}")
+        appmsgid = str(account_cfg.get("source_appmsgid") or "").strip()
+        if not appmsgid.isdigit():
+            raise ValueError("The source test-draft appmsgid is missing or invalid")
+        target_path = Path(account_cfg.get("profile_card_template") or "")
+        if not target_path.parts or target_path.is_absolute():
+            raise ValueError("The configured profile-card output path is invalid")
+        target_path = (ROOT / target_path).resolve()
+        if not target_path.is_relative_to((ROOT / "data").resolve()):
+            raise ValueError("The profile-card template must be saved under the gitignored data/ directory")
+        if target_path.exists() and not overwrite:
+            print(json.dumps({
+                "status": "already_exists",
+                "account": account_key,
+                "source_appmsgid": appmsgid,
+                "profile_card_path": str(target_path),
+                "action": "Inspect the existing local template; pass --overwrite only to replace it intentionally."
+            }, ensure_ascii=False, indent=2))
+            return 4
+        browser_cfg = read_json(browser_config, default={})
+    except Exception as exc:
+        print(json.dumps({
+            "status": "configuration_error",
+            "account": account_key,
+            "error_type": type(exc).__name__,
+            "message": str(exc)[:300]
+        }, ensure_ascii=False, indent=2), file=sys.stderr)
+        return 2
+
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
+
+    context = None
+    with sync_playwright() as pw:
+        try:
+            context = _start_context(pw, profile, headless=not headed)
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1200)
+            used_headed_fallback = False
+            if needs_human(page_probe(page)):
+                if not headed:
+                    context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    used_headed_fallback = True
+                    if blocked:
+                        print(json.dumps({
+                            "status": "human_verification_required",
+                            "account": account_key,
+                            "action": "Complete QR/2FA in the headed browser, then rerun this read-only extraction."
+                        }, ensure_ascii=False, indent=2))
+                        return 3
+                elif no_interactive or not sys.stdin.isatty():
+                    print(json.dumps({
+                        "status": "human_verification_required",
+                        "account": account_key,
+                        "action": "Run interactively with --headed and complete verification."
+                    }, ensure_ascii=False, indent=2))
+                    return 3
+                else:
+                    input("Complete QR/2FA verification in the visible browser, then press Enter...")
+                    page.reload(wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(1000)
+
+            token = page.evaluate("""() => {
+              const current = new URL(location.href).searchParams.get("token");
+              if (current) return current;
+              for (const link of document.querySelectorAll('a[href*="token="]')) {
+                try {
+                  const value = new URL(link.href, location.href).searchParams.get("token");
+                  if (value) return value;
+                } catch (_) {}
+              }
+              return "";
+            }""")
+            if not token:
+                print(json.dumps({
+                    "status": "session_token_unavailable",
+                    "account": account_key,
+                    "action": "Run browser_control.py status for this account and confirm the official-account session is ready."
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            editor_query = urlencode({
+                "t": "media/appmsg_edit",
+                "action": "edit",
+                "type": "77",
+                "appmsgid": appmsgid,
+                "isMul": "1",
+                "replaceScene": "0",
+                "isSend": "0",
+                "isFreePublish": "0",
+                "token": token,
+                "lang": "zh_CN",
+            })
+            editor_url = "https://mp.weixin.qq.com/cgi-bin/appmsg?" + editor_query
+            page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1400)
+            opened_appmsgid = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
+            if opened_appmsgid != appmsgid:
+                print(json.dumps({
+                    "status": "source_draft_not_opened",
+                    "account": account_key,
+                    "source_appmsgid": appmsgid,
+                    "action": "The configured test draft did not open in the authenticated account; verify the draft exists and the correct profile is selected."
+                }, ensure_ascii=False, indent=2))
+                return 3
+            if needs_human(page_probe(page)):
+                print(json.dumps({
+                    "status": "human_verification_required",
+                    "account": account_key,
+                    "action": "The editor requested human verification; no page content was changed."
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            selectors = browser_cfg.get("selectors", {})
+            account_selector = selectors.get("account_name", "")
+            body_selector = selectors.get("profile_card_body") or selectors.get("body", "")
+            if not account_selector or not body_selector:
+                report = inspect_editor_page(page)
+                print(json.dumps({
+                    "status": "selectors_required",
+                    "account": account_key,
+                    "source_appmsgid": appmsgid,
+                    "candidates": report.get("candidates", []),
+                    "frames": report.get("frames", []),
+                    "required_local_browser_selectors": ["account_name", "profile_card_body (or body)"],
+                    "instruction": "Set these two selectors in config/browser.json from this authenticated editor page, then rerun. No draft content was changed."
+                }, ensure_ascii=False, indent=2))
+                return 4
+
+            account_locator = page.locator(account_selector)
+            if account_locator.count() != 1 or not account_locator.is_visible():
+                raise ValueError("Configured account_name selector is not unique and visible")
+            observed_account = normalize_text(account_locator.evaluate(
+                "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+            ))
+            verify_account_identity(str(account.get("display_name") or ""),
+                                    observed_account)
+
+            body_locator = page.locator(body_selector)
+            if body_locator.count() != 1 or not body_locator.is_visible():
+                raise ValueError("Configured body selector is not unique and visible; iframe editors need a frame-aware adapter")
+            body_html = body_locator.evaluate("(el) => el.innerHTML")
+            card_html = extract_native_profile_card(body_html)
+
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(card_html + "\n", encoding="utf-8")
+            import hashlib
+            digest = hashlib.sha256(card_html.encode("utf-8")).hexdigest()
+            manifest = {
+                "account_key": account_key,
+                "account_display_name": account.get("display_name"),
+                "source_appmsgid": appmsgid,
+                "captured_at": datetime.now(timezone.utc).isoformat(),
+                "sha256": digest,
+                "template_path": str(target_path.relative_to(ROOT)),
+                "status": "captured_from_authenticated_test_draft",
+                "secrets_stored": False,
+            }
+            write_json(target_path.with_suffix(".json"), manifest)
+            print(json.dumps({
+                "status": "profile_card_captured",
+                "account": account_key,
+                "source_appmsgid": appmsgid,
+                "profile_card_path": str(target_path),
+                "sha256": digest,
+                "headless_fallback_used": used_headed_fallback,
+                "page_modified": False
+            }, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            # Do not include raw browser exception text; it can contain a tokenized URL.
+            print(json.dumps({
+                "status": "profile_card_capture_failed",
+                "account": account_key,
+                "error_type": type(exc).__name__,
+                "message": "Inspect the account session, browser selectors, and editor frame layout. No publication or save action was issued."
+            }, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Headless-first, guarded WeChat browser automation")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -818,6 +1032,17 @@ def main() -> int:
     draft.add_argument("--no-interactive", action="store_true")
     draft.set_defaults(func=lambda a: run_draft(a.account, Path(a.accounts_config) if a.accounts_config else None,
         Path(a.browser_config), Path(a.article), Path(a.metadata), a.no_interactive))
+    capture = sub.add_parser("extract-profile-card")
+    capture.add_argument("--account", required=True)
+    capture.add_argument("--accounts-config")
+    capture.add_argument("--collections-config", default=str(ROOT / "config" / "collections.json"))
+    capture.add_argument("--browser-config", default=str(ROOT / "config" / "browser.json"))
+    capture.add_argument("--headed", action="store_true")
+    capture.add_argument("--no-interactive", action="store_true")
+    capture.add_argument("--overwrite", action="store_true")
+    capture.set_defaults(func=lambda a: run_extract_profile_card(
+        a.account, Path(a.accounts_config) if a.accounts_config else None,
+        Path(a.collections_config), Path(a.browser_config), a.headed, a.no_interactive, a.overwrite))
     args = parser.parse_args()
     return args.func(args)
 

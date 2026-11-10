@@ -107,7 +107,7 @@ def command_draft(args)->int:
     client=WeChatClient(account["app_id"],account["app_secret"],account["key"]);html_file=Path(args.article).resolve()
     html_text=html_file.read_text(encoding="utf-8");metadata_path=Path(args.metadata).resolve() if args.metadata else html_file.with_name("metadata.json")
     meta=read_json(metadata_path,default={})
-    validator=subprocess.run([sys.executable,str(ROOT/"scripts"/"preflight.py"),str(html_file),"--metadata",str(metadata_path)],capture_output=True,text=True)
+    validator=subprocess.run([sys.executable,str(ROOT/"scripts"/"preflight.py"),str(html_file),"--metadata",str(metadata_path),"--account",args.account],capture_output=True,text=True)
     if validator.returncode!=0:raise WeChatError("Preflight blocked draft creation: "+validator.stdout[-1200:])
     title=(args.title or meta.get("title") or "").strip();author=args.author or meta.get("author",account.get("author",""));digest=args.digest or meta.get("digest","")
     if not title:raise WeChatError("Article title missing")

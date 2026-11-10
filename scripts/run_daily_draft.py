@@ -1,14 +1,9 @@
-import re
-
-def count_chinese_chars(text: str) -> int:
-    """Counts Chinese characters (CJK Unified Ideographs)."""
-    return len(re.findall(r'[一-鿿]', text))
-
 """End-to-End Daily Multi-Article Draft Automation Script
 Chains: UCB Topic Selection -> Free Dual-Worker Drafting & Audit -> WeChat Multi-Article Ingestion
 Scheduled for daily 08:00 AM execution via Windows Task Scheduler.
 """
 from __future__ import annotations
+import re
 import sys
 import os
 import argparse
@@ -24,6 +19,37 @@ from scripts.render_wechat import render
 from scripts.multi_draft_builder import build_multi_article_draft
 from scripts.worker_orchestrator import orchestrate_daily_bundle, HAS_OPENCODE
 
+def count_chinese_chars(text: str) -> int:
+    """Counts Chinese characters (CJK Unified Ideographs)."""
+    return len(re.findall(r'[一-鿿]', text))
+
+
+
+COLLECTION_PILLAR_IDS = {
+    "scientific_agents", "computational_chemistry", "multiscale_simulation",
+    "scientific_ml", "research_data", "literature_manuscript", "industrial_rd",
+}
+
+
+def extract_collection_pillar_id(md_text: str, planned: str | None = None) -> str:
+    """Read the hidden machine marker emitted by the writer or an explicit plan."""
+    candidate = (planned or "").strip()
+    if not candidate:
+        match = re.search(
+            r"<!--\s*COLLECTION_PILLAR_ID:\s*([a-z_]+)\s*-->",
+            md_text,
+            flags=re.IGNORECASE,
+        )
+        candidate = match.group(1).strip().lower() if match else ""
+    if candidate not in COLLECTION_PILLAR_IDS:
+        raise ValueError(
+            "Article must provide one hidden COLLECTION_PILLAR_ID marker from: "
+            + ", ".join(sorted(COLLECTION_PILLAR_IDS))
+        )
+    return candidate
+
+
+
 def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, str, str]:
     """Extracts title, digest and clean markdown body."""
     lines = md_text.strip().split("\n")
@@ -36,6 +62,8 @@ def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, 
         stripped = line.strip()
         if stripped.startswith("# ") and title == fallback_title:
             title = stripped[2:].strip()
+            continue
+        if stripped.startswith("<!--") and "COLLECTION_PILLAR_ID:" in stripped:
             continue
         if stripped.startswith("> ") and not digest:
             digest = stripped[2:].strip()
@@ -60,7 +88,16 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
 
     # 1. Step 1: UCB Topic Selection
     print("[Pipeline Step 1/4] Running UCB Topic Selection...")
-    bundle_plan = select_daily_bundle(k_sub=3)
+    bundle_plan = select_daily_bundle(k_sub=3, account_key=account_name)
+    for item in bundle_plan:
+        item.setdefault("topic_name", str(item.get("pillar_name") or "Research topic") + " — " + str(item.get("domain_tag") or ""))
+        item.setdefault("slot_type", item.get("type", "secondary"))
+        item.setdefault("micro_tags", {
+            "domain": item.get("domain_tag", ""),
+            "angle": item.get("angle_tag", ""),
+            "headline_syntax": item.get("headline_syntax", ""),
+            "sentiment_archetype": item.get("sentiment_archetype", ""),
+        })
     plan_file = run_dir / "bundle_plan.json"
     with open(plan_file, "w", encoding="utf-8") as f:
         json.dump(bundle_plan, f, ensure_ascii=False, indent=2)
@@ -95,11 +132,13 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
 
         md_content = slot_file.read_text(encoding="utf-8")
         title, digest, body_md = extract_meta_from_markdown(md_content, item["topic_name"])
-        html_body = render(body_md)
+        pillar_id = extract_collection_pillar_id(md_content, item.get("collection_pillar_id"))
+        html_body = render(body_md, metadata={"account_key": account_name, "pillar_id": pillar_id})
 
         articles_data.append({
             "slot": idx,
             "type": "header" if idx == 1 else "secondary",
+            "pillar_id": pillar_id,
             "title": title,
             "digest": digest,
             "html_body": html_body,

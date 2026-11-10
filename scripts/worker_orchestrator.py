@@ -43,6 +43,8 @@ def run_free_writer_worker(project_root: str, slot_info: dict, output_file: Path
     prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
 You are an authoritative science & technology editor writing for the WeChat Official Account.
 Topic: {topic} ({slot_type.upper()})
+Planned collection pillar id: {slot_info.get("collection_pillar_id", "NOT_ASSIGNED - classify the finished article")}
+Use this exact collection pillar id in the generated metadata; do not invent or infer a different id.
 Domain: {micro_tags.get('domain', '')}
 Angle: {micro_tags.get('angle', '')}
 Headline Syntax: {micro_tags.get('headline_syntax', '')}
@@ -52,6 +54,11 @@ Write a comprehensive, professional Chinese WeChat article in Markdown format.
 CRITICAL WORD COUNT INVARIANT:
 - This is a {slot_type.upper()} article.
 - Total Chinese character count MUST be strictly at least {min_chars} characters (严格字数红线：主篇 >= 1500字，次篇 >= 1000字，绝不得偷工减料或简写).
+
+Collection routing metadata (mandatory, machine-readable, not reader-visible):
+- Add exactly one HTML comment near the top: <!-- COLLECTION_PILLAR_ID: <id> -->
+- Valid ids: scientific_agents, computational_chemistry, multiscale_simulation, scientific_ml, research_data, literature_manuscript, industrial_rd.
+- Choose the pillar that best matches the article's central subject. If slot_info contains collection_pillar_id, use that exact id; otherwise classify the finished article and use one valid id. Do not use the older topic-taxonomy id as a collection id.
 
 Formatting Requirements:
 1. Top column tag: `🏷️ 专栏：【论文精读】` (or 【开源工具】/【科技要闻】/【基金政策】).

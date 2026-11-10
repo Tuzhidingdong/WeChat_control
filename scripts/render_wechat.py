@@ -1,6 +1,11 @@
 from __future__ import annotations
-import argparse, html, re
+import argparse, html, re, sys
 from pathlib import Path
+try:
+    from .collections import build_publication_footer
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.collections import build_publication_footer
 
 STYLE = {
     "body": "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;color:#242424;font-size:16px;line-height:1.85;letter-spacing:.2px;word-break:normal;overflow-wrap:break-word;text-align:justify;text-justify:inter-ideograph;line-break:strict;",
@@ -341,7 +346,7 @@ def _render_math_block(tex: str) -> str:
     )
 
 
-def render(md: str) -> str:
+def render(md: str, metadata: dict | None = None, collections_config: str | Path | None = None) -> str:
     lines = md.splitlines()
     out = []
     i = 0
@@ -534,15 +539,37 @@ def render(md: str) -> str:
             i += 1
         out.append(f'<p style="{STYLE["p"]}">{inline(" ".join(buf))}</p>')
         
-    return '<section style="' + STYLE['body'] + 'max-width:720px;margin:0 auto;padding:12px 16px;">' + ''.join(out) + '</section>'
+    body_html = '<section style="' + STYLE['body'] + 'max-width:720px;margin:0 auto;padding:12px 16px;">' + ''.join(out) + '</section>'
+    meta = metadata or {}
+    account_key = str(meta.get("account_key") or "").strip()
+    pillar_id = str(meta.get("pillar_id") or "").strip()
+    if account_key or pillar_id:
+        if not account_key or not pillar_id:
+            raise ValueError("metadata.json must provide both account_key and pillar_id to add the account-specific footer")
+        footer, _ = build_publication_footer(account_key, pillar_id, collections_config)
+        body_html = body_html[:-len("</section>")] + footer + "</section>"
+    return body_html
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Render Markdown to WeChat-safe HTML with inline styles")
     p.add_argument("article")
     p.add_argument("--output")
+    p.add_argument("--metadata", help="Article metadata JSON; defaults to metadata.json beside the article")
+    p.add_argument("--account", help="Override metadata.account_key")
+    p.add_argument("--pillar-id", help="Override metadata.pillar_id")
+    p.add_argument("--collections-config", default=str(Path(__file__).resolve().parents[1] / "config" / "collections.json"))
     a = p.parse_args()
     src = Path(a.article).resolve()
-    body = render(src.read_text(encoding="utf-8"))
+    metadata_path = Path(a.metadata).resolve() if a.metadata else src.with_name("metadata.json")
+    metadata = {}
+    if metadata_path.is_file():
+        import json
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if a.account:
+        metadata["account_key"] = a.account
+    if a.pillar_id:
+        metadata["pillar_id"] = a.pillar_id
+    body = render(src.read_text(encoding="utf-8"), metadata=metadata, collections_config=a.collections_config)
     dest = Path(a.output).resolve() if a.output else src.with_suffix(".html")
     dest.write_text('<!doctype html><html><head><meta charset="utf-8"></head><body>' + body + '</body></html>', encoding="utf-8")
     print(f"Rendered: {dest}")

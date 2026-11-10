@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
+from scripts.collections import ensure_publication_footer
 
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
@@ -47,7 +48,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             context.close()
             raise RuntimeError(f"Session expired or failed to find token for {account_name}. Please re-authenticate.")
         token = m.group(1)
-        print(f"[MultiDraft] Session verified. Token: {token}")
+        print("[MultiDraft] Account session verified.")
 
         # 1. Fetch backend material items for cover binding (query up to 100 items to bypass figure uploads)
         res_mat = page.evaluate("""async (tok) => {
@@ -98,7 +99,15 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                     )
 
             # Hard Security Assertion 3: Anti-Duplicate & Zero Historical Data Reuse Gate!
-            is_dup, dup_reason = check_duplicate(art, account_name, ignore_appmsgid=update_appmsgid)
+            pillar_id = str(art.get("pillar_id") or "").strip()
+            if not pillar_id:
+                raise ValueError(
+                    f"Slot {idx+1} is missing pillar_id. Set it to one of the seven configured collection IDs; "
+                    "the publisher will not guess a category."
+                )
+            content_html, _ = ensure_publication_footer(art_content, account_name, pillar_id)
+            art_for_dedup = {**art, "html_body": content_html}
+            is_dup, dup_reason = check_duplicate(art_for_dedup, account_name, ignore_appmsgid=update_appmsgid)
             if is_dup:
                 raise AssertionError(
                     f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} '{art_title}' rejected by deduplication engine:\n{dup_reason}"
@@ -108,7 +117,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "title": art.get("title", f"文章 {idx+1}"),
                 "author": art.get("author", account["display_name"]),
                 "digest": art.get("digest", "")[:120],
-                "content": art.get("html_body", "<p>正文内容</p>"),
+                "content": content_html,
                 "file_id": fid,
                 "cdn_url": cdn
             })
