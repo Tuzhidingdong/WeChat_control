@@ -11,115 +11,306 @@ STYLE = {
     "img": "max-width:100%;height:auto;display:block;margin:18px auto;",
     "li": "margin:0 0 8px 0;text-align:justify;text-justify:inter-ideograph;",
     "table": "width:100%;border-collapse:collapse;margin:18px 0;font-size:14px;",
-    "math_block": "margin:20px 0;padding:16px 20px;background:#f6f8f7;border-radius:8px;border:1px solid #e2eae5;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,0.02);",
-    "math_font": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:18px;color:#1c2e2a;letter-spacing:.3px;line-height:1.6;",
-    "inline_math": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:1.05em;color:#1c2e2a;padding:0 2px;",
+    "math_block": "margin:18px auto;padding:12px 14px;background:#f8faf9;border-left:3px solid #218c72;border-radius:4px;text-align:center;max-width:100%;box-sizing:border-box;overflow-x:auto;",
+    "math_font": "display:inline-block;max-width:100%;font-family:Cambria,'Times New Roman',Georgia,serif;font-size:17px;color:#1c2e2a;letter-spacing:0;line-height:1.8;white-space:normal;overflow-wrap:anywhere;",
+    "inline_math": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:1em;color:#1c2e2a;padding:0 2px;line-height:1.5;white-space:normal;",
     "meta_card": "margin:22px 0;padding:14px 18px;background:#f8faf9;border-left:3px solid #218c72;border-radius:4px;font-size:14.5px;line-height:1.75;color:#333;box-shadow:0 1px 2px rgba(0,0,0,0.02);",
     "byline_box": "margin:32px 0 12px 0;padding:12px;background:#f9faf9;border-radius:4px;text-align:center;font-size:14px;color:#666;letter-spacing:1px;border:1px solid #edf2ef;",
     "column_pill": "display:inline-block;background:#e8f4f0;color:#1d7a63;font-size:13px;font-weight:600;padding:4px 12px;border-radius:16px;margin:4px 0 16px 0;letter-spacing:0.5px;",
     "code_pre": "background:#f6f8f7;padding:12px 14px;border-radius:6px;overflow-x:auto;font-family:Consolas,Menlo,Monaco,monospace;font-size:13.5px;line-height:1.55;color:#2c3e50;border:1px solid #e8ece9;margin:18px 0;"
 }
 
-def format_math_latex(tex: str) -> str:
-    s = tex.strip()
-    s = s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+_GREEK = {
+    "alpha": "<i>α</i>", "beta": "<i>β</i>", "gamma": "<i>γ</i>",
+    "delta": "<i>δ</i>", "epsilon": "<i>ε</i>", "varepsilon": "<i>ϵ</i>",
+    "zeta": "<i>ζ</i>", "eta": "<i>η</i>", "theta": "<i>θ</i>",
+    "vartheta": "<i>ϑ</i>", "iota": "<i>ι</i>", "kappa": "<i>κ</i>",
+    "lambda": "<i>λ</i>", "mu": "<i>μ</i>", "nu": "<i>ν</i>",
+    "xi": "<i>ξ</i>", "omicron": "<i>ο</i>", "pi": "<i>π</i>",
+    "varpi": "<i>ϖ</i>", "rho": "<i>ρ</i>", "varrho": "<i>ϱ</i>",
+    "sigma": "<i>σ</i>", "varsigma": "<i>ς</i>", "tau": "<i>τ</i>",
+    "upsilon": "<i>υ</i>", "phi": "<i>ϕ</i>", "varphi": "<i>φ</i>",
+    "chi": "<i>χ</i>", "psi": "<i>ψ</i>", "omega": "<i>ω</i>",
+    "Gamma": "Γ", "Delta": "Δ", "Theta": "Θ", "Lambda": "Λ",
+    "Xi": "Ξ", "Pi": "Π", "Sigma": "Σ", "Upsilon": "Υ",
+    "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
+}
 
-    # 1. Delimiters: clean sizing delimiters \left and \right
-    s = re.sub(r'\\left\s*\(', '(', s)
-    s = re.sub(r'\\right\s*\)', ')', s)
-    s = re.sub(r'\\left\s*\[', '[', s)
-    s = re.sub(r'\\right\s*\]', ']', s)
-    s = re.sub(r'\\left\s*\\\{', '{', s)
-    s = re.sub(r'\\right\s*\\\}', '}', s)
-    s = re.sub(r'\\left\s*\|', '|', s)
-    s = re.sub(r'\\right\s*\|', '|', s)
-    s = re.sub(r'\\left\s*\.', '', s)
-    s = re.sub(r'\\right\s*\.', '', s)
-    s = re.sub(r'\\left\b', '', s)
-    s = re.sub(r'\\right\b', '', s)
+_MATH_SYMBOLS = {
+    "cdots": "⋯", "dots": "…", "ldots": "…", "vdots": "⋮", "ddots": "⋱",
+    "times": "×", "otimes": "⊗", "pm": "±", "mp": "∓", "cdot": "·",
+    "ast": "∗", "star": "⋆", "div": "÷", "degree": "°",
+    "approx": "≈", "sim": "∼", "simeq": "≃", "cong": "≅", "equiv": "≡",
+    "ne": "≠", "neq": "≠", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥",
+    "ll": "≪", "gg": "≫", "infty": "∞", "propto": "∝", "partial": "∂",
+    "nabla": "∇", "ell": "ℓ", "hbar": "ℏ", "Re": "ℜ", "Im": "ℑ",
+    "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆",
+    "supset": "⊃", "supseteq": "⊇", "cap": "∩", "cup": "∪",
+    "forall": "∀", "exists": "∃", "emptyset": "∅",
+    "rightarrow": "→", "to": "→", "leftarrow": "←", "Rightarrow": "⇒",
+    "Leftarrow": "⇐", "Leftrightarrow": "⇔", "leftrightarrow": "↔",
+    "uparrow": "↑", "downarrow": "↓", "mapsto": "↦",
+    "{": "{", "}": "}", "|": "|", "%": "%", "_": "_", "#": "#",
+    "&": "&", "$": "$",
+}
 
-    # 2. Text / Roman fonts: \text{...}, \mathrm{...}, \rm{...}
-    s = re.sub(r'\\(?:text|mathrm|rm|operatorname)\{([^}]+)\}', r'\1', s)
-    s = re.sub(r'\\mathbf\{([^}]+)\}', r'<strong>\1</strong>', s)
+_MATH_OPERATORS = {
+    "sum": "∑", "prod": "∏", "coprod": "∐", "int": "∫",
+    "iint": "∬", "iiint": "∭", "oint": "∮",
+    "min": "min", "max": "max", "inf": "inf", "sup": "sup",
+    "lim": "lim", "limsup": "lim sup", "liminf": "lim inf",
+    "ln": "ln", "log": "log", "exp": "exp",
+    "sin": "sin", "cos": "cos", "tan": "tan", "cot": "cot",
+    "sec": "sec", "csc": "csc", "arcsin": "arcsin", "arccos": "arccos",
+    "arctan": "arctan", "det": "det", "deg": "deg", "Pr": "Pr",
+}
 
-    # 3. Operators: \sum, \prod, \int, \min, \max, etc.
-    operators = {
-        r'\sum': '∑', r'\prod': '∏', r'\coprod': '∐', r'\int': '∫', r'\iint': '∬', r'\iiint': '∭', r'\oint': '∮',
-        r'\nabla': '∇', r'\min': 'min', r'\max': 'max', r'\inf': 'inf', r'\sup': 'sup',
-        r'\lim': 'lim', r'\ln': 'ln', r'\log': 'log', r'\exp': 'exp',
-        r'\sin': 'sin', r'\cos': 'cos', r'\tan': 'tan', r'\cot': 'cot', r'\sec': 'sec', r'\csc': 'csc',
-        r'\det': 'det', r'\deg': 'deg'
-    }
-    for op, repl in operators.items():
-        s = re.sub(re.escape(op) + r'(?![a-zA-Z])', repl, s)
+_IGNORED_MATH_COMMANDS = {
+    "left", "right", "displaystyle", "textstyle", "scriptstyle",
+    "scriptscriptstyle", "limits", "nolimits", "quad", "qquad",
+    "enspace", "enskip", "hspace", "!",
+}
 
-    # 4. Fractions: \frac{a}{b} -> robust inline-table
-    def replace_frac(m):
-        num, den = m.group(1).strip(), m.group(2).strip()
+
+def _read_command(source: str, index: int) -> tuple[str, int]:
+    """Read a TeX command beginning at source[index] == backslash."""
+    j = index + 1
+    if j < len(source) and source[j].isalpha():
+        while j < len(source) and source[j].isalpha():
+            j += 1
+    elif j < len(source):
+        j += 1
+    return source[index + 1:j], j
+
+
+def _extract_group(source: str, index: int, opener: str = "{", closer: str = "}") -> tuple[str, int]:
+    """Return a balanced group and the first index after it."""
+    while index < len(source) and source[index].isspace():
+        index += 1
+    if index >= len(source) or source[index] != opener:
+        return "", index
+    depth = 1
+    j = index + 1
+    start = j
+    while j < len(source):
+        if source[j] == "\\":
+            # An escaped brace is content, not a group delimiter.
+            j += 2
+            continue
+        if source[j] == opener:
+            depth += 1
+        elif source[j] == closer:
+            depth -= 1
+            if depth == 0:
+                return source[start:j], j + 1
+        j += 1
+    # Malformed input: keep the unmatched opening delimiter visible.
+    return source[index:], len(source)
+
+
+def _fraction_html(numerator: str, denominator: str) -> str:
+    # Inline spans are more predictable than HTML tables in the WeChat editor.
+    # The underline belongs to the numerator's intrinsic width, never a 100%-wide row.
+    return (
+        '<span style="display:inline-block;vertical-align:middle;text-align:center;'
+        'line-height:1.12;margin:0 3px;max-width:100%;">'
+        '<span style="display:block;border-bottom:1px solid #1c2e2a;'
+        'padding:0 3px 2px;white-space:nowrap;">'
+        f'{numerator}</span>'
+        '<span style="display:block;padding:2px 3px 0;white-space:nowrap;">'
+        f'{denominator}</span></span>'
+    )
+
+
+def _parse_argument(source: str, index: int) -> tuple[str, int]:
+    while index < len(source) and source[index].isspace():
+        index += 1
+    if index >= len(source):
+        return "", index
+    if source[index] == "{":
+        inner, end = _extract_group(source, index)
+        return _parse_latex(inner), end
+    return _parse_atom(source, index)
+
+
+def _parse_command(source: str, index: int) -> tuple[str, int]:
+    command, j = _read_command(source, index)
+
+    if command in {"frac", "dfrac", "tfrac"}:
+        numerator, j = _parse_argument(source, j)
+        denominator, j = _parse_argument(source, j)
+        return _fraction_html(numerator, denominator), j
+
+    if command == "sqrt":
+        root_index = ""
+        while j < len(source) and source[j].isspace():
+            j += 1
+        if j < len(source) and source[j] == "[":
+            raw_index, j = _extract_group(source, j, "[", "]")
+            root_index = f'<sup style="font-size:.65em;">{_parse_latex(raw_index)}</sup>'
+        radicand, j = _parse_argument(source, j)
         return (
-            f'<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 4px;border:none;background:transparent;">'
-            f'<tr><td style="border:none;border-bottom:1.5px solid #1c2e2a;padding:1px 4px;text-align:center;font-size:0.88em;line-height:1.15;font-family:inherit;">{num}</td></tr>'
-            f'<tr><td style="border:none;padding:1px 4px;text-align:center;font-size:0.88em;line-height:1.15;font-family:inherit;">{den}</td></tr>'
-            f'</table>'
+            '<span style="display:inline-block;vertical-align:middle;white-space:nowrap;">'
+            f'{root_index}√<span style="text-decoration:overline;">{radicand}</span></span>',
+            j,
         )
-    for _ in range(2):
-        s = re.sub(r'\\frac\{([^{}]+)\}\{([^{}]+)\}', replace_frac, s)
 
-    # 5. Greek and Math Symbols (sorted by length descending with boundary check)
-    symbols = {
-        r'\cdots': '⋯', r'\dots': '…', r'\ldots': '…', r'\vdots': '⋮', r'\ddots': '⋱',
-        r'\Delta': 'Δ', r'\nabla': '∇', r'\pi': 'π', r'\gamma': '<i>γ</i>', r'\Gamma': 'Γ',
-        r'\mu': 'μ', r'\alpha': '<i>α</i>', r'\beta': '<i>β</i>', r'\theta': '<i>θ</i>', r'\Theta': 'Θ',
-        r'\sigma': '<i>σ</i>', r'\Sigma': 'Σ', r'\lambda': '<i>λ</i>', r'\Lambda': 'Λ',
-        r'\omega': '<i>ω</i>', r'\Omega': 'Ω', r'\phi': '<i>ϕ</i>', r'\Phi': 'Φ',
-        r'\psi': '<i>ψ</i>', r'\Psi': 'Ψ', r'\tau': '<i>τ</i>', r'\rho': '<i>ρ</i>',
-        r'\kappa': '<i>κ</i>', r'\epsilon': '<i>ε</i>', r'\varepsilon': '<i>ε</i>',
-        r'\zeta': '<i>ζ</i>', r'\eta': '<i>η</i>', r'\xi': '<i>ξ</i>', r'\Xi': 'Ξ',
-        r'\chi': '<i>χ</i>', r'\nu': '<i>ν</i>',
-        r'\times': '×', r'\pm': '±', r'\mp': '∓', r'\cdot': '·', r'\div': '÷',
-        r'\approx': '≈', r'\sim': '∼', r'\simeq': '≃', r'\cong': '≅', r'\equiv': '≡',
-        r'\ne': '≠', r'\neq': '≠', r'\le': '≤', r'\leq': '≤', r'\ge': '≥', r'\geq': '≥',
-        r'\ll': '≪', r'\gg': '≫', r'\infty': '∞', r'\propto': '∝', r'\partial': '∂',
-        r'\in': '∈', r'\notin': '∉', r'\subset': '⊂', r'\subseteq': '⊆', r'\cap': '∩', r'\cup': '∪',
-        r'\forall': '∀', r'\exists': '∃',
-        r'\rightarrow': '→', r'\to': '→', r'\leftarrow': '←',
-        r'\Rightarrow': '⇒', r'\Leftarrow': '⇐', r'\Leftrightarrow': '⇔',
-        r'\quad': '&nbsp;&nbsp;', r'\qquad': '&nbsp;&nbsp;&nbsp;&nbsp;',
-        r'\,': '&nbsp;', r'\;': '&nbsp;&nbsp;', r'\!': ''
+    if command in {"text", "textrm", "mbox"}:
+        raw, end = _extract_group(source, j)
+        return html.escape(raw, quote=False), end
+
+    if command == "mathbb":
+        raw, end = _extract_group(source, j)
+        double_struck = {"R": "ℝ", "Z": "ℤ", "Q": "ℚ", "C": "ℂ", "N": "ℕ"}
+        return html.escape(double_struck.get(raw.strip(), raw), quote=False), end
+
+    wrappers = {
+        "mathrm": ('<span style="font-style:normal;">', '</span>'),
+        "rm": ('<span style="font-style:normal;">', '</span>'),
+        "mathbf": ("<strong>", "</strong>"),
+        "boldsymbol": ("<strong>", "</strong>"),
+        "mathit": ("<i>", "</i>"),
+        "mathcal": ('<span style="font-family:serif;font-style:italic;">', '</span>'),
+        "overline": ('<span style="text-decoration:overline;">', '</span>'),
+        "underline": ('<span style="text-decoration:underline;">', '</span>'),
+        "vec": ('<span style="text-decoration:overline;">', '</span>'),
+        "hat": ('<span style="text-decoration:overline;">', '</span>'),
+        "bar": ('<span style="text-decoration:overline;">', '</span>'),
     }
-    sorted_symbols = sorted(symbols.items(), key=lambda x: len(x[0]), reverse=True)
-    for k, v in sorted_symbols:
-        pattern = re.escape(k) + r'(?![a-zA-Z])'
-        s = re.sub(pattern, v, s)
+    if command in wrappers:
+        content, end = _parse_argument(source, j)
+        before, after = wrappers[command]
+        return before + content + after, end
 
-    # 6. Superscripts and Subscripts
-    s = re.sub(r'\^\{([^}]+)\}', r'<sup>\1</sup>', s)
-    s = re.sub(r'\^([0-9a-zA-Z*+-]+)', r'<sup>\1</sup>', s)
-    s = re.sub(r'_\{([^}]+)\}', r'<sub>\1</sub>', s)
-    s = re.sub(r'_([0-9a-zA-Z*+-]+)', r'<sub>\1</sub>', s)
+    if command in _IGNORED_MATH_COMMANDS:
+        if command in {"quad", "qquad", "enspace", "enskip"}:
+            return "&nbsp;&nbsp;" if command != "qquad" else "&nbsp;&nbsp;&nbsp;&nbsp;", j
+        return "", j
 
-    # 7. Italicize standalone single variables
-    s = re.sub(r'(?<![<a-zA-Z/])([Grgq])(?![a-zA-Z>])', r'<i>\1</i>', s)
-    s = re.sub(r'Δ\s+', 'Δ', s)
-    s = re.sub(r'(?<=[ =,(])-(?=\d|\w|<)', '−', s)
-    return s
+    if command in _GREEK:
+        return _GREEK[command], j
+    if command in _MATH_SYMBOLS:
+        return html.escape(_MATH_SYMBOLS[command], quote=False), j
+    if command in _MATH_OPERATORS:
+        return f'<span style="font-style:normal;">{_MATH_OPERATORS[command]}</span>', j
+
+    # Preserve unknown commands instead of silently dropping scientific notation.
+    return html.escape("\\" + command, quote=False), j
+
+
+def _parse_atom(source: str, index: int) -> tuple[str, int]:
+    if index >= len(source):
+        return "", index
+    char = source[index]
+    if char == "\\":
+        return _parse_command(source, index)
+    if char == "{":
+        inner, end = _extract_group(source, index)
+        return _parse_latex(inner), end
+    return html.escape(char, quote=False), index + 1
+
+
+def _parse_latex(source: str) -> str:
+    out: list[str] = []
+    i = 0
+    while i < len(source):
+        char = source[i]
+        if char in "^_":
+            argument, end = _parse_argument(source, i + 1)
+            tag = "sup" if char == "^" else "sub"
+            out.append(f'<{tag} style="font-size:.72em;line-height:0;">{argument}</{tag}>')
+            i = max(end, i + 1)
+            continue
+        atom, end = _parse_atom(source, i)
+        out.append(atom)
+        i = max(end, i + 1)
+    return "".join(out)
+
+
+def format_math_latex(tex: str) -> str:
+    """Render a practical scientific-LaTeX subset to safe, inline HTML."""
+    source = tex.strip()
+    # Common model shorthand: gamma-star is often written as γ* rather than γ^*.
+    source = re.sub(r'(?<=[A-Za-z\u0370-\u03FF0-9])\*(?=\s*=)', '^*', source)
+    return _parse_latex(source)
+
+
+def _consume_command_expression(source: str, index: int) -> int:
+    """Find the end of a bare fraction/root command for inline equation recovery."""
+    command, j = _read_command(source, index)
+    if command in {"frac", "dfrac", "tfrac"}:
+        _, j = _extract_group(source, j)
+        _, j = _extract_group(source, j)
+    elif command == "sqrt":
+        while j < len(source) and source[j].isspace():
+            j += 1
+        if j < len(source) and source[j] == "[":
+            _, j = _extract_group(source, j, "[", "]")
+        _, j = _extract_group(source, j)
+    else:
+        return j
+    while j < len(source) and source[j] in "^_":
+        j += 1
+        while j < len(source) and source[j].isspace():
+            j += 1
+        if j < len(source) and source[j] == "{":
+            _, j = _extract_group(source, j)
+        elif j < len(source):
+            j += 1
+    return j
+
+
+def _is_bare_math_line(line: str) -> bool:
+    """Recognize an equation-only line that omitted Markdown math delimiters."""
+    value = line.strip()
+    if not value or re.search(r'[\u3400-\u9fff]', value):
+        return False
+    if not re.search(r'\\(?:frac|dfrac|tfrac|sqrt)\b', value):
+        return False
+    lhs = r'(?:[A-Za-z\u0370-\u03FF][A-Za-z0-9\u0370-\u03FF_{}^*]*\s*(?:=|≈|≃|≤|≥)\s*)?'
+    return bool(re.match(r'^\s*' + lhs + r'\\', value))
+
 
 def inline(text: str) -> str:
-    math_tokens = []
-    def save_math(m):
-        tex = m.group(1)
+    math_tokens: list[str] = []
+
+    def save_math(tex: str) -> str:
         formatted = format_math_latex(tex)
         math_tokens.append(f'<span style="{STYLE["inline_math"]}">{formatted}</span>')
         return f"__MATH_TOKEN_{len(math_tokens)-1}__"
 
-    text_sub = re.sub(r'\$([^$]+)\$', save_math, text)
+    # Explicit Markdown / LaTeX inline delimiters.
+    text_sub = re.sub(r'\$([^$]+)\$', lambda m: save_math(m.group(1)), text)
+    text_sub = re.sub(r'\\\((.+?)\\\)', lambda m: save_math(m.group(1)), text_sub)
+
+    # Recover the common bare form gamma-star = fraction when a writer omitted $...$.
+    bare_eq = re.compile(
+        r'(?<![A-Za-z0-9_])(?P<lhs>[A-Za-z\u0370-\u03FF][A-Za-z0-9\u0370-\u03FF_{}^*]*'
+        r'\s*(?:=|≈|≃|≤|≥)\s*)(?P<command>\\(?:frac|dfrac|tfrac|sqrt))'
+    )
+    pieces: list[str] = []
+    cursor = 0
+    for match in bare_eq.finditer(text_sub):
+        if match.start() < cursor:
+            continue
+        command_start = match.start("command")
+        expression_end = _consume_command_expression(text_sub, command_start)
+        if expression_end <= command_start:
+            continue
+        pieces.append(text_sub[cursor:match.start("lhs")])
+        pieces.append(save_math(text_sub[match.start("lhs"):expression_end]))
+        cursor = expression_end
+    if cursor:
+        pieces.append(text_sub[cursor:])
+        text_sub = "".join(pieces)
 
     s = html.escape(text_sub, quote=False)
-    s = re.sub(r'`([^`]+)`', r'<code style="background:#f3f4f4;padding:2px 4px;border-radius:3px;font-family:Consolas,monospace;">\1</code>', s)
+    s = re.sub(r'\x60([^\x60]+)\x60', r'<code style="background:#f3f4f4;padding:2px 4px;border-radius:3px;font-family:Consolas,monospace;">\1</code>', s)
     s = re.sub(r'\*\*([^*]+?)\*\*[:：]', r'<strong>\1：</strong>', s)
     s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
     s = re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<em>\1</em>', s)
     s = re.sub(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', r'<a href="\2" style="color:#1677a8;text-decoration:none;">\1</a>', s)
+
     def render_img_match(m):
         cap = m.group(1).strip()
         u = m.group(2).strip()
@@ -133,10 +324,18 @@ def inline(text: str) -> str:
 
     s = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', render_img_match, s)
 
-    # Restore math tokens
+    # Restore protected formula HTML after Markdown emphasis parsing.
     for idx, token in enumerate(math_tokens):
         s = s.replace(f"__MATH_TOKEN_{idx}__", token)
     return s
+
+
+def _render_math_block(tex: str) -> str:
+    return (
+        '<section style="' + STYLE["math_block"] + '"><div style="' +
+        STYLE["math_font"] + '">' + format_math_latex(tex) + '</div></section>'
+    )
+
 
 def render(md: str) -> str:
     lines = md.splitlines()
@@ -211,6 +410,31 @@ def render(md: str) -> str:
             formula_tex = " ".join(b for b in buf if b).strip()
             formatted = format_math_latex(formula_tex)
             out.append(f'<section style="{STYLE["math_block"]}"><div style="{STYLE["math_font"]}">{formatted}</div></section>')
+            i += 1
+            continue
+
+        # Display math: \[ ... \] (single-line or multi-line).
+        if line.startswith(r"\["):
+            first = line[2:]
+            if first.rstrip().endswith(r"\]"):
+                formula_tex = first.rstrip()[:-2].strip()
+                i += 1
+            else:
+                parts = [first] if first.strip() else []
+                i += 1
+                while i < len(lines) and not lines[i].strip().endswith(r"\]"):
+                    parts.append(lines[i].strip())
+                    i += 1
+                if i < len(lines):
+                    parts.append(lines[i].strip()[:-2].strip())
+                    i += 1
+                formula_tex = " ".join(part for part in parts if part).strip()
+            out.append(_render_math_block(formula_tex))
+            continue
+
+        # Recover an equation-only line that omitted math delimiters.
+        if _is_bare_math_line(line):
+            out.append(_render_math_block(line))
             i += 1
             continue
 

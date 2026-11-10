@@ -64,14 +64,17 @@ DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers
 
 ## Scientific Formula & Mathematical Rendering Engine
 
-WeChat ProseMirror strips `<script type="math/tex">` and does not support MathJax or MathML. The engine (`scripts/render_wechat.py`) translates LaTeX into native inline-block HTML formula cards:
-- **Display Math (`$$...$$`)**: Converted into centered container cards with `border-left: 3px solid #0052d9`, background `#f9fbfd`, font-family `Cambria, "Times New Roman", serif`, and proper vertical fraction alignment.
-- **Delimiter Unpacking & Boundary Protection**: Formally unpacks and strips LaTeX dynamic delimiters `\left( ... \right)` $\to$ `(...)`, `\left[` ... `\right]` $\to$ `[...]`, `\left\{` ... `\right\}` $\to$ `{...}`, and cleans dangling `\left.`/`\right.`. Applies negative lookahead assertion `(?![a-zA-Z])` on all short commands to eliminate collisions (such as `\le` accidentally matching the prefix of `\left`).
-- **Text & Roman Macro Cleaning**: Automatically unescapes `\text{...}`, `\mathrm{...}`, `\rm{...}`, `\operatorname{...}` into clean plaintext (e.g. `G_{\text{slab}}` $\to$ `G<sub>slab</sub>`).
-- **Greek & Mathematical Operators**: Comprehensive mapping of `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, `\sum` $\to$ `∑`, `\prod` $\to$ `∏`, `\partial` $\to$ `∂`, etc.
-- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`, `N_i` $\to$ `N<sub>i</sub>`).
-- **Robust Cross-Platform Inline Table Fractions**: Converts `\frac{a}{b}` into native micro-tables (`<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 4px;border:none;background:transparent;">` with `border-bottom: 1.5px solid #1c2e2a` on numerator cell), completely preventing WeChat ProseMirror from collapsing fractions into concatenated adjacent numbers (e.g. preventing `\frac{1}{2A}` from collapsing into `12A`).
-- **Inline Asterisk Protection**: Protects inline math (`$r^*$`) before Markdown regex runs, preventing WeChat or Markdown parsers from treating `*` as italics.
+WeChat article HTML cannot rely on MathJax, KaTeX runtime scripts, or MathML. The renderer therefore converts a practical scientific-LaTeX subset into inline-styled HTML that survives draft ingestion:
+
+- **Supported delimiters**: inline $...$ and \(...\); display $$...$$ and \[...\]. An equation-only line that accidentally omits delimiters (for example, γ* = \frac{Eslab - N · Ebulk}{2A}) is also recovered automatically.
+- **Brace-aware recursive parsing**: nested \frac, \dfrac, \tfrac, and \sqrt are parsed recursively. Subscripts and superscripts accept both braced and single-character arguments. Greek letters, common operators, relation symbols, spacing commands, and common text/font wrappers are supported.
+- **Safe fallback for unknown macros**: unsupported commands are preserved as readable literal text; they are never silently deleted. Do not invent a visual rendering for an unknown command.
+- **Intrinsic-width fractions**: fractions use inline-block <span> elements, not HTML tables. The numerator receives a bottom border whose width follows the numerator's content; no width:100% is applied to the fraction bar. Numerator and denominator remain vertically aligned within the surrounding text.
+- **Responsive display equations**: display formulas use a centered, width-constrained container. Long expressions may wrap within the available content width instead of forcing the article body wider than the mobile viewport.
+- **Markdown protection**: formula HTML is generated before Markdown emphasis conversion and restored afterward, so a star in γ*, r^*, or similar notation is not interpreted as Markdown italics.
+- **Preflight gate**: scripts/preflight.py reports an error if common raw LaTeX commands remain visible in the rendered article, preventing obviously unrendered \frac / \sqrt sequences from entering a draft.
+
+For reliable authoring, the writer should still prefer $...$ for inline equations and $$...$$ for standalone display equations. Bare-equation recovery is a safety net, not a substitute for correctly delimited mathematical source. Verify complex equations in an actual WeChat preview because the editor may normalize inline styles differently from a desktop browser.
 
 ---
 
