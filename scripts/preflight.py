@@ -3,16 +3,39 @@ import argparse,json,re
 from pathlib import Path
 try:
     from .common import read_json,write_json
+    from .collections import resolve_collection
 except ImportError:
-    from common import read_json,write_json
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.common import read_json,write_json
+    from scripts.collections import resolve_collection, CollectionConfigError
 def main()->int:
     p=argparse.ArgumentParser(description="Local WeChat article preflight; no network calls")
-    p.add_argument("html_file");p.add_argument("--metadata");p.add_argument("--report");a=p.parse_args()
+    p.add_argument("html_file");p.add_argument("--metadata");p.add_argument("--report");p.add_argument("--account");p.add_argument("--collections-config");a=p.parse_args()
     f=Path(a.html_file).resolve();raw=f.read_text(encoding="utf-8");meta=read_json(a.metadata or f.with_name("metadata.json"),default={})
     errors=[];warnings=[];title=meta.get("title","").strip();author=meta.get("author","");digest=meta.get("digest","")
     if not title:errors.append("WX010: title is empty in metadata.json")
     placeholders=("待编辑","请根据来源撰写","请先确定","（由编辑根据","仅供核验，不代表已核实全文","TODO","TBD")
     if any(marker in raw or marker in title for marker in placeholders):errors.append("WX900: article still contains template/agent placeholder text")
+    account_key=(a.account or meta.get("account_key") or "").strip()
+    pillar_id=(meta.get("pillar_id") or "").strip()
+    if account_key:
+        if not pillar_id:
+            errors.append("WX052: metadata.json is missing pillar_id for account-specific collection footer")
+        else:
+            try:
+                _,collection_account,collection=resolve_collection(account_key,pillar_id,a.collections_config)
+                album_id=re.search(r"[?&]album_id=([^&#]+)",collection["url"])
+                if not album_id or album_id.group(1) not in raw:
+                    errors.append("WX050: rendered article is missing the selected account's collection link")
+                if collection_account.get("biz_id") not in raw:
+                    errors.append("WX053: collection footer does not match the selected Official Account")
+                if raw.count("mp_profile_iframe_wrp") != 1:
+                    errors.append("WX051: article must contain exactly one native WeChat Official Account profile card")
+            except (CollectionConfigError, OSError, ValueError) as exc:
+                errors.append(f"WX054: collection configuration error: {exc}")
+    elif pillar_id:
+        errors.append("WX055: metadata.json has pillar_id but no account_key; two-account routing is ambiguous")
     formula_visible=re.sub(r"<pre\b[^>]*>.*?</pre>|<code\b[^>]*>.*?</code>"," ",raw,flags=re.I|re.S)
     if re.search(r"\\(?:frac|dfrac|tfrac|sqrt|Delta|gamma|alpha|beta|mathrm|operatorname)\b",formula_visible):errors.append("WX032: unrendered LaTeX command remains in visible article HTML")
     if len(title)>64:errors.append(f"WX011: title has {len(title)} chars (limit 64)")
