@@ -3,6 +3,7 @@ import unittest
 from scripts.collections import (
     CollectionConfigError,
     build_publication_footer,
+    build_collection_link_footer,
     ensure_publication_footer,
     load_collection_config,
     resolve_collection,
@@ -75,9 +76,15 @@ class CollectionMappingTests(unittest.TestCase):
                 config_path = Path(temp) / "collections.json"
                 config_path.write_text(json.dumps(config), encoding="utf-8")
                 body = "<section><p>Article body</p></section>"
-                completed, details = ensure_publication_footer(
-                    body, "guoke_lowcarbon", "scientific_agents", config_path
+                link_only, _ = build_collection_link_footer(
+                    "guoke_lowcarbon", "scientific_agents", config_path
                 )
+                partially_rendered = body + link_only
+                completed, details = ensure_publication_footer(
+                    partially_rendered, "guoke_lowcarbon", "scientific_agents", config_path
+                )
+                self.assertTrue(details["album_link_present_before"])
+                self.assertFalse(details["profile_card_present_before"])
                 self.assertIn("4776729754450182146", completed)
                 self.assertEqual(completed.count("mp_profile_iframe_wrp"), 1)
                 repeated, _ = ensure_publication_footer(
