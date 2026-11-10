@@ -3,12 +3,12 @@ import argparse,json,re
 from pathlib import Path
 try:
     from .common import read_json,write_json
-    from .collections import resolve_collection, CollectionConfigError
+    from .collections import resolve_collection, load_native_profile_card, CollectionConfigError
 except ImportError:
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts.common import read_json,write_json
-    from scripts.collections import resolve_collection, CollectionConfigError
+    from scripts.collections import resolve_collection, load_native_profile_card, CollectionConfigError
 def main()->int:
     p=argparse.ArgumentParser(description="Local WeChat article preflight; no network calls")
     p.add_argument("html_file");p.add_argument("--metadata");p.add_argument("--report");p.add_argument("--account");p.add_argument("--collections-config",default=str(Path(__file__).resolve().parents[1]/"config"/"collections.json"));a=p.parse_args()
@@ -35,6 +35,10 @@ def main()->int:
                     errors.append("WX053: collection footer does not match the selected Official Account")
                 if raw.count("mp_profile_iframe_wrp") != 1:
                     errors.append("WX051: article must contain exactly one native WeChat Official Account profile card")
+                else:
+                    expected_card, _ = load_native_profile_card(account_key, a.collections_config)
+                    if expected_card not in raw:
+                        errors.append("WX057: native profile card does not match the selected Official Account")
             except (CollectionConfigError, OSError, ValueError) as exc:
                 errors.append(f"WX054: collection configuration error: {exc}")
     elif pillar_id:
