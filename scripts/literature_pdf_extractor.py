@@ -49,25 +49,36 @@ class LiteraturePdfExtractor:
         pix.save(str(target))
 
     def _infer_figure_bbox(self, page: pymupdf.Page, caption_bbox: List[float], previous_caption_bottom: float) -> Optional[List[float]]:
-        """Infers figure bounding box using chem-literature's vector + image layout detection."""
+        """Infers complete figure bounding box by unifying vector drawings, images, and text labels."""
         if not caption_bbox:
             return None
         caption_top = float(caption_bbox[1])
-        lower = max(12.0, min(previous_caption_bottom, caption_top - 30.0))
+        header_limit = max(35.0, previous_caption_bottom)
         candidates = []
+
         try:
             for drawing in page.get_drawings():
-                rect = pymupdf.Rect(drawing.get("rect", (0, 0, 0, 0)))
-                if rect.width >= 24 and rect.height >= 12 and rect.width * rect.height >= 500 and lower - 2 <= rect.y0 and rect.y1 <= caption_top + 3:
-                    candidates.append(rect)
+                r = pymupdf.Rect(drawing.get("rect", (0, 0, 0, 0)))
+                if r.y1 <= caption_top + 1 and r.y0 >= header_limit:
+                    candidates.append(r)
+                elif r.y0 < header_limit and r.y1 > header_limit and r.y1 <= caption_top + 1:
+                    candidates.append(pymupdf.Rect(r.x0, header_limit + 1.0, r.x1, r.y1))
         except Exception:
             pass
+
         try:
             for image in page.get_images(full=True):
-                for rect in page.get_image_rects(image[0]):
-                    rect = pymupdf.Rect(rect)
-                    if rect.width > 15 and rect.height > 15 and lower - 2 <= rect.y0 and rect.y1 <= caption_top + 3:
-                        candidates.append(rect)
+                for r in page.get_image_rects(image[0]):
+                    r = pymupdf.Rect(r)
+                    if r.y1 <= caption_top + 2 and r.y0 >= header_limit:
+                        candidates.append(r)
+        except Exception:
+            pass
+
+        try:
+            for b in page.get_text("blocks"):
+                if b[1] >= header_limit and b[3] <= caption_top - 1.0:
+                    candidates.append(pymupdf.Rect(b[:4]))
         except Exception:
             pass
 
@@ -75,12 +86,16 @@ class LiteraturePdfExtractor:
             box = candidates[0]
             for rect in candidates[1:]:
                 box |= rect
-            result = self._clamp(page, [box.x0, box.y0, box.x1, min(box.y1, caption_top - 2)], margin=3.0)
-            if result and result[2] - result[0] > 30 and result[3] - result[1] > 30:
-                return result
+            crop_box = [
+                round(max(page.rect.x0 + 36.0, box.x0 - 4.0), 2),
+                round(max(header_limit + 1.0, box.y0 - 4.0), 2),
+                round(min(page.rect.x1 - 33.0, box.x1 + 4.0), 2),
+                round(min(caption_top - 2.0, box.y1 + 4.0), 2)
+            ]
+            if crop_box[2] > crop_box[0] + 30 and crop_box[3] > crop_box[1] + 30:
+                return crop_box
 
-        # Fallback to general page column bounds
-        return self._clamp(page, [page.rect.width * 0.05, max(lower, caption_top - page.rect.height * 0.55),
+        return self._clamp(page, [page.rect.width * 0.05, max(header_limit, caption_top - page.rect.height * 0.55),
                                   page.rect.width * 0.95, caption_top - 3], margin=0.0)
 
     def extract(self, pdf_path: str | Path, output_dir: str | Path, meta: Optional[dict] = None) -> Dict[str, Any]:
