@@ -16,8 +16,10 @@ This is not a content-spinning or full-article translation tool. Do not reproduc
 ## Multi-Account Architecture & Authentication
 
 Accounts are registered in `config/accounts.json` with dedicated persistent browser profiles:
-- **Profile 1**: `data/browser-profiles/research_subscription` (Token: `1040553549`, Account: 【成核生长】)
-- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Token: `1877498800`, Account: 【国科低碳视界】)
+- **Profile 1**: `data/browser-profiles/research_subscription` (Account: 【成核生长】)
+- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Account: 【国科低碳视界】)
+
+Never store or document a WeChat `token` query parameter. Runtime tokens are read from the authenticated local browser session only and must not be copied into configuration, logs, or Git history.
 
 ### Headless Persistence & Remote QR Scan Protocol
 1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
@@ -59,6 +61,45 @@ DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers
 3. **In-Place Draft Update (`sub=update`)**: When updating or fixing existing drafts, supports `update_appmsgid` parameter with `sub=update` and `isnew=0` to hot-update drafts directly in WeChat draft box without spawning duplicate draft cards. `scripts/dedup_checker.py` provides `ignore_appmsgid` parameter to prevent false-positive self-collision against history ledger.
 4. **Cover & Media Binding**: Automatically queries existing library media via `/cgi-bin/filepage?type=2` or uploads covers headless, binding `fileid{i}` and `cdn_url{i}` to each article slot without UI dialog interference.
 5. **Draft Verification**: Reads the draft list, takes high-res screenshots of the generated 4-article card, and deletes any stale single-article test drafts.
+
+---
+
+
+## Account-Specific Article Collections & Official Account Card Footer
+
+The two configured Official Accounts have independent album collections. Their public URLs are stored in `config/collections.json`; never share links between accounts:
+- `research_subscription` = 【成核生长】;
+- `guoke_lowcarbon` = 【国科低碳视界】.
+
+### Required article metadata
+Before rendering, `metadata.json` must contain:
+- `account_key`: exactly `research_subscription` or `guoke_lowcarbon`;
+- `pillar_id`: one of `scientific_agents`, `computational_chemistry`, `multiscale_simulation`, `scientific_ml`, `research_data`, `literature_manuscript`, or `industrial_rd`.
+
+The renderer reads this metadata automatically and appends the matching account-specific public album link. It then appends the native Official Account card captured for that same account. Do not hard-code album URLs in article prose or select a collection using topic text alone; the structured `pillar_id` and target account are authoritative. Missing or cross-account mappings are errors.
+
+### One-time native profile-card capture
+Each account has a dedicated local persistent browser profile and a test-draft `appmsgid` recorded in `config/collections.json`. The test drafts are read-only sources; extraction never clicks Save, Publish, or Mass-send.
+
+1. Run the command once for each account:
+
+       python scripts/browser_control.py extract-profile-card --account guoke_lowcarbon
+       python scripts/browser_control.py extract-profile-card --account research_subscription
+
+2. If the command reports `selectors_required`, use the returned visible editor candidates to set `selectors.account_name` and `selectors.body` in the local, gitignored `config/browser.json`. The account selector must match the configured `display_name` in `config/accounts.json`; the body selector must identify the editable article body. If the editor is iframe-based, stop; do not guess a selector or bypass the frame restriction.
+3. Rerun the extraction command. It opens the configured test draft through the already authenticated local session, reads its HTML, extracts exactly one `.mp_profile_iframe_wrp` component, and saves it under `data/profile-cards/`. The session token is used transiently in memory and is never saved or printed.
+4. Repeat for the other account. Each account must have its own native card template.
+
+### Render and preflight
+
+The article renderer automatically reads `work/<run-id>/metadata.json`:
+
+       python scripts/render_wechat.py work/<run-id>/article.md
+       python scripts/preflight.py work/<run-id>/article.html --metadata work/<run-id>/metadata.json --account <account-key>
+
+Preflight requires the correct account's album URL and exactly one native profile-card wrapper. Both the API draft route and browser draft route run this gate; a missing or mismatched footer blocks draft creation. The album URL in an article is only a reader navigation link; it does not itself add the article to the album. Album membership must be assigned using the Official Account album controls and verified separately.
+
+`config/collections.json` contains public links and account/draft identifiers only. Native card HTML, browser profiles, and capture manifests remain under the gitignored `data/` directory. Never commit test-draft HTML, cookies, AppIDs, AppSecrets, access tokens, or tokenized editor URLs.
 
 ---
 
