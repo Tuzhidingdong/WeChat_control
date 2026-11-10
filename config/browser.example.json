@@ -10,6 +10,7 @@
   "selectors": {
     "title": "",
     "body": "",
+    "profile_card_body": "",
     "author": "",
     "digest": "",
     "save_draft": "",
