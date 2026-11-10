@@ -74,13 +74,13 @@ def resolve_profile_card_path(account_key: str,
     return target
 
 
-def build_publication_footer(account_key: str, pillar_id: str,
-                             config_path: str | Path | None = None) -> tuple[str, dict]:
+def build_collection_link_footer(account_key: str, pillar_id: str,
+                                 config_path: str | Path | None = None) -> tuple[str, dict]:
     _, account, collection = resolve_collection(account_key, pillar_id, config_path)
     album_url = html.escape(collection["url"], quote=True)
     collection_name = html.escape(collection["name"])
     footer = (
-        '<section style="margin:30px 0 18px;padding:16px 14px;'
+        '<section data-wechat-collection-footer="1" style="margin:30px 0 18px;padding:16px 14px;'
         'border-top:1px solid #e6ebe8;border-bottom:1px solid #e6ebe8;'
         'text-align:center;line-height:1.8;">'
         '<p style="margin:0 0 6px;color:#68736e;font-size:13px;">继续阅读本专题</p>'
@@ -89,57 +89,88 @@ def build_publication_footer(account_key: str, pillar_id: str,
         f'查看「{collection_name}」合集 →</a></p>'
         '</section>'
     )
-    card_path = resolve_profile_card_path(account_key, config_path)
-    card_present = card_path.is_file()
-    if card_present:
-        card_html = card_path.read_text(encoding="utf-8").strip()
-        if PROFILE_CARD_CLASS not in card_html:
-            raise CollectionConfigError(
-                f"Saved profile-card template is missing .{PROFILE_CARD_CLASS}: {card_path}"
-            )
-        if re.search(r"<\\s*script|\\son[a-z]+\\s*=|javascript:", card_html, flags=re.IGNORECASE):
-            raise CollectionConfigError("Profile-card template contains active script/event markup")
-        footer += card_html
     return footer, {
         "account_key": account_key,
         "account_display_name": account.get("display_name"),
         "pillar_id": pillar_id,
         "collection_name": collection["name"],
         "collection_url": collection["url"],
-        "profile_card_present": card_present,
-        "profile_card_path": str(card_path),
+        "account_biz_id": account["biz_id"],
     }
 
 
-
-def ensure_publication_footer(article_html: str, account_key: str, pillar_id: str,
-                              config_path: str | Path | None = None) -> tuple[str, dict]:
-    """Guarantee one correct account-specific album link and native profile card."""
-    footer, details = build_publication_footer(account_key, pillar_id, config_path)
-    if not details["profile_card_present"]:
+def load_native_profile_card(account_key: str,
+                             config_path: str | Path | None = None) -> tuple[str, Path]:
+    card_path = resolve_profile_card_path(account_key, config_path)
+    if not card_path.is_file():
         raise CollectionConfigError(
             f"Native profile card has not been captured for account {account_key}; "
             f"run browser_control.py extract-profile-card --account {account_key}"
         )
+    card_html = card_path.read_text(encoding="utf-8").strip()
+    if card_html.count(PROFILE_CARD_CLASS) != 1:
+        raise CollectionConfigError(
+            f"Saved native profile card must contain exactly one .{PROFILE_CARD_CLASS} wrapper"
+        )
+    if re.search(r"<\s*script|\son[a-z]+\s*=|javascript:", card_html, flags=re.IGNORECASE):
+        raise CollectionConfigError("Profile-card template contains active script/event markup")
+    return card_html, card_path
 
+
+def build_publication_footer(account_key: str, pillar_id: str,
+                             config_path: str | Path | None = None) -> tuple[str, dict]:
+    link_html, details = build_collection_link_footer(account_key, pillar_id, config_path)
+    card_path = resolve_profile_card_path(account_key, config_path)
+    card_present = card_path.is_file()
+    if card_present:
+        card_html, _ = load_native_profile_card(account_key, config_path)
+    else:
+        card_html = ""
+    details["profile_card_present"] = card_present
+    details["profile_card_path"] = str(card_path)
+    return link_html + card_html, details
+
+
+def ensure_publication_footer(article_html: str, account_key: str, pillar_id: str,
+                              config_path: str | Path | None = None) -> tuple[str, dict]:
+    """Add only missing footer pieces; reject duplicates or cross-account markup."""
+    link_html, details = build_collection_link_footer(account_key, pillar_id, config_path)
+    card_html, card_path = load_native_profile_card(account_key, config_path)
     _, account, collection = resolve_collection(account_key, pillar_id, config_path)
     album_match = re.search(r"[?&]album_id=([^&#]+)", collection["url"])
     album_id = album_match.group(1) if album_match else ""
-    has_album = bool(album_id and album_id in article_html)
-    has_account_biz = account.get("biz_id", "") in article_html
+    if not album_id:
+        raise CollectionConfigError(f"No album_id in collection mapping: {account_key}/{pillar_id}")
+
+    album_count = article_html.count(album_id)
     card_count = article_html.count(PROFILE_CARD_CLASS)
+    if album_count > 1 or card_count > 1:
+        raise CollectionConfigError("Article contains duplicate collection URLs or native profile cards")
 
-    if has_album or card_count:
-        if has_album and article_html.count(album_id) == 1 and has_account_biz and card_count == 1:
-            return article_html, details
-        raise CollectionConfigError(
-            "Article already contains a partial, duplicate, or cross-account footer; "
-            "refusing to append another one."
-        )
+    if album_count == 1 and account.get("biz_id", "") not in article_html:
+        raise CollectionConfigError("Existing collection link belongs to a different Official Account")
+    if card_count == 1 and card_html not in article_html:
+        raise CollectionConfigError("Existing native profile card does not match the selected account template")
 
-    closing_body = re.search(r"</body\s*>", article_html, flags=re.IGNORECASE)
-    if closing_body:
-        result = article_html[:closing_body.start()] + footer + article_html[closing_body.start():]
-    else:
-        result = article_html.rstrip() + footer
-    return result, details
+    additions = []
+    if album_count == 0:
+        additions.append(link_html)
+    if card_count == 0:
+        additions.append(card_html)
+
+    if additions:
+        addition_html = "".join(additions)
+        closing_body = re.search(r"</body\s*>", article_html, flags=re.IGNORECASE)
+        if closing_body:
+            article_html = article_html[:closing_body.start()] + addition_html + article_html[closing_body.start():]
+        else:
+            article_html = article_html.rstrip() + addition_html
+
+    details.update({
+        "profile_card_present": True,
+        "profile_card_path": str(card_path),
+        "album_link_present_before": album_count == 1,
+        "profile_card_present_before": card_count == 1,
+        "footer_completed": True,
+    })
+    return article_html, details
