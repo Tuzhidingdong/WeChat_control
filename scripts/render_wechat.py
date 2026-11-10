@@ -24,35 +24,81 @@ def format_math_latex(tex: str) -> str:
     s = tex.strip()
     s = s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
-    # Fractions: \frac{a}{b} -> HTML fraction
-    def replace_frac(m):
-        num, den = m.group(1), m.group(2)
-        return (
-            f'<span style="display:inline-block;vertical-align:middle;text-align:center;margin:0 4px;">'
-            f'<span style="display:block;border-bottom:1.5px solid #1c2e2a;padding:0 3px;line-height:1.1;font-size:0.85em;">{num}</span>'
-            f'<span style="display:block;padding:0 3px;line-height:1.1;font-size:0.85em;">{den}</span>'
-            f'</span>'
-        )
-    s = re.sub(r'\\frac\{([^}]+)\}\{([^}]+)\}', replace_frac, s)
+    # 1. Delimiters: clean sizing delimiters \left and \right
+    s = re.sub(r'\\left\s*\(', '(', s)
+    s = re.sub(r'\\right\s*\)', ')', s)
+    s = re.sub(r'\\left\s*\[', '[', s)
+    s = re.sub(r'\\right\s*\]', ']', s)
+    s = re.sub(r'\\left\s*\\\{', '{', s)
+    s = re.sub(r'\\right\s*\\\}', '}', s)
+    s = re.sub(r'\\left\s*\|', '|', s)
+    s = re.sub(r'\\right\s*\|', '|', s)
+    s = re.sub(r'\\left\s*\.', '', s)
+    s = re.sub(r'\\right\s*\.', '', s)
+    s = re.sub(r'\\left\b', '', s)
+    s = re.sub(r'\\right\b', '', s)
 
-    # Greek and math symbols
-    symbols = {
-        r'\Delta': 'Δ', r'\pi': 'π', r'\gamma': '<i>γ</i>', r'\mu': 'μ',
-        r'\alpha': '<i>α</i>', r'\beta': '<i>β</i>', r'\theta': '<i>θ</i>', r'\sigma': '<i>σ</i>',
-        r'\lambda': '<i>λ</i>', r'\omega': '<i>ω</i>', r'\times': '×', r'\pm': '±',
-        r'\le': '≤', r'\ge': '≥', r'\ne': '≠', r'\approx': '≈',
-        r'\infty': '∞', r'\cdot': '·', r'\partial': '∂'
+    # 2. Text / Roman fonts: \text{...}, \mathrm{...}, \rm{...}
+    s = re.sub(r'\\(?:text|mathrm|rm|operatorname)\{([^}]+)\}', r'\1', s)
+    s = re.sub(r'\\mathbf\{([^}]+)\}', r'<strong>\1</strong>', s)
+
+    # 3. Operators: \sum, \prod, \int, \min, \max, etc.
+    operators = {
+        r'\sum': '∑', r'\prod': '∏', r'\coprod': '∐', r'\int': '∫', r'\iint': '∬', r'\iiint': '∭', r'\oint': '∮',
+        r'\nabla': '∇', r'\min': 'min', r'\max': 'max', r'\inf': 'inf', r'\sup': 'sup',
+        r'\lim': 'lim', r'\ln': 'ln', r'\log': 'log', r'\exp': 'exp',
+        r'\sin': 'sin', r'\cos': 'cos', r'\tan': 'tan', r'\cot': 'cot', r'\sec': 'sec', r'\csc': 'csc',
+        r'\det': 'det', r'\deg': 'deg'
     }
-    for k, v in symbols.items():
-        s = s.replace(k, v)
+    for op, repl in operators.items():
+        s = re.sub(re.escape(op) + r'(?![a-zA-Z])', repl, s)
 
-    # Superscripts and subscripts
+    # 4. Fractions: \frac{a}{b} -> robust inline-table
+    def replace_frac(m):
+        num, den = m.group(1).strip(), m.group(2).strip()
+        return (
+            f'<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 4px;border:none;background:transparent;">'
+            f'<tr><td style="border:none;border-bottom:1.5px solid #1c2e2a;padding:1px 4px;text-align:center;font-size:0.88em;line-height:1.15;font-family:inherit;">{num}</td></tr>'
+            f'<tr><td style="border:none;padding:1px 4px;text-align:center;font-size:0.88em;line-height:1.15;font-family:inherit;">{den}</td></tr>'
+            f'</table>'
+        )
+    for _ in range(2):
+        s = re.sub(r'\\frac\{([^{}]+)\}\{([^{}]+)\}', replace_frac, s)
+
+    # 5. Greek and Math Symbols (sorted by length descending with boundary check)
+    symbols = {
+        r'\cdots': '⋯', r'\dots': '…', r'\ldots': '…', r'\vdots': '⋮', r'\ddots': '⋱',
+        r'\Delta': 'Δ', r'\nabla': '∇', r'\pi': 'π', r'\gamma': '<i>γ</i>', r'\Gamma': 'Γ',
+        r'\mu': 'μ', r'\alpha': '<i>α</i>', r'\beta': '<i>β</i>', r'\theta': '<i>θ</i>', r'\Theta': 'Θ',
+        r'\sigma': '<i>σ</i>', r'\Sigma': 'Σ', r'\lambda': '<i>λ</i>', r'\Lambda': 'Λ',
+        r'\omega': '<i>ω</i>', r'\Omega': 'Ω', r'\phi': '<i>ϕ</i>', r'\Phi': 'Φ',
+        r'\psi': '<i>ψ</i>', r'\Psi': 'Ψ', r'\tau': '<i>τ</i>', r'\rho': '<i>ρ</i>',
+        r'\kappa': '<i>κ</i>', r'\epsilon': '<i>ε</i>', r'\varepsilon': '<i>ε</i>',
+        r'\zeta': '<i>ζ</i>', r'\eta': '<i>η</i>', r'\xi': '<i>ξ</i>', r'\Xi': 'Ξ',
+        r'\chi': '<i>χ</i>', r'\nu': '<i>ν</i>',
+        r'\times': '×', r'\pm': '±', r'\mp': '∓', r'\cdot': '·', r'\div': '÷',
+        r'\approx': '≈', r'\sim': '∼', r'\simeq': '≃', r'\cong': '≅', r'\equiv': '≡',
+        r'\ne': '≠', r'\neq': '≠', r'\le': '≤', r'\leq': '≤', r'\ge': '≥', r'\geq': '≥',
+        r'\ll': '≪', r'\gg': '≫', r'\infty': '∞', r'\propto': '∝', r'\partial': '∂',
+        r'\in': '∈', r'\notin': '∉', r'\subset': '⊂', r'\subseteq': '⊆', r'\cap': '∩', r'\cup': '∪',
+        r'\forall': '∀', r'\exists': '∃',
+        r'\rightarrow': '→', r'\to': '→', r'\leftarrow': '←',
+        r'\Rightarrow': '⇒', r'\Leftarrow': '⇐', r'\Leftrightarrow': '⇔',
+        r'\quad': '&nbsp;&nbsp;', r'\qquad': '&nbsp;&nbsp;&nbsp;&nbsp;',
+        r'\,': '&nbsp;', r'\;': '&nbsp;&nbsp;', r'\!': ''
+    }
+    sorted_symbols = sorted(symbols.items(), key=lambda x: len(x[0]), reverse=True)
+    for k, v in sorted_symbols:
+        pattern = re.escape(k) + r'(?![a-zA-Z])'
+        s = re.sub(pattern, v, s)
+
+    # 6. Superscripts and Subscripts
     s = re.sub(r'\^\{([^}]+)\}', r'<sup>\1</sup>', s)
     s = re.sub(r'\^([0-9a-zA-Z*+-]+)', r'<sup>\1</sup>', s)
     s = re.sub(r'_\{([^}]+)\}', r'<sub>\1</sub>', s)
     s = re.sub(r'_([0-9a-zA-Z*+-]+)', r'<sub>\1</sub>', s)
 
-    # Italicize standalone single variables
+    # 7. Italicize standalone single variables
     s = re.sub(r'(?<![<a-zA-Z/])([Grgq])(?![a-zA-Z>])', r'<i>\1</i>', s)
     s = re.sub(r'Δ\s+', 'Δ', s)
     s = re.sub(r'(?<=[ =,(])-(?=\d|\w|<)', '−', s)

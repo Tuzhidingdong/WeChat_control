@@ -12,7 +12,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 
-def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
+def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
     accounts_file = Path("config/accounts.json")
     if not accounts_file.exists():
@@ -98,7 +98,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
                     )
 
             # Hard Security Assertion 3: Anti-Duplicate & Zero Historical Data Reuse Gate!
-            is_dup, dup_reason = check_duplicate(art, account_name)
+            is_dup, dup_reason = check_duplicate(art, account_name, ignore_appmsgid=update_appmsgid)
             if is_dup:
                 raise AssertionError(
                     f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} '{art_title}' rejected by deduplication engine:\n{dup_reason}"
@@ -116,16 +116,16 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
         # 2. Native Multi-Article POST via in-page session
         print(f"[MultiDraft] Injecting bundle of {len(prepared_articles)} articles into WeChat backend...")
         save_res = page.evaluate("""async (payload) => {
-            const { tok, articles } = payload;
+            const { tok, articles, update_id } = payload;
             const fd = new FormData();
             fd.append('token', tok);
             fd.append('lang', 'zh_CN');
             fd.append('f', 'json');
             fd.append('ajax', '1');
-            fd.append('AppMsgId', '');
+            fd.append('AppMsgId', update_id ? update_id.toString() : '');
             fd.append('count', articles.length.toString());
             fd.append('articlenum', articles.length.toString());
-            fd.append('isnew', '1');
+            fd.append('isnew', update_id ? '0' : '1');
             fd.append('operate_from', '0');
 
             articles.forEach((art, idx) => {
@@ -142,13 +142,14 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
                 fd.append('auto_gen_digest' + idx, '0');
             });
 
-            const url = '/cgi-bin/operate_appmsg?t=ajax-response&sub=create&type=77&token=' + tok + '&lang=zh_CN';
+            const sub_act = update_id ? 'update' : 'create';
+            const url = '/cgi-bin/operate_appmsg?t=ajax-response&sub=' + sub_act + '&type=77&token=' + tok + '&lang=zh_CN';
             const resp = await fetch(url, {
                 method: 'POST',
                 body: fd
             });
             return await resp.json();
-        }""", {"tok": token, "articles": prepared_articles})
+        }""", {"tok": token, "articles": prepared_articles, "update_id": update_appmsgid})
 
         print(f"[MultiDraft] Ingest result: {save_res}")
         if save_res.get("base_resp", {}).get("ret") != 0 and save_res.get("ret") != "0":

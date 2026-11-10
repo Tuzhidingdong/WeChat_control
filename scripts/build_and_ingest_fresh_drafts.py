@@ -779,7 +779,7 @@ def assemble_and_ingest():
     ]
     
     print("[*] Ingesting multi-article draft into 【国科低碳视界】...")
-    res_guoke = build_multi_article_draft("guoke_lowcarbon", guoke_articles)
+    res_guoke = build_multi_article_draft("guoke_lowcarbon", guoke_articles, update_appmsgid="100000255")
     print(f"[+] Guoke Ingest Result: {res_guoke}")
     
     # 2. Assembling for Research Subscription (成核生长)
@@ -840,7 +840,7 @@ def assemble_and_ingest():
     ]
     
     print("[*] Ingesting multi-article draft into 【成核生长】...")
-    res_chenghue = build_multi_article_draft("research_subscription", chenghue_articles)
+    res_chenghue = build_multi_article_draft("research_subscription", chenghue_articles, update_appmsgid="100000276")
     print(f"[+] Chenghue Ingest Result: {res_chenghue}")
 
     return {

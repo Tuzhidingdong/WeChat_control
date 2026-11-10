@@ -83,7 +83,7 @@ def save_ledger(data: dict):
     LEDGER_PATH.parent.mkdir(parents=True, exist_ok=True)
     LEDGER_PATH.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
-def check_duplicate(article: dict, account_name: str) -> tuple[bool, str]:
+def check_duplicate(article: dict, account_name: str, ignore_appmsgid: Optional[str | int] = None) -> tuple[bool, str]:
     """Checks a candidate article against historical ledger.
     Returns (is_duplicate: bool, reason: str).
     """
@@ -105,6 +105,9 @@ def check_duplicate(article: dict, account_name: str) -> tuple[bool, str]:
     cand_hash = hashlib.sha256(_normalize_text(cand_body).encode("utf-8")).hexdigest()
 
     for r in records:
+        if ignore_appmsgid and str(r.get("appmsgid")) == str(ignore_appmsgid):
+            continue
+            
         r_title = r.get("title", "")
         r_doi = r.get("doi", "")
         r_hash = r.get("content_hash", "")
