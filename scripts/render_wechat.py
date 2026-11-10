@@ -73,7 +73,18 @@ def inline(text: str) -> str:
     s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
     s = re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<em>\1</em>', s)
     s = re.sub(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', r'<a href="\2" style="color:#1677a8;text-decoration:none;">\1</a>', s)
-    s = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', lambda m: '<img alt="' + m.group(1) + '" src="" data-local-path="' + html.escape(m.group(2), quote=True) + '" style="' + STYLE['img'] + '"/>', s)
+    def render_img_match(m):
+        cap = m.group(1).strip()
+        u = m.group(2).strip()
+        img_src = u if u.startswith(('http://', 'https://', '//')) else ''
+        local_attr = f' data-local-path="{html.escape(u, quote=True)}"' if not img_src else ''
+        base_style = STYLE["img"]
+        img_tag = f'<img alt="{html.escape(cap, quote=True)}" src="{img_src}"{local_attr} style="{base_style}border-radius:6px;box-shadow:0 2px 5px rgba(0,0,0,0.03);"/>'
+        if cap:
+            return f'<section style="margin:22px 0;text-align:center;">{img_tag}<div style="font-size:13.5px;line-height:1.65;color:#666;margin:8px auto 0 auto;padding:0 8px;text-align:justify;background:#fafbfa;border-radius:4px;padding:6px 12px;border:1px solid #f0f2f0;">{inline(cap)}</div></section>'
+        return img_tag
+
+    s = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', render_img_match, s)
 
     # Restore math tokens
     for idx, token in enumerate(math_tokens):

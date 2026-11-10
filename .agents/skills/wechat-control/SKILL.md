@@ -96,6 +96,23 @@ Implements the zero-token-waste pattern verified in `chem-literacy`:
 
 ---
 
+---
+
+## Structured Literature Harvesting & Typesetting Engine (chem-literature Integration)
+
+Follows the programmatic decomposition strategy proven in chem-literature:
+1. **Scholarly Discovery & WebVPN Penetration (scripts/literature_harvester.py)**:
+   - Discovers authentic 2024-2026 original research from top publishers (Nature, Science, Wiley, Elsevier, ACS) via OpenAlex / Crossref.
+   - Bypasses subscription barriers using institutional WebVPN cookies (cookies/*.json) or direct headless CDP rendering.
+2. **Programmatic Asset Decomposition**:
+   - Dissects target paper into structured paper_bundle.json: Metadata, Abstract, Structured Sections, High-Res Figures, and Original Captions.
+   - Eliminates LLM hallucination and guesswork by providing exact ground-truth figures and subpanel captions.
+3. **Automated WeChat CDN Ingestion & Typesetting (scripts/literature_typesetter.py)**:
+   - Automatically uploads local figures to the WeChat media library (/cgi-bin/filetransfer), securing permanent official https://mmbiz.qpic.cn/... URLs.
+   - Translates and formats full-depth articles with embedded figures, Chinese translated subpanel captions, LaTeX formula cards, and clean human by-lines (Header strictly >= 1500 chars).
+   - Ingests atomically into WeChat Draft Box without DOM flakiness.
+
+---
 ## Daily Scheduled Execution & Safety Invariant
 
 - **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
