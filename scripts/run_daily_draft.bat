@@ -1,18 +1,23 @@
 @echo off
 chcp 65001 >nul
-echo ========================================================
-echo   WeChat Official Account Daily Draft Automation
-echo ========================================================
 cd /d "E:\Agent\WeChat"
 
-echo [*] Starting daily multi-article draft generation for 【国科低碳视界】...
-python scripts\run_daily_draft.py --account guoke_lowcarbon
+if not exist "data\logs" mkdir "data\logs"
 
-echo.
-echo [*] Starting daily multi-article draft generation for 【成核生长】...
-python scripts\run_daily_draft.py --account research_subscription
+set "LOGFILE=data\logs\scheduler.log"
+echo ======================================================== >> "%LOGFILE%"
+echo   WeChat Official Account Daily Draft Automation >> "%LOGFILE%"
+echo   Triggered at %date% %time% >> "%LOGFILE%"
+echo ======================================================== >> "%LOGFILE%"
 
-echo.
-echo ========================================================
-echo Daily draft job for both accounts finished at %date% %time%.
-echo ========================================================
+echo [*] Starting daily multi-article draft generation for 【国科低碳视界】... >> "%LOGFILE%"
+python scripts\run_daily_draft.py --account guoke_lowcarbon >> "%LOGFILE%" 2>&1
+
+echo. >> "%LOGFILE%"
+echo [*] Starting daily multi-article draft generation for 【成核生长】... >> "%LOGFILE%"
+python scripts\run_daily_draft.py --account research_subscription >> "%LOGFILE%" 2>&1
+
+echo. >> "%LOGFILE%"
+echo ======================================================== >> "%LOGFILE%"
+echo Daily draft job finished at %date% %time% >> "%LOGFILE%"
+echo ======================================================== >> "%LOGFILE%"

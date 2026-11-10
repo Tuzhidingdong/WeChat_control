@@ -9,6 +9,22 @@ TAXONOMY_FILE = Path("config/topics_taxonomy.json")
 ANALYTICS_DIR = Path("data/analytics")
 EDITORIAL_DIR = Path("data/editorial")
 
+COLLECTION_PILLAR_MAP = {
+    "literature_translation": "literature_manuscript",
+    "github_opensource": "scientific_agents",
+    "global_tech_news": "industrial_rd",
+    "domestic_science_news": "research_data",
+    "policy_interpretation": "research_data",
+    "academic_gossip_trends": "literature_manuscript",
+    "scientific_agents": "scientific_agents",
+    "computational_chemistry": "computational_chemistry",
+    "multiscale_simulation": "multiscale_simulation",
+    "scientific_ml": "scientific_ml",
+    "research_data": "research_data",
+    "literature_manuscript": "literature_manuscript",
+    "industrial_rd": "industrial_rd",
+}
+
 def load_taxonomy() -> dict:
     if not TAXONOMY_FILE.exists():
         raise FileNotFoundError(f"Missing {TAXONOMY_FILE}")
@@ -56,6 +72,7 @@ def generate_daily_editorial_plan(account_key: str = "guoke_lowcarbon", day_inde
         "slot": 1,
         "type": "header",
         "pillar_id": header_pillar["id"],
+        "collection_pillar_id": COLLECTION_PILLAR_MAP.get(header_pillar["id"], "literature_manuscript"),
         "pillar_name": header_pillar["name"],
         "domain_tag": best_domain,
         "angle_tag": best_angle,
@@ -77,6 +94,7 @@ def generate_daily_editorial_plan(account_key: str = "guoke_lowcarbon", day_inde
             "slot": i,
             "type": "secondary",
             "pillar_id": pillar["id"],
+            "collection_pillar_id": COLLECTION_PILLAR_MAP.get(pillar["id"], "research_data"),
             "pillar_name": pillar["name"],
             "domain_tag": s_domain,
             "angle_tag": s_angle,

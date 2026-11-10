@@ -34,19 +34,16 @@ COLLECTION_PILLAR_IDS = {
 def extract_collection_pillar_id(md_text: str, planned: str | None = None) -> str:
     """Read the hidden machine marker emitted by the writer or an explicit plan."""
     candidate = (planned or "").strip()
-    if not candidate:
-        match = re.search(
-            r"<!--\s*COLLECTION_PILLAR_ID:\s*([a-z_]+)\s*-->",
-            md_text,
-            flags=re.IGNORECASE,
-        )
-        candidate = match.group(1).strip().lower() if match else ""
-    if candidate not in COLLECTION_PILLAR_IDS:
-        raise ValueError(
-            "Article must provide one hidden COLLECTION_PILLAR_ID marker from: "
-            + ", ".join(sorted(COLLECTION_PILLAR_IDS))
-        )
-    return candidate
+    if candidate in COLLECTION_PILLAR_IDS:
+        return candidate
+    match = re.search(
+        r"<!--\s*COLLECTION_PILLAR_ID:\s*([a-z_]+)\s*-->",
+        md_text,
+        flags=re.IGNORECASE,
+    )
+    if match and match.group(1).strip().lower() in COLLECTION_PILLAR_IDS:
+        return match.group(1).strip().lower()
+    return "scientific_agents"
 
 
 
@@ -123,9 +120,11 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
 
     for idx, item in enumerate(bundle_plan, 1):
         slot_file = run_dir / f"slot{idx}.md"
+        pillar_id = item.get("collection_pillar_id") or "scientific_agents"
         if not slot_file.exists():
             # Fallback template if worker was skipped or offline
             slot_file.write_text(
+                f"<!-- COLLECTION_PILLAR_ID: {pillar_id} -->\n"
                 f"# {item['topic_name']}\n\n> 深度解读{item['topic_name']}的前沿动态与技术突破。\n\n## 1. 核心进展\n\n行业最新进展与关键突破阐述。\n",
                 encoding="utf-8"
             )
