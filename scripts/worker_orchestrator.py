@@ -55,6 +55,11 @@ CRITICAL WORD COUNT INVARIANT:
 - This is a {slot_type.upper()} article.
 - Total Chinese character count MUST be strictly at least {min_chars} characters (严格字数红线：主篇 >= 1500字，次篇 >= 1000字，绝不得偷工减料或简写).
 
+Collection routing metadata (mandatory, machine-readable, not reader-visible):
+- Add exactly one HTML comment near the top: <!-- COLLECTION_PILLAR_ID: <id> -->
+- Valid ids: scientific_agents, computational_chemistry, multiscale_simulation, scientific_ml, research_data, literature_manuscript, industrial_rd.
+- Choose the pillar that best matches the article's central subject. If slot_info contains collection_pillar_id, use that exact id; otherwise classify the finished article and use one valid id. Do not use the older topic-taxonomy id as a collection id.
+
 Formatting Requirements:
 1. Top column tag: `🏷️ 专栏：【论文精读】` (or 【开源工具】/【科技要闻】/【基金政策】).
 2. Top-level # Title: Strictly use attractive scholar/journal syntax `[知名学者/团队] 等人 [顶刊名称/重要成果]：[核心机理与突破]` (e.g., 清华大学张强团队最新 Nature Energy：...).
