@@ -225,10 +225,26 @@ def render(md: str) -> str:
             out.append(f'<{tag} style="padding-left:24px;margin:0 0 18px 0;">' + ''.join(items) + f'</{tag}>')
             continue
 
+        # Image block: ![caption](url)
+        if line.startswith('!['):
+            m_img = re.match(r'^!\[([^\]]*)\]\(([^)]+)\)', line)
+            if m_img:
+                cap = m_img.group(1).strip()
+                u = m_img.group(2).strip()
+                img_src = u if u.startswith(('http://', 'https://', '//')) else ''
+                img_p = f'<p style="text-align:center;margin:22px 0 6px 0;"><img data-src="{img_src}" src="{img_src}" style="max-width:100%;height:auto;display:block;margin:0 auto;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,0.06);"/></p>'
+                if cap:
+                    cap_p = f'<p style="font-size:13.5px;line-height:1.65;color:#555;margin:0 auto 22px auto;padding:8px 12px;background:#f8faf9;border-radius:4px;text-align:justify;border:1px solid #edf2ef;letter-spacing:0.2px;"><strong>{inline(cap)}</strong></p>'
+                    out.append(img_p + cap_p)
+                else:
+                    out.append(img_p)
+                i += 1
+                continue
+
         # Paragraph
         buf = [line]
         i += 1
-        while i < len(lines) and lines[i].strip() and not re.match(r'^(#{1,3} |>|\| |[-*+] |\d+[.)] |\$\$|```|---)', lines[i].strip()) and not (lines[i].strip().startswith('文献信息：') or lines[i].strip().startswith('项目信息：') or lines[i].strip().startswith('文件信息：') or lines[i].strip().startswith('🏷️')):
+        while i < len(lines) and lines[i].strip() and not re.match(r'^(#{1,3} |>|\| |[-*+] |\d+[.)] |\$\$|```|---|!\[)', lines[i].strip()) and not (lines[i].strip().startswith('文献信息：') or lines[i].strip().startswith('项目信息：') or lines[i].strip().startswith('文件信息：') or lines[i].strip().startswith('🏷️')):
             buf.append(lines[i].strip())
             i += 1
         out.append(f'<p style="{STYLE["p"]}">{inline(" ".join(buf))}</p>')

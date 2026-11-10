@@ -59,16 +59,30 @@ def build_multi_article_draft(account_name: str, articles: list[dict]) -> dict:
             print("[MultiDraft] Warning: No materials found in account library, using default placeholders.")
             materials = [{"file_id": 0, "cdn_url": ""}]
 
+        # Strictly exclude in-article figures (named fig_*.png) from being used as article covers!
+        cover_materials = [m for m in materials if not m.get("name", "").startswith("fig_")]
+        if not cover_materials:
+            cover_materials = materials
+
         prepared_articles = []
         for idx, art in enumerate(articles):
-            m_item = materials[idx % len(materials)]
+            explicit_fid = art.get("file_id")
+            explicit_cdn = art.get("cdn_url")
+            if explicit_fid and explicit_cdn:
+                fid = explicit_fid
+                cdn = explicit_cdn
+            else:
+                m_item = cover_materials[idx % len(cover_materials)]
+                fid = m_item.get("file_id", 0)
+                cdn = m_item.get("cdn_url", "")
+
             prepared_articles.append({
                 "title": art.get("title", f"文章 {idx+1}"),
                 "author": art.get("author", account["display_name"]),
                 "digest": art.get("digest", "")[:120],
                 "content": art.get("html_body", "<p>正文内容</p>"),
-                "file_id": m_item.get("file_id", 0),
-                "cdn_url": m_item.get("cdn_url", "")
+                "file_id": fid,
+                "cdn_url": cdn
             })
 
         # 2. Native Multi-Article POST via in-page session
