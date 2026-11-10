@@ -7,7 +7,7 @@ description: "Daily AI/science news discovery, source-backed Chinese article wri
 
 ## Mission
 
-Operate a source-first editorial, multi-article drafting, and publishing workflow for WeChat Official Accounts (e.g. 【成核生长】 `gh_6d97c5e2ef5b`, 【国科低碳视界】 `gh_735490c8b72d`). The system discovers scientific and technological literature/news, selects high-impact topics via a 4-dimensional micro-tagging UCB recommendation engine, drafts articles using free OpenCode Go dual-workers (`writer` + `reviewer`), renders mobile-optimized scientific cards (supporting clean math formulas $\Delta G^*$, $r^*$, $\Delta g_v$), injects 1 Header + 3 Sub multi-article drafts into the WeChat backend via headless Playwright, and enables scheduled daily 08:00 AM draft creation with one-click mobile publication.
+Operate a source-first editorial, multi-article drafting, and publishing workflow for WeChat Official Accounts (e.g. 【成核生长】 `gh_6d97c5e2ef5b`, 【国科低碳视界】 `gh_735490c8b72d`). The system discovers scientific and technological literature/news, selects high-impact topics via a 4-dimensional micro-tagging UCB recommendation engine, drafts articles using free OpenCode Go dual-workers (`writer` + `reviewer`), renders mobile-optimized scientific cards (supporting clean math formulas $\Delta G^*$, $r^*$, $\Delta g_v$, and robust vertical table fractions), injects 1 Header + 3 Sub multi-article drafts into the WeChat backend via headless Playwright, and enables scheduled daily 01:00 AM draft creation with one-click mobile publication.
 
 This is not a content-spinning or full-article translation tool. Do not reproduce entire copyrighted news articles or papers. Extract and explain verifiable facts in original Chinese prose, preserve source attribution, and separate reporting from analysis.
 
@@ -56,8 +56,9 @@ To guarantee publication-grade depth and avoid shallow content:
 DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers intercepting mouse clicks and dynamic `js_readonly` timing locks. The solidified pipeline uses direct in-page session injection:
 1. **Atomic Ingestion**: Once the Playwright session navigates to WeChat Home/Draft Box, it executes an in-page `window.fetch('/cgi-bin/operate_appmsg?t=ajax-response&sub=create&type=77&token=' + token, ...)` with full multipart form data.
 2. **Zero DOM Flakiness**: All 4 articles (1 Header + 3 Sub) are committed simultaneously in ~200ms with `ret: '0'`.
-3. **Cover & Media Binding**: Automatically queries existing library media via `/cgi-bin/filepage?type=2` or uploads covers headless, binding `fileid{i}` and `cdn_url{i}` to each article slot without UI dialog interference.
-4. **Draft Verification**: Reads the draft list, takes high-res screenshots of the generated 4-article card, and deletes any stale single-article test drafts.
+3. **In-Place Draft Update (`sub=update`)**: When updating or fixing existing drafts, supports `update_appmsgid` parameter with `sub=update` and `isnew=0` to hot-update drafts directly in WeChat draft box without spawning duplicate draft cards. `scripts/dedup_checker.py` provides `ignore_appmsgid` parameter to prevent false-positive self-collision against history ledger.
+4. **Cover & Media Binding**: Automatically queries existing library media via `/cgi-bin/filepage?type=2` or uploads covers headless, binding `fileid{i}` and `cdn_url{i}` to each article slot without UI dialog interference.
+5. **Draft Verification**: Reads the draft list, takes high-res screenshots of the generated 4-article card, and deletes any stale single-article test drafts.
 
 ---
 
@@ -65,8 +66,11 @@ DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers
 
 WeChat ProseMirror strips `<script type="math/tex">` and does not support MathJax or MathML. The engine (`scripts/render_wechat.py`) translates LaTeX into native inline-block HTML formula cards:
 - **Display Math (`$$...$$`)**: Converted into centered container cards with `border-left: 3px solid #0052d9`, background `#f9fbfd`, font-family `Cambria, "Times New Roman", serif`, and proper vertical fraction alignment.
-- **Greek & Mathematical Symbols**: Automatically converts `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, etc.
-- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`).
+- **Delimiter Unpacking & Boundary Protection**: Formally unpacks and strips LaTeX dynamic delimiters `\left( ... \right)` $\to$ `(...)`, `\left[` ... `\right]` $\to$ `[...]`, `\left\{` ... `\right\}` $\to$ `{...}`, and cleans dangling `\left.`/`\right.`. Applies negative lookahead assertion `(?![a-zA-Z])` on all short commands to eliminate collisions (such as `\le` accidentally matching the prefix of `\left`).
+- **Text & Roman Macro Cleaning**: Automatically unescapes `\text{...}`, `\mathrm{...}`, `\rm{...}`, `\operatorname{...}` into clean plaintext (e.g. `G_{\text{slab}}` $\to$ `G<sub>slab</sub>`).
+- **Greek & Mathematical Operators**: Comprehensive mapping of `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, `\sum` $\to$ `∑`, `\prod` $\to$ `∏`, `\partial` $\to$ `∂`, etc.
+- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`, `N_i` $\to$ `N<sub>i</sub>`).
+- **Robust Cross-Platform Inline Table Fractions**: Converts `\frac{a}{b}` into native micro-tables (`<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 4px;border:none;background:transparent;">` with `border-bottom: 1.5px solid #1c2e2a` on numerator cell), completely preventing WeChat ProseMirror from collapsing fractions into concatenated adjacent numbers (e.g. preventing `\frac{1}{2A}` from collapsing into `12A`).
 - **Inline Asterisk Protection**: Protects inline math (`$r^*$`) before Markdown regex runs, preventing WeChat or Markdown parsers from treating `*` as italics.
 
 ---
@@ -87,7 +91,7 @@ $$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{D
 
 ---
 
-## OpenCode Go Free Dual-Worker Delegation Architecture (0-Token Cost Pipeline)
+## OpenCode Go Free Multi-Model Delegation Architecture (0-Token Cost Pipeline)
 
 Implements the zero-token-cost pattern verified across our production workflows:
 - **0-Token Local Computing**:
@@ -95,7 +99,7 @@ Implements the zero-token-cost pattern verified across our production workflows:
   - **Traffic & Feedback Analysis**: Pure local API / JSON statistics ingestion (`scripts/analytics_collector.py`), **0 Token**;
   - **PDF Native Deconstruction**: PyMuPDF vector/drawing bounding box inference & 250 DPI rendering, **0 Token**;
   - **WeChat Academic Typesetting Engine**: LaTeX formula card synthesis, Chinese typography & inline colon absorption (`scripts/render_wechat.py`), **0 Token**.
-- **Worker A (`writer`)**: Uses 100% free models (`crouton-alpha-free` or `beam-free`) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
+- **Worker A (`writer`)**: Uses 100% free models (`crouton-alpha-free`, `beam-free`, `longcat-free`, `iceman-free` with automatic 4-stage cascade fallback) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
 - **Worker B (`reviewer` - Safety & Grounding Audit Gate 终审安全门禁)**:
   - Uses free models (`crouton-alpha-free` / `beam-free`, read-only explore mode);
   - Mandatory 4-dimension audit before draft ingestion:
@@ -105,10 +109,6 @@ Implements the zero-token-cost pattern verified across our production workflows:
     4. **格式完整性审查**：排查未闭合占位符、破损代码块与孤立段首标点。
   - Output machine-parseable verdict: `AUDIT_STATUS: PASS | FAIL` into `review_report.md`.
 - **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to zero ($0.00 bill).
-
----
-
----
 
 ---
 
@@ -194,7 +194,7 @@ flowchart TD
   - High-res rasterization at 250 DPI (`_render`), exporting pristine composite figures (`fig_{i}_pdf.png`).
 - **Text & Caption Matching**:
   - Extracts text blocks via `page.get_text("blocks")`.
-  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?)", re.I)`.
+  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?) ", re.I)`.
   - Captures full untruncated Abstract on page 1.
 - **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
 
