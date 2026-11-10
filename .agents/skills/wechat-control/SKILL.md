@@ -39,6 +39,19 @@ To guarantee publication-grade depth and avoid shallow content:
 - **Secondary Articles (次篇 Slots 2-4)**: Strictly **>= 1000 Chinese characters each** (前沿全球要闻、国自然/重点专项深度申报指南、高星开源科研工具实操教程).
 - **Automated Gate**: Both OpenCode Worker prompts and the daily automation pipeline (`scripts/run_daily_draft.py`) enforce this rule via `count_chinese_chars()`. If any article falls short, it must be expanded prior to backend ingestion.
 
+### High-Impact Headline & Attribution Standards (国内高传播力标题与真实著录规范)
+1. **Scholar & Journal Headline Syntax**:
+   - Primary format: `[知名学者/权威团队] 等人 [顶刊名称/重大成果]：[核心发现与机理]` (e.g. `清华大学张强团队最新 Nature Energy：揭示全固态锂电池界面非经典演化动力学`).
+   - Strongly resonates with domestic researcher circles and significantly elevates Click-Through Rate (CTR).
+2. **Authentic Academic Citations (文献/项目真实著录)**:
+   - Articles must feature clean metadata blocks (`文献信息：`, `项目信息：`, `文件信息：`) citing real authors (e.g. 马骏，张强 等), real journals, authentic DOIs (e.g. `10.1038/...`), and official GitHub repositories.
+   - **Zero Prompt Tips**: Exclude all artificial "微信不支持外链" or "长按复制" notes.
+   - **Strict Zero Disclosure**: NEVER disclose or mention private personal handles (e.g. user GitHub account) or local disk directory paths.
+3. **Clean Human By-lines (自然学术落款署名)**:
+   - Use clean, realistic 2-3 character human names without artificial nicknames or parenthetical roleplay decorators:
+     `撰文：林晨    审核：张斌    编辑：沈青`
+   - Rendered in a clean, subtle centered footer box.
+
 ### Solidified Native Session Ingestion Protocol (`scripts/multi_draft_builder.py`)
 DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers intercepting mouse clicks and dynamic `js_readonly` timing locks. The solidified pipeline uses direct in-page session injection:
 1. **Atomic Ingestion**: Once the Playwright session navigates to WeChat Home/Draft Box, it executes an in-page `window.fetch('/cgi-bin/operate_appmsg?t=ajax-response&sub=create&type=77&token=' + token, ...)` with full multipart form data.

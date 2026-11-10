@@ -50,11 +50,19 @@ CRITICAL WORD COUNT INVARIANT:
 - Total Chinese character count MUST be strictly at least {min_chars} characters (严格字数红线：主篇 >= 1500字，次篇 >= 1000字，绝不得偷工减料或简写).
 
 Formatting Requirements:
-1. Top-level # Title that strictly matches the Angle and Headline Syntax.
-2. An engaging blockquote `> ...` introduction / digest summarizing core insights.
-3. 3-4 structured sections with `## ` headers, deep technical depth, detailed mechanisms, clear data/logic.
-4. If chemistry/physics/math is involved, use standard LaTeX formulas (`$$ ... $$` for centered equations, `$ ... $` for inline math) with proper Greek letters and notation.
-5. End with a forward-looking takeaway and actionable conclusions.
+1. Top column tag: `🏷️ 专栏：【论文精读】` (or 【开源工具】/【科技要闻】/【基金政策】).
+2. Top-level # Title: Strictly use attractive scholar/journal syntax `[知名学者/团队] 等人 [顶刊名称/重要成果]：[核心机理与突破]` (e.g., 清华大学张强团队最新 Nature Energy：...).
+3. An engaging blockquote `> ...` introduction / digest summarizing core insights.
+4. 3-4 structured sections with `## ` headers, deep technical depth, detailed mechanisms, clear data/logic.
+5. If chemistry/physics/math is involved, use standard LaTeX formulas (`$$ ... $$` for centered equations, `$ ... $` for inline math) with proper Greek letters and notation.
+6. Natural technical takeaway without superficial marketing clichés.
+7. Authentic Metadata Card:
+   - For literature: `文献信息：` with 论文 title, authors (e.g. 马骏，张强 等), 期刊, 真实 DOI, 链接.
+   - For open-source tools: `项目信息：` with 项目, 真实开发团队, 官方开源地址.
+   - For policies: `文件信息：` with 文件名称, 发布机构, 官方网址.
+   - ZERO PROMPT TIPS: Do NOT include "微信不支持外链" or "长按复制" reminders.
+   - ZERO PERSONAL INFO LEAKAGE: NEVER mention any private user handles or local workspace paths.
+8. Clean human by-lines at the bottom: e.g. `撰文：林晨    审核：张斌    编辑：沈青` (Real 2-3 character Chinese names, NO nicknames, NO parenthetical decorators).
 
 IMPORTANT: Write the entire markdown directly into the target file:
 Target file path: {output_file.resolve()}
@@ -97,9 +105,14 @@ Perform an exhaustive editorial and compliance review:
    - slot1.md (Header): Chinese characters MUST be >= 1500.
    - slot2.md, slot3.md, slot4.md (Secondary): Chinese characters MUST each be >= 1000.
    - If any slot fails the character count threshold, flag as [WORD_COUNT_VIOLATION] with exact count.
-2. Verify title attractiveness against WeChat click-through guidelines.
-3. Check accuracy of chemical/physical formulas (superscripts, subscripts, balanced equations).
-4. Confirm absence of sensitive/non-compliant political phrases or exaggerated false claims.
+2. CITATION & ZERO LEAKAGE AUDIT:
+   - Verify all DOI links, paper authors, and GitHub repos are authentic.
+   - Strict Zero Disclosure: Ensure NO private user handles or local file paths appear anywhere.
+   - Confirm absence of artificial prompt tips ("长按复制" etc.).
+3. HEADLINE & HUMAN TONE AUDIT:
+   - Check title uses authentic scholar/journal format [知名团队]+[顶刊]+[核心突破].
+   - Ensure byline uses natural human names (e.g. 撰文：林晨  审核：张斌), free of artificial nicknames.
+4. Check accuracy of chemical/physical formulas (superscripts, subscripts, balanced equations).
 5. Confirm formatting suitability for mobile WeChat reading.
 
 Drop your structured inspection report directly into:

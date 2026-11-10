@@ -1,10 +1,6 @@
 from __future__ import annotations
 import argparse, html, re
 from pathlib import Path
-try:
-    from .common import html_to_text
-except ImportError:
-    from common import html_to_text
 
 STYLE = {
     "body": "font-family:Arial,'Microsoft YaHei',sans-serif;color:#242424;font-size:16px;line-height:1.85;letter-spacing:.2px;word-break:break-word;",
@@ -18,14 +14,17 @@ STYLE = {
     "math_block": "margin:20px 0;padding:16px 20px;background:#f6f8f7;border-radius:8px;border:1px solid #e2eae5;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,0.02);",
     "math_font": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:18px;color:#1c2e2a;letter-spacing:.3px;line-height:1.6;",
     "inline_math": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:1.05em;color:#1c2e2a;padding:0 2px;",
+    "meta_card": "margin:22px 0;padding:14px 18px;background:#f8faf9;border-left:3px solid #218c72;border-radius:4px;font-size:14.5px;line-height:1.75;color:#333;box-shadow:0 1px 2px rgba(0,0,0,0.02);",
+    "byline_box": "margin:32px 0 12px 0;padding:12px;background:#f9faf9;border-radius:4px;text-align:center;font-size:14px;color:#666;letter-spacing:1px;border:1px solid #edf2ef;",
+    "column_pill": "display:inline-block;background:#e8f4f0;color:#1d7a63;font-size:13px;font-weight:600;padding:4px 12px;border-radius:16px;margin:4px 0 16px 0;letter-spacing:0.5px;",
+    "code_pre": "background:#f6f8f7;padding:12px 14px;border-radius:6px;overflow-x:auto;font-family:Consolas,Menlo,Monaco,monospace;font-size:13.5px;line-height:1.55;color:#2c3e50;border:1px solid #e8ece9;margin:18px 0;"
 }
 
 def format_math_latex(tex: str) -> str:
     s = tex.strip()
-    # 1. Escape HTML special characters
     s = s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
-    # 2. Fractions: \frac{a}{b} -> HTML fraction
+    # Fractions: \frac{a}{b} -> HTML fraction
     def replace_frac(m):
         num, den = m.group(1), m.group(2)
         return (
@@ -36,7 +35,7 @@ def format_math_latex(tex: str) -> str:
         )
     s = re.sub(r'\\frac\{([^}]+)\}\{([^}]+)\}', replace_frac, s)
 
-    # 3. Greek and math symbols
+    # Greek and math symbols
     symbols = {
         r'\Delta': 'Δ', r'\pi': 'π', r'\gamma': '<i>γ</i>', r'\mu': 'μ',
         r'\alpha': '<i>α</i>', r'\beta': '<i>β</i>', r'\theta': '<i>θ</i>', r'\sigma': '<i>σ</i>',
@@ -47,20 +46,19 @@ def format_math_latex(tex: str) -> str:
     for k, v in symbols.items():
         s = s.replace(k, v)
 
-    # 4. Superscripts and subscripts
+    # Superscripts and subscripts
     s = re.sub(r'\^\{([^}]+)\}', r'<sup>\1</sup>', s)
     s = re.sub(r'\^([0-9a-zA-Z*+-]+)', r'<sup>\1</sup>', s)
     s = re.sub(r'_\{([^}]+)\}', r'<sub>\1</sub>', s)
     s = re.sub(r'_([0-9a-zA-Z*+-]+)', r'<sub>\1</sub>', s)
 
-    # 5. Italicize standalone single variables G, r, g, q (not inside existing tags)
+    # Italicize standalone single variables
     s = re.sub(r'(?<![<a-zA-Z/])([Grgq])(?![a-zA-Z>])', r'<i>\1</i>', s)
     s = re.sub(r'Δ\s+', 'Δ', s)
     s = re.sub(r'(?<=[ =,(])-(?=\d|\w|<)', '−', s)
     return s
 
 def inline(text: str) -> str:
-    # 1. Protect inline math before markdown italics/bold
     math_tokens = []
     def save_math(m):
         tex = m.group(1)
@@ -71,7 +69,7 @@ def inline(text: str) -> str:
     text_sub = re.sub(r'\$([^$]+)\$', save_math, text)
 
     s = html.escape(text_sub, quote=False)
-    s = re.sub(r'`([^`]+)`', r'<code style="background:#f3f4f4;padding:2px 4px;border-radius:3px;">\1</code>', s)
+    s = re.sub(r'`([^`]+)`', r'<code style="background:#f3f4f4;padding:2px 4px;border-radius:3px;font-family:Consolas,monospace;">\1</code>', s)
     s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
     s = re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<em>\1</em>', s)
     s = re.sub(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', r'<a href="\2" style="color:#1677a8;text-decoration:none;">\1</a>', s)
@@ -92,12 +90,57 @@ def render(md: str) -> str:
         if not line or line.startswith('<!--'):
             i += 1
             continue
-        if line.startswith('---') and i == 0:
-            i += 1
-            while i < len(lines) and not lines[i].strip().startswith('---'):
+            
+        # Top-of-file YAML or thematic breaks
+        if line.startswith('---'):
+            if i == 0:
                 i += 1
+                while i < len(lines) and not lines[i].strip().startswith('---'):
+                    i += 1
+                i += 1
+                continue
+            else:
+                out.append('<hr style="border:none;border-top:1px solid #e2eae5;margin:28px 0;"/>')
+                i += 1
+                continue
+
+        # Column pill tag
+        if line.startswith('🏷️') or '专栏：' in line:
+            out.append(f'<div style="{STYLE["column_pill"]}">{inline(line)}</div>')
             i += 1
             continue
+
+        # Byline box (撰文 / 审核 / 编辑)
+        if (line.startswith('撰文：') or line.startswith('文 /') or line.startswith('整理：') or line.startswith('编译：')) and ('审核' in line or '编辑' in line or '校订' in line):
+            out.append(f'<section style="{STYLE["byline_box"]}">{inline(line)}</section>')
+            i += 1
+            continue
+
+        # Metadata cards: 文献信息：/ 项目信息：/ 文件信息：
+        if line.startswith('文献信息：') or line.startswith('项目信息：') or line.startswith('文件信息：'):
+            card_lines = [f'<strong>{inline(line)}</strong>']
+            i += 1
+            while i < len(lines) and lines[i].strip() and not lines[i].strip().startswith('#') and not lines[i].strip().startswith('---') and not (lines[i].strip().startswith('撰文：') or lines[i].strip().startswith('整理：')):
+                sub_l = lines[i].strip()
+                card_lines.append(f'<div style="margin:4px 0;">{inline(sub_l)}</div>')
+                i += 1
+            out.append(f'<section style="{STYLE["meta_card"]}">' + ''.join(card_lines) + '</section>')
+            continue
+
+        # Code blocks: ``` ... ```
+        if line.startswith('```'):
+            code_lines = []
+            i += 1
+            while i < len(lines) and not lines[i].strip().startswith('```'):
+                code_lines.append(html.escape(lines[i]))
+                i += 1
+            if i < len(lines):
+                i += 1
+            code_str = "\n".join(code_lines)
+            out.append(f'<pre style="{STYLE["code_pre"]}"><code>{code_str}</code></pre>')
+            continue
+
+        # Math block: $$ ... $$
         if line.startswith('$$'):
             buf = [line.lstrip('$').rstrip('$')]
             if not line.endswith('$$') or line == '$$':
@@ -112,6 +155,8 @@ def render(md: str) -> str:
             out.append(f'<section style="{STYLE["math_block"]}"><div style="{STYLE["math_font"]}">{formatted}</div></section>')
             i += 1
             continue
+
+        # Headers
         if line.startswith('# '):
             if first_h1:
                 first_h1 = False
@@ -127,6 +172,8 @@ def render(md: str) -> str:
             out.append(f'<h3 style="{STYLE["h3"]}">{inline(line[4:])}</h3>')
             i += 1
             continue
+
+        # Blockquote
         if line.startswith('> '):
             buf = []
             while i < len(lines) and lines[i].strip().startswith('> '):
@@ -134,6 +181,8 @@ def render(md: str) -> str:
                 i += 1
             out.append(f'<blockquote style="{STYLE["blockquote"]}"><p style="{STYLE["p"]}">{inline(" ".join(buf))}</p></blockquote>')
             continue
+
+        # Tables
         if line.startswith('|'):
             rows = []
             while i < len(lines) and lines[i].strip().startswith('|'):
@@ -152,6 +201,8 @@ def render(md: str) -> str:
                 table.append('</table>')
                 out.append(''.join(table))
             continue
+
+        # Lists
         if re.match(r'^[-*+] ', line) or re.match(r'^\d+[.)] ', line):
             ordered = bool(re.match(r'^\d+[.)] ', line))
             tag = 'ol' if ordered else 'ul'
@@ -162,12 +213,15 @@ def render(md: str) -> str:
                 i += 1
             out.append(f'<{tag} style="padding-left:24px;margin:0 0 18px 0;">' + ''.join(items) + f'</{tag}>')
             continue
+
+        # Paragraph
         buf = [line]
         i += 1
-        while i < len(lines) and lines[i].strip() and not re.match(r'^(#{1,3} |>|\| |[-*+] |\d+[.)] |\$\$)', lines[i].strip()):
+        while i < len(lines) and lines[i].strip() and not re.match(r'^(#{1,3} |>|\| |[-*+] |\d+[.)] |\$\$|```|---)', lines[i].strip()) and not (lines[i].strip().startswith('文献信息：') or lines[i].strip().startswith('项目信息：') or lines[i].strip().startswith('文件信息：') or lines[i].strip().startswith('🏷️')):
             buf.append(lines[i].strip())
             i += 1
         out.append(f'<p style="{STYLE["p"]}">{inline(" ".join(buf))}</p>')
+        
     return '<section style="' + STYLE['body'] + 'max-width:720px;margin:0 auto;padding:12px 16px;">' + ''.join(out) + '</section>'
 
 def main() -> int:
@@ -179,7 +233,7 @@ def main() -> int:
     body = render(src.read_text(encoding="utf-8"))
     dest = Path(a.output).resolve() if a.output else src.with_suffix(".html")
     dest.write_text('<!doctype html><html><head><meta charset="utf-8"></head><body>' + body + '</body></html>', encoding="utf-8")
-    print(f"Rendered: {dest} ({len(body.encode('utf-8'))} body bytes; {len(html_to_text(body))} text chars)")
+    print(f"Rendered: {dest}")
     return 0
 
 if __name__ == "__main__":
