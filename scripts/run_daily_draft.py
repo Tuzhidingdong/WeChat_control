@@ -95,11 +95,22 @@ def run_daily_pipeline(account_name: str = "guoke_lowcarbon", use_workers: bool 
 
         md_content = slot_file.read_text(encoding="utf-8")
         title, digest, body_md = extract_meta_from_markdown(md_content, item["topic_name"])
-        html_body = render(body_md)
+        pillar_id = str(item.get("collection_pillar_id") or item.get("pillar_id") or "").strip()
+        allowed_pillars = {
+            "scientific_agents", "computational_chemistry", "multiscale_simulation",
+            "scientific_ml", "research_data", "literature_manuscript", "industrial_rd",
+        }
+        if pillar_id not in allowed_pillars:
+            raise ValueError(
+                f"Slot {idx} has no valid collection_pillar_id. Add one of {sorted(allowed_pillars)} "
+                "to the reviewed bundle plan; the publisher will not guess a collection."
+            )
+        html_body = render(body_md, metadata={"account_key": account_name, "pillar_id": pillar_id})
 
         articles_data.append({
             "slot": idx,
             "type": "header" if idx == 1 else "secondary",
+            "pillar_id": pillar_id,
             "title": title,
             "digest": digest,
             "html_body": html_body,
