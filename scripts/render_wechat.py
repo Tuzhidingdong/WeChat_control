@@ -20,7 +20,7 @@ STYLE = {
     "math_font": "display:inline-block;max-width:100%;font-family:Cambria,'Times New Roman',Georgia,serif;font-size:17px;color:#1c2e2a;letter-spacing:0;line-height:1.8;white-space:normal;overflow-wrap:anywhere;",
     "inline_math": "font-family:Cambria,'Times New Roman',Georgia,serif;font-size:1em;color:#1c2e2a;padding:0 2px;line-height:1.5;white-space:normal;",
     "meta_card": "margin:22px 0;padding:14px 18px;background:#f8faf9;border-left:3px solid #218c72;border-radius:4px;font-size:14.5px;line-height:1.75;color:#333;box-shadow:0 1px 2px rgba(0,0,0,0.02);",
-    "byline_box": "margin:32px 0 12px 0;padding:12px;background:#f9faf9;border-radius:4px;text-align:center;font-size:14px;color:#666;letter-spacing:1px;border:1px solid #edf2ef;",
+    "byline_box": "margin:28px 0 12px 0;padding:10px 14px;background:#f9faf9;border-radius:4px;text-align:left;font-size:12px;color:#75827c;letter-spacing:0.5px;border:1px solid #edf2ef;",
     "column_pill": "display:inline-block;background:#e8f4f0;color:#1d7a63;font-size:13px;font-weight:600;padding:4px 12px;border-radius:16px;margin:4px 0 16px 0;letter-spacing:0.5px;",
     "code_pre": "background:#f6f8f7;padding:12px 14px;border-radius:6px;overflow-x:auto;font-family:Consolas,Menlo,Monaco,monospace;font-size:13.5px;line-height:1.55;color:#2c3e50;border:1px solid #e8ece9;margin:18px 0;"
 }
@@ -557,12 +557,12 @@ def render(md: str, metadata: dict | None = None, collections_config: str | Path
             card_html = ""
         link_html, _ = build_collection_link_footer(account_key, pillar_id, collections_config)
         
-        # Place native profile card at the beginning and collection link at the end
+        # Place collection link and native profile card at the end of the article (card after collection)
         body_html = (
             '<section style="' + STYLE['body'] + 'max-width:720px;margin:0 auto;padding:12px 16px;">'
-            + (card_html if card_html else '')
             + ''.join(out)
             + link_html
+            + (card_html if card_html else '')
             + '</section>'
         )
     return body_html

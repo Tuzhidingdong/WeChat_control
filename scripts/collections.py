@@ -153,26 +153,46 @@ def ensure_publication_footer(article_html: str, account_key: str, pillar_id: st
     if card_count == 1 and card_html not in article_html:
         raise CollectionConfigError("Existing native profile card does not match the selected account template")
 
-    if card_count == 0 and card_html:
-        open_section = re.search(r"<section\b[^>]*>", article_html, flags=re.IGNORECASE)
-        open_body = re.search(r"<body\b[^>]*>", article_html, flags=re.IGNORECASE)
-        if open_section:
-            article_html = article_html[:open_section.end()] + card_html + article_html[open_section.end():]
-        elif open_body:
-            article_html = article_html[:open_body.end()] + card_html + article_html[open_body.end():]
-        else:
-            article_html = card_html + article_html
-
-    if album_count == 0:
+    if album_count == 0 and card_count == 0:
+        footer_to_insert = link_html + card_html
         closing_section = re.search(r"</section\s*>$", article_html.rstrip(), flags=re.IGNORECASE)
         closing_body = re.search(r"</body\s*>", article_html, flags=re.IGNORECASE)
         if closing_body:
-            article_html = article_html[:closing_body.start()] + link_html + article_html[closing_body.start():]
+            article_html = article_html[:closing_body.start()] + footer_to_insert + article_html[closing_body.start():]
         elif closing_section:
             idx = article_html.rstrip().rfind("</section>")
-            article_html = article_html[:idx] + link_html + article_html[idx:]
+            article_html = article_html[:idx] + footer_to_insert + article_html[idx:]
         else:
-            article_html = article_html.rstrip() + link_html
+            article_html = article_html.rstrip() + footer_to_insert
+    elif album_count == 0 and card_count == 1:
+        card_idx = article_html.find(PROFILE_CARD_CLASS)
+        tag_start = article_html.rfind("<", 0, card_idx)
+        article_html = article_html[:tag_start] + link_html + article_html[tag_start:]
+    elif album_count == 1 and card_count == 0:
+        footer_marker = 'data-wechat-collection-footer="1"'
+        if footer_marker in article_html:
+            marker_idx = article_html.find(footer_marker)
+            end_sec = article_html.find("</section>", marker_idx)
+            if end_sec != -1:
+                insert_idx = end_sec + len("</section>")
+                article_html = article_html[:insert_idx] + card_html + article_html[insert_idx:]
+            else:
+                closing_section = re.search(r"</section\s*>$", article_html.rstrip(), flags=re.IGNORECASE)
+                if closing_section:
+                    idx = article_html.rstrip().rfind("</section>")
+                    article_html = article_html[:idx] + card_html + article_html[idx:]
+                else:
+                    article_html = article_html.rstrip() + card_html
+        else:
+            closing_section = re.search(r"</section\s*>$", article_html.rstrip(), flags=re.IGNORECASE)
+            closing_body = re.search(r"</body\s*>", article_html, flags=re.IGNORECASE)
+            if closing_body:
+                article_html = article_html[:closing_body.start()] + card_html + article_html[closing_body.start():]
+            elif closing_section:
+                idx = article_html.rstrip().rfind("</section>")
+                article_html = article_html[:idx] + card_html + article_html[idx:]
+            else:
+                article_html = article_html.rstrip() + card_html
 
     details.update({
         "profile_card_present": True,
