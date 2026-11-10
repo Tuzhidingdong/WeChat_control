@@ -3,6 +3,7 @@ import unittest
 from scripts.collections import (
     CollectionConfigError,
     build_publication_footer,
+    ensure_publication_footer,
     load_collection_config,
     resolve_collection,
 )
@@ -50,6 +51,46 @@ class CollectionMappingTests(unittest.TestCase):
                 "# Test article",
                 metadata={"account_key": "guoke_lowcarbon", "pillar_id": "not-a-pillar"},
             )
+
+
+    def test_draft_assembly_adds_and_deduplicates_the_native_footer(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from scripts.common import ROOT
+
+        config = load_collection_config()
+        card_relative = "data/profile-cards/test_fixture_card.html"
+        config["accounts"]["guoke_lowcarbon"]["profile_card_template"] = card_relative
+        card_path = ROOT / card_relative
+        card_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_card = not card_path.exists()
+        if temporary_card:
+            card_path.write_text(
+                '<section class="mp_profile_iframe_wrp"><mp-common-profile></mp-common-profile></section>',
+                encoding="utf-8",
+            )
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                config_path = Path(temp) / "collections.json"
+                config_path.write_text(json.dumps(config), encoding="utf-8")
+                body = "<section><p>Article body</p></section>"
+                completed, details = ensure_publication_footer(
+                    body, "guoke_lowcarbon", "scientific_agents", config_path
+                )
+                self.assertIn("4776729754450182146", completed)
+                self.assertEqual(completed.count("mp_profile_iframe_wrp"), 1)
+                repeated, _ = ensure_publication_footer(
+                    completed, "guoke_lowcarbon", "scientific_agents", config_path
+                )
+                self.assertEqual(repeated, completed)
+                with self.assertRaises(CollectionConfigError):
+                    ensure_publication_footer(
+                        completed, "research_subscription", "scientific_agents", config_path
+                    )
+        finally:
+            if temporary_card and card_path.exists():
+                card_path.unlink()
 
     def test_unknown_pillar_is_not_silently_routed(self):
         with self.assertRaises(CollectionConfigError):
