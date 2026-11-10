@@ -32,6 +32,25 @@ class CollectionMappingTests(unittest.TestCase):
         self.assertEqual(details["account_key"], "guoke_lowcarbon")
         self.assertFalse(details["profile_card_present"])
 
+
+    def test_renderer_appends_the_selected_accounts_album_only(self):
+        from scripts.render_wechat import render
+        output = render(
+            "# Test article\n\nA short article body.",
+            metadata={"account_key": "guoke_lowcarbon", "pillar_id": "scientific_agents"},
+        )
+        self.assertIn("4776729754450182146", output)
+        self.assertNotIn("4776718770272681987", output)
+        self.assertIn("科研智能体与 AI for Science", output)
+
+    def test_renderer_rejects_unknown_account_pillar_pair(self):
+        from scripts.render_wechat import render
+        with self.assertRaises(CollectionConfigError):
+            render(
+                "# Test article",
+                metadata={"account_key": "guoke_lowcarbon", "pillar_id": "not-a-pillar"},
+            )
+
     def test_unknown_pillar_is_not_silently_routed(self):
         with self.assertRaises(CollectionConfigError):
             resolve_collection("research_subscription", "unmapped_pillar")
