@@ -265,7 +265,9 @@ def _is_bare_math_line(line: str) -> bool:
     value = line.strip()
     if not value or re.search(r'[\u3400-\u9fff]', value):
         return False
-    if not re.search(r'\\(?:frac|dfrac|tfrac|sqrt)\b', value):
+    if not re.search(r'\\[A-Za-z]+', value):
+        return False
+    if not re.search(r'(?:=|≈|≃|≤|≥|→|↔)', value):
         return False
     lhs = r'(?:[A-Za-z\u0370-\u03FF][A-Za-z0-9\u0370-\u03FF_{}^*]*\s*(?:=|≈|≃|≤|≥)\s*)?'
     return bool(re.match(r'^\s*' + lhs + r'\\', value))
@@ -286,7 +288,7 @@ def inline(text: str) -> str:
     # Recover the common bare form gamma-star = fraction when a writer omitted $...$.
     bare_eq = re.compile(
         r'(?<![A-Za-z0-9_])(?P<lhs>[A-Za-z\u0370-\u03FF][A-Za-z0-9\u0370-\u03FF_{}^*]*'
-        r'\s*(?:=|≈|≃|≤|≥)\s*)(?P<command>\\(?:frac|dfrac|tfrac|sqrt))'
+        r'\s*(?:=|≈|≃|≤|≥)\s*)?(?P<command>\\(?:frac|dfrac|tfrac|sqrt))'
     )
     pieces: list[str] = []
     cursor = 0
@@ -297,8 +299,9 @@ def inline(text: str) -> str:
         expression_end = _consume_command_expression(text_sub, command_start)
         if expression_end <= command_start:
             continue
-        pieces.append(text_sub[cursor:match.start("lhs")])
-        pieces.append(save_math(text_sub[match.start("lhs"):expression_end]))
+        expression_start = match.start("lhs") if match.group("lhs") else command_start
+        pieces.append(text_sub[cursor:expression_start])
+        pieces.append(save_math(text_sub[expression_start:expression_end]))
         cursor = expression_end
     if cursor:
         pieces.append(text_sub[cursor:])
