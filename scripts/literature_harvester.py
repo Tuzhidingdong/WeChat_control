@@ -180,40 +180,130 @@ EXCLUDED_DOI_PREFIXES = (
     "10.21203/rs.",
 )
 
-TIER_1_FLAGSHIP_JOURNALS = (
-    "nature",
-    "science",
-    "joule",
-    "chem",
-    "matter",
-    "cell reports physical science",
-    "journal of the american chemical society",
-    "angewandte chemie",
-    "advanced materials",
-    "advanced energy materials",
-    "advanced functional materials",
-    "advanced science",
-    "acs catalysis",
-    "acs energy letters",
-    "acs nano",
-    "nano letters",
-    "acs central science",
-    "energy & environmental science",
-    "energy and environmental science",
-    "chemical science",
-    "acta materialia",
-    "physical review letters",
-    "national science review",
-    "science bulletin",
-    "science china chemistry",
-    "science china materials",
-    "journal of energy chemistry",
-    "nano research",
-    "small",
-    "applied catalysis b",
-    "chemical engineering journal",
-    "proceedings of the national academy of sciences",
+# ---------------------------------------------------------------------------
+# User-mandated strict top-journal whitelist (the ONLY venues eligible for
+# Slot 1 literature reviews and cited secondary-slot research). Matching is an
+# exact comparison on normalized journal names (see `normalize_journal_name`);
+# there is no secondary / "reputable" fallback pool.
+# ---------------------------------------------------------------------------
+STRICT_TOP_JOURNAL_WHITELIST = (
+    "Nature",
+    "Science",
+    "Proceedings of the National Academy of Sciences",
+    "Nature Communications",
+    "Science Advances",
+    "National Science Review",
+    "Science Bulletin",
+    "Chemical Reviews",
+    "Chemical Society Reviews",
+    "Accounts of Chemical Research",
+    "Nature Chemistry",
+    "Nature Catalysis",
+    "Nature Synthesis",
+    "Journal of the American Chemical Society",
+    "Angewandte Chemie International Edition",
+    "Chem",
+    "Chemical Science",
+    "CCS Chemistry",
+    "The Journal of Physical Chemistry Letters",
+    "Journal of Chemical Theory and Computation",
+    "The Journal of Chemical Physics",
+    "Analytical Chemistry",
+    "Inorganic Chemistry",
+    "Organic Letters",
+    "Macromolecules",
+    "ACS Catalysis",
+    "Journal of Catalysis",
+    "Nature Sustainability",
+    "Nature Water",
+    "Nature Climate Change",
+    "Nature Geoscience",
+    "One Earth",
+    "Environmental Science & Technology",
+    "Water Research",
+    "Environmental Science & Technology Letters",
+    "Applied Catalysis B: Environment and Energy",
+    "Environment International",
+    "Journal of Hazardous Materials",
+    "Resources, Conservation and Recycling",
+    "Green Chemistry",
+    "Nature Reviews Materials",
+    "Progress in Materials Science",
+    "Materials Science and Engineering: R: Reports",
+    "Nature Materials",
+    "Nature Nanotechnology",
+    "Nature Energy",
+    "Nature Electronics",
+    "Nature Photonics",
+    "Joule",
+    "Matter",
+    "Advanced Materials",
+    "ACS Nano",
+    "Nano Letters",
+    "Advanced Energy Materials",
+    "Advanced Functional Materials",
+    "ACS Energy Letters",
+    "Energy & Environmental Science",
+    "Nano-Micro Letters",
+    "InfoMat",
+    "Journal of Energy Chemistry",
+    "Acta Materialia",
+    "Scripta Materialia",
+    "Journal of the American Ceramic Society",
+    "Reviews of Modern Physics",
+    "Physics Reports",
+    "Nature Reviews Physics",
+    "Reports on Progress in Physics",
+    "Physical Review Letters",
+    "Nature Physics",
+    "Physical Review X",
+    "Light: Science & Applications",
+    "Optica",
+    "Applied Physics Reviews",
+    "Applied Physics Letters",
+    "Physical Review B",
+    "npj Quantum Materials",
+    "Journal of High Energy Physics",
+    "Physical Review D",
+    "The Astrophysical Journal",
+    "Astronomy & Astrophysics",
+    "Monthly Notices of the Royal Astronomical Society",
+    "Journal of Fluid Mechanics",
+    "Physical Review Fluids",
+    "Physical Review A",
+    "Nature Computational Science",
+    "Nature Machine Intelligence",
+    "npj Computational Materials",
 )
+
+# Official name variants used by OpenAlex / Crossref for the same whitelisted journals.
+_WHITELIST_NAME_ALIASES = (
+    "Proceedings of the National Academy of Sciences of the United States of America",
+    "Angewandte Chemie",
+    "Applied Catalysis B: Environmental",
+    "Applied Catalysis B Environment and Energy",
+    "Materials Science and Engineering R Reports",
+    "Reports on Progress on Physics",
+)
+
+
+def normalize_journal_name(name: str) -> str:
+    """Normalizes a journal display name for exact whitelist comparison."""
+    s = (name or "").lower().replace("&", " and ")
+    s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+    if s.startswith("the "):
+        s = s[4:]
+    return re.sub(r"\s+", " ", s)
+
+
+_WHITELIST_NORMALIZED = frozenset(
+    normalize_journal_name(j) for j in STRICT_TOP_JOURNAL_WHITELIST + _WHITELIST_NAME_ALIASES
+)
+
+
+def is_whitelisted_journal(name: str) -> bool:
+    """True only if the journal exactly matches one of the user-mandated top journals."""
+    return bool(name) and normalize_journal_name(name) in _WHITELIST_NORMALIZED
 
 
 def identify_publisher(doi: str) -> str:
@@ -633,27 +723,18 @@ class LiteratureHarvester:
                             continue
                         raw_works = resp.json().get("results", [])
 
-                        # Filter & partition works into Tier-1 Flagship Journals first, then other reputable journals
-                        flagship_works = []
-                        reputable_works = []
+                        # Strict whitelist: only the user-mandated top journals are eligible (no fallback pool)
+                        works = []
                         for w in raw_works:
                             doi_raw = (w.get("doi") or "").replace("https://doi.org/", "").strip()
-                            if not doi_raw or not doi_raw.lower().startswith(SUPPORTED_DOI_PREFIXES):
-                                continue
-                            if doi_raw.lower().startswith(EXCLUDED_DOI_PREFIXES):
+                            if not doi_raw or doi_raw.lower().startswith(EXCLUDED_DOI_PREFIXES):
                                 continue
                             src_obj = (w.get("primary_location") or {}).get("source") or {}
                             j_name = (src_obj.get("display_name") or "").strip()
-                            j_low = j_name.lower()
-                            if not j_name or any(ex == j_low or ex in j_low for ex in EXCLUDED_LOW_TIER_VENUES):
+                            if not is_whitelisted_journal(j_name):
                                 continue
-                            is_flagship = any(fg in j_low for fg in TIER_1_FLAGSHIP_JOURNALS) or doi_raw.lower().startswith(("10.1038/", "10.1126/"))
-                            if is_flagship:
-                                flagship_works.append(w)
-                            else:
-                                reputable_works.append(w)
+                            works.append(w)
 
-                        works = flagship_works + reputable_works
                         for w in works:
                             title = (w.get("title") or "").strip()
                             if not title or len(title) < 25:
@@ -677,7 +758,7 @@ class LiteratureHarvester:
                                 continue
 
                             doi = (w.get("doi") or "").replace("https://doi.org/", "").strip()
-                            if not doi or not doi.lower().startswith(SUPPORTED_DOI_PREFIXES):
+                            if not doi:
                                 continue
 
                             doi_slug = self.safe_doi_slug(doi)

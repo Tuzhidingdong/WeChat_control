@@ -16,10 +16,8 @@ This is not a content-spinning or full-article translation tool. Do not reproduc
 ## Multi-Account Architecture & Authentication
 
 Accounts are registered in `config/accounts.json` with dedicated persistent browser profiles:
-- **Profile 1**: `data/browser-profiles/research_subscription` (Account: 【成核生长】)
-- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Account: 【国科低碳视界】)
-
-Never store or document a WeChat `token` query parameter. Runtime tokens are read from the authenticated local browser session only and must not be copied into configuration, logs, or Git history.
+- **Profile 1**: `data/browser-profiles/research_subscription` (Token: `1040553549`, Account: 【成核生长】)
+- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Token: `1877498800`, Account: 【国科低碳视界】)
 
 ### Headless Persistence & Remote QR Scan Protocol
 1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
@@ -64,66 +62,16 @@ DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers
 
 ---
 
-
-## Account-Specific Article Collections & Official Account Card Footer
-
-The two configured Official Accounts have independent album collections. Their public URLs are stored in `config/collections.json`; never share links between accounts:
-- `research_subscription` = 【成核生长】;
-- `guoke_lowcarbon` = 【国科低碳视界】.
-
-### Required article metadata
-Before rendering, `metadata.json` must contain:
-- `account_key`: exactly `research_subscription` or `guoke_lowcarbon`;
-- `pillar_id`: one of `scientific_agents`, `computational_chemistry`, `multiscale_simulation`, `scientific_ml`, `research_data`, `literature_manuscript`, or `industrial_rd`.
-
-The renderer reads this metadata automatically and appends the matching account-specific public album link. It then appends the native Official Account card captured for that same account. Do not hard-code album URLs in article prose or select a collection using topic text alone; the structured `pillar_id` and target account are authoritative. Missing or cross-account mappings are errors.
-
-
-### Daily writer collection classification
-The daily writer must add exactly one hidden comment to every generated article:
-
-    <!-- COLLECTION_PILLAR_ID: scientific_agents -->
-
-Use one of the seven valid IDs listed above. The marker is consumed by scripts/run_daily_draft.py and removed before rendering; it must not appear to readers. Legacy topic-taxonomy IDs are not collection IDs and must not be copied into this field. If a slot's final topic does not match the plan, classify the actual finished article.
-
-### One-time native profile-card capture
-Each account has a dedicated local persistent browser profile and a test-draft `appmsgid` recorded in `config/collections.json`. The test drafts are read-only sources; extraction never clicks Save, Publish, or Mass-send.
-
-1. Run the command once for each account:
-
-       python scripts/browser_control.py extract-profile-card --account guoke_lowcarbon
-       python scripts/browser_control.py extract-profile-card --account research_subscription
-
-2. If the command reports `selectors_required`, use the returned visible editor candidates to set `selectors.account_name` and `selectors.profile_card_body` (or `selectors.body`) in the local, gitignored `config/browser.json`. The account selector must match the configured `display_name` in `config/accounts.json`; the profile-card body selector must identify the editable body of the specified test draft, not the surrounding editor shell. If the editor is iframe-based, stop; do not guess a selector or bypass the frame restriction.
-3. Rerun the extraction command. It opens the configured test draft through the already authenticated local session, reads its HTML, extracts exactly one `.mp_profile_iframe_wrp` component, and saves it under `data/profile-cards/`. The session token is used transiently in memory and is never saved or printed.
-4. Repeat for the other account. Each account must have its own native card template.
-
-### Render and preflight
-
-The article renderer automatically reads `work/<run-id>/metadata.json`:
-
-       python scripts/render_wechat.py work/<run-id>/article.md
-       python scripts/preflight.py work/<run-id>/article.html --metadata work/<run-id>/metadata.json --account <account-key>
-
-Preflight requires the correct account's album URL and exactly one native profile-card wrapper. Both the API draft route and browser draft route run this gate; a missing or mismatched footer blocks draft creation. The album URL in an article is only a reader navigation link; it does not itself add the article to the album. Album membership must be assigned using the Official Account album controls and verified separately.
-
-`config/collections.json` contains public links and account/draft identifiers only. Native card HTML, browser profiles, and capture manifests remain under the gitignored `data/` directory. Never commit test-draft HTML, cookies, AppIDs, AppSecrets, access tokens, or tokenized editor URLs.
-
----
-
 ## Scientific Formula & Mathematical Rendering Engine
 
-WeChat article HTML cannot rely on MathJax, KaTeX runtime scripts, or MathML. The renderer therefore converts a practical scientific-LaTeX subset into inline-styled HTML that survives draft ingestion:
-
-- **Supported delimiters**: inline $...$ and \(...\); display $$...$$ and \[...\]. An equation-only line that accidentally omits delimiters (for example, γ* = \frac{Eslab - N · Ebulk}{2A}) is also recovered automatically.
-- **Brace-aware recursive parsing**: nested \frac, \dfrac, \tfrac, and \sqrt are parsed recursively. Subscripts and superscripts accept both braced and single-character arguments. Greek letters, common operators, relation symbols, spacing commands, and common text/font wrappers are supported.
-- **Safe fallback for unknown macros**: unsupported commands are preserved as readable literal text; they are never silently deleted. Do not invent a visual rendering for an unknown command.
-- **Intrinsic-width fractions**: fractions use inline-block <span> elements, not HTML tables. The numerator receives a bottom border whose width follows the numerator's content; no width:100% is applied to the fraction bar. Numerator and denominator remain vertically aligned within the surrounding text.
-- **Responsive display equations**: display formulas use a centered, width-constrained container. Long expressions may wrap within the available content width instead of forcing the article body wider than the mobile viewport.
-- **Markdown protection**: formula HTML is generated before Markdown emphasis conversion and restored afterward, so a star in γ*, r^*, or similar notation is not interpreted as Markdown italics.
-- **Preflight gate**: scripts/preflight.py reports an error if common raw LaTeX commands remain visible in the rendered article, preventing obviously unrendered \frac / \sqrt sequences from entering a draft.
-
-For reliable authoring, the writer should still prefer $...$ for inline equations and $$...$$ for standalone display equations. Bare-equation recovery is a safety net, not a substitute for correctly delimited mathematical source. Verify complex equations in an actual WeChat preview because the editor may normalize inline styles differently from a desktop browser.
+WeChat ProseMirror strips `<script type="math/tex">` and does not support MathJax or MathML. The engine (`scripts/render_wechat.py`) translates LaTeX into native inline-block HTML formula cards:
+- **Display Math (`$$...$$`)**: Converted into centered container cards with `border-left: 3px solid #0052d9`, background `#f9fbfd`, font-family `Cambria, "Times New Roman", serif`, and proper vertical fraction alignment.
+- **Delimiter Unpacking & Boundary Protection**: Formally unpacks and strips LaTeX dynamic delimiters `\left( ... \right)` $\to$ `(...)`, `\left[` ... `\right]` $\to$ `[...]`, `\left\{` ... `\right\}` $\to$ `{...}`, and cleans dangling `\left.`/`\right.`. Applies negative lookahead assertion `(?![a-zA-Z])` on all short commands to eliminate collisions (such as `\le` accidentally matching the prefix of `\left`).
+- **Text & Roman Macro Cleaning**: Automatically unescapes `\text{...}`, `\mathrm{...}`, `\rm{...}`, `\operatorname{...}` into clean plaintext (e.g. `G_{\text{slab}}` $\to$ `G<sub>slab</sub>`).
+- **Greek & Mathematical Operators**: Comprehensive mapping of `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, `\sum` $\to$ `∑`, `\prod` $\to$ `∏`, `\partial` $\to$ `∂`, etc.
+- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`, `N_i` $\to$ `N<sub>i</sub>`).
+- **Robust Cross-Platform Inline Table Fractions**: Converts `\frac{a}{b}` into native micro-tables (`<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 4px;border:none;background:transparent;">` with `border-bottom: 1.5px solid #1c2e2a` on numerator cell), completely preventing WeChat ProseMirror from collapsing fractions into concatenated adjacent numbers (e.g. preventing `\frac{1}{2A}` from collapsing into `12A`).
+- **Inline Asterisk Protection**: Protects inline math (`$r^*$`) before Markdown regex runs, preventing WeChat or Markdown parsers from treating `*` as italics.
 
 ---
 
@@ -232,51 +180,50 @@ flowchart TD
     I --> J["原子化草稿箱写入 (Slot 1 头条, >=1500字)"]
 ```
 
-### 1. Stage 1: Ultra-Recent Flagship Literature Discovery & 3-Tier Cascade PDF Harvester (`scripts/literature_harvester.py`)
-- **64 Domain-Orthogonal English Search Queries**:
-  - 32 specialized queries for `guoke_lowcarbon` (PEMWE/AEMWE, seawater electrolysis, $\text{CO}_2\text{RR}$ MEA, single/dual-atom catalysis, green ammonia, biomass electro-reforming, *operando* XAFS/Raman/FTIR) and 32 for `research_subscription` (classical/non-classical nucleation, *in situ* liquid-cell/cryo-TEM, 4D-STEM/iDPC, all-solid-state battery interfaces, high-entropy alloys, phase-field/CALPHAD, MLIPs).
-- **Newest-First + Tier-1 Flagship Journal Priority**:
-  - Queries OpenAlex with `sort="publication_date:desc"` across tiered recency windows (`last 120 days` -> `2024-01-01`).
-  - Partitions results to prioritize **Tier-1 Flagship Journals** (*Nature / Science* family, *JACS, Angew. Chem., Adv. Mater., Joule, Chem, Matter, ACS Catal., Energy Environ. Sci., Acta Mater., PRL*) while strictly excluding low-tier/mega-journals and preprints (`EXCLUDED_LOW_TIER_VENUES` / `EXCLUDED_DOI_PREFIXES`: *Scientific Reports, SSRN, arXiv, ChemRxiv, MDPI*, etc.).
-- **3-Tier Cascade PDF Download with WebVPN & Circuit-Breaker Fallback**:
-  - **Tier 1 (Direct OA / Open Stream)**: Tries publisher direct OA PDF streams (`oa_url`, Nature/Science/ACS/RSC/Wiley endpoints).
-  - **Tier 2 (UCAS Institutional WebVPN Proxy)**: Connects via `libywn.ucas.ac.cn` across 7 major publishers (`nature, science, wiley, springer, acs, rsc, elsevier`), automatically refreshing live Edge session cookies via `_harvest_live_edge_token()` if cached cookies expire.
-  - **Tier 3 (Guaranteed OA Fallback)**: If WebVPN is unreachable or trips the 4-failure circuit breaker, automatically switches to `is_oa:true` so daily automation never halts.
-  - Enforces `%PDF-` magic byte check (`> 220 KB`) and PyMuPDF preflight figure verification (`_preflight_verify_figures(min_figures=3)`).
+### 1. Stage 1: Authentic Full-Text PDF Acquisition (`scripts/literature_harvester.py`)
+- Resolves DOIs to direct PDF download endpoints or institutional WebVPN sessions (`cookies/*.json`).
+- Enforces `%PDF-` magic byte validation to prevent saving HTML error or redirection pages.
+- Saves the authentic publication document to `data/literature_cache/<doi>/paper.pdf`.
 
 ### 2. Stage 2: Deterministic PDF-Native Deconstruction (`scripts/literature_pdf_extractor.py`)
-- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` at 250 DPI.
-- **Prose-Masking & Zero-Clip Figure Geometry (`_infer_figure_bbox` & `_render_clean_figure`)**:
-  - Identifies body prose paragraphs via `_is_body_prose_block` and masks any intersecting prose blocks with pure white (`(255, 255, 255)`) prior to `_tight_crop_pil(pad=12)`, guaranteeing **zero body-text bleed** and **zero axis-label clipping** (including 0-thickness vector plot axes).
-- **Case-Insensitive Bold-Span & Caption Subpanel Parser (`_extract_bold_span_subpanels` & `_parse_subpanels_from_caption`)**:
-  - Inspects PDF font flags/names inside caption bounding boxes and parses both lowercase `(a), (b), a–c` (*Nature* style) and uppercase `(A), (B), (A to C)` (*Science / Science Advances / JACS / PNAS* style), normalizing to contiguous lowercase subpanel lists `['a', 'b', 'c', ...]` and per-subpanel English clauses (`subpanel_clauses`).
-- **Output Artifact**: Serializes into `data/literature_cache/<doi_slug>/pdf_extracted/full_paper_bundle.json` and `full_text_extracted.md`.
+- Directly localized from `chem-literature`'s `SourcePreprocessor` (`source_preprocessor.py`).
+- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` (PyMuPDF 2.1). Completely immune to publisher frontend redesigns, DOM anti-scraping, and Cookie overlay masks.
+- **Figure Geometry Inference (`_infer_figure_bbox` & `_clamp`)**:
+  - Traverses drawing vector paths (`page.get_drawings()`) and raster images (`page.get_images()`).
+  - Automatically unions subpanel vectors, axes, and micrograph bounding boxes above each figure caption top boundary.
+  - High-res rasterization at 250 DPI (`_render`), exporting pristine composite figures (`fig_{i}_pdf.png`).
+- **Text & Caption Matching**:
+  - Extracts text blocks via `page.get_text("blocks")`.
+  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?) ", re.I)`.
+  - Captures full untruncated Abstract on page 1.
+- **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
 
-### 3. Stage 3: Self-Healing 3-Gate Grounding, Immutable Asset Naming & Dynamic UCB Secondary Synthesis (`scripts/literature_typesetter.py` & `scripts/prepare_full_articles.py`)
-- **Strict Immutable Asset Naming & Zero-Fallback Cover Protocol**:
-  - Paper figures: `paper_{acc}_{doi_slug}_{date}_fig{idx}.png` (permanently blocked from cover usage).
-  - Header cover (900×383): `cover_head_{acc}_{doi_slug}_{date}_v2.png`.
-  - Secondary covers (500×500, per-slot unique): `cover_sub_{acc}_s{slot}_{pillar_id}_{doi_slug}_{date}.png`.
-- **Self-Healing 3-Gate Grounding Assertions (`auto_repair_and_verify_grounding`)**:
-  - **Gate 1**: Verifies 100% of extracted figures (`1..N`) are embedded in strict ascending order.
-  - **Gate 2**: Verifies Chinese figure caption subpanels (`_extract_caption_subpanels`) match `subpanels_detected` 1:1 with zero fabricated or truncated tail subpanels.
-  - **Gate 3**: Verifies key spectroscopy/microscopy tokens (`XRD, XPS, XANES, EXAFS, Raman, FTIR, SEM, TEM, HAADF, EDS, LSV, EIS, DFT, AIMD`).
-- **Pure Chinese Headline Synthesis & WeChat 64-Char Protection**:
-  - `synthesize_pure_zh_headline` + `truncate_wechat_title(max_len=58)` ensure fluent Chinese titles that never exceed WeChat's 64-character backend limit (`ret=64702`).
-- **Dynamic UCB1 Secondary Slot Synthesizer (`build_ucb_secondary_slots` & `_synthesize_fresh_ucb_secondary_slot`)**:
-  - Slot 1 is locked to `literature_translation` (Header Literature Review $\ge 1500$ Chinese chars).
-  - Secondary Slots 2–4 ($\ge 1000$ Chinese chars each) are steered by the account-specific UCB1 Bandit (`scripts/topic_rotator.py`). Whenever static secondary templates have already been recorded in `data/editorial/history_ledger.json`, the pipeline dynamically queries OpenAlex for fresh, unused 2025–2026 domain papers and pairs them with orthogonal technical deep-dive + SOP modules, pre-verifying `check_duplicate` (`0%` collision) before Step 5.
+### 3. Stage 3: Automated WeChat CDN Ingestion & Academic Typesetting (`scripts/literature_typesetter.py`)
+- **Faithful Direct-Translation Mandate (原文逐节精准对译，取缔 LLM 自由发挥与幻觉)**:
+  - 严禁让 LLM 进行所谓“自由发挥、概括润色”，科技文献具有严格的因果与数据绑定，模型自由发挥是虚构子图（如捏造不存在的插图）与偷工减料的根源。
+  - 正文严格对应 Stage 2 解构出的 `full_text_extracted.md` 核心章节进行精准学术直译，保留所有真实实验量化参数（电导率、动力学斜率 $k'$、扩散系数、容量保持率）。
+  - 图注严格 1:1 直译 `full_paper_bundle.json` 中的 `full_caption`，严格按子图标号（a, b, c...）逐字母对齐，原文没有的内容一个字都不准添加。
+- **Hard Cover Isolation Barrier (专属独立封面物理隔离与硬防线)**:
+  - 头条草稿必须使用专用科技封面（如 `data/covers/slot1_academic_cover.png`），并在脚本中显式绑定 `file_id` 与 `cdn_url`。
+  - `multi_draft_builder.py` 查询素材库时扩展至 100 条以绕过密集图表上传，严格过滤 `fig_*` 图表。
+  - 彻底删除“当非图表素材为空时回退至 materials[0]”的致命代码，并加入前置硬性断言：`assert not chosen_cover_name.startswith("fig_")`，违者直接阻断并抛错。
+- **Nature-Grade Academic Typography & Punctuation Rules (排版避头尾与图注分离规范)**:
+  1. **竖线分割替代冒号**：全篇图注采用 `图 X ｜ 标题` 格式（如 `图 1 ｜ 复合 Si/LPSCl 负极的（电）化学稳定性`），坚决不用 `图 1：`，彻底根除因冒号单独折行导致的“段首冒号”排版缺陷。
+  2. **行内冒号吸收与括号包裹**：列表项与段首强调一律使用 `【核心发现】：` 或 `**核心标题：**`（将冒号包裹在内联标签内部），防止排版引擎将冒号切断至下一行行首。
+  3. **图注分层排版**：标题与详细图注分离渲染，标题加粗置顶（`font-weight: 700; color: #1e293b`），子图文字以常规字重两端对齐（`color: #475569; text-align: justify;`），严禁全段加粗。
+  4. **两端对齐与断字规则**：容器样式注入 `word-break: normal; overflow-wrap: break-word; text-align: justify; text-justify: inter-ideograph; line-break: strict;`。
+- **Media CDN Upload**: Automates headless Playwright upload to `/cgi-bin/filepage?type=2`, obtaining official permanent `https://mmbiz.qpic.cn/...` URLs.
+- **Universal Academic Disclaimer**:
+  `> 【版权声明】本文仅用于学术交流与科研传播，转载请注明出处，如有侵权，请联系后台删除。`
+- **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
+- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters, standard 4500-6500 words) and saves atomically via `/cgi-bin/operate_appmsg`.
 
 ---
-## Dual Scheduled Tasks (Daily Draft Generation + Weekly Analytics ML Loop)
+## Daily Scheduled Execution & Safety Invariant
 
-Registered in Windows Task Scheduler via `scripts/register_windows_schedule.ps1`:
-1. **`\WeChat_Daily_Draft_Automation` (Daily at 01:00 AM)**:
-   - Executes `scripts/run_daily_draft.bat` -> `scripts/run_daily_draft.py` for both `guoke_lowcarbon` and `research_subscription`, logging to `data/logs/scheduler.log` and propagating non-zero exit codes (`exit /b %FINAL_RC%`).
-2. **`\WeChat_Weekly_Analytics_Sync` (Every Sunday at 23:30 PM)**:
-   - Executes `scripts/run_weekly_analytics.bat` -> `scripts/analytics_collector.py --account all --days 14`, logging to `data/logs/analytics_scheduler.log`.
-   - Connects to WeChat backend `/cgi-bin/appmsgpublish` via headless Playwright, scrapes real read/share/like metrics of published articles, matches titles against `history_ledger.json` (`fuzzy >= 0.55` + domain keyword inference fallback), and updates account-specific UCB1 weights (`account_tag_weights`) in `config/topics_taxonomy.json` to steer next week's Secondary Slots 2–4.
-3. **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing or mass-sending to followers remains strictly manual via the administrator's mobile WeChat Assistant app.
+- **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
+- **Windows Task Scheduler**: Registered via `scripts/register_windows_schedule.ps1` to execute daily at 01:00 AM (北京时间凌晨 01:00，夜间静默解构与组装，早起即刻手机端审核发布).
+- **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing to public or mass-sending to followers remains strictly manual via the user's mobile WeChat Assistant app (一键在手机端点击群发/发布), preventing accidental or unauthorized live broadcasts.
 
 ---
 

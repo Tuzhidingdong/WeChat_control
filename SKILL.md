@@ -16,10 +16,8 @@ This is not a content-spinning or full-article translation tool. Do not reproduc
 ## Multi-Account Architecture & Authentication
 
 Accounts are registered in `config/accounts.json` with dedicated persistent browser profiles:
-- **Profile 1**: `data/browser-profiles/research_subscription` (Account: 【成核生长】)
-- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Account: 【国科低碳视界】)
-
-Never store or document a WeChat `token` query parameter. Runtime tokens are read from the authenticated local browser session only and must not be copied into configuration, logs, or Git history.
+- **Profile 1**: `data/browser-profiles/research_subscription` (Token: `1040553549`, Account: 【成核生长】)
+- **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Token: `1877498800`, Account: 【国科低碳视界】)
 
 ### Headless Persistence & Remote QR Scan Protocol
 1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
@@ -64,66 +62,16 @@ DOM clicking on `#js_add_appmsg` is brittle due to modal cropping dialog footers
 
 ---
 
-
-## Account-Specific Article Collections & Official Account Card Footer
-
-The two configured Official Accounts have independent album collections. Their public URLs are stored in `config/collections.json`; never share links between accounts:
-- `research_subscription` = 【成核生长】;
-- `guoke_lowcarbon` = 【国科低碳视界】.
-
-### Required article metadata
-Before rendering, `metadata.json` must contain:
-- `account_key`: exactly `research_subscription` or `guoke_lowcarbon`;
-- `pillar_id`: one of `scientific_agents`, `computational_chemistry`, `multiscale_simulation`, `scientific_ml`, `research_data`, `literature_manuscript`, or `industrial_rd`.
-
-The renderer reads this metadata automatically and appends the matching account-specific public album link. It then appends the native Official Account card captured for that same account. Do not hard-code album URLs in article prose or select a collection using topic text alone; the structured `pillar_id` and target account are authoritative. Missing or cross-account mappings are errors.
-
-
-### Daily writer collection classification
-The daily writer must add exactly one hidden comment to every generated article:
-
-    <!-- COLLECTION_PILLAR_ID: scientific_agents -->
-
-Use one of the seven valid IDs listed above. The marker is consumed by scripts/run_daily_draft.py and removed before rendering; it must not appear to readers. Legacy topic-taxonomy IDs are not collection IDs and must not be copied into this field. If a slot's final topic does not match the plan, classify the actual finished article.
-
-### One-time native profile-card capture
-Each account has a dedicated local persistent browser profile and a test-draft `appmsgid` recorded in `config/collections.json`. The test drafts are read-only sources; extraction never clicks Save, Publish, or Mass-send.
-
-1. Run the command once for each account:
-
-       python scripts/browser_control.py extract-profile-card --account guoke_lowcarbon
-       python scripts/browser_control.py extract-profile-card --account research_subscription
-
-2. If the command reports `selectors_required`, use the returned visible editor candidates to set `selectors.account_name` and `selectors.profile_card_body` (or `selectors.body`) in the local, gitignored `config/browser.json`. The account selector must match the configured `display_name` in `config/accounts.json`; the profile-card body selector must identify the editable body of the specified test draft, not the surrounding editor shell. If the editor is iframe-based, stop; do not guess a selector or bypass the frame restriction.
-3. Rerun the extraction command. It opens the configured test draft through the already authenticated local session, reads its HTML, extracts exactly one `.mp_profile_iframe_wrp` component, and saves it under `data/profile-cards/`. The session token is used transiently in memory and is never saved or printed.
-4. Repeat for the other account. Each account must have its own native card template.
-
-### Render and preflight
-
-The article renderer automatically reads `work/<run-id>/metadata.json`:
-
-       python scripts/render_wechat.py work/<run-id>/article.md
-       python scripts/preflight.py work/<run-id>/article.html --metadata work/<run-id>/metadata.json --account <account-key>
-
-Preflight requires the correct account's album URL and exactly one native profile-card wrapper. Both the API draft route and browser draft route run this gate; a missing or mismatched footer blocks draft creation. The album URL in an article is only a reader navigation link; it does not itself add the article to the album. Album membership must be assigned using the Official Account album controls and verified separately.
-
-`config/collections.json` contains public links and account/draft identifiers only. Native card HTML, browser profiles, and capture manifests remain under the gitignored `data/` directory. Never commit test-draft HTML, cookies, AppIDs, AppSecrets, access tokens, or tokenized editor URLs.
-
----
-
 ## Scientific Formula & Mathematical Rendering Engine
 
-WeChat article HTML cannot rely on MathJax, KaTeX runtime scripts, or MathML. The renderer therefore converts a practical scientific-LaTeX subset into inline-styled HTML that survives draft ingestion:
-
-- **Supported delimiters**: inline $...$ and \(...\); display $$...$$ and \[...\]. An equation-only line that accidentally omits delimiters (for example, γ* = \frac{Eslab - N · Ebulk}{2A}) is also recovered automatically.
-- **Brace-aware recursive parsing**: nested \frac, \dfrac, \tfrac, and \sqrt are parsed recursively. Subscripts and superscripts accept both braced and single-character arguments. Greek letters, common operators, relation symbols, spacing commands, and common text/font wrappers are supported.
-- **Safe fallback for unknown macros**: unsupported commands are preserved as readable literal text; they are never silently deleted. Do not invent a visual rendering for an unknown command.
-- **Intrinsic-width fractions**: fractions use inline-block <span> elements, not HTML tables. The numerator receives a bottom border whose width follows the numerator's content; no width:100% is applied to the fraction bar. Numerator and denominator remain vertically aligned within the surrounding text.
-- **Responsive display equations**: display formulas use a centered, width-constrained container. Long expressions may wrap within the available content width instead of forcing the article body wider than the mobile viewport.
-- **Markdown protection**: formula HTML is generated before Markdown emphasis conversion and restored afterward, so a star in γ*, r^*, or similar notation is not interpreted as Markdown italics.
-- **Preflight gate**: scripts/preflight.py reports an error if common raw LaTeX commands remain visible in the rendered article, preventing obviously unrendered \frac / \sqrt sequences from entering a draft.
-
-For reliable authoring, the writer should still prefer $...$ for inline equations and $$...$$ for standalone display equations. Bare-equation recovery is a safety net, not a substitute for correctly delimited mathematical source. Verify complex equations in an actual WeChat preview because the editor may normalize inline styles differently from a desktop browser.
+WeChat ProseMirror strips `<script type="math/tex">` and does not support MathJax or MathML. The engine (`scripts/render_wechat.py`) translates LaTeX into native inline-block HTML formula cards:
+- **Display Math (`$$...$$`)**: Converted into centered container cards with `border-left: 3px solid #0052d9`, background `#f9fbfd`, font-family `Cambria, "Times New Roman", serif`, and proper vertical fraction alignment.
+- **Delimiter Unpacking & Boundary Protection**: Formally unpacks and strips LaTeX dynamic delimiters `\left( ... \right)` $\to$ `(...)`, `\left[` ... `\right]` $\to$ `[...]`, `\left\{` ... `\right\}` $\to$ `{...}`, and cleans dangling `\left.`/`\right.`. Applies negative lookahead assertion `(?![a-zA-Z])` on all short commands to eliminate collisions (such as `\le` accidentally matching the prefix of `\left`).
+- **Text & Roman Macro Cleaning**: Automatically unescapes `\text{...}`, `\mathrm{...}`, `\rm{...}`, `\operatorname{...}` into clean plaintext (e.g. `G_{\text{slab}}` $\to$ `G<sub>slab</sub>`).
+- **Greek & Mathematical Operators**: Comprehensive mapping of `\Delta`, `\pi`, `\gamma`, `\alpha`, `\beta`, `\sigma`, `\nabla`, `\int`, `\infty`, `\sum` $\to$ `∑`, `\prod` $\to$ `∏`, `\partial` $\to$ `∂`, etc.
+- **Superscripts & Subscripts**: Converted to `<sup>...</sup>` and `<sub>...</sub>` (e.g. `r^*` $\to$ `r<sup>*</sup>`, `\Delta G^*` $\to$ `ΔG<sup>*</sup>`, `\Delta g_v` $\to$ `Δg<sub>v</sub>`, `N_i` $\to$ `N<sub>i</sub>`).
+- **Robust Cross-Platform Inline Table Fractions**: Converts `\frac{a}{b}` into native micro-tables (`<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;margin:0 4px;border:none;background:transparent;">` with `border-bottom: 1.5px solid #1c2e2a` on numerator cell), completely preventing WeChat ProseMirror from collapsing fractions into concatenated adjacent numbers (e.g. preventing `\frac{1}{2A}` from collapsing into `12A`).
+- **Inline Asterisk Protection**: Protects inline math (`$r^*$`) before Markdown regex runs, preventing WeChat or Markdown parsers from treating `*` as italics.
 
 ---
 

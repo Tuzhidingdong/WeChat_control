@@ -61,3 +61,27 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 - **次篇（Slots 2-4）**：每篇严格 $\ge 1000$ 汉字；
 - **署名规范**：自然真实三字姓名（`撰文：...  审核：...  编辑：...`），严禁带假角色或昵称修饰；
 - **发布安全门禁**：后台草稿生成 100% 自动化，正式向粉丝群发必须由管理员在手机端手动确认。
+
+---
+
+## 4. Strict Image Naming & Zero-Fallback Cover Protocol (全要素命名与零回退封面物理规范)
+
+### 4.1 全要素唯一命名空间三元规范（Strict Immutable File Naming Specification）
+所有向微信公众平台素材库（`filepage`）上传的图片文件，**必须且只能**采用包含全局唯一上下文的结构化命名，严禁任何未包含 DOI、日期或栏目的通用文件名（如 `fig_*.png`）：
+1. **文献正文插图**：
+   - 命名格式：`paper_{account_key}_{doi_slug}_{date}_fig{idx}.png`
+   - 示例：`paper_guoke_10_1038_s41467-024-46553-9_20261111_fig1.png`
+   - 物理隔离：凡文件名以 `paper_` 开头或包含 `_fig` 者，在底层代码中硬编码标识为 `IS_PAPER_FIGURE = True`，永久封锁其作为封面的可能性。
+2. **主篇头条专属封面 (2.35:1)**：
+   - 命名格式：`cover_head_{account_key}_{doi_slug}_{date}.png`
+   - 示例：`cover_head_guoke_10_1038_s41467-024-46553-9_20261111.png`
+   - 规格：900×383 像素高科技横幅，严格与当日论文题名及作者单位绑定。
+3. **次篇专栏专属封面 (1:1 正方形)**：
+   - 命名格式：`cover_sub_{account_key}_{pillar_id}_{date}.png`
+   - 示例：`cover_sub_guoke_industrial_rd_20261111.png`
+   - 规格：500×500 像素模块化科技封面，按栏目体系独立设计，严禁使用任何正文文献插图。
+
+### 4.2 零盲取封面物理断言（Zero Fallback Invariant）
+- 彻底废除任何从素材库自动抓取、轮询历史素材填充封面的机制；
+- 草稿打包函数 `build_multi_article_draft` 强制校验：输入的 4 篇文章必须全部显式提供合法的 `file_id` 与 `cdn_url`；
+- 违者直接抛出 `AssertionError("[COVER_MISSING_ERROR] Slot X is missing explicit cover!")`，阻断向微信后台提交。

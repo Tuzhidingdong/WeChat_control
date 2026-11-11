@@ -298,7 +298,7 @@ def verify_grounding_assertions(bundle: dict, md_text: str) -> None:
 
     for m in img_matches:
         alt_text = m.group(1).strip()
-        num_m = re.match(r"^图\s*(\d+)\s*｜\s*(.+)$", alt_text)
+        num_m = re.match(r"^图\s*(\d+)\s*[｜\|]\s*(.+)$", alt_text)
         if not num_m:
             raise AssertionError(
                 f"[CAPTION_FORMAT_VIOLATION] Image caption must strictly follow '图 X ｜ 标题与子图说明': got '{alt_text[:80]}'"

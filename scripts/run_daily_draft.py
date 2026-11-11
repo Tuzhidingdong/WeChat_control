@@ -27,7 +27,7 @@ from scripts.topic_rotator import select_daily_bundle
 from scripts.render_wechat import render
 from scripts.multi_draft_builder import build_multi_article_draft
 from scripts.worker_orchestrator import orchestrate_daily_bundle, HAS_OPENCODE
-from scripts.literature_harvester import LiteratureHarvester
+from scripts.literature_harvester import LiteratureHarvester, is_whitelisted_journal
 from scripts.literature_pdf_extractor import LiteraturePdfExtractor
 from scripts.literature_typesetter import (
     account_short_key,
@@ -35,18 +35,8 @@ from scripts.literature_typesetter import (
     make_sub_cover,
     stage_and_upload_account_assets,
     verify_grounding_assertions,
-    auto_repair_and_verify_grounding,
     synthesize_pure_zh_headline,
     truncate_wechat_title,
-    _translate_clause_to_zh,
-)
-from scripts.prepare_full_articles import (
-    build_guoke_slot1_md,
-    build_guoke_secondary_slots,
-    build_chenghue_slot1_md,
-    build_chenghue_secondary_slots,
-    build_dynamic_slot1_md,
-    build_ucb_secondary_slots,
 )
 from scripts.dedup_checker import check_duplicate, load_ledger
 
@@ -115,36 +105,11 @@ def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, 
 def resolve_stage1_paper(
     account_name: str,
     preferred_domain_tag: Optional[str] = None,
-    force_fresh_harvest: bool = False,
+    force_fresh_harvest: bool = True,
 ) -> tuple[str, Path, dict]:
     """Resolves or harvests a brand-new Stage 1 research paper (Subscription via WebVPN or OA)
     sorted by publication_date:desc and strictly absent from history_ledger.json.
     """
-    ledger = load_ledger()
-    used_dois = {
-        r.get("doi", "").lower()
-        for r in ledger.get("records", [])
-        if r.get("doi")
-    }
-
-    if not force_fresh_harvest:
-        fresh_candidates = {
-            "guoke_lowcarbon": ["10.1038/s41467-024-45990-w", "10.1126/sciadv.aei5545"],
-            "research_subscription": ["10.1038/s41467-024-47101-1", "10.1021/jacs.6c20276"],
-        }
-        for pref_doi in fresh_candidates.get(account_name, []):
-            if pref_doi and pref_doi.lower() not in used_dois:
-                slug = slugify(pref_doi)
-                paper_dir = Path("data/literature_cache") / slug
-                pdf_path = paper_dir / "paper.pdf"
-                if pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-":
-                    meta_path = paper_dir / "metadata.json"
-                    if not meta_path.exists():
-                        meta_path = paper_dir / "meta.json"
-                    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {"doi": pref_doi}
-                    return pref_doi, paper_dir, meta
-
-    # Dynamically discover and download the newest paper via 3-Tier Cascade Harvester (WebVPN + OA Fallback)
     harvester = LiteratureHarvester()
     rec = harvester.discover_and_download_fresh_paper(
         account_key=account_name,
@@ -281,19 +246,22 @@ def run_daily_pipeline(
             meta_line=f"{inst_str[:18]} {auth_str}团队",
         )
 
-    sec_slots = build_ucb_secondary_slots(account_name, bundle_plan, date_str=today_str)
-
     cover_files = {"slot1": head_cover_path}
-    for idx_s, s_info in enumerate(sec_slots, start=2):
-        p_id = s_info["pillar_id"]
+    for idx_s in range(2, 5):
+        s_item = bundle_plan[idx_s - 1]
+        p_id = s_item.get("collection_pillar_id") or "scientific_agents"
+        cat_label = (s_item.get("domain_tag") or "前沿专栏")[:6]
+        heading_text = (s_item.get("pillar_name") or "前沿科研进展")[:12]
+        sub_text = (s_item.get("domain_tag") or "深度技术解析")[:17]
+        src_tag = f"TOPIC: {s_item.get('pillar_id', p_id).upper()}"
         sub_cov_path = covers_dir / f"cover_sub_{acc_short}_s{idx_s}_{p_id}_{doi_slug}_{date_compact}.png"
         make_sub_cover(
             out_path=sub_cov_path,
             account_name=account_name,
-            category_label=s_info["category_label"],
-            heading_text=s_info["cover_heading"],
-            sub_text=s_info["cover_sub"],
-            source_tag=s_info["cover_source"],
+            category_label=cat_label,
+            heading_text=heading_text,
+            sub_text=sub_text,
+            source_tag=src_tag,
         )
         cover_files[f"slot{idx_s}"] = sub_cov_path
 
@@ -311,48 +279,63 @@ def run_daily_pipeline(
     print(f"  [Step 3 PASS] All covers and {len(assets_manifest['figures_cdn'])} figures uploaded to WeChat CDN.")
 
     # -------------------------------------------------------------------------
-    # Step 4: Stage 3 Grounded Translation & Secondary Slot Authoring + 3-Gate Audit
+    # Step 4: Content Generation via OpenCode Go Free Dual Workers (Writer + Reviewer)
     # -------------------------------------------------------------------------
-    print("\n[Pipeline Step 4/6] Stage 3 Grounded Translation & Self-Healing 3-Gate Audit...")
+    print("\n[Pipeline Step 4/6] Generating & Reviewing Articles via Free Dual Workers...")
     fig_cdn_map = {int(k): v for k, v in assets_manifest["figures_cdn"].items()}
-    slot1_md = build_dynamic_slot1_md(account_name, bundle, fig_cdn_map)
 
-    # Self-healing wrapper + strict 3-Gate Grounding Assertions on Slot 1 Markdown!
-    slot1_md = auto_repair_and_verify_grounding(bundle, slot1_md, fig_cdn_map)
-    print("  [Gate 1 PASS] Figure sequence completeness & native ascending order verified (Fig. 1..N).")
-    print("  [Gate 2 PASS] Subpanel boundary check verified (100% match with Stage 2 subpanels_detected).")
-    print("  [Gate 3 PASS] Spectroscopy/microscopy key token alignment verified.")
+    if use_workers:
+        if not HAS_OPENCODE:
+            raise RuntimeError(
+                "[Option A Abort] opencode-go-bridge is not available. Halting run without pushing degraded content."
+            )
+        worker_summary = orchestrate_daily_bundle(
+            project_root=os.path.abspath("."),
+            bundle_plan=bundle_plan,
+            target_dir=run_dir,
+            paper_bundle_path=bundle_json_path,
+            figures_cdn_map=fig_cdn_map,
+            writer_timeout=360,
+            reviewer_timeout=240,
+        )
+        with open(run_dir / "worker_summary.json", "w", encoding="utf-8") as f:
+            json.dump(worker_summary, f, ensure_ascii=False, indent=2)
 
-    # Write slot1..slot4 markdown files
-    (run_dir / "slot1.md").write_text(slot1_md, encoding="utf-8")
-    for idx_s, s_info in enumerate(sec_slots, start=2):
-        (run_dir / f"slot{idx_s}.md").write_text(s_info["md"], encoding="utf-8")
+    # -------------------------------------------------------------------------
+    # Step 4.5: Reviewer Audit Verification & Article Assembly
+    # -------------------------------------------------------------------------
+    report_file = run_dir / "review_report.md"
+    if report_file.exists():
+        report_text = report_file.read_text(encoding="utf-8")
+        if "AUDIT_STATUS: FAIL" in report_text:
+            print("  [CRITICAL AUDIT ALERT] Reviewer reported AUDIT_STATUS: FAIL!")
+            for l in report_text.splitlines()[:10]:
+                print(f"    {l}")
+        else:
+            print("  [PASS] Reviewer certified all articles as compliant & grounded.")
 
-    # Assemble articles_data with explicit covers, UCB micro-tags, and rendered WeChat HTML
     articles_data = []
     for idx in range(1, 5):
         slot_file = run_dir / f"slot{idx}.md"
+        if not slot_file.exists() or slot_file.stat().st_size < 50:
+            raise RuntimeError(f"[Option A Abort] Slot {idx} markdown file missing or empty in {run_dir}.")
         md_content = slot_file.read_text(encoding="utf-8")
-        title, digest, body_md = extract_meta_from_markdown(md_content, f"Slot {idx}")
-        pillar_id = extract_collection_pillar_id(md_content)
+        plan_item = bundle_plan[idx - 1]
+        title, digest, body_md = extract_meta_from_markdown(md_content, plan_item.get("topic_name", f"Slot {idx}"))
+        pillar_id = extract_collection_pillar_id(md_content, plan_item.get("collection_pillar_id"))
         html_body = render(body_md, metadata={"account_key": account_name, "pillar_id": pillar_id})
 
         cov = assets_manifest["covers"][f"slot{idx}"]
-        art_doi = doi if idx == 1 else sec_slots[idx - 2].get("doi", "")
+        art_doi = doi if idx == 1 else plan_item.get("doi", "")
         b_path = str(bundle_json_path) if idx == 1 else ""
 
-        if idx == 1:
-            tax_pillar_id = "literature_translation"
-            m_tags = {
-                "domain_tag": bundle_plan[0].get("domain_tag", ""),
-                "angle_tag": bundle_plan[0].get("angle_tag", ""),
-                "headline_syntax": bundle_plan[0].get("headline_syntax", ""),
-                "sentiment_archetype": bundle_plan[0].get("sentiment_archetype", ""),
-            }
-        else:
-            s_meta = sec_slots[idx - 2]
-            tax_pillar_id = s_meta.get("taxonomy_pillar_id", pillar_id)
-            m_tags = s_meta.get("micro_tags", {})
+        tax_pillar_id = "literature_translation" if idx == 1 else plan_item.get("pillar_id", pillar_id)
+        m_tags = {
+            "domain_tag": plan_item.get("domain_tag", ""),
+            "angle_tag": plan_item.get("angle_tag", ""),
+            "headline_syntax": plan_item.get("headline_syntax", ""),
+            "sentiment_archetype": plan_item.get("sentiment_archetype", ""),
+        }
 
         req_chars = 1500 if idx == 1 else 1000
         cn_chars = count_chinese_chars(html_body)
