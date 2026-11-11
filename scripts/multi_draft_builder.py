@@ -12,6 +12,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 from scripts.collections import ensure_publication_footer
+from scripts.literature_typesetter import verify_grounding_assertions
 
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
@@ -50,44 +51,35 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         token = m.group(1)
         print("[MultiDraft] Account session verified.")
 
-        # 1. Fetch backend material items for cover binding (query up to 100 items to bypass figure uploads)
-        res_mat = page.evaluate("""async (tok) => {
-            const url = '/cgi-bin/filepage?token=' + tok + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=100';
-            const resp = await fetch(url);
-            return await resp.json();
-        }""", token)
-        materials = res_mat.get("page_info", {}).get("file_item", [])
-        if not materials:
-            print("[MultiDraft] Warning: No materials found in account library, using default placeholders.")
-            materials = [{"file_id": 0, "cdn_url": "", "name": "placeholder"}]
-
-        # Strictly exclude in-article figures (named fig_*.png) from being used as article covers!
-        cover_materials = [m for m in materials if not m.get("name", "").startswith("fig_")]
-        if not cover_materials:
-            raise RuntimeError("[MultiDraft Security] No valid non-figure covers found in media library! Fallback to fig_ is forbidden.")
-
+        # 1. Enforce Explicit Cover Invariant & Paper Figure Quarantine
         prepared_articles = []
         for idx, art in enumerate(articles):
             explicit_fid = art.get("file_id")
             explicit_cdn = art.get("cdn_url")
-            if explicit_fid and explicit_cdn:
-                fid = explicit_fid
-                cdn = explicit_cdn
-                chosen_name = art.get("cover_name", "explicit_cover")
-            else:
-                m_item = cover_materials[idx % len(cover_materials)]
-                fid = m_item.get("file_id", 0)
-                cdn = m_item.get("cdn_url", "")
-                chosen_name = m_item.get("name", "")
+            chosen_name = art.get("cover_name", "")
+
+            # Hard Security Rule: ZERO FALLBACK. Every single slot must explicitly provide cover credentials!
+            if not explicit_fid or not explicit_cdn:
+                raise AssertionError(
+                    f"[COVER_MISSING_ERROR] Slot {idx+1} '{art.get('title')}' is missing explicit file_id or cdn_url!\n"
+                    f"MANDATORY REQUIREMENT: Automatic fallback to media library is permanently disabled. "
+                    f"Every slot (Slot 1 head banner or Slot 2-4 sub covers) must be explicitly generated, uploaded, and bound."
+                )
+
+            fid = explicit_fid
+            cdn = explicit_cdn
 
             # Hard Security Assertion 1: Article cover MUST NEVER be an in-article figure!
-            if chosen_name.startswith("fig_"):
-                raise AssertionError(f"[CRITICAL PROTOCOL VIOLATION] In-article figure '{chosen_name}' cannot be used as cover!")
+            low_name = str(chosen_name).lower()
+            if low_name.startswith("paper_") or low_name.startswith("fig_") or "_fig" in low_name:
+                raise AssertionError(
+                    f"[CRITICAL PROTOCOL VIOLATION] In-article figure '{chosen_name}' cannot be used as cover for Slot {idx+1}!"
+                )
 
             # Hard Security Assertion 2: Literature review articles MUST execute Stage 1-3 with authentic in-article figures!
             art_title = art.get("title", "")
             art_content = art.get("html_body", "")
-            if "论文精读" in art_title or "顶刊直译" in art_title or "【论文精读】" in art_content:
+            if idx == 0 or "论文精读" in art_title or "顶刊直译" in art_title or "【论文精读】" in art_content:
                 in_article_figs = re.findall(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', art_content)
                 if len(in_article_figs) < 2:
                     raise AssertionError(
@@ -97,6 +89,18 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                         f"Stage 2 (native PyMuPDF figure extraction), and Stage 3 (figure CDN upload + faithful translation typesetting). "
                         f"Pure-text shortcuts or omitting figures is strictly prohibited by specification!"
                     )
+                bundle_path = art.get("bundle_path")
+                md_body = art.get("md_body", "")
+                if bundle_path and Path(bundle_path).exists():
+                    bundle_obj = json.loads(Path(bundle_path).read_text(encoding="utf-8"))
+                    expected_fig_cnt = len(bundle_obj.get("figures", []))
+                    if len(in_article_figs) != expected_fig_cnt:
+                        raise AssertionError(
+                            f"[FIGURE COUNT MISMATCH] Slot {idx+1} HTML contains {len(in_article_figs)} <img> tags, "
+                            f"but Stage 2 bundle has {expected_fig_cnt} figures!"
+                        )
+                    if md_body:
+                        verify_grounding_assertions(bundle_obj, md_body)
 
             # Hard Security Assertion 3: Anti-Duplicate & Zero Historical Data Reuse Gate!
             pillar_id = str(art.get("pillar_id") or "").strip()
@@ -107,7 +111,8 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 )
             content_html, _ = ensure_publication_footer(art_content, account_name, pillar_id)
             art_for_dedup = {**art, "html_body": content_html}
-            is_dup, dup_reason = check_duplicate(art_for_dedup, account_name, ignore_appmsgid=update_appmsgid)
+            dedup_ignore_id = None if art.get("strict_zero_reuse", False) else update_appmsgid
+            is_dup, dup_reason = check_duplicate(art_for_dedup, account_name, ignore_appmsgid=dedup_ignore_id)
             if is_dup:
                 raise AssertionError(
                     f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} '{art_title}' rejected by deduplication engine:\n{dup_reason}"

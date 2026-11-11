@@ -44,7 +44,7 @@ _GREEK = {
 _MATH_SYMBOLS = {
     "cdots": "⋯", "dots": "…", "ldots": "…", "vdots": "⋮", "ddots": "⋱",
     "times": "×", "otimes": "⊗", "pm": "±", "mp": "∓", "cdot": "·",
-    "ast": "∗", "star": "⋆", "div": "÷", "degree": "°",
+    "ast": "∗", "star": "⋆", "div": "÷", "degree": "°", "circ": "°", "AA": "Å",
     "approx": "≈", "sim": "∼", "simeq": "≃", "cong": "≅", "equiv": "≡",
     "ne": "≠", "neq": "≠", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥",
     "ll": "≪", "gg": "≫", "infty": "∞", "propto": "∝", "partial": "∂",
@@ -53,6 +53,7 @@ _MATH_SYMBOLS = {
     "supset": "⊃", "supseteq": "⊇", "cap": "∩", "cup": "∪",
     "forall": "∀", "exists": "∃", "emptyset": "∅",
     "rightarrow": "→", "to": "→", "leftarrow": "←", "Rightarrow": "⇒",
+    "longrightarrow": "⟶", "longleftarrow": "⟵", "Longrightarrow": "⟹",
     "Leftarrow": "⇐", "Leftrightarrow": "⇔", "leftrightarrow": "↔",
     "uparrow": "↑", "downarrow": "↓", "mapsto": "↦",
     "{": "{", "}": "}", "|": "|", "%": "%", "_": "_", "#": "#",
@@ -73,7 +74,7 @@ _MATH_OPERATORS = {
 _IGNORED_MATH_COMMANDS = {
     "left", "right", "displaystyle", "textstyle", "scriptstyle",
     "scriptscriptstyle", "limits", "nolimits", "quad", "qquad",
-    "enspace", "enskip", "hspace", "!",
+    "enspace", "enskip", "hspace", "!", ",", ";", ":", "big", "Big", "bigg", "Bigg",
 }
 
 
@@ -163,7 +164,12 @@ def _parse_command(source: str, index: int) -> tuple[str, int]:
 
     if command in {"text", "textrm", "mbox"}:
         raw, end = _extract_group(source, j)
+        raw = raw.replace(r"\%", "%").replace(r"\AA", "Å").replace(r"\circ", "°").replace(r"\_", "_")
         return html.escape(raw, quote=False), end
+
+    if command == "xrightarrow":
+        label, end = _parse_argument(source, j)
+        return f' <span style="white-space:nowrap;">—({label})→</span> ', end
 
     if command == "mathbb":
         raw, end = _extract_group(source, j)
@@ -507,7 +513,7 @@ def render(md: str, metadata: dict | None = None, collections_config: str | Path
 
         # Image block: ![caption](url)
         if line.startswith('!['):
-            m_img = re.match(r'^!\[([^\]]*)\]\(([^)]+)\)', line)
+            m_img = re.match(r'^!\[(.*)\]\((https?://[^\)\s]+|[^)]+)\)\s*$', line)
             if m_img:
                 cap = m_img.group(1).strip()
                 u = m_img.group(2).strip()

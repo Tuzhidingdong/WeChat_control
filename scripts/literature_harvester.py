@@ -1,241 +1,179 @@
-"""Literature Harvester & Structured Asset Extractor
-Inspired by chem-literature:
-- Discovers authentic latest papers (2024-2026) in chemistry, materials, and battery sciences.
-- Penetrates publisher pages via headless browser (supporting WebVPN sessions or direct access).
-- Extracts structured paper assets: Metadata, Sections, High-Res Figures, and Original Captions.
-- Saves local figures and exports a ready-to-typeset paper_bundle.json.
+"""Literature Harvester & Authentic PDF Acquisition Engine (Stage 1)
+====================================================================
+Discovers brand-new, never-before-used Open-Access research papers (2024-2026)
+for 【国科低碳视界】 and 【成核生长】, strictly enforcing:
+1. Zero historical reuse: cross-checks both `data/editorial/history_ledger.json`
+   and `data/literature_cache/` to guarantee 100% fresh DOIs on every run.
+2. Orthogonal account domain isolation:
+   - `guoke_lowcarbon`: electrocatalysis, CO2 reduction, green hydrogen, single-atom catalysis, AEM electrolysis.
+   - `research_subscription`: crystal nucleation & growth, solid-state battery interface kinetics, phase transformation, solidification.
+3. Physical PDF download (`paper.pdf`) with `%PDF-` magic byte verification.
 """
 from __future__ import annotations
 import sys
 import os
 import re
 import json
-import time
 import requests
 from pathlib import Path
-from typing import Optional, Dict, Any, List
-from playwright.sync_api import sync_playwright
+from typing import Optional, List, Dict, Any
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-USER_EDGE_EXE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-if not os.path.exists(USER_EDGE_EXE):
-    USER_EDGE_EXE = r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+ACCOUNT_SEARCH_QUERIES: Dict[str, List[str]] = {
+    "guoke_lowcarbon": [
+        "single atom catalyst CO2 electroreduction Nature Communications",
+        "water electrolysis hydrogen evolution reaction Ru Ni single atom catalyst",
+        "electrocatalytic CO2 reduction Cu tandem catalyst Nature Communications",
+        "oxygen evolution reaction proton exchange membrane water electrolyzer iridium",
+        "electrocatalytic nitrate reduction ammonia synthesis single atom"
+    ],
+    "research_subscription": [
+        "solid state lithium battery interface dendrite nucleation Nature Communications",
+        "crystal nucleation growth kinetics phase field liquid metal",
+        "all-solid-state battery lithium metal anode interphase transport",
+        "in situ transmission electron microscopy nucleation crystal growth atomic",
+        "grain boundary segregation phase transformation kinetics alloy"
+    ]
+}
 
 class LiteratureHarvester:
-    def __init__(self, cache_dir: str = "data/literature_cache"):
+    def __init__(self, cache_dir: str = "data/literature_cache", ledger_path: str = "data/editorial/history_ledger.json"):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-        self.headers = {"User-Agent": "ChemLiteratureHarvester/2.0"}
+        self.ledger_path = Path(ledger_path)
+        self.headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
     @staticmethod
-    def safe_filename(doi: str) -> str:
-        return re.sub(r"[^\w\-]+", "_", doi.strip())[:80]
+    def safe_doi_slug(doi: str) -> str:
+        clean = doi.replace("https://doi.org/", "").strip()
+        return clean.replace("/", "_").replace(".", "_")
 
-    def discover_top_paper(self, query: str = "solid state lithium battery interface nucleation", year_start: int = 2024, year_end: int = 2026) -> Optional[dict]:
-        """Discovers the top original research publication matching query."""
-        print(f"[*] Discovering literature for topic: '{query}' ({year_start}-{year_end})...")
-        url = "https://api.openalex.org/works"
-        params = {
-            "search": query,
-            "filter": f"publication_year:{year_start}-{year_end},type:article,is_oa:true",
-            "per_page": 10,
-            "sort": "cited_by_count:desc"
-        }
-        try:
-            resp = requests.get(url, params=params, headers=self.headers, timeout=20)
-            if resp.status_code != 200:
-                print(f"[!] OpenAlex API status: {resp.status_code}")
-                return None
-            works = resp.json().get("results", [])
-            for w in works:
-                title = w.get("title") or ""
-                # Filter out reviews and meeting abstracts
-                if any(k in title.lower() for k in ["review", "meeting abstract", "perspective", "retraction"]):
-                    continue
-                doi = (w.get("doi") or "").replace("https://doi.org/", "").strip()
-                if not doi:
-                    continue
-                
-                src = (w.get("primary_location") or {}).get("source") or {}
-                journal = src.get("display_name") or "Top Scientific Journal"
-                oa_url = (w.get("open_access") or {}).get("oa_url") or f"https://doi.org/{doi}"
-                
-                authors = [a.get("author", {}).get("display_name") for a in w.get("authorships", []) if a.get("author")]
-                insts = [a.get("institutions", [{}])[0].get("display_name") for a in w.get("authorships", []) if a.get("institutions")]
-                
-                return {
-                    "doi": doi,
-                    "title": title,
-                    "journal": journal,
-                    "year": w.get("publication_year"),
-                    "cited_by_count": w.get("cited_by_count", 0),
-                    "url": oa_url,
-                    "authors": authors[:5],
-                    "institutions": insts[:3]
-                }
-        except Exception as e:
-            print(f"[!] Error during discovery: {e}")
-            return None
+    def get_excluded_dois(self) -> set[str]:
+        """Returns all DOIs ever recorded in history_ledger.json or cached on disk."""
+        excluded = set()
+        if self.ledger_path.exists():
+            try:
+                data = json.loads(self.ledger_path.read_text(encoding="utf-8"))
+                for rec in data.get("records", []):
+                    d = (rec.get("doi") or "").replace("https://doi.org/", "").strip().lower()
+                    if d:
+                        excluded.add(d)
+            except Exception:
+                pass
+        # Also exclude any DOI folder already present in data/literature_cache
+        for p in self.cache_dir.iterdir():
+            if p.is_dir():
+                excluded.add(p.name.lower())
+        return excluded
+
+    def _resolve_pdf_url(self, doi: str, oa_url: str = "") -> Optional[str]:
+        """Resolves direct publisher PDF URL from DOI (supporting Nature Communications / Nature Portfolio OA)."""
+        clean_doi = doi.replace("https://doi.org/", "").strip()
+        if clean_doi.startswith("10.1038/"):
+            art_id = clean_doi.split("/", 1)[1]
+            return f"https://www.nature.com/articles/{art_id}.pdf"
+        if oa_url and oa_url.endswith(".pdf"):
+            return oa_url
         return None
 
-    def harvest_paper_assets(self, paper_info: dict, max_figures: int = 4) -> dict:
-        """Navigates to paper page, lazy-scrolls DOM, and captures structured figures + text."""
-        doi = paper_info["doi"]
-        sid = self.safe_filename(doi)
-        paper_dir = self.cache_dir / sid
-        figs_dir = paper_dir / "figures"
-        figs_dir.mkdir(parents=True, exist_ok=True)
-        
-        target_url = paper_info["url"]
-        # If URL ends with .pdf, strip it to get the HTML full-text landing page
-        if target_url.endswith('.pdf'):
-            target_url = re.sub(r'(\.pdf|_reference\.pdf)$', '', target_url)
-        # Prefer direct DOI landing page
-        if paper_info.get("doi"):
-            target_url = f"https://doi.org/{paper_info['doi']}"
-        print(f"\n[*] Harvesting structured assets for: {paper_info['title']}")
-        print(f"[*] Navigating to: {target_url}")
+    def discover_and_download_fresh_paper(
+        self,
+        account_key: str,
+        custom_queries: Optional[List[str]] = None,
+        year_start: int = 2024,
+        year_end: int = 2026
+    ) -> Dict[str, Any]:
+        """Discovers a 100% brand-new OA paper from OpenAlex and downloads its authentic PDF."""
+        excluded = self.get_excluded_dois()
+        queries = custom_queries or ACCOUNT_SEARCH_QUERIES.get(account_key, ACCOUNT_SEARCH_QUERIES["guoke_lowcarbon"])
 
-        bundle = {
-            "meta": paper_info,
-            "figures": [],
-            "abstract": "",
-            "sections": []
-        }
+        print(f"\n[Stage 1 Harvester] Searching fresh OA literature for account '{account_key}' (Excluded historical DOIs/dirs: {len(excluded)})...")
 
-        with sync_playwright() as p:
-            browser = p.chromium.launch(channel="msedge", headless=True)
-            page = browser.new_page(viewport={"width": 1600, "height": 1200})
-            
+        for q in queries:
+            url = "https://api.openalex.org/works"
+            params = {
+                "search": q,
+                "filter": f"publication_year:{year_start}-{year_end},type:article,is_oa:true",
+                "per_page": 25,
+                "sort": "cited_by_count:desc"
+            }
             try:
-                page.goto(target_url, timeout=60000, wait_until="domcontentloaded")
-                page.wait_for_timeout(3000)
-                
-                # 1. Progressive lazy scroll across the full document to load images
-                print("[*] Executing DOM lazy scroll to resolve high-res figures...")
-                page.evaluate("""async () => {
-                    const total = Math.min(document.body.scrollHeight || 15000, 35000);
-                    for (let y = 0; y <= total; y += 800) {
-                        window.scrollTo(0, y);
-                        await new Promise(r => setTimeout(r, 80));
-                    }
-                    window.scrollTo(0, 0);
-                }""")
-                page.wait_for_timeout(2000)
-                
-                # 2. Extract abstract and section headers
-                text_info = page.evaluate("""() => {
-                    const absEl = document.querySelector('#Abs1-content, .c-article-section__content, .abstract, [data-test="abstract-content"]');
-                    const abs = absEl ? absEl.innerText.trim() : '';
-                    
-                    const sections = Array.from(document.querySelectorAll('section, .c-article-section')).map(s => {
-                        const h = s.querySelector('h2, h3');
-                        const p = Array.from(s.querySelectorAll('p')).map(el => el.innerText.trim()).filter(Boolean);
-                        return {
-                            title: h ? h.innerText.trim() : '',
-                            paragraphs: p
-                        };
-                    }).filter(s => s.title && s.paragraphs.length > 0);
-                    
-                    return { abstract: abs, sections: sections.slice(0, 5) };
-                }""")
-                
-                bundle["abstract"] = text_info.get("abstract", "")
-                bundle["sections"] = text_info.get("sections", [])
-                
-                # Dismiss cookie banners / backdrops to prevent gray overlays
-                page.evaluate("""() => {
-                    const selectors = ['#onetrust-consent-sdk', '.cc-banner', '.overlay', '[id*="cookie"]', '.cookie-banner'];
-                    selectors.forEach(s => {
-                        document.querySelectorAll(s).forEach(el => el.remove());
-                    });
-                }""")
-                page.wait_for_timeout(500)
-                
-                # 3. Capture high-res figures and extract exact captions
-                fig_locators = page.locator('figure').all()
-                print(f"[*] Located {len(fig_locators)} figure elements in DOM.")
-                
-                fig_idx = 0
-                for f_el in fig_locators:
-                    if fig_idx >= max_figures:
-                        break
-                    
-                    img = f_el.locator('img').first
-                    cap = f_el.locator('figcaption').first
-                    
-                    if img.count() == 0 or cap.count() == 0:
+                resp = requests.get(url, params=params, headers=self.headers, timeout=25)
+                if resp.status_code != 200:
+                    continue
+                works = resp.json().get("results", [])
+                for w in works:
+                    title = (w.get("title") or "").strip()
+                    if not title or len(title) < 20:
                         continue
-                    
-                    f_el.scroll_into_view_if_needed()
-                    page.wait_for_timeout(500)
-                    
-                    cap_text = cap.inner_text().strip()
-                    fig_num = f"Figure {fig_idx + 1}"
-                    # Match Fig number if present
-                    m_fig = re.match(r'^(Fig(?:ure)?\.?\s*\d+)', cap_text, re.I)
-                    if m_fig:
-                        fig_num = m_fig.group(1)
-                    
-                    out_img_path = figs_dir / f"fig_{fig_idx + 1}.png"
-                    downloaded = False
-                    
-                    # Method A: Try direct publisher CDN high-res asset download (pure, unshaded)
+                    if any(k in title.lower() for k in ["review", "correction", "author correction", "publisher correction", "retraction", "comment", "editorial", "perspective"]):
+                        continue
+
+                    doi = (w.get("doi") or "").replace("https://doi.org/", "").strip()
+                    if not doi:
+                        continue
+                    doi_slug = self.safe_doi_slug(doi)
+                    if doi.lower() in excluded or doi_slug.lower() in excluded:
+                        continue
+
+                    oa_url = ((w.get("open_access") or {}).get("oa_url") or "").strip()
+                    pdf_url = self._resolve_pdf_url(doi, oa_url)
+                    if not pdf_url:
+                        continue
+
+                    src = ((w.get("primary_location") or {}).get("source") or {})
+                    journal = src.get("display_name") or "Nature Communications"
+
+                    authors = []
+                    insts = []
+                    for auth in w.get("authorships", []):
+                        a_name = (auth.get("author") or {}).get("display_name")
+                        if a_name and a_name not in authors:
+                            authors.append(a_name)
+                        for inst in auth.get("institutions", []):
+                            i_name = inst.get("display_name")
+                            if i_name and i_name not in insts:
+                                insts.append(i_name)
+
+                    # Attempt physical PDF download and verify %PDF- header
+                    print(f"  [*] Candidate found: {doi} | '{title[:65]}...'")
+                    print(f"      Downloading PDF from: {pdf_url}")
                     try:
-                        raw_src = img.get_attribute("src") or ""
-                        source_el = f_el.locator('source').first
-                        if source_el.count() > 0:
-                            raw_src = source_el.get_attribute("srcset") or raw_src
-                        
-                        if raw_src:
-                            if raw_src.startswith("//"):
-                                raw_src = "https:" + raw_src
-                            full_res_url = re.sub(r'/lw\d+/', '/full/', raw_src)
-                            full_res_url = re.sub(r'\?as=webp.*$', '', full_res_url)
-                            
-                            img_resp = requests.get(full_res_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-                            if img_resp.status_code == 200 and len(img_resp.content) > 20000:
-                                out_img_path.write_bytes(img_resp.content)
-                                downloaded = True
-                                print(f"  [+] Direct high-res downloaded {fig_num}: {out_img_path.name} ({len(img_resp.content)} bytes)")
-                    except Exception as err:
-                        print(f"  [!] Direct asset download error: {err}")
-                    
-                    # Method B: Fallback to DOM screenshot if direct download unavailable
-                    if not downloaded:
-                        try:
-                            img.screenshot(path=str(out_img_path))
-                            if out_img_path.stat().st_size > 20000:
-                                downloaded = True
-                                print(f"  [+] Captured DOM screenshot {fig_num}: {out_img_path.name} ({out_img_path.stat().st_size} bytes)")
-                        except Exception as err:
-                            print(f"  [!] Failed to screenshot figure: {err}")
-                    
-                    if downloaded:
-                        fig_idx += 1
-                        bundle["figures"].append({
-                            "fig_id": fig_idx,
-                            "label": fig_num,
-                            "local_path": str(out_img_path),
-                            "en_caption": cap_text
-                        })
+                        pdf_resp = requests.get(pdf_url, headers=self.headers, timeout=60)
+                        if pdf_resp.status_code == 200 and pdf_resp.content.startswith(b"%PDF-") and len(pdf_resp.content) > 250_000:
+                            paper_dir = self.cache_dir / doi_slug
+                            paper_dir.mkdir(parents=True, exist_ok=True)
+                            pdf_path = paper_dir / "paper.pdf"
+                            pdf_path.write_bytes(pdf_resp.content)
+                            meta = {
+                                "account": account_key,
+                                "doi": doi,
+                                "doi_slug": doi_slug,
+                                "url": f"https://doi.org/{doi}",
+                                "pdf_url": pdf_url,
+                                "pdf_path": str(pdf_path),
+                                "title": title,
+                                "journal": journal,
+                                "year": w.get("publication_year") or 2024,
+                                "cited_by_count": w.get("cited_by_count", 0),
+                                "authors": authors[:8] if authors else ["Research Team"],
+                                "institutions": insts[:4] if insts else ["National Research Institute"]
+                            }
+                            (paper_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+                            print(f"  [+] Stage 1 SUCCESS: Verified authentic PDF saved to {pdf_path} ({len(pdf_resp.content):,} bytes)")
+                            return meta
+                        else:
+                            print(f"      [Skip] Invalid PDF response (status={pdf_resp.status_code}, bytes={len(pdf_resp.content)})")
+                    except Exception as dl_err:
+                        print(f"      [Skip] PDF download error: {dl_err}")
+                        continue
+            except Exception as e:
+                print(f"  [!] Query error for '{q}': {e}")
+                continue
 
-            finally:
-                browser.close()
-
-        # Save bundle manifest
-        bundle_file = paper_dir / "paper_bundle.json"
-        bundle_file.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[+] Saved structured paper bundle to: {bundle_file}")
-        return bundle
+        raise RuntimeError(f"Failed to discover and download a fresh OA PDF for account '{account_key}'.")
 
 if __name__ == "__main__":
-    harvester = LiteratureHarvester()
-    # Test on a prominent solid state lithium interface paper
-    paper = harvester.discover_top_paper("solid state lithium battery interface dendrite nucleation")
-    if paper:
-        b = harvester.harvest_paper_assets(paper, max_figures=3)
-        print(f"\nHarvest summary: {len(b['figures'])} figures, abstract len: {len(b['abstract'])}")
-    else:
-        print("[!] No paper found.")
+    h = LiteratureHarvester()
+    print("Excluded DOIs/dirs:", h.get_excluded_dois())
