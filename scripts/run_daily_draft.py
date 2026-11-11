@@ -1,4 +1,4 @@
-"""End-to-End Daily Multi-Article Draft Automation Script (v3.0 Upgraded)
+r"""End-to-End Daily Multi-Article Draft Automation Script (v3.1 Upgraded)
 Chains:
   Step 1: UCB Secondary Slot Optimization (Slot 1 Locked as Literature Review)
           + Stage 1 Ultra-Recent Hybrid Subscription (WebVPN) / OA Literature Discovery
@@ -36,6 +36,8 @@ from scripts.literature_typesetter import (
     stage_and_upload_account_assets,
     verify_grounding_assertions,
     auto_repair_and_verify_grounding,
+    synthesize_pure_zh_headline,
+    truncate_wechat_title,
     _translate_clause_to_zh,
 )
 from scripts.prepare_full_articles import (
@@ -106,6 +108,7 @@ def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, 
     body_md = "\n".join(body_lines)
     if not digest:
         digest = body_md[:100].replace("#", "").replace("\n", " ").strip()
+    title = truncate_wechat_title(title, 58)
     return title, digest[:120], body_md
 
 
@@ -126,20 +129,20 @@ def resolve_stage1_paper(
 
     if not force_fresh_harvest:
         fresh_candidates = {
-            "guoke_lowcarbon": "10.1038/s41467-024-45990-w",
-            "research_subscription": "10.1038/s41467-024-47101-1",
+            "guoke_lowcarbon": ["10.1038/s41467-024-45990-w", "10.1126/sciadv.aei5545"],
+            "research_subscription": ["10.1038/s41467-024-47101-1", "10.1021/jacs.6c20276"],
         }
-        pref_doi = fresh_candidates.get(account_name, "")
-        if pref_doi and pref_doi.lower() not in used_dois:
-            slug = slugify(pref_doi)
-            paper_dir = Path("data/literature_cache") / slug
-            pdf_path = paper_dir / "paper.pdf"
-            if pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-":
-                meta_path = paper_dir / "metadata.json"
-                if not meta_path.exists():
-                    meta_path = paper_dir / "meta.json"
-                meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {"doi": pref_doi}
-                return pref_doi, paper_dir, meta
+        for pref_doi in fresh_candidates.get(account_name, []):
+            if pref_doi and pref_doi.lower() not in used_dois:
+                slug = slugify(pref_doi)
+                paper_dir = Path("data/literature_cache") / slug
+                pdf_path = paper_dir / "paper.pdf"
+                if pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-":
+                    meta_path = paper_dir / "metadata.json"
+                    if not meta_path.exists():
+                        meta_path = paper_dir / "meta.json"
+                    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {"doi": pref_doi}
+                    return pref_doi, paper_dir, meta
 
     # Dynamically discover and download the newest paper via 3-Tier Cascade Harvester (WebVPN + OA Fallback)
     harvester = LiteratureHarvester()
@@ -261,8 +264,12 @@ def run_daily_pipeline(
         )
     else:
         j_name = paper_meta.get("journal", "Nature Portfolio")
-        p_yr = paper_meta.get("year", 2025)
-        zh_t = _translate_clause_to_zh(paper_meta.get("title", "前沿学术突破与原子级机理表征"))
+        p_yr = paper_meta.get("year", 2026)
+        zh_t = synthesize_pure_zh_headline(
+            paper_meta.get("title", ""),
+            bundle.get("abstract", ""),
+            is_guoke=("guoke" in account_name),
+        )
         inst_str = (paper_meta.get("institutions") or ["国际前沿科研团队"])[0]
         auth_str = (paper_meta.get("authors") or ["通讯作者"])[-1]
         make_head_cover(
@@ -279,7 +286,7 @@ def run_daily_pipeline(
     cover_files = {"slot1": head_cover_path}
     for idx_s, s_info in enumerate(sec_slots, start=2):
         p_id = s_info["pillar_id"]
-        sub_cov_path = covers_dir / f"cover_sub_{acc_short}_{p_id}_{doi_slug}_{date_compact}.png"
+        sub_cov_path = covers_dir / f"cover_sub_{acc_short}_s{idx_s}_{p_id}_{doi_slug}_{date_compact}.png"
         make_sub_cover(
             out_path=sub_cov_path,
             account_name=account_name,
@@ -331,7 +338,7 @@ def run_daily_pipeline(
         html_body = render(body_md, metadata={"account_key": account_name, "pillar_id": pillar_id})
 
         cov = assets_manifest["covers"][f"slot{idx}"]
-        art_doi = doi if idx == 1 else ""
+        art_doi = doi if idx == 1 else sec_slots[idx - 2].get("doi", "")
         b_path = str(bundle_json_path) if idx == 1 else ""
 
         if idx == 1:

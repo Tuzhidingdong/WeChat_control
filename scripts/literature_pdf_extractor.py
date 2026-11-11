@@ -239,17 +239,20 @@ class LiteraturePdfExtractor:
 
     @staticmethod
     def _expand_subpanel_token(raw_token: str) -> List[str]:
-        raw_token = raw_token.strip().strip("().,;:")
+        raw_token = raw_token.strip().strip("().,;:").lower()
         if not raw_token:
             return []
-        rng_m = re.match(r"^([a-z])\s*[-–—]\s*([a-z])$", raw_token)
+        rng_m = re.match(r"^([a-z])\s*(?:[-–—]|to)\s*([a-z])$", raw_token)
         if rng_m:
             s_c, e_c = ord(rng_m.group(1)), ord(rng_m.group(2))
             if s_c <= e_c and (e_c - s_c) <= 12:
                 return [chr(c) for c in range(s_c, e_c + 1)]
+        and_m = re.match(r"^([a-z])\s+and\s+([a-z])$", raw_token)
+        if and_m:
+            return [and_m.group(1), and_m.group(2)]
         if "," in raw_token:
-            return [p.strip() for p in raw_token.split(",") if len(p.strip()) == 1 and p.strip().isalpha() and p.strip().islower()]
-        if len(raw_token) == 1 and raw_token.isalpha() and raw_token.islower():
+            return [p.strip().strip("()") for p in raw_token.split(",") if len(p.strip().strip("()")) == 1 and p.strip().strip("()").isalpha()]
+        if len(raw_token) == 1 and raw_token.isalpha():
             return [raw_token]
         return []
 
@@ -277,15 +280,15 @@ class LiteraturePdfExtractor:
                 continue
 
             if idx == 0 or re.match(r"^(?:Figure|Fig\.?|Scheme)\s+\d+", txt, re.I):
-                # Check if the bold caption header ends with the first subpanel token, e.g. "...characterizations. a" or "...electrodes. a–c"
-                m_tail = re.search(r"[\.\।]\s*([a-z](?:\s*[-–—,]\s*[a-z])*)\s*$", txt)
+                # Check if the bold caption header ends with the first subpanel token, e.g. "...characterizations. a" or "...electrodes. (A)"
+                m_tail = re.search(r"[\.\।]\s*(\(?[a-zA-Z](?:\s*(?:[-–—,]|to|and)\s*[a-zA-Z])*\)?)\s*$", txt)
                 if m_tail:
                     for ch in cls._expand_subpanel_token(m_tail.group(1)):
                         if ch not in bold_letters:
                             bold_letters.append(ch)
                 continue
 
-            # Standalone bold span in caption body (e.g. 'a', 'b', 'c', 'a–c', 'f, g', '(a)')
+            # Standalone bold span in caption body (e.g. 'a', 'b', 'c', 'a–c', 'f, g', '(a)', '(A)', '(A to C)')
             for ch in cls._expand_subpanel_token(txt):
                 if ch not in bold_letters:
                     bold_letters.append(ch)
@@ -294,7 +297,7 @@ class LiteraturePdfExtractor:
 
     @classmethod
     def _parse_subpanels_from_caption(cls, caption_text: str, bold_hint: Optional[List[str]] = None) -> Tuple[List[str], Dict[str, str]]:
-        """Parses authentic subpanel letters (a, b, c...) and their corresponding English description clauses."""
+        """Parses authentic subpanel letters (a, b, c... normalized to lowercase) and their corresponding English description clauses."""
         clean_cap = " ".join(caption_text.split())
         body_part = clean_cap
         m_head = re.match(r"^(?:Figure|Fig\.?|Scheme)\s+\d+\s*[|｜:：.]\s*[^.]+?\.\s*(.*)$", clean_cap, re.I)
@@ -306,19 +309,21 @@ class LiteraturePdfExtractor:
 
         marker_re = re.compile(
             r"(?:"
-            r"(?:(?<=^)|(?<=[\s,;:\.]))\(([a-z](?:\s*[-–—,]\s*[a-z])*)\)"
+            r"(?:(?<=^)|(?<=[\s,;:\.]))\(([a-zA-Z](?:\s*(?:[-–—,]|to|and)\s*[a-zA-Z])*)\)"
             r"|"
             r"(?:(?<=^)|(?<=[\.\;\:])\s+)(?:"
-            r"\b([a-z](?:\s*[-–—,]\s*[a-z])+)\b[,]?"
+            r"\b([a-zA-Z](?:\s*[-–—,]\s*[a-zA-Z])+)\b[,]?"
             r"|"
             r"\b([a-z])\b(?:[,:]|\s+(?=[A-Z0-9]))"
+            r"|"
+            r"\b([A-Z])\b[,:]"
             r")"
             r")"
         )
 
         matches = list(marker_re.finditer(body_part))
         for idx, m in enumerate(matches):
-            raw_token = m.group(1) or m.group(2) or m.group(3) or ""
+            raw_token = m.group(1) or m.group(2) or m.group(3) or m.group(4) or ""
             expanded = cls._expand_subpanel_token(raw_token)
             if not expanded:
                 continue
@@ -353,10 +358,12 @@ class LiteraturePdfExtractor:
                         # If a single gap letter exists (e.g. a, c detected), check if gap letter appears in body_part
                         if ord(ch) - ord(contiguous[-1]) == 2:
                             mid_ch = chr(ord(contiguous[-1]) + 1)
-                            if re.search(rf"\b{mid_ch}\b|\({mid_ch}\)", body_part):
+                            if re.search(rf"\b{mid_ch}\b|\({mid_ch}\)", body_part, re.I):
                                 contiguous.append(mid_ch)
                         contiguous.append(ch)
                 subpanels = sorted(set(contiguous))
+            else:
+                subpanels = []
 
         return sorted(subpanels), clauses
 

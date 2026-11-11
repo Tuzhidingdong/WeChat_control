@@ -144,6 +144,77 @@ SUPPORTED_DOI_PREFIXES = (
     "10.1016/",  # Elsevier (Joule, Chem, Matter, Acta Mater., Nano Energy, etc.)
 )
 
+EXCLUDED_LOW_TIER_VENUES = (
+    "scientific reports",
+    "ssrn",
+    "arxiv",
+    "chemrxiv",
+    "research square",
+    "biorxiv",
+    "medrxiv",
+    "rsc advances",
+    "acs omega",
+    "molecules",
+    "catalysts",
+    "crystals",
+    "materials",
+    "materials science in semiconductor processing",
+    "polymers",
+    "nanomaterials",
+    "energies",
+    "sustainability",
+    "processes",
+    "coatings",
+    "metals",
+    "applied sciences",
+    "international journal of molecular sciences",
+    "heliyon",
+    "plos one",
+    "frontiers in",
+)
+
+EXCLUDED_DOI_PREFIXES = (
+    "10.1038/s41598",  # Scientific Reports
+    "10.2139/ssrn",
+    "10.26434/chemrxiv",
+    "10.21203/rs.",
+)
+
+TIER_1_FLAGSHIP_JOURNALS = (
+    "nature",
+    "science",
+    "joule",
+    "chem",
+    "matter",
+    "cell reports physical science",
+    "journal of the american chemical society",
+    "angewandte chemie",
+    "advanced materials",
+    "advanced energy materials",
+    "advanced functional materials",
+    "advanced science",
+    "acs catalysis",
+    "acs energy letters",
+    "acs nano",
+    "nano letters",
+    "acs central science",
+    "energy & environmental science",
+    "energy and environmental science",
+    "chemical science",
+    "acta materialia",
+    "physical review letters",
+    "national science review",
+    "science bulletin",
+    "science china chemistry",
+    "science china materials",
+    "journal of energy chemistry",
+    "nano research",
+    "small",
+    "applied catalysis b",
+    "chemical engineering journal",
+    "proceedings of the national academy of sciences",
+)
+
 
 def identify_publisher(doi: str) -> str:
     d = (doi or "").lower().strip()
@@ -553,14 +624,36 @@ class LiteratureHarvester:
                     params = {
                         "search": q,
                         "filter": flt,
-                        "per_page": 25,
+                        "per_page": 35,
                         "sort": "publication_date:desc",  # REQUIREMENT 1: Newest first!
                     }
                     try:
                         resp = requests.get(url, params=params, headers=self.headers, timeout=25)
                         if resp.status_code != 200:
                             continue
-                        works = resp.json().get("results", [])
+                        raw_works = resp.json().get("results", [])
+
+                        # Filter & partition works into Tier-1 Flagship Journals first, then other reputable journals
+                        flagship_works = []
+                        reputable_works = []
+                        for w in raw_works:
+                            doi_raw = (w.get("doi") or "").replace("https://doi.org/", "").strip()
+                            if not doi_raw or not doi_raw.lower().startswith(SUPPORTED_DOI_PREFIXES):
+                                continue
+                            if doi_raw.lower().startswith(EXCLUDED_DOI_PREFIXES):
+                                continue
+                            src_obj = (w.get("primary_location") or {}).get("source") or {}
+                            j_name = (src_obj.get("display_name") or "").strip()
+                            j_low = j_name.lower()
+                            if not j_name or any(ex == j_low or ex in j_low for ex in EXCLUDED_LOW_TIER_VENUES):
+                                continue
+                            is_flagship = any(fg in j_low for fg in TIER_1_FLAGSHIP_JOURNALS) or doi_raw.lower().startswith(("10.1038/", "10.1126/"))
+                            if is_flagship:
+                                flagship_works.append(w)
+                            else:
+                                reputable_works.append(w)
+
+                        works = flagship_works + reputable_works
                         for w in works:
                             title = (w.get("title") or "").strip()
                             if not title or len(title) < 25:

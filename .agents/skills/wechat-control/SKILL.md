@@ -232,50 +232,51 @@ flowchart TD
     I --> J["原子化草稿箱写入 (Slot 1 头条, >=1500字)"]
 ```
 
-### 1. Stage 1: Authentic Full-Text PDF Acquisition (`scripts/literature_harvester.py`)
-- Resolves DOIs to direct PDF download endpoints or institutional WebVPN sessions (`cookies/*.json`).
-- Enforces `%PDF-` magic byte validation to prevent saving HTML error or redirection pages.
-- Saves the authentic publication document to `data/literature_cache/<doi>/paper.pdf`.
+### 1. Stage 1: Ultra-Recent Flagship Literature Discovery & 3-Tier Cascade PDF Harvester (`scripts/literature_harvester.py`)
+- **64 Domain-Orthogonal English Search Queries**:
+  - 32 specialized queries for `guoke_lowcarbon` (PEMWE/AEMWE, seawater electrolysis, $\text{CO}_2\text{RR}$ MEA, single/dual-atom catalysis, green ammonia, biomass electro-reforming, *operando* XAFS/Raman/FTIR) and 32 for `research_subscription` (classical/non-classical nucleation, *in situ* liquid-cell/cryo-TEM, 4D-STEM/iDPC, all-solid-state battery interfaces, high-entropy alloys, phase-field/CALPHAD, MLIPs).
+- **Newest-First + Tier-1 Flagship Journal Priority**:
+  - Queries OpenAlex with `sort="publication_date:desc"` across tiered recency windows (`last 120 days` -> `2024-01-01`).
+  - Partitions results to prioritize **Tier-1 Flagship Journals** (*Nature / Science* family, *JACS, Angew. Chem., Adv. Mater., Joule, Chem, Matter, ACS Catal., Energy Environ. Sci., Acta Mater., PRL*) while strictly excluding low-tier/mega-journals and preprints (`EXCLUDED_LOW_TIER_VENUES` / `EXCLUDED_DOI_PREFIXES`: *Scientific Reports, SSRN, arXiv, ChemRxiv, MDPI*, etc.).
+- **3-Tier Cascade PDF Download with WebVPN & Circuit-Breaker Fallback**:
+  - **Tier 1 (Direct OA / Open Stream)**: Tries publisher direct OA PDF streams (`oa_url`, Nature/Science/ACS/RSC/Wiley endpoints).
+  - **Tier 2 (UCAS Institutional WebVPN Proxy)**: Connects via `libywn.ucas.ac.cn` across 7 major publishers (`nature, science, wiley, springer, acs, rsc, elsevier`), automatically refreshing live Edge session cookies via `_harvest_live_edge_token()` if cached cookies expire.
+  - **Tier 3 (Guaranteed OA Fallback)**: If WebVPN is unreachable or trips the 4-failure circuit breaker, automatically switches to `is_oa:true` so daily automation never halts.
+  - Enforces `%PDF-` magic byte check (`> 220 KB`) and PyMuPDF preflight figure verification (`_preflight_verify_figures(min_figures=3)`).
 
 ### 2. Stage 2: Deterministic PDF-Native Deconstruction (`scripts/literature_pdf_extractor.py`)
-- Directly localized from `chem-literature`'s `SourcePreprocessor` (`source_preprocessor.py`).
-- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` (PyMuPDF 2.1). Completely immune to publisher frontend redesigns, DOM anti-scraping, and Cookie overlay masks.
-- **Figure Geometry Inference (`_infer_figure_bbox` & `_clamp`)**:
-  - Traverses drawing vector paths (`page.get_drawings()`) and raster images (`page.get_images()`).
-  - Automatically unions subpanel vectors, axes, and micrograph bounding boxes above each figure caption top boundary.
-  - High-res rasterization at 250 DPI (`_render`), exporting pristine composite figures (`fig_{i}_pdf.png`).
-- **Text & Caption Matching**:
-  - Extracts text blocks via `page.get_text("blocks")`.
-  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?) ", re.I)`.
-  - Captures full untruncated Abstract on page 1.
-- **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
+- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` at 250 DPI.
+- **Prose-Masking & Zero-Clip Figure Geometry (`_infer_figure_bbox` & `_render_clean_figure`)**:
+  - Identifies body prose paragraphs via `_is_body_prose_block` and masks any intersecting prose blocks with pure white (`(255, 255, 255)`) prior to `_tight_crop_pil(pad=12)`, guaranteeing **zero body-text bleed** and **zero axis-label clipping** (including 0-thickness vector plot axes).
+- **Case-Insensitive Bold-Span & Caption Subpanel Parser (`_extract_bold_span_subpanels` & `_parse_subpanels_from_caption`)**:
+  - Inspects PDF font flags/names inside caption bounding boxes and parses both lowercase `(a), (b), a–c` (*Nature* style) and uppercase `(A), (B), (A to C)` (*Science / Science Advances / JACS / PNAS* style), normalizing to contiguous lowercase subpanel lists `['a', 'b', 'c', ...]` and per-subpanel English clauses (`subpanel_clauses`).
+- **Output Artifact**: Serializes into `data/literature_cache/<doi_slug>/pdf_extracted/full_paper_bundle.json` and `full_text_extracted.md`.
 
-### 3. Stage 3: Automated WeChat CDN Ingestion & Academic Typesetting (`scripts/literature_typesetter.py`)
-- **Faithful Direct-Translation Mandate (原文逐节精准对译，取缔 LLM 自由发挥与幻觉)**:
-  - 严禁让 LLM 进行所谓“自由发挥、概括润色”，科技文献具有严格的因果与数据绑定，模型自由发挥是虚构子图（如捏造不存在的插图）与偷工减料的根源。
-  - 正文严格对应 Stage 2 解构出的 `full_text_extracted.md` 核心章节进行精准学术直译，保留所有真实实验量化参数（电导率、动力学斜率 $k'$、扩散系数、容量保持率）。
-  - 图注严格 1:1 直译 `full_paper_bundle.json` 中的 `full_caption`，严格按子图标号（a, b, c...）逐字母对齐，原文没有的内容一个字都不准添加。
-- **Hard Cover Isolation Barrier (专属独立封面物理隔离与硬防线)**:
-  - 头条草稿必须使用专用科技封面（如 `data/covers/slot1_academic_cover.png`），并在脚本中显式绑定 `file_id` 与 `cdn_url`。
-  - `multi_draft_builder.py` 查询素材库时扩展至 100 条以绕过密集图表上传，严格过滤 `fig_*` 图表。
-  - 彻底删除“当非图表素材为空时回退至 materials[0]”的致命代码，并加入前置硬性断言：`assert not chosen_cover_name.startswith("fig_")`，违者直接阻断并抛错。
-- **Nature-Grade Academic Typography & Punctuation Rules (排版避头尾与图注分离规范)**:
-  1. **竖线分割替代冒号**：全篇图注采用 `图 X ｜ 标题` 格式（如 `图 1 ｜ 复合 Si/LPSCl 负极的（电）化学稳定性`），坚决不用 `图 1：`，彻底根除因冒号单独折行导致的“段首冒号”排版缺陷。
-  2. **行内冒号吸收与括号包裹**：列表项与段首强调一律使用 `【核心发现】：` 或 `**核心标题：**`（将冒号包裹在内联标签内部），防止排版引擎将冒号切断至下一行行首。
-  3. **图注分层排版**：标题与详细图注分离渲染，标题加粗置顶（`font-weight: 700; color: #1e293b`），子图文字以常规字重两端对齐（`color: #475569; text-align: justify;`），严禁全段加粗。
-  4. **两端对齐与断字规则**：容器样式注入 `word-break: normal; overflow-wrap: break-word; text-align: justify; text-justify: inter-ideograph; line-break: strict;`。
-- **Media CDN Upload**: Automates headless Playwright upload to `/cgi-bin/filepage?type=2`, obtaining official permanent `https://mmbiz.qpic.cn/...` URLs.
-- **Universal Academic Disclaimer**:
-  `> 【版权声明】本文仅用于学术交流与科研传播，转载请注明出处，如有侵权，请联系后台删除。`
-- **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
-- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters, standard 4500-6500 words) and saves atomically via `/cgi-bin/operate_appmsg`.
+### 3. Stage 3: Self-Healing 3-Gate Grounding, Immutable Asset Naming & Dynamic UCB Secondary Synthesis (`scripts/literature_typesetter.py` & `scripts/prepare_full_articles.py`)
+- **Strict Immutable Asset Naming & Zero-Fallback Cover Protocol**:
+  - Paper figures: `paper_{acc}_{doi_slug}_{date}_fig{idx}.png` (permanently blocked from cover usage).
+  - Header cover (900×383): `cover_head_{acc}_{doi_slug}_{date}_v2.png`.
+  - Secondary covers (500×500, per-slot unique): `cover_sub_{acc}_s{slot}_{pillar_id}_{doi_slug}_{date}.png`.
+- **Self-Healing 3-Gate Grounding Assertions (`auto_repair_and_verify_grounding`)**:
+  - **Gate 1**: Verifies 100% of extracted figures (`1..N`) are embedded in strict ascending order.
+  - **Gate 2**: Verifies Chinese figure caption subpanels (`_extract_caption_subpanels`) match `subpanels_detected` 1:1 with zero fabricated or truncated tail subpanels.
+  - **Gate 3**: Verifies key spectroscopy/microscopy tokens (`XRD, XPS, XANES, EXAFS, Raman, FTIR, SEM, TEM, HAADF, EDS, LSV, EIS, DFT, AIMD`).
+- **Pure Chinese Headline Synthesis & WeChat 64-Char Protection**:
+  - `synthesize_pure_zh_headline` + `truncate_wechat_title(max_len=58)` ensure fluent Chinese titles that never exceed WeChat's 64-character backend limit (`ret=64702`).
+- **Dynamic UCB1 Secondary Slot Synthesizer (`build_ucb_secondary_slots` & `_synthesize_fresh_ucb_secondary_slot`)**:
+  - Slot 1 is locked to `literature_translation` (Header Literature Review $\ge 1500$ Chinese chars).
+  - Secondary Slots 2–4 ($\ge 1000$ Chinese chars each) are steered by the account-specific UCB1 Bandit (`scripts/topic_rotator.py`). Whenever static secondary templates have already been recorded in `data/editorial/history_ledger.json`, the pipeline dynamically queries OpenAlex for fresh, unused 2025–2026 domain papers and pairs them with orthogonal technical deep-dive + SOP modules, pre-verifying `check_duplicate` (`0%` collision) before Step 5.
 
 ---
-## Daily Scheduled Execution & Safety Invariant
+## Dual Scheduled Tasks (Daily Draft Generation + Weekly Analytics ML Loop)
 
-- **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
-- **Windows Task Scheduler**: Registered via `scripts/register_windows_schedule.ps1` to execute daily at 01:00 AM (北京时间凌晨 01:00，夜间静默解构与组装，早起即刻手机端审核发布).
-- **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing to public or mass-sending to followers remains strictly manual via the user's mobile WeChat Assistant app (一键在手机端点击群发/发布), preventing accidental or unauthorized live broadcasts.
+Registered in Windows Task Scheduler via `scripts/register_windows_schedule.ps1`:
+1. **`\WeChat_Daily_Draft_Automation` (Daily at 01:00 AM)**:
+   - Executes `scripts/run_daily_draft.bat` -> `scripts/run_daily_draft.py` for both `guoke_lowcarbon` and `research_subscription`, logging to `data/logs/scheduler.log` and propagating non-zero exit codes (`exit /b %FINAL_RC%`).
+2. **`\WeChat_Weekly_Analytics_Sync` (Every Sunday at 23:30 PM)**:
+   - Executes `scripts/run_weekly_analytics.bat` -> `scripts/analytics_collector.py --account all --days 14`, logging to `data/logs/analytics_scheduler.log`.
+   - Connects to WeChat backend `/cgi-bin/appmsgpublish` via headless Playwright, scrapes real read/share/like metrics of published articles, matches titles against `history_ledger.json` (`fuzzy >= 0.55` + domain keyword inference fallback), and updates account-specific UCB1 weights (`account_tag_weights`) in `config/topics_taxonomy.json` to steer next week's Secondary Slots 2–4.
+3. **Publish Safety Invariant**: Draft creation in WeChat backend is 100% automated. Actual publishing or mass-sending to followers remains strictly manual via the administrator's mobile WeChat Assistant app.
 
 ---
 

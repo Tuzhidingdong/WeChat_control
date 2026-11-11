@@ -40,9 +40,9 @@ def _jaccard_similarity(set_a: set[str], set_b: set[str]) -> float:
     return intersection / union if union > 0 else 0.0
 
 def _clean_title(t: str) -> str:
-    """Strips column and journal prefixes like '... ｜ ' or '... ：' for core topic comparison."""
-    parts = re.split(r'[｜|：:]', t)
-    return parts[-1].strip() if parts else t.strip()
+    """Strips short column and journal prefixes like 'Nat. Commun. 顶刊精读 ｜ ' for core topic comparison."""
+    cleaned = re.sub(r'^[^｜|：:]{1,22}[｜|：:]\s*', '', t.strip())
+    return cleaned if len(cleaned) >= 10 else t.strip()
 
 def _title_similarity(t1: str, t2: str) -> float:
     # 1. Raw Jaccard

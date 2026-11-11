@@ -367,6 +367,52 @@ _SCI_TERM_MAP = [
     (r"\bcharge density difference\b", "差分电荷密度分布"),
     (r"\bin situ\b", "原位（in situ）"),
     (r"\boperando\b", "工况原位（operando）"),
+    (r"\bstructural characterizations?\b", "微观结构与配位表征"),
+    (r"\bstructural illustrations?\b", "原子级结构示意图"),
+    (r"\bschematics?\s+of\b", "工艺路线与反应机理示意图："),
+    (r"\belectrocatalytic activities\b", "电催化本征活性表征"),
+    (r"\belectrosynthesis\b", "电化学定向合成"),
+    (r"\bpolyethylene terephthalate\b", "聚对苯二甲酸乙二酯（PET）"),
+    (r"\bglycolates?\b", "乙醇酸盐（Glycolate）"),
+    (r"\bethylene glycol\b", "乙二醇（EG）"),
+    (r"\bdynamic redox reactivation\b", "动态氧化还原再活化"),
+    (r"\bplatinum sites?\b", "铂（Pt）活性位点"),
+    (r"\bsingle-atom catalysts?\b", "单原子催化剂（SACs）"),
+    (r"\boxygen evolution reaction\b", "析氧反应（OER）"),
+    (r"\boxygen reduction reaction\b", "氧还原反应（ORR）"),
+    (r"\bhydrogen evolution reaction\b", "析氢反应（HER）"),
+    (r"\bcarbon dioxide reduction\b", "二氧化碳电还原（CO2RR）"),
+    (r"\bsolid-state batteries\b", "全固态电池"),
+    (r"\bsolid electrolytes?\b", "固态电解质"),
+    (r"\bcrystal growth\b", "晶体生长"),
+    (r"\bnucleation\b", "成核动力学"),
+    (r"\bphase transition\b", "相变演化"),
+    (r"\bthermal transport\b", "热输运性质"),
+    (r"\bcrystallisation\b", "结晶相变"),
+    (r"\bcrystallization\b", "结晶相变"),
+    (r"\bmicrostructure\b", "微观组织结构"),
+    (r"\bgrain boundary\b", "晶界结构"),
+    (r"\bdislocations?\b", "位错组态"),
+    (r"\bhigh-entropy alloys?\b", "高熵合金（HEA）"),
+    (r"\bstability tests?\b", "长周期服役稳定性测试"),
+    (r"\bcurrent density\b", "电流密度"),
+    (r"\boverpotential\b", "过电位"),
+    (r"\bFaradaic efficiency\b", "法拉第效率（FE）"),
+    (r"\bmachine learning potentials?\b", "机器学习原子势（MLP）"),
+    (r"\bcoupled cluster theory\b", "耦合簇理论（CCSD(T)）"),
+    (r"\bpotential of mean force\b", "平均力势（PMF）"),
+    (r"\benhanced sampling\b", "增强采样模拟"),
+    (r"\bion pairing\b", "离子对缔合"),
+    (r"\bion pair association\b", "离子对缔合"),
+    (r"\bsolvation\b", "溶剂化壳层"),
+    (r"\bmineralization\b", "生物与地球化学矿化结晶"),
+    (r"\bthermodynamics?\b", "热力学性质"),
+    (r"\bfree energy\b", "自由能（Free Energy）"),
+    (r"\benthalpy\b", "焓变（Enthalpy）"),
+    (r"\bentropy\b", "熵变（Entropy）"),
+    (r"\bdissociation pathways?\b", "解离与成核路径"),
+    (r"\bperiodic boundary conditions?\b", "周期性边界条件"),
+    (r"\bquantum chemistry\b", "高精度量子化学"),
 ]
 
 
@@ -375,6 +421,76 @@ def _translate_clause_to_zh(en_text: str) -> str:
     for pat, zh_rep in _SCI_TERM_MAP:
         txt = re.sub(pat, zh_rep, txt, flags=re.IGNORECASE)
     return txt
+
+
+def truncate_wechat_title(title: str, max_len: int = 58) -> str:
+    """Truncates a WeChat article title safely to <= `max_len` chars without leaving unclosed parentheses or broken words."""
+    t = re.sub(r"\s+", " ", (title or "").strip())
+    if len(t) <= max_len:
+        return t
+    # If there is a trailing parenthetical '（...）' that gets cut off, drop the trailing parenthetical cleanly
+    if "（" in t and t.rfind("（") > t.rfind("）"):
+        prefix_before_paren = t[:t.rfind("（")].strip()
+        if 15 <= len(prefix_before_paren) <= max_len:
+            return prefix_before_paren
+    cut = t[:max_len].rstrip("：:，,、-—/ ")
+    if cut.count("（") > cut.count("）"):
+        idx_p = cut.rfind("（")
+        if idx_p >= 14:
+            cut = cut[:idx_p].rstrip("：:，,、-—/ ")
+        else:
+            cut = cut[:max_len - 1] + "）"
+    return cut
+
+
+def synthesize_pure_zh_headline(title_en: str, abstract_en: str = "", is_guoke: bool = True) -> str:
+    """Synthesizes a 100% fluent Chinese scientific core headline from `title_en` and `abstract_en`
+    (preserving chemical formulas like Mn2V2O7/Fe3S4, CaCO3, Pt/NiCo(OH)x while eliminating raw English prepositions).
+    """
+    src = f"{title_en} {abstract_en[:300]}"
+    formulas = []
+    for fm in re.finditer(r"\b(?:[A-Z][a-z]?\d*){2,}(?:/[A-Z][a-z0-9()]*)*\b|\b(?:Pt|Ru|Co|Ni|Fe|Cu|Zn|Li|Na|K|Ca|Ti|Mo|W|Ir|Pd|Au|Ag)/[A-Za-z0-9()\-]+\b", title_en):
+        tok = fm.group(0)
+        if tok not in formulas and tok.lower() not in ("abstract", "figure", "scheme", "method"):
+            formulas.append(tok)
+    chem_tag = formulas[0] if formulas else ""
+
+    zh_concepts: List[str] = []
+    concept_rules = [
+        (r"ammonia|NH3|N2|nitrate", "电催化绿氨合成"),
+        (r"glycerol|biomass|PET|glycolate|upcycling", "生物质/塑料废料电重整高值化"),
+        (r"redox reactivation|dynamic.*reactivation", "活性位点动态氧化还原再活化"),
+        (r"Lewis acid|Lewis base", "固态路易斯酸碱对活性位点构筑"),
+        (r"defect|vacancy|vacancies", "富缺陷界面工程"),
+        (r"single-atom|SAC|isolated", "单原子配位场调控"),
+        (r"hydrogen evolution|HER|water splitting|electrolysis", "高效电解水制氢"),
+        (r"oxygen evolution|OER", "析氧反应动力学强化"),
+        (r"oxygen reduction|ORR|zinc-air", "氧还原催化与金属空气电池"),
+        (r"CO2|carbon dioxide", "二氧化碳定向电还原"),
+        (r"ion pairing|ion pair|solvation|hydration", "溶液离子对缔合与溶剂化热力学"),
+        (r"coupled cluster|CCSD|quantum chemistry", "耦合簇高精度量子化学计算"),
+        (r"machine learning|MLP|neural network", "机器学习原子势与增强采样"),
+        (r"nucleation|crystallization|crystallisation|mineralization", "成核动力学与矿化结晶机制"),
+        (r"solid-state|solid electrolyte|dendrite", "全固态电池界面输运与枝晶抑制"),
+        (r"TEM|STEM|microscopy|in situ|operando", "原位高分辨谱学与显微表征"),
+        (r"high-entropy|alloy|dislocation|grain boundary", "多主元合金晶界与位错工程"),
+        (r"thermal transport|phonon", "微纳复合相变热输运调控"),
+    ]
+    for pat, zh_label in concept_rules:
+        if re.search(pat, src, re.I) and zh_label not in zh_concepts:
+            zh_concepts.append(zh_label)
+
+    if len(zh_concepts) >= 2:
+        core = f"{zh_concepts[0]}与{zh_concepts[1]}研究突破"
+    elif len(zh_concepts) == 1:
+        suffix = "催化构效机制解析" if is_guoke else "原子级微观机理与动力学解析"
+        core = f"{zh_concepts[0]}{suffix}"
+    else:
+        core = "新型催化活性中心构筑与工况反应机理研究" if is_guoke else "原子级界面相变动力学与多尺度耦合模拟研究"
+
+    if chem_tag:
+        return f"基于 {chem_tag} 体系的{core}"
+    return core
 
 
 def synthesize_grounded_zh_caption(fig: dict) -> str:
@@ -399,8 +515,18 @@ def synthesize_grounded_zh_caption(fig: dict) -> str:
     sub_parts: List[str] = []
     for sp in allowed:
         raw_c = clauses_dict.get(sp, "")
-        # Strip leading single letter label if present
-        raw_c = re.sub(r"^[（(]?[a-z][）)]?(?:\s*[,:.\-–—]|\s+)", "", raw_c.strip(), flags=re.I)
+        if not raw_c:
+            for k, v in clauses_dict.items():
+                if "-" in k and len(k) == 3 and k[0] <= sp <= k[2]:
+                    raw_c = v
+                    break
+        # Strip leading single letter or range label if present
+        raw_c = re.sub(
+            r"^[（(]?[a-z](?:\s*(?:[-–—]|to|and|,)\s*[a-z])*[）)]?(?:\s*[,:.\-–—]|\s+)",
+            "",
+            raw_c.strip(),
+            flags=re.I,
+        )
         zh_c = _translate_clause_to_zh(raw_c) if raw_c else f"子图 {sp} 对应的实验表征与定量演化数据曲线"
         if not re.search(r"[\u4e00-\u9fff]", zh_c):
             zh_c = f"对应表征与性能测试结果（{zh_c[:90]}）"
