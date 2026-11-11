@@ -1,13 +1,28 @@
-# PowerShell script to register daily 01:00 AM scheduled task for WeChat Automation
-$TaskName = "WeChat_Daily_Draft_Automation"
-$Action = New-ScheduledTaskAction -Execute "E:\Agent\WeChat\scripts\run_daily_draft.bat" -WorkingDirectory "E:\Agent\WeChat"
-$Trigger = New-ScheduledTaskTrigger -Daily -At 01:00AM
+# PowerShell script to register:
+# 1. Daily 01:00 AM scheduled task for WeChat Multi-Article Draft Automation (`WeChat_Daily_Draft_Automation`)
+# 2. Weekly Sunday 11:30 PM (23:30) scheduled task for WeChat Analytics Scraping & UCB Update (`WeChat_Weekly_Analytics_Sync`)
+
+$DailyTaskName = "WeChat_Daily_Draft_Automation"
+$DailyAction = New-ScheduledTaskAction -Execute "E:\Agent\WeChat\scripts\run_daily_draft.bat" -WorkingDirectory "E:\Agent\WeChat"
+$DailyTrigger = New-ScheduledTaskTrigger -Daily -At 01:00AM
 $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 
 try {
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Description "Daily 01:00 AM WeChat Multi-Article Draft Generator"
-    Write-Host "[SUCCESS] Task '$TaskName' successfully registered to run daily at 01:00 AM!" -ForegroundColor Green
+    Unregister-ScheduledTask -TaskName $DailyTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Register-ScheduledTask -TaskName $DailyTaskName -Action $DailyAction -Trigger $DailyTrigger -Settings $Settings -Description "Daily 01:00 AM WeChat Multi-Article Draft Generator (v3.0)" | Out-Null
+    Write-Host "[SUCCESS] Task '$DailyTaskName' registered to run daily at 01:00 AM!" -ForegroundColor Green
 } catch {
-    Write-Host "[ERROR] Failed to register task: $_" -ForegroundColor Red
+    Write-Host "[ERROR] Failed to register daily task: $_" -ForegroundColor Red
+}
+
+$WeeklyTaskName = "WeChat_Weekly_Analytics_Sync"
+$WeeklyAction = New-ScheduledTaskAction -Execute "E:\Agent\WeChat\scripts\run_weekly_analytics.bat" -WorkingDirectory "E:\Agent\WeChat"
+$WeeklyTrigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 11:30PM
+
+try {
+    Unregister-ScheduledTask -TaskName $WeeklyTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Register-ScheduledTask -TaskName $WeeklyTaskName -Action $WeeklyAction -Trigger $WeeklyTrigger -Settings $Settings -Description "Weekly Sunday 23:30 WeChat Backend Readership Scraper & UCB Bandit Updater" | Out-Null
+    Write-Host "[SUCCESS] Task '$WeeklyTaskName' registered to run every Sunday at 11:30 PM (23:30)!" -ForegroundColor Green
+} catch {
+    Write-Host "[ERROR] Failed to register weekly analytics task: $_" -ForegroundColor Red
 }

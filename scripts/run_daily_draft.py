@@ -1,13 +1,14 @@
-"""End-to-End Daily Multi-Article Draft Automation Script (v2.0 Upgraded)
+"""End-to-End Daily Multi-Article Draft Automation Script (v3.0 Upgraded)
 Chains:
-  Step 1: UCB Topic Selection + Stage 1 Live OA Literature Discovery & PDF Verification
+  Step 1: UCB Secondary Slot Optimization (Slot 1 Locked as Literature Review)
+          + Stage 1 Ultra-Recent Hybrid Subscription (WebVPN) / OA Literature Discovery
   Step 2: Stage 2 PyMuPDF 250-DPI Deconstruction (Prose-Masking Crop + Bold-Span Subpanel Detection)
   Step 3: Standardized Cover Generation (900x383 / 500x500) + Immutable Naming CDN Upload
-  Step 4: Stage 3 Grounded Translation & Secondary Drafting + 3-Gate Grounding Assertions
+  Step 4: Stage 3 Grounded Translation & UCB Secondary Drafting + Self-Healing 3-Gate Grounding Assertions
   Step 5: Triple Deduplication Barrier (Zero Reuse of Historical or Earlier-Today Content)
-  Step 6: Native WeChat Multi-Article Draft Box Ingestion
+  Step 6: Native WeChat Multi-Article Draft Box Ingestion + Ledger Micro-Tag Recording
 
-Scheduled for daily 08:00 AM execution via Windows Task Scheduler.
+Scheduled for daily 01:00 AM execution via Windows Task Scheduler (`\WeChat_Daily_Draft_Automation`).
 """
 from __future__ import annotations
 import re
@@ -34,12 +35,16 @@ from scripts.literature_typesetter import (
     make_sub_cover,
     stage_and_upload_account_assets,
     verify_grounding_assertions,
+    auto_repair_and_verify_grounding,
+    _translate_clause_to_zh,
 )
 from scripts.prepare_full_articles import (
     build_guoke_slot1_md,
     build_guoke_secondary_slots,
     build_chenghue_slot1_md,
     build_chenghue_secondary_slots,
+    build_dynamic_slot1_md,
+    build_ucb_secondary_slots,
 )
 from scripts.dedup_checker import check_duplicate, load_ledger
 
@@ -104,8 +109,14 @@ def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, 
     return title, digest[:120], body_md
 
 
-def resolve_stage1_paper(account_name: str) -> tuple[str, Path, dict]:
-    """Resolves or harvests a brand-new Stage 1 OA paper not in history_ledger.json."""
+def resolve_stage1_paper(
+    account_name: str,
+    preferred_domain_tag: Optional[str] = None,
+    force_fresh_harvest: bool = False,
+) -> tuple[str, Path, dict]:
+    """Resolves or harvests a brand-new Stage 1 research paper (Subscription via WebVPN or OA)
+    sorted by publication_date:desc and strictly absent from history_ledger.json.
+    """
     ledger = load_ledger()
     used_dois = {
         r.get("doi", "").lower()
@@ -113,40 +124,32 @@ def resolve_stage1_paper(account_name: str) -> tuple[str, Path, dict]:
         if r.get("doi")
     }
 
-    # Check pre-harvested fresh papers for the two accounts first
-    fresh_candidates = {
-        "guoke_lowcarbon": (
-            "10.1038/s41467-024-45990-w",
-            "single-atom catalyst oxygen reduction electrocatalysis Nature Communications",
-        ),
-        "research_subscription": (
-            "10.1038/s41467-024-47101-1",
-            "zinc metal anode crystal orientation epitaxial nucleation Nature Communications",
-        ),
-    }
+    if not force_fresh_harvest:
+        fresh_candidates = {
+            "guoke_lowcarbon": "10.1038/s41467-024-45990-w",
+            "research_subscription": "10.1038/s41467-024-47101-1",
+        }
+        pref_doi = fresh_candidates.get(account_name, "")
+        if pref_doi and pref_doi.lower() not in used_dois:
+            slug = slugify(pref_doi)
+            paper_dir = Path("data/literature_cache") / slug
+            pdf_path = paper_dir / "paper.pdf"
+            if pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-":
+                meta_path = paper_dir / "metadata.json"
+                if not meta_path.exists():
+                    meta_path = paper_dir / "meta.json"
+                meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {"doi": pref_doi}
+                return pref_doi, paper_dir, meta
 
-    pref_doi, default_query = fresh_candidates.get(
-        account_name,
-        ("10.1038/s41467-024-45990-w", "electrocatalysis Nature Communications"),
-    )
-
-    if pref_doi.lower() not in used_dois:
-        slug = slugify(pref_doi)
-        paper_dir = Path("data/literature_cache") / slug
-        pdf_path = paper_dir / "paper.pdf"
-        if pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-":
-            meta_path = paper_dir / "metadata.json"
-            meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {"doi": pref_doi}
-            return pref_doi, paper_dir, meta
-
-    # Otherwise, dynamically harvest a brand-new OA paper from OpenAlex
+    # Dynamically discover and download the newest paper via 3-Tier Cascade Harvester (WebVPN + OA Fallback)
     harvester = LiteratureHarvester()
-    records = harvester.harvest(query=default_query, target_count=1, min_year=2024)
-    if not records:
-        raise RuntimeError(f"[Stage 1 Failure] Could not harvest a fresh OA PDF for {account_name}")
-    rec = records[0]
+    rec = harvester.discover_and_download_fresh_paper(
+        account_key=account_name,
+        preferred_domain_tag=preferred_domain_tag,
+        min_figures=3,
+    )
     doi = rec["doi"]
-    paper_dir = Path(rec["folder"])
+    paper_dir = Path(rec.get("folder") or (Path("data/literature_cache") / slugify(doi)))
     return doi, paper_dir, rec
 
 
@@ -154,29 +157,39 @@ def run_daily_pipeline(
     account_name: str = "guoke_lowcarbon",
     use_workers: bool = True,
     update_appmsgid: Optional[str | int] = None,
+    force_fresh_harvest: bool = False,
 ):
     today_str = datetime.now().strftime("%Y-%m-%d")
     date_compact = datetime.now().strftime("%Y%m%d")
     print(f"\n========================================================")
-    print(f"  STARTING UPGRADED DAILY WECHAT PIPELINE [{today_str}]")
+    print(f"  STARTING UPGRADED DAILY WECHAT PIPELINE v3.0 [{today_str}]")
     print(f"  Target Account: {account_name}")
-    print(f"  OpenCode Dual-Worker Enabled: {use_workers and HAS_OPENCODE}")
+    print(f"  Slot 1 Mode: LOCKED Literature Review (Newest-First + WebVPN/OA)")
+    print(f"  Slots 2-4 Mode: Account-Specific UCB1 Machine-Learning Bandit")
     print(f"========================================================\n")
 
     run_dir = Path(f"data/daily_runs/{today_str}/{account_name}")
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # -------------------------------------------------------------------------
-    # Step 1: UCB Topic Selection + Stage 1 Live OA Literature Discovery
+    # Step 1: UCB Topic Selection + Stage 1 Ultra-Recent Literature Discovery
     # -------------------------------------------------------------------------
-    print("[Pipeline Step 1/6] UCB Topic Selection & Stage 1 Literature Discovery...")
+    print("[Pipeline Step 1/6] UCB Secondary Optimization & Stage 1 Literature Discovery...")
     bundle_plan = select_daily_bundle(k_sub=3, account_key=account_name)
-    doi, paper_dir, paper_meta = resolve_stage1_paper(account_name)
+    pref_domain = bundle_plan[0].get("domain_tag") if bundle_plan else None
+    doi, paper_dir, paper_meta = resolve_stage1_paper(
+        account_name,
+        preferred_domain_tag=pref_domain,
+        force_fresh_harvest=force_fresh_harvest,
+    )
     pdf_path = paper_dir / "paper.pdf"
     assert pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-", (
         f"[Stage 1 Error] Missing or invalid PDF header at {pdf_path}"
     )
-    print(f"  [Stage 1 PASS] Fresh DOI: {doi} | PDF: {pdf_path} ({pdf_path.stat().st_size:,} bytes)")
+    print(
+        f"  [Stage 1 PASS] Fresh DOI: {doi} ({paper_meta.get('publication_date', paper_meta.get('year', '2025'))}) "
+        f"| Channel: {paper_meta.get('download_channel', 'Cached')} | PDF: {pdf_path} ({pdf_path.stat().st_size:,} bytes)"
+    )
 
     # -------------------------------------------------------------------------
     # Step 2: Stage 2 PyMuPDF 250-DPI Deconstruction & Prose-Masking Extraction
@@ -192,7 +205,7 @@ def run_daily_pipeline(
             "title": paper_meta.get("title", ""),
             "doi": doi,
             "journal": paper_meta.get("journal", "Nature Communications"),
-            "publication_year": paper_meta.get("publication_year", 2024),
+            "publication_year": paper_meta.get("publication_year", paper_meta.get("year", 2025)),
             "authors": paper_meta.get("authors", []),
             "institutions": paper_meta.get("institutions", []),
             "source_url": f"https://doi.org/{doi}",
@@ -209,7 +222,6 @@ def run_daily_pipeline(
             f"bbox={fig.get('figure_bbox')}"
         )
 
-    # Record paper_dir into bundle_plan[0]
     bundle_plan[0]["paper_dir"] = str(paper_dir)
     bundle_plan[0]["doi"] = doi
     for item in bundle_plan:
@@ -229,7 +241,7 @@ def run_daily_pipeline(
     covers_dir.mkdir(parents=True, exist_ok=True)
 
     head_cover_path = covers_dir / f"cover_head_{acc_short}_{doi_slug}_{date_compact}_v2.png"
-    if account_name == "guoke_lowcarbon":
+    if doi == "10.1038/s41467-024-45990-w":
         make_head_cover(
             out_path=head_cover_path,
             account_name=account_name,
@@ -238,8 +250,7 @@ def run_daily_pipeline(
             headline_line2="Cl-Co-N4 动态重构实现超高效氧还原与锌空电池",
             meta_line="中国科大国家同步辐射实验室刘庆华 / 中南大学潘军团队",
         )
-        sec_slots = build_guoke_secondary_slots()
-    else:
+    elif doi == "10.1038/s41467-024-47101-1":
         make_head_cover(
             out_path=head_cover_path,
             account_name=account_name,
@@ -248,7 +259,22 @@ def run_daily_pipeline(
             headline_line2="零错配 ~ABABAB~ 持续同质外延实现长寿命水系锌电池",
             meta_line="中南大学周江、梁叔全 / 中科院金属所李江旭团队",
         )
-        sec_slots = build_chenghue_secondary_slots()
+    else:
+        j_name = paper_meta.get("journal", "Nature Portfolio")
+        p_yr = paper_meta.get("year", 2025)
+        zh_t = _translate_clause_to_zh(paper_meta.get("title", "前沿学术突破与原子级机理表征"))
+        inst_str = (paper_meta.get("institutions") or ["国际前沿科研团队"])[0]
+        auth_str = (paper_meta.get("authors") or ["通讯作者"])[-1]
+        make_head_cover(
+            out_path=head_cover_path,
+            account_name=account_name,
+            journal_tag=f"{j_name[:22]} ({p_yr}) | {doi}",
+            headline_line1=zh_t[:22] or "顶刊最新前沿成果深度直译精读",
+            headline_line2=zh_t[22:48] or "多模态原位谱学与原子级微观构效关系解析",
+            meta_line=f"{inst_str[:18]} {auth_str}团队",
+        )
+
+    sec_slots = build_ucb_secondary_slots(account_name, bundle_plan, date_str=today_str)
 
     cover_files = {"slot1": head_cover_path}
     for idx_s, s_info in enumerate(sec_slots, start=2):
@@ -280,15 +306,12 @@ def run_daily_pipeline(
     # -------------------------------------------------------------------------
     # Step 4: Stage 3 Grounded Translation & Secondary Slot Authoring + 3-Gate Audit
     # -------------------------------------------------------------------------
-    print("\n[Pipeline Step 4/6] Stage 3 Grounded Translation & 3-Gate Grounding Audit...")
+    print("\n[Pipeline Step 4/6] Stage 3 Grounded Translation & Self-Healing 3-Gate Audit...")
     fig_cdn_map = {int(k): v for k, v in assets_manifest["figures_cdn"].items()}
-    if account_name == "guoke_lowcarbon":
-        slot1_md = build_guoke_slot1_md(fig_cdn_map)
-    else:
-        slot1_md = build_chenghue_slot1_md(fig_cdn_map)
+    slot1_md = build_dynamic_slot1_md(account_name, bundle, fig_cdn_map)
 
-    # Enforce 3-Gate Grounding Assertions on Slot 1 Markdown BEFORE saving or rendering!
-    verify_grounding_assertions(bundle, slot1_md)
+    # Self-healing wrapper + strict 3-Gate Grounding Assertions on Slot 1 Markdown!
+    slot1_md = auto_repair_and_verify_grounding(bundle, slot1_md, fig_cdn_map)
     print("  [Gate 1 PASS] Figure sequence completeness & native ascending order verified (Fig. 1..N).")
     print("  [Gate 2 PASS] Subpanel boundary check verified (100% match with Stage 2 subpanels_detected).")
     print("  [Gate 3 PASS] Spectroscopy/microscopy key token alignment verified.")
@@ -298,7 +321,7 @@ def run_daily_pipeline(
     for idx_s, s_info in enumerate(sec_slots, start=2):
         (run_dir / f"slot{idx_s}.md").write_text(s_info["md"], encoding="utf-8")
 
-    # Assemble articles_data with explicit covers and rendered WeChat HTML
+    # Assemble articles_data with explicit covers, UCB micro-tags, and rendered WeChat HTML
     articles_data = []
     for idx in range(1, 5):
         slot_file = run_dir / f"slot{idx}.md"
@@ -311,6 +334,19 @@ def run_daily_pipeline(
         art_doi = doi if idx == 1 else ""
         b_path = str(bundle_json_path) if idx == 1 else ""
 
+        if idx == 1:
+            tax_pillar_id = "literature_translation"
+            m_tags = {
+                "domain_tag": bundle_plan[0].get("domain_tag", ""),
+                "angle_tag": bundle_plan[0].get("angle_tag", ""),
+                "headline_syntax": bundle_plan[0].get("headline_syntax", ""),
+                "sentiment_archetype": bundle_plan[0].get("sentiment_archetype", ""),
+            }
+        else:
+            s_meta = sec_slots[idx - 2]
+            tax_pillar_id = s_meta.get("taxonomy_pillar_id", pillar_id)
+            m_tags = s_meta.get("micro_tags", {})
+
         req_chars = 1500 if idx == 1 else 1000
         cn_chars = count_chinese_chars(html_body)
         print(f"  Slot {idx} ({'HEADER' if idx == 1 else 'SECONDARY'}): {cn_chars} Chinese chars (req >= {req_chars})")
@@ -322,6 +358,8 @@ def run_daily_pipeline(
             "slot": idx,
             "type": "header" if idx == 1 else "secondary",
             "pillar_id": pillar_id,
+            "taxonomy_pillar_id": tax_pillar_id,
+            "micro_tags": m_tags,
             "title": title,
             "digest": digest,
             "doi": art_doi,
@@ -331,15 +369,16 @@ def run_daily_pipeline(
             "file_id": cov["file_id"],
             "cdn_url": cov["cdn_url"],
             "cover_name": cov["cover_name"],
-            "strict_zero_reuse": True,
+            "strict_zero_reuse": not bool(update_appmsgid),
         })
 
     # -------------------------------------------------------------------------
     # Step 5: Triple Deduplication Barrier (Zero Reuse Verification)
     # -------------------------------------------------------------------------
-    print("\n[Pipeline Step 5/6] Enforcing Triple Deduplication Barrier (ignore_appmsgid=None)...")
+    print("\n[Pipeline Step 5/6] Enforcing Triple Deduplication Barrier...")
     for art in articles_data:
-        is_dup, dup_reason = check_duplicate(art, account_name, ignore_appmsgid=None)
+        dedup_ignore = update_appmsgid if update_appmsgid else None
+        is_dup, dup_reason = check_duplicate(art, account_name, ignore_appmsgid=dedup_ignore)
         if is_dup:
             raise AssertionError(
                 f"[STEP 5 DEDUP GATE REJECTION] Slot {art['slot']} '{art['title']}' failed zero-reuse check:\n{dup_reason}"
@@ -356,6 +395,7 @@ def run_daily_pipeline(
         "date": today_str,
         "account": account_name,
         "doi": doi,
+        "download_channel": paper_meta.get("download_channel", "Cached"),
         "paper_title": bundle.get("meta", {}).get("title", ""),
         "figures_count": len(bundle.get("figures", [])),
         "appmsgid": res.get("appmsgid"),
@@ -365,6 +405,8 @@ def run_daily_pipeline(
                 "slot": a["slot"],
                 "title": a["title"],
                 "pillar_id": a["pillar_id"],
+                "taxonomy_pillar_id": a["taxonomy_pillar_id"],
+                "micro_tags": a["micro_tags"],
                 "chinese_chars": count_chinese_chars(a["html_body"]),
                 "cover_name": a["cover_name"],
                 "cover_file_id": a["file_id"],
@@ -384,10 +426,12 @@ if __name__ == "__main__":
     parser.add_argument("--account", default="guoke_lowcarbon", help="Account identifier")
     parser.add_argument("--no-workers", action="store_true", help="Skip OpenCode worker generation")
     parser.add_argument("--update-appmsgid", default=None, help="Optional existing draft appmsgid to update in-place")
+    parser.add_argument("--force-fresh-harvest", action="store_true", help="Force live Stage 1 discovery")
     args = parser.parse_args()
 
     run_daily_pipeline(
         account_name=args.account,
         use_workers=not args.no_workers,
         update_appmsgid=args.update_appmsgid,
+        force_fresh_harvest=args.force_fresh_harvest,
     )
