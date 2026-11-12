@@ -41,18 +41,21 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 
 ---
 
-## 2. Mandatory 3-Stage Pipeline for Literature Articles (论文精读三阶段全图硬性要求)
+## 2. Mandatory Literature Research & Full-Translation Pipeline (论文精读与全文翻译硬性流程)
 
-凡作为头条主篇（Slot 1）发布的“论文精读”类文章，必须且只能 100% 严格执行三大 Stage：
-1. **Stage 1 (物理 PDF 获取)**：基于 DOI 解析下载真实出版物 PDF，强制校验 `%PDF-` 标头；
-2. **Stage 2 (PyMuPDF 原生图文解构)**：利用 `pymupdf` 在 250 DPI 分辨率下提取全部复合图表（`fig_{1..n}.png`）及完整双栏拼接图注，零截断导出 `full_text_extracted.md` 与 `full_paper_bundle.json`；
-3. **Stage 3 (直译排版与微信装配)**：
-   - 原文逐节精准学术直译，严禁 LLM 自由发挥与虚构子图；
-   - 所有原生复合大图全量上传微信 CDN 并嵌入正文，严格遵守 `图 X ｜ 标题` 中文标点规范；
-   - 绑定独立设计的专用非图封面（如 900×383 科技横幅），严禁使用正文插图作为封面；
-   - 正文汉字数必须 $\ge 1500$（标准 2500~3500 字）。
+凡作为头条主篇（Slot 1）发布的“论文精读”类文章，必须完成以下处理阶段；详细数据契约见 docs/RESEARCH_ENGINE.md：
 
----
+1. **R1 — 真实原文获取**：DOI / 元数据解析、期刊筛选、OA / 出版商端点及用户已配置的机构 WebVPN 访问，下载真实 PDF 并校验 %PDF- 标头。不得将网页摘要或 HTML 错误页当作论文原文。
+2. **R2 — PyMuPDF 原生解构**：沿用现有 250 DPI PDF 解析、正文提取、复合图几何识别、图注拼接和子图识别，输出 full_text_extracted.md、full_paper_bundle.json 及可追溯图表素材。不得让 LLM 替代确定性 PDF/图表提取算法。
+3. **R3 — 独立全文翻译 Worker**：调用预授权的 OpenCode Go Translator Worker，按原文实际章节和文本块完整翻译所有成功提取的实质性正文及图注。保留参数、单位、公式、变量、引用和图表编号；不得将固定长度截断的原文输入 Writer 并冒充完整翻译。
+4. **R4 — 翻译质量门禁**：程序检查章节/文本块覆盖、缺块/重复/截断、数值和单位差异、公式/引用/图表编号及子图字母；Reviewer 检查科学语义。失败时只重译相关块并复核，未通过不得交给 Writer。
+5. **E1 — 公众号文章创作**：Writer 使用原文证据包和通过门禁的完整中文译文创作原创中文文章，不改变论文事实、因果关系和结论，不补造原文没有的实验条件或数据。
+6. **E2 — 文章审查与排版**：Reviewer 审查科学事实、证据链、图表、内容安全、字数和格式；确定性 typesetter 负责图文装配、图注和 grounding 校验、封面隔离及素材上传。Reviewer FAIL 必须阻断该篇草稿交付。
+7. **草稿交付**：只有研究资料、翻译、文章和草稿前置校验均通过后，才能进入账号级草稿交付流程。发布/群发权限仍按独立授权规则执行。
+
+**保留原则：** 不重写 LiteratureHarvester、机构 WebVPN、LiteraturePdfExtractor / PyMuPDF、现有图表几何提取和 grounding assertions。先建立真实论文 Golden Regression Tests，再通过适配层接入统一编排。
+
+**翻译产物：** 完整中文译文是内部科研资料，不是公众号文章本身；参考文献默认保留原文著录，补充材料翻译由明确配置决定。原始 PDF 与抽取结果不可被翻译或排版产物覆盖。
 
 ## 3. Multi-Article Draft Packaging & Word Count Redlines (多图文字数与结构红线)
 

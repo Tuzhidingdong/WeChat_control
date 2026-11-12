@@ -1,49 +1,66 @@
 # Architecture
 
-```text
-External feeds / official blogs / arXiv
-            |
-            v
-   collect_sources.py ---- source_health.json
-            |
-            v
-      deduplicate.py
-            |
-            v
-      rank_articles.py ---- editorial_brief.md / ranked.json
-            |
-            v
-     compose_article.py --- article.md / sources.json / metadata.json
-            |
-       Agent/editor writes original Chinese synthesis
-            |
-            v
-    render_wechat.py ------ article.html
-            |
-            v
-      preflight.py -------- preflight.json
-            |
-            v
-   wechat_api.py draft ---- WeChat draft media_id
-            |
-       per-account mode + current-run approval
-          /                         \
- freepublish/submit          message/mass/sendall
-   publish status               mass-send status
-```
+## Target hybrid pipeline
+
+The repository contains two generations of workflow: a newer feed-first article/draft path and a legacy literature-intensive path. The target is to unify their orchestration without replacing the legacy research algorithms that have already been tuned against real papers.
+
+~~~mermaid
+flowchart TD
+    A["Daily Pipeline Orchestrator"] --> B["Source discovery / topic selection"]
+    B --> C{"Content route"}
+    C -->|"News / tools / policy"| D["Source evidence package"]
+    C -->|"Academic deep-read"| E["LiteratureHarvester<br/>DOI / journal rules / OA / institutional WebVPN"]
+    E --> F["Original PDF + source metadata"]
+    F --> G["LiteraturePdfExtractor / PyMuPDF<br/>text, figures, captions, subpanels"]
+    G --> H["Paper Evidence Package"]
+    H --> I["OpenCode Go Translator Worker<br/>section/chunk full-text translation"]
+    I --> J["Translation QA<br/>deterministic checks + Reviewer"]
+    J --> K["Complete Translation Package"]
+    D --> L["Editorial Writer"]
+    K --> L
+    H --> L
+    L --> M["Article Reviewer + deterministic grounding gate"]
+    M -->|"PASS"| N["WeChat renderer / preflight"]
+    M -->|"FAIL"| O["Targeted repair / bounded model fallback"]
+    O --> M
+    N --> P["Delivery adapter<br/>official API / browser / legacy internal adapter"]
+    P --> Q["Draft ledger and verification"]
+~~~
+
+This is a **target architecture**, not a claim that every edge is wired in the current main branch. In particular, the independent full-text Translator Worker and its quality gate are not yet implemented.
 
 ## Design boundaries
 
-- **Agent responsibilities:** editorial choice, primary-source reading, translation/synthesis, claim calibration, final approval dialog and report.
-- **Deterministic script responsibilities:** feed parsing, URL canonicalization, dedupe, scoring, artifact writing, HTML conversion, local validation, token management, API request construction, and publication ledger.
-- **Source records are append-only evidence for a run.** They include canonical URL, original title, publisher, publication time, retrieval time, trust weight, and ranking breakdown.
-- **No model API credentials are embedded in this repo.** Feed collection and API adapters use local configuration and environment variables.
-- **WeChat identity is account-scoped.** AppID/AppSecret env names, browser profile, local token cache, draft media IDs, and publication ledger keys are separated by account.
-- **The scheduler is not the editorial agent.** A Windows Task Scheduler/Cron trigger can prepare the run, but Phase 3 must connect it to an installed Agent runtime to produce the final Chinese article and complete review steps.
+- **Pipeline Orchestrator:** owns run state, per-paper checkpoints, bounded retries, fault classification, fallback policy, partial success, topic replacement, and draft idempotency/ambiguity handling.
+- **Research Engine — deterministic acquisition:** retains DOI resolution, journal allowlists, OA checks, publisher endpoints, institutional WebVPN access, PDF signature validation, raw-PDF preservation, and source metadata.
+- **Research Engine — deterministic extraction:** retains PyMuPDF parsing, page/text-block extraction, figure geometry inference, composite figure export, caption matching, subpanel inventory, and evidence links. LLMs must not replace these extraction algorithms.
+- **Research Engine — semantic translation:** a separate OpenCode Go Translator Worker translates the complete extracted paper section by section. Chunk outputs, hashes, source mapping, model/task identity, attempts, and QC results are saved independently of article writing.
+- **Editorial Engine:** Writer creates original Chinese WeChat content from the Paper Evidence Package and a QC-passed Full Translation Package. Reviewer checks grounding, scientific accuracy, content safety, length, and formatting.
+- **Deterministic formatting and validation:** renderers, typesetters, preflight checks, figure/caption assertions, and WeChat request builders remain code-owned responsibilities.
+- **Delivery:** draft creation is distinct from public publication or fan mass-send. Official API, browser automation, and the legacy internal multi-article adapter are separate adapters with account-specific permissions and idempotency handling.
+- **Credentials and identity:** account tokens, AppSecret values, VPN cookies, browser profiles, and private account content remain local and account-scoped. No secrets belong in Git.
+
+## Research artifact contract
+
+For academic deep-read papers, the Research Engine produces two separate inputs for the Editorial Engine:
+
+1. **Paper Evidence Package:** original PDF reference and hash, extracted text, paper metadata, figure assets, original captions, subpanel manifest, source page references, and extraction status.
+2. **Full Translation Package:** section-ordered Chinese translation, separately translated figure captions, source-to-target chunk mapping, translation manifest, and translation review report.
+
+The full translation is an internal research artifact, not the public WeChat article. The Writer may synthesize and reorganize evidence into an original article, but it may not claim partial input is a full translation or invent information absent from the paper.
+
+See [RESEARCH_ENGINE.md](RESEARCH_ENGINE.md) for the detailed stage contract, storage layout, chunking/recovery rules, quality gates, and current implementation gaps.
+
+## Existing and target paths
+
+- The feed-first path remains appropriate for news, policy, open-source tools, and other non-paper content.
+- The literature-intensive path remains available for academic deep-read tasks and must retain its existing acquisition, WebVPN, PDF extraction, figure-processing, and evidence-grounding behavior.
+- The target is a single orchestrated run model with content-specific branches, not forcing every article through paper translation.
+- The current run_daily.py and legacy run_daily_draft.py are not yet a fully unified implementation. Integration must be incremental and regression-protected.
 
 ## Local artifact layout
 
-```text
+~~~text
 work/<run-id>/
   collected.json
   source_health.json
@@ -58,9 +75,13 @@ work/<run-id>/
   publication.json
 
 data/
+  literature_cache/<doi>/
+    paper.pdf
+    pdf_extracted/
+    translation/
   token-cache/<account>.json
   publication-ledger/<sha256>.json
   browser-profiles/<account>/
-```
+~~~
 
-The data/ and work/ directories are gitignored. Never commit live credentials, access tokens, browser profiles, or private account content.
+The data/ and work/ directories are gitignored. Never commit live credentials, access tokens, VPN session files, browser profiles, or private account content.
