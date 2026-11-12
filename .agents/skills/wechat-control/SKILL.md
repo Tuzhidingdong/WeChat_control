@@ -38,7 +38,7 @@ Accounts are registered in `config/accounts.json` with dedicated persistent brow
 
 ## 1 Header + 3 Sub Multi-Article Creation Protocol
 
-WeChat allows bundling up to 8 articles per publish action. To maximize readership sampling and traffic feedback:
+WeChat supports multi-article draft bundles. This Skill prepares a four-article draft package only:
 - **Bundle Structure**: Exactly **1 Header Article (头条)** + **3 Secondary Articles (次条)** = 4 articles total.
 - **Header Slot (Slot 1)**: Focuses on deep academic research, foundational literature, or breakthrough discoveries with mathematical/computational modeling.
 - **Secondary Slots (Slots 2-4)**: Focus on global technology news, national funding & policy guidelines, and GitHub open-source scientific tools.
@@ -97,7 +97,7 @@ Configured in `config/topics_taxonomy.json` across 6 core pillars (GitHub tools,
 Computes composite score for every topic candidate:
 $$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{DomainWeight} + \text{AngleWeight}$$
 - Balances high-performing historical topics (Exploitation) with under-explored niches (Exploration).
-- Reads post-publish reader data via `scripts/analytics_collector.py` (read count, completion rate, share rate) to continuously optimize headline syntax and topic angles.
+- The draft-only autonomous controller does not invoke post-publish analytics or any public-delivery workflow.
 
 ---
 
@@ -254,7 +254,7 @@ Whenever scripts, models, configs, or skill documentation are updated, commit an
 - A fingerprinted delivery ledger is written before the WeChat save request. Ambiguous responses block retries until draft-box reconciliation; confirmed draft IDs are reused rather than creating duplicates.
 - The per-account workflow now creates a unique `run_id`, uses hash-verified stage checkpoints, and requires an exclusive process lease. Resume is explicit via `--resume-run`; translation chunks, Writer slots and Reviewer jobs reattach by saved OpenCode job ID. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for reuse/invalidation rules and remote-side-effect limits.
 - Writer slot reuse requires a matching input signature and output hash; an old file passing only length checks is not reusable.
-- Native draft collection assignment uses `scripts/native_collection_assigner.py` after a confirmed save: choose the exact mapped collection for each article in the authenticated editor, save, reopen the same draft, and read each selection back. Live selectors must be configured from `inspect-editor` in local `config/browser.json`; missing/ambiguous selectors keep the already-saved draft pending and never trigger a second create. `DRAFT_SELECTION_VERIFIED` means persisted draft-editor selection only; public album visibility remains `PENDING_PUBLICATION` until publication and a separate album-list read-back.
+- Native draft collection assignment uses `scripts/native_collection_assigner.py` after a confirmed save: choose the exact mapped collection for each article in the authenticated editor, save, reopen the same draft, and read each selection back. Live selectors must be configured from `inspect-editor` in local `config/browser.json`; missing/ambiguous selectors keep the already-saved draft pending and never trigger a second create. `DRAFT_SELECTION_VERIFIED` means persisted draft-editor selection only. Public album visibility is not checked and remains outside this draft-only workflow.
 - The autonomous Controller is a one-shot foreground process; Python owns retries, Worker reconciliation, checkpoints and recovery after the process is restarted.
 
 See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).

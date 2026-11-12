@@ -16,7 +16,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 - **Draft is not publish:** draft creation, public publication, and fan mass-send are separate operations with different permissions and safety gates.
 - **Per-account policy:** each account has its own intended delivery mode and permissions.
 - **Headless first, headed for human verification:** use an isolated persistent profile; never bypass QR/2FA/CAPTCHA.
-- **Auditable artifacts:** preserve sources, selection rationale, article Markdown, rendered HTML, preflight results, and publication state.
+- **Auditable artifacts:** preserve sources, selection rationale, article Markdown, rendered HTML, preflight results, and draft-delivery state.
 
 ## Quick start
 
@@ -127,7 +127,7 @@ The legacy two-account draft path now uses the same body renderer for both accou
 
 The autonomous controller is started explicitly by the user with `python scripts/run_autonomous.py`; it is not installed as a scheduled task and does not depend on an Agent staying alive.
 
-**Collection status is explicit:** after a confirmed draft save, the adapter selects the mapped native collection for each article through the authenticated WeChat editor, saves the draft and reopens it for exact read-back. The live editor selectors must first be configured in the local ignored `config/browser.json`; failures preserve the saved draft as `DRAFT_CREATED_COLLECTION_PENDING`. A successful read-back is reported as `DRAFT_CREATED_COLLECTION_CONFIGURED`, while public album visibility remains pending actual publication and a later album-list check. Inspect an existing multi-article editor read-only with `python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed`, then repair it without creating another draft with `python scripts/native_collection_assigner.py assign --account <account-key> --appmsgid <saved-appmsgid> --headed`. No publication or mass-send action is performed. See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
+**Collection status is explicit:** after a confirmed draft save, the adapter selects the mapped native collection for each article through the authenticated WeChat editor, saves the draft and reopens it for exact read-back. The live editor selectors must first be configured in the local ignored `config/browser.json`; failures preserve the saved draft as `DRAFT_CREATED_COLLECTION_PENDING`. A successful read-back is reported as `DRAFT_CREATED_COLLECTION_CONFIGURED`, while public album visibility remains outside this draft-only workflow. Inspect an existing multi-article editor read-only with `python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed`, then repair it without creating another draft with `python scripts/native_collection_assigner.py assign --account <account-key> --appmsgid <saved-appmsgid> --headed`. No publication or mass-send action is performed. See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
 
 
 ## Autonomous Controller run records

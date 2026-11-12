@@ -59,7 +59,7 @@ class AutonomousControllerTests(unittest.TestCase):
                 "event": "ARTIFACT_READY_UNCONFIRMED",
                 "job_id": "job-translator-1",
                 "receipt_path": str(receipt_path),
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
 
             found = _collect_worker_receipts(
                 [pipeline], pending_ledger_path=ledger, project_root=root
@@ -92,10 +92,13 @@ class AutonomousControllerTests(unittest.TestCase):
             "account": "ok",
             "app_secret": "should-not-appear",
             "url": "https://example.test/?access_token=abc123&x=1",
+            "usage": {"input_tokens": 123, "output_tokens": 45},
         }
         safe = _safe_payload(value)
         self.assertNotIn("app_secret", safe)
         self.assertNotIn("abc123", safe["url"])
+        self.assertEqual(safe["usage"]["input_tokens"], 123)
+        self.assertEqual(safe["usage"]["output_tokens"], 45)
 
 
 if __name__ == "__main__":
