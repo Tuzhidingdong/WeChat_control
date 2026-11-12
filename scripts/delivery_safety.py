@@ -176,7 +176,7 @@ class DraftDeliveryLedger:
                         f"Previous draft submission for {account_key} has state {state}; "
                         "inspect the WeChat draft box and reconcile this delivery before retrying."
                     )
-                if state in {"DRAFT_CREATED", "COLLECTION_PENDING", "DELIVERY_COMPLETE"}:
+                if state in {"DRAFT_CREATED", "COLLECTION_PENDING", "COLLECTION_CONFIGURED", "DELIVERY_COMPLETE"}:
                     return {"existing": True, "record": existing, "key": key}
             record = {
                 "account_key": account_key,
@@ -187,6 +187,25 @@ class DraftDeliveryLedger:
             data["deliveries"][key] = record
             self._write(data)
             return {"existing": False, "record": record, "key": key}
+
+    def find_by_appmsgid(self, account_key: str, appmsgid: str) -> dict | None:
+        """Find one saved delivery by account and remote draft ID, never by title alone."""
+        with self._locked():
+            deliveries = self._read()["deliveries"]
+            matches = [
+                (key, record)
+                for key, record in deliveries.items()
+                if record.get("account_key") == account_key
+                and str(record.get("appmsgid", "")) == str(appmsgid)
+            ]
+            if len(matches) > 1:
+                raise DeliverySafetyError(
+                    f"Multiple delivery records match account={account_key!r}, appmsgid={appmsgid!r}"
+                )
+            if not matches:
+                return None
+            key, record = matches[0]
+            return {"key": key, "record": dict(record)}
 
     def transition(self, key: str, state: str, **fields) -> dict:
         with self._locked():
