@@ -65,7 +65,7 @@ def main() -> int:
                 raise RuntimeError("Pipeline returned no result object.")
             results[account_key] = result
             delivery_state = result.get("delivery_state", "DRAFT_CREATED")
-            if result.get("collection_state") == "PENDING_VERIFICATION":
+            if result.get("collection_state") != "VERIFIED":
                 print(f"  [DRAFT SAVED / COLLECTION PENDING] AppMsgId: {result.get('appmsgid')}")
             else:
                 print(f"  [ACCOUNT COMPLETE] AppMsgId: {result.get('appmsgid')} | {delivery_state}")
