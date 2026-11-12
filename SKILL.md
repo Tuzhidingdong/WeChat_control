@@ -18,3 +18,11 @@ Detailed documents:
 - docs/MODEL_GOVERNANCE.md
 - docs/PIPELINE_RECOVERY.md
 - docs/ROADMAP.md
+
+
+Current execution boundary:
+- The supported autonomous entry point is `python scripts/run_autonomous.py`.
+- It runs both accounts sequentially and creates drafts only.
+- Never invoke publication, scheduled publication, fan mass-send, or external scheduling code.
+- Worker artifact readiness and remote Job completion are separate states; never infer remote completion from a local file.
+- Native collection assignment follows `下一步` → `更多设置` → `合集` → exact choice → confirm and read-back.

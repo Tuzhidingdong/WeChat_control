@@ -138,3 +138,51 @@ Do not use `--accounts all` with `--resume-run`: one run belongs to one account.
 - Public album membership is not proven until publication and subsequent public-list verification.
 
 See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md) and the Skill's local deployment checklist for the complete delivery and browser configuration contracts.
+
+
+## Autonomous two-account Controller
+
+The recommended entry point is:
+
+```powershell
+python scripts/run_autonomous.py
+```
+
+The Controller runs `guoke_lowcarbon` and `research_subscription` sequentially. It allocates both account-specific Pipeline Run IDs before invoking either pipeline, creates their existing `PipelineRunStore` records, and calls `run_daily_pipeline(..., resume_run=<same-id>)`. Thus the Controller does not fork or duplicate the existing eight-stage business workflow.
+
+Controller records live under:
+
+```text
+data/autonomous_runs/YYYY-MM-DD/<controller_run_id>/
+  controller_manifest.json
+  events.jsonl
+  worker_jobs.jsonl
+  preflight.json
+  Account_A/account_state.json
+  Account_A/stdout.log
+  Account_A/stderr.log
+  Account_A/delivery_result.json
+  Account_A/collection_result.json
+  Account_B/...
+  final_report.json
+```
+
+The Controller's manifest is atomically replaced; `events.jsonl` and `worker_jobs.jsonl` are append-only. Sensitive account credentials, cookies and access tokens must not appear in the report or logs. A single incomplete run is discovered automatically on the next invocation. Multiple incomplete runs require explicit `--resume-run`. The local process lease prevents two Controller instances from operating on the same run.
+
+Account states are independent. A failed account remains `RECOVERY_REQUIRED`; a draft whose collection selection was not verified remains `COLLECTION_PENDING`. Both remain discoverable and resume with the same Pipeline Run ID. The existing `DRAFT_DELIVERY` checkpoint retries only the post-save collection operation when a known appmsgid exists. An ambiguous draft-create result remains blocked by `DraftDeliveryLedger` and must be reconciled; do not submit a second create request.
+
+The Controller preflight validates local account/browser/collection configuration, profile directories, credential environment-variable presence, model routes and the free-only policy. The authenticated browser session is verified later by the existing per-account browser workflow using its configured account-name selector; preflight alone is not proof of a live login.
+
+The Controller is draft-only. It does not call publish, scheduled-dispatch, scheduler, or mass-send code. No operating-system scheduled task is installed.
+
+## Atomic Worker artifact handoff
+
+Translator and Writer file handoff uses `scripts/worker_artifacts.py`:
+
+1. The Worker writes the complete content to a separate staging path.
+2. Only after the staging write completes, it writes a ready JSON marker bound to protocol version, role, model ID and exact input signature.
+3. Python validates the marker and UTF-8 content, copies the bytes to the final output through a temporary file plus atomic replace, and writes a SHA-256 receipt.
+4. If the Bridge Job has not reached a terminal state, the receipt is labelled `ARTIFACT_READY_UNCONFIRMED`. The immutable snapshot can be used downstream, while the exact remote Job ID and Session ID remain under reconciliation.
+5. The global `data/runtime/opencode/pending_worker_jobs.jsonl` index allows the Controller to locate receipts even when translation artifacts live beside the paper package outside `data/daily_runs/`.
+
+Never treat a file's mere existence, a PASS message, or a local artifact-ready state as proof that the remote Job completed. The final Reviewer still requires an actual completed remote job and a valid report.
