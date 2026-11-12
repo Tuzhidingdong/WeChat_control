@@ -1,5 +1,6 @@
 .env
 config/accounts.json
+config/collections.json
 data/
 work/
 __pycache__/
