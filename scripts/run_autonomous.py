@@ -189,6 +189,47 @@ def _preflight_browser_runtime() -> None:
         ) from exc
 
 
+def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]:
+    """Verify both persistent Edge profiles are already authenticated before expensive work."""
+    try:
+        from playwright.sync_api import sync_playwright
+        from scripts.browser_control import _start_context, needs_human, page_probe
+    except ImportError as exc:
+        raise RuntimeError(
+            "Playwright/browser-control runtime is unavailable; cannot verify both WeChat sessions."
+        ) from exc
+
+    statuses: dict[str, str] = {}
+    with sync_playwright() as playwright:
+        for account_key, details in account_report.items():
+            context = None
+            try:
+                profile = Path(details["profile_dir"])
+                context = _start_context(playwright, profile, headless=True)
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(1200)
+                snapshot = page_probe(page)
+                if needs_human(snapshot):
+                    raise RuntimeError(
+                        f"WeChat session for {account_key} needs QR/2FA verification. "
+                        "Complete it first with scripts/browser_control.py status --headed."
+                    )
+                statuses[account_key] = "SESSION_READY"
+            except Exception as exc:
+                raise RuntimeError(
+                    f"WeChat session preflight failed for {account_key}: "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
+            finally:
+                if context is not None:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+    return statuses
+
+
 def _preflight() -> dict[str, Any]:
     config_dir = ROOT / "config"
     accounts_path = config_dir / "accounts.json"
@@ -246,6 +287,7 @@ def _preflight() -> dict[str, Any]:
         }
 
     _preflight_browser_runtime()
+    session_statuses = _preflight_wechat_sessions(account_report)
 
     try:
         from scripts import worker_orchestrator
@@ -269,6 +311,7 @@ def _preflight() -> dict[str, Any]:
     return {
         "project_root": str(ROOT),
         "accounts": account_report,
+        "wechat_sessions": session_statuses,
         "bridge_available": True,
         "model_catalog_source": snapshot.source,
         "model_catalog_sha256": snapshot.snapshot_sha256,
