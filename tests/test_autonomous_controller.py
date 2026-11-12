@@ -38,6 +38,113 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(_find_incomplete_runs(root), [running.resolve()])
             self.assertIn("RUNNING", ACTIVE_STATES)
 
+    def test_collect_worker_jobs_finds_writer_and_reviewer_sidecars(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            writer_sidecar = pipeline / "slot1.md.job.json"
+            writer_sidecar.write_text(json.dumps({
+                "state": "artifact_ready_unconfirmed",
+                "role": "writer", "model_id": "free-model",
+                "job_id": "writer-job", "session_id": "writer-session",
+                "slot": 1, "input_signature": "writer-input",
+            }), encoding="utf-8")
+            reviewer_sidecar = pipeline / "review_report.md.job.json"
+            reviewer_sidecar.write_text(json.dumps({
+                "state": "outcome_unknown", "model_id": "review-model",
+                "job_id": "reviewer-job", "session_id": "review-session",
+                "input_signature": "review-input",
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [pipeline], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+            self.assertEqual(jobs["writer-job"]["role"], "writer")
+            self.assertEqual(jobs["writer-job"]["record_path"], str(writer_sidecar.resolve()))
+            self.assertEqual(jobs["reviewer-job"]["role"], "reviewer")
+            self.assertEqual(jobs["reviewer-job"]["session_id"], "review-session")
+
+    def test_collect_worker_jobs_finds_translator_chunks_and_translation_reviewer(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            paper = root / "data" / "literature_cache" / "paper-a"
+            translation = paper / "translation"
+            sections = translation / "sections"
+            sections.mkdir(parents=True)
+            (pipeline / "source_context.json").write_text(
+                json.dumps({"paper_dir": str(paper)}), encoding="utf-8"
+            )
+            chunks = sections / "chunks_manifest.json"
+            chunks.write_text(json.dumps({
+                "asset_name": "body",
+                "chunks": [{
+                    "chunk_id": "body_0001_abc",
+                    "state": "artifact_ready_unconfirmed",
+                    "job_id": "translator-job",
+                    "model_id": "translator-model",
+                    "session_id": "translator-session",
+                    "input_sha256": "source-sha",
+                }],
+            }), encoding="utf-8")
+            review = translation / "translation_review_job.json"
+            review.write_text(json.dumps({
+                "state": "running", "job_id": "translation-review-job",
+                "model_id": "review-model", "session_id": "review-session",
+                "input_signature": "translation-review-input",
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [pipeline], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+            self.assertEqual(jobs["translator-job"]["role"], "translator")
+            self.assertEqual(jobs["translator-job"]["chunk_id"], "body_0001_abc")
+            self.assertEqual(jobs["translation-review-job"]["role"], "reviewer")
+
+    def test_receipt_merge_preserves_job_sidecar_path(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+        from scripts.worker_artifacts import PROTOCOL, worker_artifact_paths
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            output = pipeline / "slot1.md"
+            sidecar = output.with_name(output.name + ".job.json")
+            sidecar.write_text(json.dumps({
+                "state": "artifact_ready_unconfirmed",
+                "model_id": "writer-model", "job_id": "writer-job",
+                "slot": 1, "input_signature": "input-sha",
+            }), encoding="utf-8")
+            paths = worker_artifact_paths(output)
+            paths["staging"].write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            paths["ready"].write_text(json.dumps({
+                "protocol": PROTOCOL, "schema_version": 1, "ready": True,
+                "role": "writer", "model_id": "writer-model",
+                "input_signature": "input-sha",
+            }), encoding="utf-8")
+            from scripts.worker_artifacts import consume_worker_artifact
+            consume_worker_artifact(
+                output, role="writer", model_id="writer-model",
+                input_signature="input-sha", job_id="writer-job",
+                remote_job_state="running", session_id="writer-session",
+            )
+            jobs = _collect_worker_jobs(
+                [pipeline], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+            self.assertEqual(jobs["writer-job"]["record_path"], str(sidecar.resolve()))
+            self.assertEqual(jobs["writer-job"]["record_kind"], "job_sidecar")
+            self.assertTrue(jobs["writer-job"]["receipt_path"].endswith(".worker_result.json"))
+
     def test_pending_ledger_finds_translator_receipt_outside_pipeline_folder(self):
         from scripts.run_autonomous import _collect_worker_receipts
 

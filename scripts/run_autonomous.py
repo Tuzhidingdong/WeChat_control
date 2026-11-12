@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -401,6 +402,9 @@ def _collect_worker_jobs(
         if not active and job_id not in jobs:
             return
         existing = jobs.get(job_id, {})
+        is_receipt = record_kind == "artifact_receipt"
+        retained_record_path = existing.get("record_path") if is_receipt else None
+        retained_record_kind = existing.get("record_kind") if is_receipt else None
         item = {
             **existing,
             "job_id": job_id,
@@ -409,8 +413,8 @@ def _collect_worker_jobs(
             "session_id": record.get("session_id") or existing.get("session_id"),
             "input_signature": record.get("input_signature") or existing.get("input_signature"),
             "remote_job_state": record.get("remote_job_state") or existing.get("remote_job_state") or state or "UNKNOWN",
-            "record_path": str(resolved_record),
-            "record_kind": record_kind,
+            "record_path": retained_record_path or str(resolved_record),
+            "record_kind": retained_record_kind or record_kind,
         }
         if output_path is not None:
             item["output_path"] = str(output_path.resolve())
