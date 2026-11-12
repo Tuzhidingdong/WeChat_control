@@ -171,5 +171,190 @@ class ModelRouterTests(unittest.TestCase):
         self.assertEqual(rank_models([candidate], "writer", {"roles": {}}), [])
 
 
+class FakeTranslationWorkerClient:
+    def __init__(self):
+        self.calls = []
+
+    def start_worker(
+        self,
+        raw_root,
+        role,
+        task,
+        model_id,
+        worker_slot,
+        session_strategy,
+        allow_over_limit,
+    ):
+        self.calls.append(
+            {"role": role, "model_id": model_id, "worker_slot": worker_slot}
+        )
+        if role == "translator":
+            import re
+
+            target_match = re.search(r"(?m)^Target file: (.+)$", task)
+            source_match = re.search(
+                r"SOURCE CHUNK BEGIN\n(.*?)\nSOURCE CHUNK END",
+                task,
+                re.DOTALL,
+            )
+            if not target_match or not source_match:
+                raise AssertionError("Translator prompt is missing its file/source markers.")
+            target = Path(target_match.group(1))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Keep the original text in this orchestration test so every numeric token
+            # remains present; real semantic quality is gated by the Reviewer Worker.
+            target.write_text(
+                "中文译文：\n" + source_match.group(1),
+                encoding="utf-8",
+            )
+        elif role == "reviewer":
+            import re
+
+            target_match = re.search(
+                r"(?m)^Write the report directly to:\n(.+)$",
+                task,
+            )
+            if not target_match:
+                raise AssertionError("Translation Reviewer prompt is missing its report path.")
+            target = Path(target_match.group(1))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(
+                "TRANSLATION_STATUS: PASS\n\nAll mocked checks passed.\n",
+                encoding="utf-8",
+            )
+        return {"job_id": f"test-job-{len(self.calls)}"}
+
+    def wait_result(self, job_id, raw_root, timeout_seconds, poll_interval):
+        return {"state": "completed"}
+
+    def job_result(self, job_id, raw_root):
+        return {
+            "state": "completed",
+            "usage_so_far": {"input_tokens": 100, "output_tokens": 80},
+        }
+
+    def cancel_worker(self, job_id, raw_root):
+        return {"success": True}
+
+
+class TranslationWorkerTests(unittest.TestCase):
+    def test_chunk_split_preserves_long_paragraph_characters(self):
+        from scripts import worker_orchestrator
+
+        paragraph = "A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. " * 3
+        chunks = worker_orchestrator._split_translation_chunks(
+            paragraph,
+            max_chars=40,
+        )
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual("".join(chunks), paragraph)
+
+    def test_translation_numeric_guard_detects_missing_values(self):
+        from scripts import worker_orchestrator
+
+        source = "Conductivity reached 1.25 mS cm-1 at 25 °C with n=3."
+        preserved = "电导率达到 1.25 mS cm-1，温度为 25 °C，n=3。"
+        missing = "电导率达到 1.2 mS cm-1，温度为 25 °C，n=3。"
+        self.assertTrue(
+            worker_orchestrator._translation_chunk_is_valid(source, preserved)
+        )
+        self.assertFalse(
+            worker_orchestrator._translation_chunk_is_valid(source, missing)
+        )
+
+    def test_full_translation_is_reviewed_and_reused_by_hash(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from scripts import worker_orchestrator
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paper_dir = root / "run" / "paper"
+            paper_dir.mkdir(parents=True)
+            source_path = paper_dir / "full_text_extracted.md"
+            source_path.write_text(
+                "# Results\n\nThe capacity reached 245 mAh g-1 at 25 °C.\n\n"
+                "The ionic conductivity was 1.25 mS cm-1.\n",
+                encoding="utf-8",
+            )
+            bundle_path = paper_dir / "full_paper_bundle.json"
+            bundle_path.write_text(
+                json.dumps(
+                    {
+                        "meta": {"title": "Test paper"},
+                        "figures": [
+                            {
+                                "fig_id": 1,
+                                "subpanels_detected": ["a", "b"],
+                                "full_caption": "Figure 1. (a) Capacity 245; (b) conductivity 1.25.",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            client = FakeTranslationWorkerClient()
+            candidate = {
+                "model_id": "test-free-translator",
+                "pricing_class": "free",
+                "estimated_cost_usd": 0.0,
+            }
+
+            with (
+                patch.object(
+                    worker_orchestrator,
+                    "core",
+                    SimpleNamespace(CLIENT=client),
+                    create=True,
+                ),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+            ):
+                first = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test",
+                )
+                self.assertTrue(first["success"], first)
+                self.assertEqual(
+                    client.calls[-1]["role"],
+                    "reviewer",
+                )
+                self.assertEqual(
+                    worker_orchestrator._translation_chunk_is_valid(
+                        source_path.read_text(encoding="utf-8"),
+                        Path(first["full_translation_path"]).read_text(encoding="utf-8"),
+                    ),
+                    True,
+                )
+                call_count = len(client.calls)
+
+                second = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test-cache",
+                )
+                self.assertTrue(second["success"], second)
+                self.assertTrue(second["reused_cache"])
+                self.assertEqual(len(client.calls), call_count)
+
+                manifest = json.loads(
+                    Path(first["manifest_path"]).read_text(encoding="utf-8")
+                )
+                self.assertTrue(manifest["complete"])
+                self.assertEqual(manifest["review_status"], "PASS")
+                self.assertEqual(
+                    manifest["source_sha256"],
+                    worker_orchestrator._sha256_bytes(
+                        source_path.read_bytes()
+                    ),
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
