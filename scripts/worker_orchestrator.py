@@ -167,10 +167,29 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
             continue
         if len(paragraph) > max_chars:
             flush()
-            for start in range(0, len(paragraph), max_chars):
-                piece = paragraph[start:start + max_chars]
+            start = 0
+            while start < len(paragraph):
+                end = min(start + max_chars, len(paragraph))
+                if end < len(paragraph):
+                    lower_bound = start + max(1, max_chars // 2)
+                    sentence_cuts = [
+                        paragraph.rfind(mark, lower_bound, end)
+                        for mark in (". ", "? ", "! ", "。", "？", "！", "; ", "；")
+                    ]
+                    sentence_cut = max(sentence_cuts, default=-1)
+                    if sentence_cut >= lower_bound:
+                        end = sentence_cut + 1
+                    else:
+                        whitespace_cut = max(
+                            paragraph.rfind(" ", lower_bound, end),
+                            paragraph.rfind("\\t", lower_bound, end),
+                        )
+                        if whitespace_cut >= lower_bound:
+                            end = whitespace_cut + 1
+                piece = paragraph[start:end]
                 if piece.strip():
                     chunks.append(piece)
+                start = end
             continue
         added = len(paragraph) + (2 if buffer else 0)
         if buffer and buffer_len + added > max_chars:
