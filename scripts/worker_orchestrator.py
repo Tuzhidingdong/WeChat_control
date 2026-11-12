@@ -33,9 +33,15 @@ except ImportError:
 
 
 
+_MODEL_ROUTE_CACHE: dict[str, tuple] = {}
+
+
 def _load_runtime_model_routes(project_root: str):
-    """Refresh a single catalog snapshot and produce all role-specific routes."""
+    """Refresh once per process/project and share the same role-specific routes."""
     root = Path(project_root).resolve()
+    cache_key = str(root)
+    if cache_key in _MODEL_ROUTE_CACHE:
+        return _MODEL_ROUTE_CACHE[cache_key]
     active_policy = root / "config" / "opencode_models_policy.json"
     example_policy = root / "config" / "opencode_models_policy.example.json"
     policy = load_model_policy(active_policy if active_policy.is_file() else example_policy)
@@ -55,7 +61,9 @@ def _load_runtime_model_routes(project_root: str):
     )
     roles = ("translator", "writer", "reviewer", "recovery", "classification")
     routes = {role: rank_models(snapshot.models, role, policy) for role in roles}
-    return snapshot, policy, routes
+    result = (snapshot, policy, routes)
+    _MODEL_ROUTE_CACHE[cache_key] = result
+    return result
 
 
 def _record_model_attempt(

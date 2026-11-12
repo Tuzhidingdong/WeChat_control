@@ -6,7 +6,8 @@ The repository contains two generations of workflow: a newer feed-first article/
 
 ~~~mermaid
 flowchart TD
-    A["Daily Pipeline Orchestrator"] --> B["Source discovery / topic selection"]
+    A["Daily Pipeline Orchestrator"] --> MG["OpenCode Model Governance<br/>live catalogue / stale cache / free-first / cost guard / usage"]
+    A --> B["Source discovery / topic selection"]
     B --> C{"Content route"}
     C -->|"News / tools / policy"| D["Source evidence package"]
     C -->|"Academic deep-read"| E["LiteratureHarvester<br/>DOI / journal rules / OA / institutional WebVPN"]
@@ -31,6 +32,7 @@ This is a **target architecture**, not a claim that every edge is wired in the c
 
 ## Design boundaries
 
+- **OpenCode Model Governance:** one shared model catalogue/cache, role-aware free-first router, paid allowlists/cost caps, over-limit guard and usage ledger. Existing Writer/Reviewer workers use it; future Translator/Recovery/Classification workers must use the same interface.
 - **Pipeline Orchestrator:** owns run state, per-paper checkpoints, bounded retries, fault classification, fallback policy, partial success, topic replacement, and draft idempotency/ambiguity handling.
 - **Research Engine — deterministic acquisition:** retains DOI resolution, journal allowlists, OA checks, publisher endpoints, institutional WebVPN access, PDF signature validation, raw-PDF preservation, and source metadata.
 - **Research Engine — deterministic extraction:** retains PyMuPDF parsing, page/text-block extraction, figure geometry inference, composite figure export, caption matching, subpanel inventory, and evidence links. LLMs must not replace these extraction algorithms.
@@ -49,7 +51,7 @@ For academic deep-read papers, the Research Engine produces two separate inputs 
 
 The full translation is an internal research artifact, not the public WeChat article. The Writer may synthesize and reorganize evidence into an original article, but it may not claim partial input is a full translation or invent information absent from the paper.
 
-See [RESEARCH_ENGINE.md](RESEARCH_ENGINE.md) for the detailed stage contract, storage layout, chunking/recovery rules, quality gates, and current implementation gaps.
+See [RESEARCH_ENGINE.md](RESEARCH_ENGINE.md), [MODEL_GOVERNANCE.md](MODEL_GOVERNANCE.md), and [PIPELINE_RECOVERY.md](PIPELINE_RECOVERY.md) for the research, model-routing and recovery contracts.
 
 ## Existing and target paths
 

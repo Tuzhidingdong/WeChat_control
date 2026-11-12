@@ -51,3 +51,34 @@
 - No fan mass-send until a separate test account validates API request shape, permission, quota, result state, and recipient scope.
 - No unattended scheduled mass-send without explicit account-level opt-in and a one-run approval artifact.
 - No default headless publishing claim until stability has been measured on the target account.
+
+
+## Unified legacy/new workflow merge track
+
+The feed-first path remains the default content-discovery and article-workspace path for news, tools and policy. The legacy literature-intensive path is integrated incrementally through adapters; its verified DOI, institutional WebVPN, PyMuPDF and figure-grounding behavior must not be rewritten during the initial merge.
+
+### Foundation implemented in this branch
+
+- [x] Define the hybrid architecture and separate Paper Evidence Package / Full Translation Package.
+- [x] Define full-paper translation requirements and record the current 32,000-character truncation/Translator gap.
+- [x] Add shared OpenCode Go catalogue refresh, full raw snapshot, atomic cache, SHA-256 metadata and last-good-cache fallback.
+- [x] Add role-aware free-first routing and paid-model allowlist / per-task cost ceiling.
+- [x] Connect existing Writer and Reviewer workers to the shared model router; remove the hard-coded free-model list.
+- [x] Share one catalogue snapshot across both account runs in a process.
+- [x] Record Writer/Reviewer attempts and returned usage to the gitignored JSONL ledger.
+- [x] Require exactly one explicit Reviewer PASS before legacy article assembly.
+- [x] Keep root Skill as a compatibility copy of the canonical .agents Skill.
+
+### Remaining merge phases
+
+0. **Protect Research Engine behavior:** create Golden Regression Fixtures from real papers for DOI/PDF/WebVPN, text, figure geometry, captions, subpanels and grounding.
+1. **Complete model governance:** capture live catalogue payloads; validate context/time pricing tiers; calibrate task token estimates and model capability/quality qualification. Future Translator/Recovery/Classification workers use the shared router.
+2. **Build Pipeline Orchestrator:** run/account/article state machine, checkpoints, event log, bounded retries, fault classification, partial success and topic replacement.
+3. **Integrate Research Engine:** adapt existing Harvester/Extractor/Typesetter interfaces without replacing deterministic algorithms or institutional access.
+4. **Implement Translator Worker:** section/chunk translation, manifest, hash-based resume, numeric/unit/formula/reference checks and semantic review gate.
+5. **Unify Writer and Reviewer:** Writer consumes complete evidence/translation packages; Reviewer FAIL remains fail-closed.
+6. **Unify delivery adapters:** official API, Browser and experimental legacy internal multi-article adapter, with reconciliation ledger and account isolation.
+7. **Unify configuration and operator documentation:** one canonical Skill, config templates, recovery rules and health metrics.
+8. **Dual-account end-to-end qualification:** success, partial success, stale catalogue, WebVPN expiry, Worker fallback and ambiguous draft scenarios.
+
+Do not mark a phase complete until its acceptance tests have been run and recorded. A design document or interface stub is not runtime integration.
