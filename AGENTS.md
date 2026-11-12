@@ -122,7 +122,7 @@ See docs/PIPELINE_RECOVERY.md.
 - Both official accounts must use the shared `scripts/render_wechat.py` body renderer; account-specific branding belongs only in separately validated footer/profile-card components.
 - Cover media is a distinct asset role. Before any draft save, compare the cover CDN identity and WeChat file ID against every body image; reject collisions.
 - Persist a fingerprinted delivery intent before calling the non-idempotent WeChat draft-save endpoint. An ambiguous result must be reconciled against the draft box before retry; never blindly create a duplicate.
-- A collection footer URL is only a reader-facing link. Never report native album membership unless the authenticated editor action was completed and the album listing was re-read to verify the article.
+- A collection footer URL is only a reader-facing link. The authenticated editor can set each saved draft article's native collection; report `DRAFT_SELECTION_VERIFIED` only after saving and reopening the draft to read back the exact selection. This is not public album membership: do not report public membership until the article is published and the actual album listing is re-read.
 - Reuse Writer slot files only when their input signature, prompt/model route, dependent source/translation/figure hashes, output hash and validation manifest all match.
 - Keep per-account stage journals and preserve successful account/slot outputs when another account or slot fails.
 - Do not equate a run journal with full automatic stage resume; document exactly which stages can be reused and which still restart.
