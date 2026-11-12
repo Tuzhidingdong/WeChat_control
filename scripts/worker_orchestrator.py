@@ -1364,7 +1364,12 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                     "output_file": str(output_file), "usage": {},
                 }
             if st == "completed" and worker_artifact_is_usable(
-                artifact_receipt, content_valid=file_ok, remote_job_state=st
+                artifact_receipt,
+                content_valid=file_ok,
+                output_sha256=(
+                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                ),
+                remote_job_state=st,
             ):
                 usage = term_res.get("usage_so_far", term_res.get("usage", {}))
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
