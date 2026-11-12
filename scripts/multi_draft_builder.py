@@ -20,6 +20,10 @@ from scripts.delivery_safety import (
     build_delivery_fingerprint,
     validate_cover_is_not_in_body,
 )
+from scripts.native_collection_assigner import (
+    assign_native_collections_on_page,
+    build_collection_targets,
+)
 
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
@@ -141,7 +145,13 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "collection_details": collection_details,
             })
 
-        # 2. Persist intent before the non-idempotent remote create operation.
+        # 2. Resolve native album targets before creating the draft.
+        collection_targets = build_collection_targets(
+            account_name,
+            [{"title": item["title"], "pillar_id": item["pillar_id"]} for item in prepared_articles],
+        )
+
+        # 3. Persist intent before the non-idempotent remote create operation.
         fingerprint = build_delivery_fingerprint(account_name, articles, update_appmsgid)
         delivery_ledger = DraftDeliveryLedger()
         delivery = delivery_ledger.begin(
@@ -151,19 +161,71 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "article_count": len(prepared_articles),
                 "titles": [item["title"] for item in prepared_articles],
                 "pillar_ids": [item["pillar_id"] for item in prepared_articles],
+                "collection_targets": collection_targets,
                 "update_appmsgid": str(update_appmsgid) if update_appmsgid is not None else None,
             },
         )
         if delivery["existing"]:
             record = delivery["record"]
+            appmsgid = record.get("appmsgid")
+            state = record.get("state")
+            if state == "COLLECTION_CONFIGURED":
+                context.close()
+                return {
+                    "success": True,
+                    "account": account["display_name"],
+                    "appmsgid": appmsgid,
+                    "articles_count": len(prepared_articles),
+                    "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED",
+                    "collection_state": record.get("collection_state", "DRAFT_SELECTION_VERIFIED"),
+                    "native_album_membership": record.get("native_album_membership", "PENDING_PUBLICATION"),
+                    "collection_targets": record.get("collection_targets", collection_targets),
+                    "reused_delivery_record": True,
+                    "screenshot": record.get("screenshot"),
+                }
+            if appmsgid and state in {"DRAFT_CREATED", "COLLECTION_PENDING"}:
+                try:
+                    assignment = assign_native_collections_on_page(
+                        page, account_key=account_name,
+                        account_display_name=account["display_name"],
+                        appmsgid=str(appmsgid), token=token, targets=collection_targets,
+                    )
+                    record = delivery_ledger.transition(
+                        delivery["key"], "COLLECTION_CONFIGURED", **assignment,
+                        collection_targets=assignment["targets"],
+                        delivery_state="DRAFT_CREATED_COLLECTION_CONFIGURED",
+                    )
+                except Exception as exc:
+                    record = delivery_ledger.transition(
+                        delivery["key"], "COLLECTION_PENDING",
+                        collection_state="NATIVE_ASSIGNMENT_PENDING",
+                        collection_error=f"{type(exc).__name__}: {str(exc)[:500]}",
+                        delivery_state="DRAFT_CREATED_COLLECTION_PENDING",
+                    )
+                    print(f"[MultiDraft] Saved draft is preserved; native collection assignment remains pending: {exc}")
+                finally:
+                    context.close()
+                configured = record.get("collection_state") == "DRAFT_SELECTION_VERIFIED"
+                return {
+                    "success": True,
+                    "account": account["display_name"],
+                    "appmsgid": appmsgid,
+                    "articles_count": len(prepared_articles),
+                    "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED" if configured else "DRAFT_CREATED_COLLECTION_PENDING",
+                    "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
+                    "native_album_membership": record.get("native_album_membership", "PENDING_PUBLICATION"),
+                    "collection_targets": record.get("collection_targets", collection_targets),
+                    "reused_delivery_record": True,
+                    "screenshot": record.get("screenshot"),
+                }
             context.close()
             return {
-                "success": True,
+                "success": bool(appmsgid),
                 "account": account["display_name"],
-                "appmsgid": record.get("appmsgid"),
+                "appmsgid": appmsgid,
                 "articles_count": len(prepared_articles),
-                "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING" if record.get("state") == "COLLECTION_PENDING" else record.get("state"),
-                "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_NOT_IMPLEMENTED"),
+                "delivery_state": state or "UNKNOWN",
+                "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
                 "reused_delivery_record": True,
                 "screenshot": record.get("screenshot"),
             }
@@ -262,22 +324,50 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             delivery["key"],
             "COLLECTION_PENDING",
             appmsgid=str(appmsgid),
-            collection_state="NATIVE_ASSIGNMENT_NOT_IMPLEMENTED",
-            collection_targets=[
-                {"pillar_id": item["pillar_id"], "collection_url": item["collection_details"]["collection_url"]}
-                for item in prepared_articles
-            ],
-            note=(
-                "The current adapter adds a collection-reading link to article content; "
-                "it does not yet perform or verify native WeChat album membership."
-            ),
+            collection_state="NATIVE_ASSIGNMENT_PENDING",
+            native_album_membership="PENDING_PUBLICATION",
+            collection_targets=collection_targets,
+            note="The draft is saved. Native collection selection must be performed and read back in the authenticated editor.",
         )
 
-        # The remote draft ID is durable now; history-ledger and screenshot work is secondary.
+        # The remote draft ID is durable now. Collection assignment edits only this saved
+        # draft; a UI failure must never cause a second draft-create request.
+        collection_assignment = None
+        collection_error = None
+        try:
+            collection_assignment = assign_native_collections_on_page(
+                page, account_key=account_name,
+                account_display_name=account["display_name"],
+                appmsgid=str(appmsgid), token=token, targets=collection_targets,
+            )
+            delivery_ledger.transition(
+                delivery["key"], "COLLECTION_CONFIGURED", **collection_assignment,
+                appmsgid=str(appmsgid),
+                collection_targets=collection_assignment["targets"],
+                delivery_state="DRAFT_CREATED_COLLECTION_CONFIGURED",
+            )
+        except Exception as exc:
+            collection_error = f"{type(exc).__name__}: {str(exc)[:500]}"
+            delivery_ledger.transition(
+                delivery["key"], "COLLECTION_PENDING",
+                appmsgid=str(appmsgid),
+                collection_state="NATIVE_ASSIGNMENT_PENDING",
+                native_album_membership="PENDING_PUBLICATION",
+                collection_error=collection_error,
+                delivery_state="DRAFT_CREATED_COLLECTION_PENDING",
+            )
+            print(f"[MultiDraft] Draft saved; native collection assignment pending: {collection_error}")
+
+        configured = bool(collection_assignment)
+        ledger_state = "COLLECTION_CONFIGURED" if configured else "COLLECTION_PENDING"
+
+        # Local history update is secondary and must not demote a configured draft.
         try:
             record_draft_batch(account_name, articles, appmsgid)
         except Exception as exc:
-            delivery_ledger.transition(delivery["key"], "COLLECTION_PENDING", history_ledger_error=str(exc))
+            delivery_ledger.transition(
+                delivery["key"], ledger_state, history_ledger_error=str(exc)
+            )
             print(f"[MultiDraft] Draft is saved, but local history ledger update failed: {exc}")
 
         # 4. Screenshot is diagnostic only; failure must not turn a saved draft into a failed delivery.
@@ -300,7 +390,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             context.close()
 
         delivery_ledger.transition(
-            delivery["key"], "COLLECTION_PENDING", screenshot=screenshot_path,
+            delivery["key"], ledger_state, screenshot=screenshot_path,
             draft_box_observed=bool(cards_summary),
         )
         return {
@@ -308,12 +398,15 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             "account": account["display_name"],
             "appmsgid": appmsgid,
             "articles_count": len(prepared_articles),
-            "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING",
-            "collection_state": "NATIVE_ASSIGNMENT_NOT_IMPLEMENTED",
-            "collection_targets": [
-                {"pillar_id": item["pillar_id"], "collection_url": item["collection_details"]["collection_url"]}
-                for item in prepared_articles
-            ],
+            "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED" if configured else "DRAFT_CREATED_COLLECTION_PENDING",
+            "collection_state": (
+                collection_assignment["collection_state"] if configured else "NATIVE_ASSIGNMENT_PENDING"
+            ),
+            "native_album_membership": "PENDING_PUBLICATION",
+            "collection_targets": (
+                collection_assignment["targets"] if configured else collection_targets
+            ),
+            "collection_error": collection_error,
             "screenshot": screenshot_path,
             "backend_cards": cards_summary,
         }
