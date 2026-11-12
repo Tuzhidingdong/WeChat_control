@@ -28,11 +28,11 @@ flowchart TD
     P --> Q["Draft ledger and verification"]
 ~~~
 
-This is a **target architecture**, not a claim that every edge is wired in the current main branch. In particular, the independent full-text Translator Worker and its quality gate are not yet implemented.
+This is the target architecture. This PR branch now wires the independent paragraph/chunk Translator Worker and translation quality gate into the legacy academic deep-read flow. The full run/account/article state machine, section-heading mapping and real-paper qualification remain staged work.
 
 ## Design boundaries
 
-- **OpenCode Model Governance:** one shared model catalogue/cache, role-aware free-first router, paid allowlists/cost caps, over-limit guard and usage ledger. Existing Writer/Reviewer workers use it; future Translator/Recovery/Classification workers must use the same interface.
+- **OpenCode Model Governance:** one shared model catalogue/cache, role-aware free-first router, paid allowlists/cost caps, over-limit guard and usage ledger. Translator/Writer/Reviewer workers use it; future Recovery and Classification workers must use the same interface.
 - **Pipeline Orchestrator:** owns run state, per-paper checkpoints, bounded retries, fault classification, fallback policy, partial success, topic replacement, and draft idempotency/ambiguity handling.
 - **Research Engine — deterministic acquisition:** retains DOI resolution, journal allowlists, OA checks, publisher endpoints, institutional WebVPN access, PDF signature validation, raw-PDF preservation, and source metadata.
 - **Research Engine — deterministic extraction:** retains PyMuPDF parsing, page/text-block extraction, figure geometry inference, composite figure export, caption matching, subpanel inventory, and evidence links. LLMs must not replace these extraction algorithms.
