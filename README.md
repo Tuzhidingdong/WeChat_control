@@ -112,3 +112,12 @@ python -m unittest discover -s tests -v
 ```
 
 See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODEL_GOVERNANCE.md](docs/MODEL_GOVERNANCE.md), [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
+
+
+## Cross-account delivery safeguards
+
+The legacy two-account draft path now uses the same body renderer for both accounts, verifies that a cover CDN asset/file ID is not reused inside body image tags, persists a fingerprinted delivery intent before the non-idempotent WeChat save, and records per-account stage progress. Writer slot cache reuse requires matching input and output hashes rather than file existence/length alone.
+
+The daily scheduled batch accepts an explicit Python executable via `WECHAT_PYTHON`; otherwise it selects `py -3` or `python`. The Windows task uses bounded restarts and prevents overlapping instances.
+
+**Collection status is explicit:** the current adapter inserts a public collection-reading link but does not yet add drafts to native WeChat album membership. A successfully saved draft is therefore reported as `DRAFT_CREATED_COLLECTION_PENDING`, not fully delivered. Native album assignment and end-to-end real-account verification remain outstanding. See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md).
