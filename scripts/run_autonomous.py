@@ -1,0 +1,514 @@
+"""Single-entry autonomous runner for both WeChat draft accounts.
+
+This controller owns run identity, per-account isolation, restart recovery,
+event logging, and bounded reconciliation of Worker Jobs. Draft publication
+and mass-send are deliberately outside this workflow.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.pipeline_resume import PipelineRunStore, _process_is_alive
+from scripts.common import read_json
+
+
+ACCOUNTS = (
+    ("guoke_lowcarbon", "国科低碳视界"),
+    ("research_subscription", "成核生长"),
+)
+ACTIVE_STATES = {"CREATED", "PREFLIGHT", "RUNNING", "RECOVERING"}
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat()
+
+
+def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _redact_text(value: str) -> str:
+    value = re.sub(
+        r"(?i)(access_token|appsecret|app_secret|cookie|authorization|token)(\s*[=:]\s*)[^&\s,;]+",
+        r"\1\2[REDACTED]",
+        value,
+    )
+    return value
+
+
+def _safe_payload(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            str(key): _safe_payload(item)
+            for key, item in value.items()
+            if not any(word in str(key).lower() for word in ("secret", "cookie", "access_token", "authorization"))
+        }
+    if isinstance(value, list):
+        return [_safe_payload(item) for item in value]
+    if isinstance(value, str):
+        return _redact_text(value)
+    return value
+
+
+def _append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(_safe_payload(payload), ensure_ascii=False, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+class _Tee:
+    def __init__(self, console, file_handle):
+        self.console = console
+        self.file_handle = file_handle
+
+    def write(self, value):
+        safe = _redact_text(str(value))
+        self.console.write(safe)
+        self.file_handle.write(safe)
+        self.file_handle.flush()
+        return len(value)
+
+    def flush(self):
+        self.console.flush()
+        self.file_handle.flush()
+
+    def isatty(self):
+        return False
+
+
+def _controller_root() -> Path:
+    return ROOT / "data" / "autonomous_runs"
+
+
+def _new_run_id() -> str:
+    return datetime.now().astimezone().strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
+
+
+def _find_incomplete_runs(root: Path) -> list[Path]:
+    matches = []
+    if not root.exists():
+        return matches
+    for path in root.glob("**/controller_manifest.json"):
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if manifest.get("status") in ACTIVE_STATES:
+            matches.append(path.parent.resolve())
+    return sorted(matches)
+
+
+def _acquire_lock(run_dir: Path):
+    lock_path = run_dir / ".controller-lease.json"
+    lease = {"pid": os.getpid(), "hostname": socket.gethostname(), "created_at": _now()}
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(lease, stream, ensure_ascii=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+            return lock_path
+        except FileExistsError:
+            try:
+                old = json.loads(lock_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                raise RuntimeError(f"Unreadable controller lease; refusing concurrent execution: {lock_path}")
+            if old.get("hostname") != socket.gethostname():
+                raise RuntimeError("Controller lease belongs to another host; refusing to steal it.")
+            if _process_is_alive(int(old.get("pid", 0))):
+                raise RuntimeError(f"Another controller process is still active (PID {old.get('pid')}).")
+            lock_path.unlink(missing_ok=True)
+    raise RuntimeError("Unable to acquire the controller process lease.")
+
+
+def _preflight() -> dict[str, Any]:
+    config_dir = ROOT / "config"
+    accounts_path = config_dir / "accounts.json"
+    browser_path = config_dir / "browser.json"
+    collections_path = config_dir / "collections.json"
+    for path in (accounts_path, browser_path, collections_path):
+        if not path.is_file():
+            raise RuntimeError(f"Required local configuration is missing: {path}")
+
+    accounts_cfg = read_json(accounts_path)
+    accounts = accounts_cfg.get("accounts", accounts_cfg)
+    browser_cfg = read_json(browser_path)
+    selectors = browser_cfg.get("selectors", {})
+    required_selectors = (
+        "account_name", "title", "collection_article_item",
+        "collection_next_step", "more_settings", "collection_open",
+        "collection_search", "collection_option", "collection_confirm",
+        "collection_selected", "save_draft",
+    )
+    missing = [key for key in required_selectors if not selectors.get(key)]
+    if missing:
+        raise RuntimeError("config/browser.json is missing live UI selectors: " + ", ".join(missing))
+    markers = browser_cfg.get("save_success_markers")
+    if not isinstance(markers, list) or not markers:
+        raise RuntimeError("config/browser.json must define observed save_success_markers.")
+
+    account_report = {}
+    for key, label in ACCOUNTS:
+        account = accounts.get(key)
+        if not isinstance(account, dict):
+            raise RuntimeError(f"config/accounts.json has no account entry: {key}")
+        profile = Path(account.get("profile_dir", ""))
+        if not profile.is_absolute():
+            profile = ROOT / profile
+        if not profile.is_dir():
+            raise RuntimeError(f"Browser profile directory is missing for {key}: {profile}")
+        app_id_env = account.get("app_id_env", "WECHAT_DEFAULT_APP_ID")
+        secret_env = account.get("app_secret_env", "WECHAT_DEFAULT_APP_SECRET")
+        if not os.environ.get(app_id_env) or not os.environ.get(secret_env):
+            raise RuntimeError(f"Required WeChat API environment variables are not set for {key}.")
+        account_report[key] = {
+            "label": label, "profile_dir": str(profile),
+            "credentials_present": True,
+        }
+
+    try:
+        from scripts import worker_orchestrator
+        if not worker_orchestrator.HAS_OPENCODE:
+            raise RuntimeError("OpenCode Go Bridge worker core is not importable.")
+        snapshot, policy, routes = worker_orchestrator._load_runtime_model_routes(str(ROOT))
+    except Exception as exc:
+        raise RuntimeError(f"OpenCode Bridge/model preflight failed: {exc}") from exc
+    if bool(policy.get("allow_over_limit", False)):
+        raise RuntimeError("Model policy allows over-limit/paid fallback; autonomous draft run is fail-closed.")
+    for role in ("writer", "reviewer"):
+        if not routes.get(role):
+            raise RuntimeError(f"No authorized {role} model is available under the current policy.")
+
+    return {
+        "project_root": str(ROOT),
+        "accounts": account_report,
+        "bridge_available": True,
+        "model_catalog_source": snapshot.source,
+        "model_catalog_sha256": snapshot.snapshot_sha256,
+        "model_order": {
+            role: [item.get("model_id") for item in routes.get(role, [])]
+            for role in ("translator", "writer", "reviewer")
+        },
+        "paid_fallback_enabled": False,
+        "publication_enabled": False,
+    }
+
+
+def _new_controller(root: Path) -> tuple[Path, dict[str, Any]]:
+    run_id = _new_run_id()
+    date_dir = datetime.now().astimezone().strftime("%Y-%m-%d")
+    run_dir = root / date_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=False)
+    manifest = {
+        "schema_version": 1,
+        "controller_run_id": run_id,
+        "created_at": _now(),
+        "updated_at": _now(),
+        "status": "CREATED",
+        "project_root": str(ROOT),
+        "accounts": {
+            key: {
+                "label": label,
+                "status": "PENDING",
+                "pipeline_run_id": _new_run_id(),
+                "started_at": None,
+                "finished_at": None,
+            }
+            for key, label in ACCOUNTS
+        },
+    }
+    _atomic_json(run_dir / "controller_manifest.json", manifest)
+    return run_dir, manifest
+
+
+def _event(run_dir: Path, manifest: dict[str, Any], name: str, details: dict[str, Any] | None = None):
+    payload = {"timestamp": _now(), "event": name, "details": _safe_payload(details or {})}
+    _append_jsonl(run_dir / "events.jsonl", payload)
+    manifest["updated_at"] = _now()
+    _atomic_json(run_dir / "controller_manifest.json", manifest)
+
+
+def _pipeline_run_dir(account_key: str, pipeline_run_id: str) -> Path:
+    date_part = pipeline_run_id[:8]
+    date = f"{date_part[:4]}-{date_part[4:6]}-{date_part[6:8]}"
+    return ROOT / "data" / "daily_runs" / date / account_key / pipeline_run_id
+
+
+def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeout_seconds: int) -> list[dict[str, Any]]:
+    from scripts import worker_orchestrator
+    receipts: dict[str, tuple[Path, dict[str, Any]]] = {}
+    for pipeline_dir in pipeline_run_dirs:
+        if not pipeline_dir.is_dir():
+            continue
+        for receipt_path in pipeline_dir.rglob("*.worker_result.json"):
+            try:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            job_id = receipt.get("job_id")
+            if job_id and receipt.get("artifact_state") == "ARTIFACT_READY_UNCONFIRMED":
+                receipts[str(job_id)] = (receipt_path, receipt)
+
+    results = []
+    for job_id, (receipt_path, receipt) in receipts.items():
+        deadline = time.monotonic() + max(0, timeout_seconds)
+        remote_state = receipt.get("remote_job_state", "UNKNOWN")
+        terminal_payload = {}
+        while True:
+            try:
+                info = worker_orchestrator.core.CLIENT.wait_result(
+                    job_id=job_id, raw_root=str(ROOT),
+                    timeout_seconds=min(5, max(1, int(deadline - time.monotonic()))),
+                    poll_interval=2.0,
+                )
+                remote_state = info.get("state") or info.get("terminal_state") or remote_state
+                if remote_state in {"completed", "failed", "interrupted"}:
+                    terminal_payload = worker_orchestrator.core.CLIENT.job_result(
+                        job_id=job_id, raw_root=str(ROOT)
+                    )
+                    remote_state = terminal_payload.get("state") or terminal_payload.get("terminal_state") or remote_state
+                    break
+            except Exception as exc:
+                remote_state = f"OUTCOME_UNKNOWN: {_redact_text(str(exc))[:300]}"
+            if time.monotonic() >= deadline:
+                break
+        try:
+            receipt["remote_job_state"] = remote_state
+            receipt["reconciled_at"] = _now()
+            if remote_state == "completed":
+                receipt["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+            elif remote_state in {"failed", "interrupted"}:
+                receipt["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
+            _atomic_json(receipt_path, receipt)
+            output_path = Path(receipt.get("output_path", ""))
+            sidecar = output_path.with_name(output_path.name + ".job.json")
+            if sidecar.is_file():
+                saved = json.loads(sidecar.read_text(encoding="utf-8"))
+                if saved.get("job_id") == job_id and remote_state in {"completed", "failed", "interrupted"}:
+                    saved["state"] = remote_state
+                    saved["remote_job_state"] = remote_state
+                    saved["reconciled_at"] = _now()
+                    if terminal_payload:
+                        saved["usage"] = terminal_payload.get("usage_so_far", terminal_payload.get("usage", {}))
+                    _atomic_json(sidecar, saved)
+        except Exception as exc:
+            remote_state = f"RECONCILE_WRITE_FAILED: {_redact_text(str(exc))[:300]}"
+        item = {
+            "job_id": job_id, "role": receipt.get("role"),
+            "model_id": receipt.get("model_id"), "session_id": receipt.get("session_id"),
+            "remote_job_state": remote_state,
+            "artifact_state": receipt.get("artifact_state"),
+            "receipt_path": str(receipt_path),
+            "usage": terminal_payload.get("usage_so_far", terminal_payload.get("usage", {})),
+        }
+        results.append(item)
+        _append_jsonl(run_dir / "worker_jobs.jsonl", {"timestamp": _now(), **item})
+    return results
+
+
+def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) -> int:
+    root = _controller_root()
+    if resume_dir:
+        run_dir = resume_dir.resolve()
+        manifest_path = run_dir / "controller_manifest.json"
+        if not manifest_path.is_file():
+            raise RuntimeError(f"Controller manifest not found: {manifest_path}")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    else:
+        incomplete = _find_incomplete_runs(root)
+        if len(incomplete) > 1:
+            raise RuntimeError(
+                "Multiple incomplete autonomous runs exist; inspect their manifests and provide --resume-run."
+            )
+        if incomplete:
+            run_dir = incomplete[0]
+            manifest = json.loads((run_dir / "controller_manifest.json").read_text(encoding="utf-8"))
+            manifest["status"] = "RECOVERING"
+            _atomic_json(run_dir / "controller_manifest.json", manifest)
+        else:
+            run_dir, manifest = _new_controller(root)
+
+    lock_path = _acquire_lock(run_dir)
+    try:
+        _event(run_dir, manifest, "CONTROLLER_STARTED", {
+            "controller_run_id": manifest.get("controller_run_id"),
+            "recovery": manifest.get("status") == "RECOVERING",
+        })
+        try:
+            preflight = _preflight()
+        except Exception as exc:
+            manifest["status"] = "FAILED_PREFLIGHT"
+            manifest["preflight_error"] = _redact_text(f"{type(exc).__name__}: {exc}")
+            manifest["finished_at"] = _now()
+            _atomic_json(run_dir / "controller_manifest.json", manifest)
+            _event(run_dir, manifest, "PREFLIGHT_FAILED", {"error": manifest["preflight_error"]})
+            raise
+        _atomic_json(run_dir / "preflight.json", _safe_payload(preflight))
+        manifest["preflight"] = _safe_payload(preflight)
+        manifest["status"] = "RUNNING"
+        _event(run_dir, manifest, "PREFLIGHT_PASSED", preflight)
+
+        pipeline_dirs = []
+        failures = []
+        for account_key, label in ACCOUNTS:
+            account_state = manifest["accounts"][account_key]
+            if account_state.get("status") == "COMPLETED":
+                pipeline_dirs.append(_pipeline_run_dir(account_key, account_state["pipeline_run_id"]))
+                continue
+            pipeline_id = account_state["pipeline_run_id"]
+            pipeline_dir = _pipeline_run_dir(account_key, pipeline_id)
+            pipeline_dirs.append(pipeline_dir)
+            account_dir = run_dir / account_key
+            (account_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
+            account_state["status"] = "RUNNING"
+            account_state["started_at"] = account_state.get("started_at") or _now()
+            _atomic_json(account_dir / "account_state.json", account_state)
+            _atomic_json(run_dir / "controller_manifest.json", manifest)
+            _event(run_dir, manifest, "ACCOUNT_STARTED", {
+                "account": account_key, "pipeline_run_id": pipeline_id,
+                "pipeline_run_dir": str(pipeline_dir),
+            })
+
+            if not (pipeline_dir / "run_manifest.json").is_file():
+                pipeline_dir.parent.mkdir(parents=True, exist_ok=True)
+                PipelineRunStore(
+                    pipeline_dir, account_key, create=True,
+                    metadata={
+                        "controller_run_id": manifest["controller_run_id"],
+                        "use_workers": True,
+                        "force_fresh_harvest": False,
+                        "update_appmsgid": None,
+                    },
+                )
+
+            stdout_path = account_dir / "stdout.log"
+            stderr_path = account_dir / "stderr.log"
+            stdout_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                from scripts.run_daily_draft import run_daily_pipeline
+                with stdout_path.open("a", encoding="utf-8", newline="\n") as out_file, \
+                     stderr_path.open("a", encoding="utf-8", newline="\n") as err_file:
+                    with contextlib.redirect_stdout(_Tee(sys.__stdout__, out_file)), \
+                         contextlib.redirect_stderr(_Tee(sys.__stderr__, err_file)):
+                        result = run_daily_pipeline(
+                            account_name=account_key,
+                            use_workers=True,
+                            resume_run=pipeline_id,
+                        )
+                if not isinstance(result, dict):
+                    raise RuntimeError("Daily pipeline returned no structured result.")
+                _atomic_json(account_dir / "delivery_result.json", _safe_payload(result))
+                _atomic_json(account_dir / "collection_result.json", _safe_payload({
+                    "collection_state": result.get("collection_state"),
+                    "collection_targets": result.get("collection_targets"),
+                    "collection_error": result.get("collection_error"),
+                }))
+                account_state["status"] = "COMPLETED"
+                account_state["result"] = _safe_payload({
+                    "appmsgid": result.get("appmsgid"),
+                    "delivery_state": result.get("delivery_state"),
+                    "collection_state": result.get("collection_state"),
+                })
+                account_state["finished_at"] = _now()
+                _event(run_dir, manifest, "ACCOUNT_COMPLETED", {
+                    "account": account_key, "result": account_state["result"],
+                })
+            except Exception as exc:
+                error = _redact_text(f"{type(exc).__name__}: {exc}")
+                account_state["status"] = "FAILED"
+                account_state["error"] = error
+                account_state["finished_at"] = _now()
+                failures.append(account_key)
+                _event(run_dir, manifest, "ACCOUNT_FAILED", {"account": account_key, "error": error})
+            _atomic_json(account_dir / "account_state.json", account_state)
+            _atomic_json(run_dir / "controller_manifest.json", manifest)
+
+        jobs = _monitor_worker_jobs(pipeline_dirs, run_dir, reconcile_seconds)
+        manifest["worker_jobs"] = jobs
+        unresolved = [job for job in jobs if job.get("remote_job_state") not in {"completed", "failed", "interrupted"}]
+        manifest["status"] = "COMPLETED_WITH_ERRORS" if failures else "COMPLETED"
+        manifest["finished_at"] = _now()
+        manifest["final_report_path"] = str(run_dir / "final_report.json")
+        report = {
+            "controller_run_id": manifest["controller_run_id"],
+            "status": manifest["status"],
+            "accounts": {
+                key: {
+                    "status": value.get("status"),
+                    "pipeline_run_id": value.get("pipeline_run_id"),
+                    "result": value.get("result"),
+                    "error": value.get("error"),
+                }
+                for key, value in manifest["accounts"].items()
+            },
+            "worker_jobs": jobs,
+            "unresolved_worker_job_count": len(unresolved),
+            "publication_performed": False,
+            "finished_at": manifest["finished_at"],
+        }
+        _atomic_json(run_dir / "final_report.json", _safe_payload(report))
+        _atomic_json(run_dir / "controller_manifest.json", manifest)
+        _event(run_dir, manifest, "CONTROLLER_FINISHED", {
+            "status": manifest["status"],
+            "unresolved_worker_job_count": len(unresolved),
+        })
+        print(json.dumps(_safe_payload(report), ensure_ascii=False, indent=2))
+        return 0 if not failures and not unresolved else 2
+    finally:
+        lock_path.unlink(missing_ok=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run and recover the complete two-account WeChat draft workflow."
+    )
+    parser.add_argument("--resume-run", default=None, help="Exact autonomous controller run directory.")
+    parser.add_argument("--reconcile-seconds", type=int, default=45,
+                        help="Maximum bounded reconciliation window per pending Worker Job.")
+    args = parser.parse_args()
+    if args.reconcile_seconds < 0 or args.reconcile_seconds > 900:
+        parser.error("--reconcile-seconds must be between 0 and 900.")
+    resume = Path(args.resume_run).expanduser() if args.resume_run else None
+    os.chdir(ROOT)
+    try:
+        return run_controller(resume, args.reconcile_seconds)
+    except Exception as exc:
+        print(f"[Autonomous Controller] {type(exc).__name__}: {_redact_text(str(exc))}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

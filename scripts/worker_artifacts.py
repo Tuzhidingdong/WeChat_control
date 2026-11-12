@@ -120,7 +120,10 @@ def consume_worker_artifact(
 
     receipt = {
         **expected,
-        "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+        "artifact_state": (
+            "ARTIFACT_READY_CONFIRMED" if remote_job_state == "completed"
+            else "ARTIFACT_READY_UNCONFIRMED"
+        ),
         "remote_job_state": remote_job_state or "UNKNOWN",
         "job_id": job_id,
         "output_path": str(final.resolve()),

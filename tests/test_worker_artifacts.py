@@ -17,7 +17,7 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "slot1.md"
             paths = worker_artifact_paths(target)
-            content = "# 标题\\n" + "正文" * 800
+            content = "# 标题\n" + "正文" * 800
             paths["staging"].write_text(content, encoding="utf-8")
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
