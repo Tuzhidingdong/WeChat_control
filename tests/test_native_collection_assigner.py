@@ -114,6 +114,82 @@ class NativeCollectionAssignerTests(unittest.TestCase):
                     browser_config_path=config,
                 )
 
+    def test_already_correct_collection_is_idempotently_skipped(self):
+        from scripts.native_collection_assigner import _select_one_collection
+
+        class Locator:
+            def __init__(self, value):
+                self.value = value
+                self.clicks = 0
+
+            def count(self):
+                return 1
+
+            def is_visible(self):
+                return True
+
+            def is_enabled(self):
+                return True
+
+            def evaluate(self, _script):
+                return self.value
+
+            def click(self, **_kwargs):
+                self.clicks += 1
+
+        class Page:
+            def __init__(self):
+                self.selected = Locator("科研数据")
+                self.lookups = []
+
+            def locator(self, selector):
+                self.lookups.append(selector)
+                return self.selected
+
+        page = Page()
+        _select_one_collection(
+            page,
+            {"collection_selected": "[data-selected-collection]"},
+            {"slot": 1, "collection_name": "科研数据"},
+            "未添加",
+        )
+        self.assertEqual(page.lookups, ["[data-selected-collection]"])
+        self.assertEqual(page.selected.clicks, 0)
+
+    def test_different_existing_collection_is_not_silently_overwritten(self):
+        from scripts.native_collection_assigner import _select_one_collection
+
+        class Locator:
+            def count(self):
+                return 1
+
+            def is_visible(self):
+                return True
+
+            def is_enabled(self):
+                return True
+
+            def evaluate(self, _script):
+                return "计算化学"
+
+        class Page:
+            def __init__(self):
+                self.lookups = []
+
+            def locator(self, selector):
+                self.lookups.append(selector)
+                return Locator()
+
+        page = Page()
+        with self.assertRaisesRegex(NativeCollectionAssignmentError, "will not replace it"):
+            _select_one_collection(
+                page,
+                {"collection_selected": "[data-selected-collection]"},
+                {"slot": 2, "collection_name": "科研数据"},
+                "未添加",
+            )
+        self.assertEqual(page.lookups, ["[data-selected-collection]"])
+
     def test_ledger_lookup_is_scoped_by_account_and_appmsgid(self):
         with tempfile.TemporaryDirectory() as temp:
             ledger = DraftDeliveryLedger(Path(temp) / "ledger.json")
