@@ -111,9 +111,22 @@ class DraftDeliveryLedger:
         try:
             descriptor = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError as exc:
-            raise DeliverySafetyError(
-                f"Draft delivery ledger is locked by another process: {lock_path}"
-            ) from exc
+            try:
+                stale = (datetime.now().timestamp() - lock_path.stat().st_mtime) > 300
+            except OSError:
+                stale = False
+            if stale:
+                try:
+                    lock_path.unlink()
+                    descriptor = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                except OSError as retry_exc:
+                    raise DeliverySafetyError(
+                        f"Draft delivery ledger is locked by another process: {lock_path}"
+                    ) from retry_exc
+            else:
+                raise DeliverySafetyError(
+                    f"Draft delivery ledger is locked by another process: {lock_path}"
+                ) from exc
         try:
             os.close(descriptor)
             yield
