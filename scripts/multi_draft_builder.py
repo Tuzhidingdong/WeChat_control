@@ -13,6 +13,13 @@ from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 from scripts.collections import ensure_publication_footer
 from scripts.literature_typesetter import verify_grounding_assertions
+from scripts.delivery_safety import (
+    DeliveryOutcomeUnknown,
+    DeliverySafetyError,
+    DraftDeliveryLedger,
+    build_delivery_fingerprint,
+    validate_cover_is_not_in_body,
+)
 
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
@@ -109,7 +116,12 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                     f"Slot {idx+1} is missing pillar_id. Set it to one of the seven configured collection IDs; "
                     "the publisher will not guess a category."
                 )
-            content_html, _ = ensure_publication_footer(art_content, account_name, pillar_id)
+            content_html, collection_details = ensure_publication_footer(art_content, account_name, pillar_id)
+            validate_cover_is_not_in_body(
+                cover_file_id=fid,
+                cover_cdn_url=cdn,
+                article_html=content_html,
+            )
             art_for_dedup = {**art, "html_body": content_html}
             dedup_ignore_id = None if art.get("strict_zero_reuse", False) else update_appmsgid
             is_dup, dup_reason = check_duplicate(art_for_dedup, account_name, ignore_appmsgid=dedup_ignore_id)
@@ -124,12 +136,42 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "digest": art.get("digest", "")[:120],
                 "content": content_html,
                 "file_id": fid,
-                "cdn_url": cdn
+                "cdn_url": cdn,
+                "pillar_id": pillar_id,
+                "collection_details": collection_details,
             })
 
-        # 2. Native Multi-Article POST via in-page session
+        # 2. Persist intent before the non-idempotent remote create operation.
+        fingerprint = build_delivery_fingerprint(account_name, articles, update_appmsgid)
+        delivery_ledger = DraftDeliveryLedger()
+        delivery = delivery_ledger.begin(
+            account_name,
+            fingerprint,
+            details={
+                "article_count": len(prepared_articles),
+                "titles": [item["title"] for item in prepared_articles],
+                "pillar_ids": [item["pillar_id"] for item in prepared_articles],
+                "update_appmsgid": str(update_appmsgid) if update_appmsgid is not None else None,
+            },
+        )
+        if delivery["existing"]:
+            record = delivery["record"]
+            context.close()
+            return {
+                "success": True,
+                "account": account["display_name"],
+                "appmsgid": record.get("appmsgid"),
+                "articles_count": len(prepared_articles),
+                "delivery_state": record.get("state"),
+                "collection_state": record.get("collection_state", "PENDING_VERIFICATION"),
+                "reused_delivery_record": True,
+                "screenshot": record.get("screenshot"),
+            }
+
+        # 3. Native Multi-Article POST via in-page session
         print(f"[MultiDraft] Injecting bundle of {len(prepared_articles)} articles into WeChat backend...")
-        save_res = page.evaluate("""async (payload) => {
+        try:
+            save_res = page.evaluate("""async (payload) => {
             const { tok, articles, update_id } = payload;
             const fd = new FormData();
             fd.append('token', tok);
@@ -164,37 +206,87 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             });
             return await resp.json();
         }""", {"tok": token, "articles": prepared_articles, "update_id": update_appmsgid})
+        except Exception as exc:
+            delivery_ledger.transition(delivery["key"], "OUTCOME_UNKNOWN", error=str(exc))
+            context.close()
+            raise DeliveryOutcomeUnknown(
+                "The WeChat create request ended without a trustworthy response. "
+                "Inspect the account draft box and reconcile the ledger before retrying."
+            ) from exc
 
         print(f"[MultiDraft] Ingest result: {save_res}")
-        if save_res.get("base_resp", {}).get("ret") != 0 and save_res.get("ret") != "0":
+        ret = save_res.get("base_resp", {}).get("ret", save_res.get("ret"))
+        if ret not in (0, "0"):
+            delivery_ledger.transition(
+                delivery["key"], "REJECTED", response=save_res, error="WeChat explicitly rejected the request"
+            )
             context.close()
             raise RuntimeError(f"WeChat backend returned error on save: {save_res}")
 
         appmsgid = save_res.get("appMsgId")
-        if appmsgid:
-            record_draft_batch(account_name, articles, appmsgid)
+        if not appmsgid:
+            delivery_ledger.transition(
+                delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
+                error="WeChat returned success without an appMsgId",
+            )
+            context.close()
+            raise DeliveryOutcomeUnknown(
+                "WeChat returned a success-like response without appMsgId; reconcile the draft box before retrying."
+            )
 
-        # 3. Navigate to draft box and capture verification screenshot
+        record_draft_batch(account_name, articles, appmsgid)
+        delivery_ledger.transition(
+            delivery["key"],
+            "COLLECTION_PENDING",
+            appmsgid=str(appmsgid),
+            collection_state="PENDING_VERIFICATION",
+            collection_targets=[
+                {"pillar_id": item["pillar_id"], "collection_url": item["collection_details"]["collection_url"]}
+                for item in prepared_articles
+            ],
+            note=(
+                "The current adapter adds a collection-reading link to article content; "
+                "it does not yet perform or verify native WeChat album membership."
+            ),
+        )
+
+        # 4. Screenshot is diagnostic only; failure must not turn a saved draft into a failed delivery.
         list_url = f"https://mp.weixin.qq.com/cgi-bin/appmsg?begin=0&count=10&type=77&action=list_card&token={token}&lang=zh_CN"
         page.goto(list_url, wait_until="domcontentloaded")
         page.wait_for_timeout(4000)
 
-        shot_dest = Path(f"C:/Users/Administrator/.gemini/antigravity/brain/f9c3db32-8c7f-4c6c-96af-c28d6ae391ed/{account_name}_multi_draft_verified.png")
-        page.screenshot(path=str(shot_dest))
-        print(f"[MultiDraft] Multi-article draft card screenshot saved: {shot_dest}")
+        shot_dest = Path("data/runtime/delivery_screenshots") / f"{account_name}_{appmsgid}.png"
+        shot_dest.parent.mkdir(parents=True, exist_ok=True)
+        screenshot_path = None
+        cards_summary = []
+        try:
+            page.screenshot(path=str(shot_dest))
+            screenshot_path = str(shot_dest)
+            cards_summary = page.evaluate("""() => {
+                return Array.from(document.querySelectorAll('.appmsg-card, .weui-desktop-card, .appmsg_card_wrp')).map(c => c.innerText.trim());
+            }""")
+        except Exception as exc:
+            print(f"[MultiDraft] Optional draft-box screenshot/summary failed: {exc}")
+        finally:
+            context.close()
 
-        cards_summary = page.evaluate("""() => {
-            return Array.from(document.querySelectorAll('.appmsg-card, .weui-desktop-card, .appmsg_card_wrp')).map(c => c.innerText.trim());
-        }""")
-
-        context.close()
+        delivery_ledger.transition(
+            delivery["key"], "COLLECTION_PENDING", screenshot=screenshot_path,
+            draft_box_observed=bool(cards_summary),
+        )
         return {
             "success": True,
             "account": account["display_name"],
             "appmsgid": appmsgid,
             "articles_count": len(prepared_articles),
-            "screenshot": str(shot_dest),
-            "backend_cards": cards_summary
+            "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING",
+            "collection_state": "PENDING_VERIFICATION",
+            "collection_targets": [
+                {"pillar_id": item["pillar_id"], "collection_url": item["collection_details"]["collection_url"]}
+                for item in prepared_articles
+            ],
+            "screenshot": screenshot_path,
+            "backend_cards": cards_summary,
         }
 
 if __name__ == "__main__":
