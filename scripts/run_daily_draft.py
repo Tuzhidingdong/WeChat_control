@@ -305,14 +305,25 @@ def run_daily_pipeline(
     # Step 4.5: Reviewer Audit Verification & Article Assembly
     # -------------------------------------------------------------------------
     report_file = run_dir / "review_report.md"
-    if report_file.exists():
-        report_text = report_file.read_text(encoding="utf-8")
-        if "AUDIT_STATUS: FAIL" in report_text:
-            print("  [CRITICAL AUDIT ALERT] Reviewer reported AUDIT_STATUS: FAIL!")
-            for l in report_text.splitlines()[:10]:
-                print(f"    {l}")
-        else:
-            print("  [PASS] Reviewer certified all articles as compliant & grounded.")
+    if not report_file.is_file():
+        raise RuntimeError(
+            f"[REVIEW GATE BLOCKED] Reviewer report is missing: {report_file}. "
+            "No draft will be assembled."
+        )
+    report_text = report_file.read_text(encoding="utf-8")
+    audit_statuses = re.findall(
+        r"(?im)^\s*AUDIT_STATUS:\s*(PASS|FAIL)\s*$",
+        report_text,
+    )
+    if audit_statuses != ["PASS"]:
+        print("  [REVIEW GATE BLOCKED] Reviewer did not return exactly one explicit PASS.")
+        for line in report_text.splitlines()[:10]:
+            print(f"    {line}")
+        raise RuntimeError(
+            "[REVIEW GATE BLOCKED] Missing, duplicate, malformed or FAIL verdict. "
+            "Draft assembly is prohibited."
+        )
+    print("  [PASS] Reviewer explicitly certified all articles as compliant & grounded.")
 
     articles_data = []
     for idx in range(1, 5):

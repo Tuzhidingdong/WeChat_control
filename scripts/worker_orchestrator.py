@@ -12,6 +12,10 @@ import re
 from pathlib import Path
 from datetime import datetime
 
+from scripts.opencode_model_catalog import load_model_catalog
+from scripts.opencode_model_router import load_model_policy, rank_models
+from scripts.opencode_usage import append_usage_record
+
 def count_chinese_chars(text: str) -> int:
     """Counts Chinese characters (CJK Unified Ideographs)."""
     return len(re.findall(r"[\u4e00-\u9fff]", text))
@@ -26,24 +30,86 @@ try:
 except ImportError:
     HAS_OPENCODE = False
 
-# Available free models in OpenCode Go catalog.
-FREE_MODELS = [
-    "beam-free",               # 1024k context, 131k max output (Fast, Reliable Primary Writer & Reviewer)
-    "longcat-2.5-free",        # 1000k context, 262k max output (Deep Academic Primary Backup)
-]
+
+
+
+def _load_runtime_model_routes(project_root: str):
+    """Refresh a single catalog snapshot and produce all role-specific routes."""
+    root = Path(project_root).resolve()
+    active_policy = root / "config" / "opencode_models_policy.json"
+    example_policy = root / "config" / "opencode_models_policy.example.json"
+    policy = load_model_policy(active_policy if active_policy.is_file() else example_policy)
+    catalog = policy.get("catalog", {})
+    if not isinstance(catalog, dict):
+        catalog = {}
+
+    def resolved(key: str, fallback: str) -> Path:
+        value = Path(catalog.get(key) or fallback)
+        return value if value.is_absolute() else root / value
+
+    snapshot = load_model_catalog(
+        cache_path=resolved("cache_path", "data/runtime/opencode/go_models_cost.json"),
+        metadata_path=resolved("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
+        api_url=catalog.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+        timeout_seconds=int(catalog.get("timeout_seconds", 30)),
+    )
+    roles = ("translator", "writer", "reviewer", "recovery", "classification")
+    routes = {role: rank_models(snapshot.models, role, policy) for role in roles}
+    return snapshot, policy, routes
+
+
+def _record_model_attempt(
+    project_root: str,
+    role: str,
+    model_id: str,
+    job_id: str | None,
+    state: str,
+    started_at: float,
+    catalog_source: str,
+    candidate: dict,
+    usage=None,
+) -> None:
+    append_usage_record(
+        project_root,
+        {
+            "role": role,
+            "model_id": model_id,
+            "job_id": job_id,
+            "state": state,
+            "duration_seconds": round(max(0.0, time.monotonic() - started_at), 3),
+            "catalog_source": catalog_source,
+            "pricing_class": candidate.get("pricing_class"),
+            "estimated_cost_usd": candidate.get("estimated_cost_usd"),
+            "usage": usage if isinstance(usage, dict) else {},
+        },
+    )
 
 def run_free_writer_worker(
     project_root: str,
     slot_info: dict,
     output_file: Path,
-    preferred_model: str = "beam-free",
+    preferred_model: str | None = None,
     paper_bundle_path: Path | None = None,
     figures_cdn_map: dict[int, str] | None = None,
     timeout_seconds: int = 360,
+    model_candidates: list[dict] | None = None,
+    catalog_source: str = "unknown",
+    allow_over_limit: bool = False,
 ) -> dict:
     """Dispatches Worker A (writer) with automatic 4-stage cascade fallback across all free models."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
+    try:
+        if model_candidates is None:
+            snapshot, policy, routes = _load_runtime_model_routes(project_root)
+            model_candidates = routes.get("writer", [])
+            catalog_source = snapshot.source
+            allow_over_limit = bool(policy.get("allow_over_limit", False))
+    except Exception as exc:
+        return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
+    if not model_candidates:
+        return {"success": False, "error": "No authorized Writer model is available."}
+    candidate_map = {item["model_id"]: item for item in model_candidates}
 
     slot_num = slot_info.get("slot", 1)
     slot_type = slot_info.get("slot_type", "header")
@@ -128,12 +194,15 @@ Target file path: {output_file.resolve()}
 Do NOT execute bash or shell commands. Simply write the content to the target file.
 Do NOT output large blocks of text in your reply message. Simply confirm the file is saved."""
 
-    cascade_chain = [preferred_model] + [m for m in FREE_MODELS if m != preferred_model]
+    cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
 
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
         job_id = None
+        attempt_started = time.monotonic()
+        candidate = candidate_map[model_id]
         try:
+            output_file.unlink(missing_ok=True)
             print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying free model '{model_id}' for Slot {slot_num}...")
             start_res = core.CLIENT.start_worker(
                 raw_root=project_root,
@@ -142,7 +211,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 model_id=model_id,
                 worker_slot=f"writer_slot_{slot_num}",
                 session_strategy="new",
-                allow_over_limit=True,
+                allow_over_limit=allow_over_limit,
             )
             job_id = start_res.get("job_id")
             if not job_id:
@@ -169,6 +238,8 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
             cn_count = count_chinese_chars(file_text)
             file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
             if (st == "completed" or file_ok) and file_ok:
+                usage = term_res.get("usage_so_far", term_res.get("usage", {}))
+                _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
                 return {
                     "success": True,
@@ -180,6 +251,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 }
             else:
                 last_error = f"State: {st}, file_exists: {output_file.exists()}, size: {output_file.stat().st_size if output_file.exists() else 0}"
+                _record_model_attempt(project_root, "writer", model_id, job_id, str(st or "timeout"), attempt_started, catalog_source, candidate, term_res.get("usage_so_far", term_res.get("usage", {})))
                 print(f"    [Worker Writer Non-Terminal with {model_id}]: {last_error}")
                 if job_id:
                     try:
@@ -188,6 +260,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                         pass
         except Exception as e:
             last_error = str(e)
+            _record_model_attempt(project_root, "writer", model_id, job_id, "exception", attempt_started, catalog_source, candidate)
             print(f"    [Worker Writer Exception with {model_id}]: {e}")
             if job_id:
                 try:
@@ -197,12 +270,36 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
 
     return {"success": False, "error": f"All free models exhausted. Last error: {last_error}"}
 
-def run_free_reviewer_worker(project_root: str, run_dir: Path, preferred_model: str = "beam-free", timeout_seconds: int = 240) -> dict:
+def run_free_reviewer_worker(
+    project_root: str,
+    run_dir: Path,
+    preferred_model: str | None = None,
+    timeout_seconds: int = 240,
+    model_candidates: list[dict] | None = None,
+    catalog_source: str = "unknown",
+    allow_over_limit: bool = False,
+) -> dict:
     """Dispatches Worker B (reviewer) with automatic cascade fallback across free models."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
+    try:
+        if model_candidates is None:
+            snapshot, policy, routes = _load_runtime_model_routes(project_root)
+            model_candidates = routes.get("reviewer", [])
+            catalog_source = snapshot.source
+            allow_over_limit = bool(policy.get("allow_over_limit", False))
+    except Exception as exc:
+        return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
+    if not model_candidates:
+        return {"success": False, "error": "No authorized Reviewer model is available."}
+    candidate_map = {item["model_id"]: item for item in model_candidates}
 
     report_file = run_dir / "review_report.md"
+    try:
+        report_file.unlink(missing_ok=True)
+    except OSError as exc:
+        return {"success": False, "error": f"Cannot remove stale Reviewer report: {exc}"}
+
     prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
 ZERO-SHELL INVARIANT:
 Do NOT execute any bash, shell, terminal, or system commands. Use file tools (read_file / write_file) directly.
@@ -227,11 +324,13 @@ Drop your structured inspection report directly into:
 {report_file.resolve()}
 Do NOT execute shell commands."""
 
-    cascade_chain = [preferred_model] + [m for m in FREE_MODELS if m != preferred_model]
+    cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
 
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
         job_id = None
+        attempt_started = time.monotonic()
+        candidate = candidate_map[model_id]
         try:
             start_res = core.CLIENT.start_worker(
                 raw_root=project_root,
@@ -240,7 +339,7 @@ Do NOT execute shell commands."""
                 model_id=model_id,
                 worker_slot="lead_reviewer",
                 session_strategy="new",
-                allow_over_limit=True,
+                allow_over_limit=allow_over_limit,
             )
             job_id = start_res.get("job_id")
             if not job_id:
@@ -263,6 +362,8 @@ Do NOT execute shell commands."""
 
             rep_ok = report_file.exists() and report_file.stat().st_size > 30
             if (st == "completed" or rep_ok) and report_file.exists():
+                usage = term_res.get("usage_so_far", term_res.get("usage", {}))
+                _record_model_attempt(project_root, "reviewer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 return {
                     "success": True,
                     "job_id": job_id,
@@ -273,6 +374,7 @@ Do NOT execute shell commands."""
                 }
             else:
                 last_error = f"State: {st}, report_exists: {report_file.exists()}"
+                _record_model_attempt(project_root, "reviewer", model_id, job_id, str(st or "timeout"), attempt_started, catalog_source, candidate, term_res.get("usage_so_far", term_res.get("usage", {})))
                 if job_id:
                     try:
                         core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
@@ -280,6 +382,7 @@ Do NOT execute shell commands."""
                         pass
         except Exception as e:
             last_error = str(e)
+            _record_model_attempt(project_root, "reviewer", model_id, job_id, "exception", attempt_started, catalog_source, candidate)
             if job_id:
                 try:
                     core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
@@ -303,6 +406,21 @@ def orchestrate_daily_bundle(
     """
     target_dir.mkdir(parents=True, exist_ok=True)
     results = {"slots": [], "reviewer": None}
+    try:
+        snapshot, policy, routes = _load_runtime_model_routes(project_root)
+    except Exception as exc:
+        raise RuntimeError(f"[Model Governance] Catalog initialization failed: {exc}") from exc
+    if not routes.get("writer") or not routes.get("reviewer"):
+        raise RuntimeError("[Model Governance] No authorized Writer or Reviewer model is available.")
+    allow_over_limit = bool(policy.get("allow_over_limit", False))
+    results["model_catalog"] = {
+        "source": snapshot.source,
+        "fetched_at": snapshot.fetched_at,
+        "snapshot_sha256": snapshot.snapshot_sha256,
+        "warning": snapshot.warning,
+        "writer_order": [item["model_id"] for item in routes["writer"]],
+        "reviewer_order": [item["model_id"] for item in routes["reviewer"]],
+    }
     
     print(f"\n[Orchestrator] Starting dual-worker generation in {target_dir}...")
     for idx, item in enumerate(bundle_plan, 1):
@@ -316,7 +434,7 @@ def orchestrate_daily_bundle(
                 results["slots"].append({
                     "success": True,
                     "job_id": "cached_disk",
-                    "model": "beam-free",
+                    "model": None,
                     "terminal_state": "completed",
                     "output_file": str(slot_file),
                     "usage": {}
@@ -328,7 +446,9 @@ def orchestrate_daily_bundle(
             project_root,
             item,
             slot_file,
-            preferred_model="beam-free",
+            model_candidates=routes["writer"],
+            catalog_source=snapshot.source,
+            allow_over_limit=allow_over_limit,
             paper_bundle_path=paper_bundle_path if idx == 1 else None,
             figures_cdn_map=figures_cdn_map if idx == 1 else None,
             timeout_seconds=writer_timeout,
@@ -338,7 +458,14 @@ def orchestrate_daily_bundle(
             raise RuntimeError(f"[Option A Abort] Free Worker Writer failed for Slot {idx}: {writer_res.get('error')}")
         
     print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance...")
-    rev_res = run_free_reviewer_worker(project_root, target_dir, preferred_model="beam-free", timeout_seconds=reviewer_timeout)
+    rev_res = run_free_reviewer_worker(
+        project_root,
+        target_dir,
+        model_candidates=routes["reviewer"],
+        catalog_source=snapshot.source,
+        allow_over_limit=allow_over_limit,
+        timeout_seconds=reviewer_timeout,
+    )
     results["reviewer"] = rev_res
     return results
 
