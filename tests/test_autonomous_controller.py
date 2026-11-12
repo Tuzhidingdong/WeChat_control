@@ -239,6 +239,31 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(merged["output_sha256"], digest)
             self.assertEqual(merged["artifact_state"], "ARTIFACT_READY_CONFIRMED")
 
+    def test_reconciliation_rejects_missing_artifact_hash(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "slot1.md"
+            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
+            with self.assertRaisesRegex(RuntimeError, "missing its output hash or file"):
+                _merge_reconciled_job_record(
+                    saved, job_id="writer-job", remote_state="completed",
+                    receipt={}, output_path=output,
+                )
+
+    def test_reconciliation_rejects_missing_artifact_file(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "missing.md"
+            saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
+            with self.assertRaisesRegex(RuntimeError, "missing its output hash or file"):
+                _merge_reconciled_job_record(
+                    saved, job_id="writer-job", remote_state="completed",
+                    receipt={"output_sha256": "a" * 64}, output_path=output,
+                )
+
     def test_reconciliation_rejects_artifact_hash_mismatch(self):
         from scripts.run_autonomous import _merge_reconciled_job_record
 
