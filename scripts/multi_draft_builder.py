@@ -163,7 +163,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "appmsgid": record.get("appmsgid"),
                 "articles_count": len(prepared_articles),
                 "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING" if record.get("state") == "COLLECTION_PENDING" else record.get("state"),
-                "collection_state": record.get("collection_state", "PENDING_VERIFICATION"),
+                "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_NOT_IMPLEMENTED"),
                 "reused_delivery_record": True,
                 "screenshot": record.get("screenshot"),
             }
@@ -244,7 +244,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             delivery["key"],
             "COLLECTION_PENDING",
             appmsgid=str(appmsgid),
-            collection_state="PENDING_VERIFICATION",
+            collection_state="NATIVE_ASSIGNMENT_NOT_IMPLEMENTED",
             collection_targets=[
                 {"pillar_id": item["pillar_id"], "collection_url": item["collection_details"]["collection_url"]}
                 for item in prepared_articles
