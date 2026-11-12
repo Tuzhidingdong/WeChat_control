@@ -309,7 +309,11 @@ def record_pipeline_checkpoint(
         state["status"] = "FAILED"
     elif status == "COMPLETED" and stage == "DRAFT_DELIVERY":
         collection_state = (details or {}).get("collection_state")
-        state["status"] = "COMPLETED" if collection_state == "VERIFIED" else "COMPLETED_WITH_PENDING_DELIVERY"
+        state["status"] = (
+            "COMPLETED"
+            if collection_state in {"VERIFIED", "DRAFT_SELECTION_VERIFIED"}
+            else "COMPLETED_WITH_PENDING_DELIVERY"
+        )
         state["completed_at"] = timestamp
         state["current_stage"] = None
     elif status == "COMPLETED":
