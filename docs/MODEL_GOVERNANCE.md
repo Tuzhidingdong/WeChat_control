@@ -90,3 +90,8 @@ Still to implement:
 - model-specific capability/quality qualification using Golden Tasks;
 - calibrated role token estimates and any user-selected paid fallback budgets;
 - full Pipeline Orchestrator state machine.
+
+
+## OpenCode bridge discovery
+
+The Worker bridge module must be importable by the Python runtime. If it is not installed in the active environment, set the environment variable OPENCODE_GO_BRIDGE_DIR to the local bridge directory before launching the daily workflow. Repository scripts do not contain a machine-specific absolute bridge path.
