@@ -256,7 +256,11 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         )
 
         # The remote draft ID is durable now; history-ledger and screenshot work is secondary.
-        record_draft_batch(account_name, articles, appmsgid)
+        try:
+            record_draft_batch(account_name, articles, appmsgid)
+        except Exception as exc:
+            delivery_ledger.transition(delivery["key"], "COLLECTION_PENDING", history_ledger_error=str(exc))
+            print(f"[MultiDraft] Draft is saved, but local history ledger update failed: {exc}")
 
         # 4. Screenshot is diagnostic only; failure must not turn a saved draft into a failed delivery.
         list_url = f"https://mp.weixin.qq.com/cgi-bin/appmsg?begin=0&count=10&type=77&action=list_card&token={token}&lang=zh_CN"
