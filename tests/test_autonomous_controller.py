@@ -277,6 +277,39 @@ class AutonomousControllerTests(unittest.TestCase):
                     receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
                 )
 
+    def test_browser_preflight_launches_edge_channel(self):
+        import sys
+        import types
+        from unittest.mock import patch
+        from scripts.run_autonomous import _preflight_browser_runtime
+
+        calls = []
+        class Browser:
+            def close(self):
+                calls.append("close")
+        class Chromium:
+            def launch(self, **kwargs):
+                calls.append(kwargs)
+                return Browser()
+        class Runtime:
+            chromium = Chromium()
+        class Manager:
+            def __enter__(self):
+                return Runtime()
+            def __exit__(self, *_args):
+                return False
+        fake_sync = types.ModuleType("playwright.sync_api")
+        fake_sync.sync_playwright = lambda: Manager()
+        fake_package = types.ModuleType("playwright")
+        with patch.dict(sys.modules, {
+            "playwright": fake_package,
+            "playwright.sync_api": fake_sync,
+        }):
+            _preflight_browser_runtime()
+        self.assertEqual(calls[0]["channel"], "msedge")
+        self.assertTrue(calls[0]["headless"])
+        self.assertEqual(calls[1], "close")
+
     def test_controller_lease_is_global_and_blocks_a_second_run(self):
         from scripts.run_autonomous import _acquire_lock
 
