@@ -165,6 +165,30 @@ def _acquire_lock(run_dir: Path):
     raise RuntimeError("Unable to acquire the controller process lease.")
 
 
+def _preflight_browser_runtime() -> None:
+    """Verify Playwright can launch the configured Microsoft Edge channel before any Worker work."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "Playwright is not installed. Install the browser extra with: "
+            "python -m pip install -e \".[browser]\""
+        ) from exc
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                channel="msedge",
+                headless=True,
+                args=["--no-first-run", "--disable-background-networking"],
+            )
+            browser.close()
+    except Exception as exc:
+        raise RuntimeError(
+            f"Microsoft Edge/Playwright preflight failed before Worker dispatch: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+
 def _preflight() -> dict[str, Any]:
     config_dir = ROOT / "config"
     accounts_path = config_dir / "accounts.json"
@@ -220,6 +244,8 @@ def _preflight() -> dict[str, Any]:
             "label": label, "profile_dir": str(profile),
             "credentials_present": True,
         }
+
+    _preflight_browser_runtime()
 
     try:
         from scripts import worker_orchestrator
