@@ -74,6 +74,6 @@
   "notes": {
     "private_config": "Copy to config/collections.json and replace every placeholder with that account's actual biz_id and album_id.",
     "never_commit": "The populated config/collections.json and native profile-card HTML are local private runtime configuration.",
-    "current_adapter": "The current draft adapter inserts a public collection link in article HTML. Native WeChat album membership is not yet automated or verified."
+    "current_adapter": "The reader-facing link is inserted in article HTML; native draft collection selection is handled by the authenticated editor UI adapter and requires local live selectors. Public album visibility remains pending publication and album-list read-back."
   }
 }
