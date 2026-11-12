@@ -57,7 +57,34 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 
 **翻译产物：** 完整中文译文是内部科研资料，不是公众号文章本身；参考文献默认保留原文著录，补充材料翻译由明确配置决定。原始 PDF 与抽取结果不可被翻译或排版产物覆盖。
 
-## 3. Multi-Article Draft Packaging & Word Count Redlines (多图文字数与结构红线)
+## 3. Global OpenCode Model Governance
+
+All OpenCode Go Worker calls must use the shared project router. Do not hard-code model IDs or maintain role-specific model lists inside business modules.
+
+- Refresh https://opencode.ai/inference/go/v1/models once per process/project run; validate the data array and unique model IDs.
+- Preserve the complete catalogue at data/runtime/opencode/go_models_cost.json with a metadata/SHA-256 sidecar. Write atomically.
+- On live-query failure, use the last valid cache and mark it stale. With no valid cache, stop before any Worker call.
+- Filter by role capability first; rank eligible zero-cost models first, then authorized paid models by estimated task cost ascending.
+- Unknown prices are never free. Include input, output, cache-read and cache-write rates in estimates.
+- Paid fallback is disabled unless global and role switches, exact model allowlist and per-task USD ceiling are all configured. allow_over_limit is separate and defaults false.
+- Record role, model, job, result, duration, catalogue source, estimate and returned usage. Never log prompts or credentials.
+- New Translator, Recovery and Classification Workers must use scripts/opencode_model_catalog.py, scripts/opencode_model_router.py and scripts/opencode_usage.py.
+
+See docs/MODEL_GOVERNANCE.md.
+
+## 4. Pipeline Reliability & Fail-Closed Delivery
+
+- Isolate state and artifacts by account and article. Failure in one account must not stop another account's run.
+- Save checkpoints and input/output hashes. Resume only failed or stale stages; resume translation by section/chunk.
+- Classify bounded retries: F1 network, F2 WebVPN/access path, F3 invalid source/PDF, F4 Worker/content, F5 unsafe recovery.
+- Never replace a real paper with an abstract; preserve original PDF and extraction outputs.
+- Draft creation is non-idempotent: reconcile draft list and ledger before retrying ambiguous creates.
+- Require exactly one explicit AUDIT_STATUS: PASS before assembly. Missing, malformed, duplicated or FAIL verdicts block.
+- Prefer 1+3 when four articles pass. Partial delivery follows account policy; never create filler or empty drafts.
+
+See docs/PIPELINE_RECOVERY.md.
+
+## 5. Multi-Article Draft Packaging & Word Count Redlines (多图文字数与结构红线)
 
 - **草稿包规格**：标准 1 头条 + 3 次条 = 4 篇图文；
 - **主篇（Slot 1）**：严格 $\ge 1500$ 汉字；
@@ -67,7 +94,7 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 
 ---
 
-## 4. Strict Image Naming & Zero-Fallback Cover Protocol (全要素命名与零回退封面物理规范)
+## 6. Strict Image Naming & Zero-Fallback Cover Protocol (全要素命名与零回退封面物理规范)
 
 ### 4.1 全要素唯一命名空间三元规范（Strict Immutable File Naming Specification）
 所有向微信公众平台素材库（`filepage`）上传的图片文件，**必须且只能**采用包含全局唯一上下文的结构化命名，严禁任何未包含 DOI、日期或栏目的通用文件名（如 `fig_*.png`）：
