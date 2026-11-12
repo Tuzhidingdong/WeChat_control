@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+
+from scripts.delivery_safety import DraftDeliveryLedger
+from scripts.native_collection_assigner import (
+    NativeCollectionAssignmentError,
+    _targets_from_record,
+    album_id_from_url,
+    assign_native_collections_on_page,
+    build_collection_targets,
+    build_editor_url,
+)
+
+
+class NativeCollectionAssignerTests(unittest.TestCase):
+    def test_album_id_is_read_from_valid_public_album_url(self):
+        self.assertEqual(
+            album_id_from_url(
+                "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=abc&action=getalbum&album_id=123"
+            ),
+            "123",
+        )
+
+    def test_album_url_with_wrong_host_or_missing_id_is_rejected(self):
+        for value in (
+            "https://example.com/mp/appmsgalbum?album_id=123",
+            "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=abc",
+            "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=abc&album_id=1&album_id=2",
+        ):
+            with self.subTest(value=value), self.assertRaises(NativeCollectionAssignmentError):
+                album_id_from_url(value)
+
+    def test_editor_url_is_bound_to_saved_draft_and_current_token(self):
+        url = build_editor_url("998877", "123456")
+        query = parse_qs(urlsplit(url).query)
+        self.assertEqual(query["appmsgid"], ["998877"])
+        self.assertEqual(query["token"], ["123456"])
+        self.assertEqual(query["isMul"], ["1"])
+        self.assertEqual(query["isSend"], ["0"])
+        self.assertEqual(query["isFreePublish"], ["0"])
+
+    def test_target_resolution_keeps_title_pillar_and_album_identity_together(self):
+        collection = {
+            "name": "科研数据",
+            "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-a&action=getalbum&album_id=album-42",
+        }
+        with patch(
+            "scripts.native_collection_assigner.resolve_collection",
+            return_value=({}, {"biz_id": "biz-a"}, collection),
+        ):
+            targets = build_collection_targets(
+                "guoke_lowcarbon",
+                [{"title": "A paper title", "pillar_id": "research_data"}],
+            )
+        self.assertEqual(targets, [{
+            "slot": 1,
+            "title": "A paper title",
+            "pillar_id": "research_data",
+            "collection_name": "科研数据",
+            "collection_url": collection["url"],
+            "album_id": "album-42",
+        }])
+
+    def test_legacy_ledger_targets_can_be_reconstructed_from_ordered_titles_and_pillars(self):
+        collection = {
+            "name": "计算化学",
+            "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-a&action=getalbum&album_id=album-7",
+        }
+        record = {
+            "account_key": "guoke_lowcarbon",
+            "details": {
+                "titles": ["Article A"],
+                "pillar_ids": ["computational_chemistry"],
+            },
+        }
+        with patch(
+            "scripts.native_collection_assigner.resolve_collection",
+            return_value=({}, {"biz_id": "biz-a"}, collection),
+        ):
+            targets = _targets_from_record(record)
+        self.assertEqual(targets[0]["title"], "Article A")
+        self.assertEqual(targets[0]["pillar_id"], "computational_chemistry")
+        self.assertEqual(targets[0]["album_id"], "album-7")
+
+    def test_missing_live_selectors_fail_before_navigation(self):
+        class PageMustNotNavigate:
+            def goto(self, *_args, **_kwargs):
+                raise AssertionError("page must not navigate with incomplete selectors")
+
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "browser.json"
+            config.write_text(json.dumps({"selectors": {}}), encoding="utf-8")
+            with self.assertRaisesRegex(NativeCollectionAssignmentError, "selectors.account_name"):
+                assign_native_collections_on_page(
+                    PageMustNotNavigate(),
+                    account_key="guoke_lowcarbon",
+                    account_display_name="国科低碳视界",
+                    appmsgid="998877",
+                    token="123456",
+                    targets=[{
+                        "slot": 1,
+                        "title": "A paper title",
+                        "pillar_id": "research_data",
+                        "collection_name": "科研数据",
+                        "collection_url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-a&album_id=album-42",
+                        "album_id": "album-42",
+                    }],
+                    browser_config_path=config,
+                )
+
+    def test_ledger_lookup_is_scoped_by_account_and_appmsgid(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = DraftDeliveryLedger(Path(temp) / "ledger.json")
+            started = ledger.begin("account-a", "fingerprint-a", details={"titles": ["A"]})
+            ledger.transition(started["key"], "COLLECTION_PENDING", appmsgid="12345")
+            self.assertIsNone(ledger.find_by_appmsgid("account-b", "12345"))
+            found = ledger.find_by_appmsgid("account-a", "12345")
+            self.assertEqual(found["key"], started["key"])
+            self.assertEqual(found["record"]["appmsgid"], "12345")
+
+
+if __name__ == "__main__":
+    unittest.main()
