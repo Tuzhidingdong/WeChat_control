@@ -4,10 +4,25 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.worker_orchestrator import _slot_cache_signature
+from scripts.worker_orchestrator import _slot_cache_signature, _translation_chunk_is_valid
 
 
 class WriterSlotCacheSafetyTests(unittest.TestCase):
+    def test_translation_numeric_multiset_must_match_exactly(self):
+        source = "容量达到 120 mAh g-1，循环 500 次，效率 99.5%。"
+        self.assertTrue(_translation_chunk_is_valid(
+            source, "容量达到 120 mAh g-1，循环 500 次，效率 99.5%。"
+        ))
+        self.assertFalse(_translation_chunk_is_valid(
+            source, "容量达到 120 mAh g-1，循环 500 次。"
+        ))
+        self.assertFalse(_translation_chunk_is_valid(
+            source, "容量达到 120 mAh g-1，循环 500 次，效率 99.5%，另一个 99.5%。"
+        ))
+        self.assertFalse(_translation_chunk_is_valid(
+            source, "容量达到 120 mAh g-1，循环 500 次，效率 99.4%。"
+        ))
+
     def test_slot_signature_changes_when_plan_changes(self):
         base = {"slot": 1, "topic_name": "Topic A", "collection_pillar_id": "literature_manuscript"}
         first = _slot_cache_signature(base, None, None, None, None, ["writer-a"])

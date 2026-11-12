@@ -114,6 +114,49 @@ class NativeCollectionAssignerTests(unittest.TestCase):
                     browser_config_path=config,
                 )
 
+    def test_collection_settings_follow_next_then_more_settings_then_picker(self):
+        from scripts.native_collection_assigner import _open_collection_settings
+
+        events = []
+        class Locator:
+            def __init__(self, name):
+                self.name = name
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def is_enabled(self):
+                return True
+            def click(self, **_kwargs):
+                events.append("click:" + self.name)
+            def wait_for(self, **_kwargs):
+                events.append("wait:" + self.name)
+
+        class Page:
+            def locator(self, selector):
+                return Locator(selector)
+
+        _open_collection_settings(Page(), {
+            "collection_next_step": "next",
+            "more_settings": "more",
+            "collection_open": "collection",
+        }, {"slot": 1})
+        self.assertEqual(events, ["click:next", "click:more", "wait:collection"])
+
+    def test_collection_settings_missing_selector_fails_closed(self):
+        from scripts.native_collection_assigner import _open_collection_settings
+
+        class Page:
+            def locator(self, selector):
+                raise AssertionError("must not inspect a missing selector")
+
+        for selectors in (
+            {"more_settings": "more", "collection_open": "collection"},
+            {"collection_next_step": "next", "collection_open": "collection"},
+        ):
+            with self.subTest(selectors=selectors), self.assertRaises(NativeCollectionAssignmentError):
+                _open_collection_settings(Page(), selectors, {"slot": 1})
+
     def test_already_correct_collection_is_idempotently_skipped(self):
         from scripts.native_collection_assigner import _select_one_collection
 

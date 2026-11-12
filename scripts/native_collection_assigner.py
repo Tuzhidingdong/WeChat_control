@@ -184,6 +184,39 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
         )
 
 
+def _open_collection_settings(page, selectors: dict, target: dict) -> None:
+    """Follow the confirmed UI path: Next -> More Settings -> Collection."""
+    next_step = _one_visible(page, selectors.get("collection_next_step", ""), "collection_next_step")
+    next_step.click(timeout=8000)
+    more_settings = _one_visible(page, selectors.get("more_settings", ""), "more_settings")
+    more_settings.click(timeout=8000)
+    collection_selector = selectors.get("collection_open", "")
+    if not collection_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_open.")
+    picker = page.locator(collection_selector)
+    picker.wait_for(state="visible", timeout=10000)
+    _one_visible(page, collection_selector, "collection_open")
+
+
+def _capture_collection_diagnostic(page, *, account_key: str, appmsgid: str, error: Exception) -> str | None:
+    """Keep local-only screenshot and DOM evidence for a failed UI transition."""
+    try:
+        from datetime import datetime
+        diagnostic_dir = ROOT / "data" / "runtime" / "collection_diagnostics"
+        diagnostic_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S")
+        stem = f"{account_key}_{appmsgid}_{stamp}"
+        screenshot = diagnostic_dir / f"{stem}.png"
+        page.screenshot(path=str(screenshot), full_page=True)
+        (diagnostic_dir / f"{stem}.html").write_text(page.content(), encoding="utf-8")
+        (diagnostic_dir / f"{stem}.error.txt").write_text(
+            f"{type(error).__name__}: {error}\nURL: {page.url}\n", encoding="utf-8"
+        )
+        return str(screenshot)
+    except Exception:
+        return None
+
+
 def _verify_account(page, selectors: dict, expected_name: str) -> None:
     selector = selectors.get("account_name", "")
     if not selector:
@@ -218,7 +251,8 @@ def assign_native_collections_on_page(
     config = read_json(config_path)
     selectors = config.get("selectors", {})
     required = (
-        "account_name", "title", "collection_article_item", "collection_open",
+        "account_name", "title", "collection_article_item", "collection_next_step",
+        "more_settings", "collection_open",
         "collection_search", "collection_option", "collection_confirm", "collection_selected",
         "save_draft",
     )
@@ -241,10 +275,31 @@ def assign_native_collections_on_page(
         )
     _verify_account(page, selectors, account_display_name)
 
-    # Make the operation resumable: skip an article already carrying the exact target.
-    for target in targets:
-        _current_article(page, selectors, target)
-        _select_one_collection(page, selectors, target, unassigned_text)
+    # Each article follows the confirmed UI path. Never overwrite a different
+    # existing collection; already-correct assignments remain idempotent.
+    try:
+        for target in targets:
+            _current_article(page, selectors, target)
+            selected = _read_selected_collection(page, selectors)
+            expected = target["collection_name"]
+            if selected == expected:
+                continue
+            if selected != unassigned_text:
+                raise NativeCollectionAssignmentError(
+                    f"Slot {target['slot']} already has a different or ambiguous collection value {selected!r}; "
+                    "the automation will not replace it."
+                )
+            _open_collection_settings(page, selectors, target)
+            _select_one_collection(page, selectors, target, unassigned_text)
+    except Exception as exc:
+        screenshot = _capture_collection_diagnostic(
+            page, account_key=account_key, appmsgid=str(appmsgid), error=exc
+        )
+        if screenshot:
+            raise NativeCollectionAssignmentError(
+                f"{exc} Diagnostic screenshot: {screenshot}"
+            ) from exc
+        raise
 
     markers = config.get("save_success_markers", [])
     if not isinstance(markers, list) or not markers or not all(isinstance(x, str) and x.strip() for x in markers):

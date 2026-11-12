@@ -18,6 +18,12 @@ from datetime import datetime
 from scripts.opencode_model_catalog import load_model_catalog
 from scripts.opencode_model_router import load_model_policy, rank_models
 from scripts.opencode_usage import append_usage_record
+from scripts.worker_artifacts import (
+    worker_artifact_paths,
+    consume_worker_artifact,
+    worker_artifact_instruction,
+    append_pending_worker_job,
+)
 
 def count_chinese_chars(text: str) -> int:
     """Counts Chinese characters (CJK Unified Ideographs)."""
@@ -236,7 +242,7 @@ def _translation_chunk_is_valid(source_text: str, translated_text: str) -> bool:
         return False
     source_numbers = Counter(_TRANSLATION_NUMBER_RE.findall(source_text))
     translated_numbers = Counter(_TRANSLATION_NUMBER_RE.findall(translated_text))
-    return all(translated_numbers[token] >= count for token, count in source_numbers.items())
+    return translated_numbers == source_numbers
 
 
 def _translate_text_asset(
