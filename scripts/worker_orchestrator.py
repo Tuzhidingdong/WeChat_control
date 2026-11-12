@@ -316,7 +316,7 @@ def _translate_text_asset(
         success_record = None
         active_resume = old if (
             old and old.get("input_sha256") == input_sha
-            and old.get("state") in {"starting", "running", "outcome_unknown"}
+            and old.get("state") in {"starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"}
         ) else None
         if active_resume and not active_resume.get("job_id"):
             raise RuntimeError(
@@ -335,8 +335,15 @@ def _translate_text_asset(
             attempt_started = time.monotonic()
             job_id = active_resume.get("job_id") if resuming_job else None
             terminal = {}
+            artifact_paths = worker_artifact_paths(output_path)
             if not resuming_job:
                 output_path.unlink(missing_ok=True)
+                for artifact_path in artifact_paths.values():
+                    artifact_path.unlink(missing_ok=True)
+            artifact_instruction = worker_artifact_instruction(
+                role="translator", model_id=model_id,
+                input_signature=input_sha, final_path=output_path,
+            )
 
             prompt = f"""[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]
 Translate the complete source chunk below into precise, natural Chinese academic language.
@@ -352,13 +359,15 @@ Non-negotiable rules:
 
 Asset: {asset_name}
 Chunk ID: {chunk_id}
-Target file: {output_path.resolve()}
+Supervisor output: {output_path.resolve()} (do not write to this path)
+
+{artifact_instruction}
 
 SOURCE CHUNK BEGIN
 {source_chunk}
 SOURCE CHUNK END
 
-Write the complete translation directly to the target file using write_file. Do not use shell commands.
+Follow the file delivery protocol above exactly. Do not use shell commands.
 """
             try:
                 if not resuming_job:
@@ -397,7 +406,11 @@ Write the complete translation directly to the target file using write_file. Do 
                             f"Translator start for chunk {chunk_id} returned no job_id; "
                             "inspect the bridge before any retry."
                         )
-                    running_record = {**starting_record, "job_id": job_id, "state": "running"}
+                    running_record = {
+                        **starting_record, "job_id": job_id,
+                        "session_id": start_result.get("session_id") or start_result.get("sessionId"),
+                        "state": "running",
+                    }
                     _atomic_write_json(progress_path, {
                         "schema_version": 1, "asset_name": asset_name,
                         "prompt_version": TRANSLATION_PROMPT_VERSION,
@@ -408,6 +421,7 @@ Write the complete translation directly to the target file using write_file. Do 
 
                 deadline = time.monotonic() + timeout_seconds
                 state = None
+                artifact_receipt = None
                 while time.monotonic() < deadline:
                     remaining = max(1, int(deadline - time.monotonic()))
                     wait_result = core.CLIENT.wait_result(
@@ -417,36 +431,55 @@ Write the complete translation directly to the target file using write_file. Do 
                         poll_interval=3.0,
                     )
                     state = wait_result.get("state") or wait_result.get("terminal_state")
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=input_sha, job_id=job_id, remote_job_state=state,
+                    )
+                    candidate_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
+                    artifact_ok = bool(artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text))
                     if state in ("completed", "failed", "interrupted"):
-                        terminal = core.CLIENT.job_result(
-                            job_id=job_id, raw_root=project_root
-                        )
+                        terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
                         state = terminal.get("state") or terminal.get("terminal_state") or state
+                        if artifact_receipt:
+                            artifact_receipt = consume_worker_artifact(
+                                output_path, role="translator", model_id=model_id,
+                                input_signature=input_sha, job_id=job_id, remote_job_state=state,
+                            )
+                        break
+                    if artifact_ok:
                         break
 
-                translated_text = (
-                    output_path.read_text(encoding="utf-8", errors="replace")
-                    if output_path.is_file()
-                    else ""
-                )
+                translated_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
                 usage = terminal.get("usage_so_far", terminal.get("usage", {}))
-                if state == "completed" and _translation_chunk_is_valid(
-                    source_chunk, translated_text
-                ):
+                artifact_ok = bool(
+                    artifact_receipt and state not in ("failed", "interrupted")
+                    and _translation_chunk_is_valid(source_chunk, translated_text)
+                )
+                if (state == "completed" or artifact_ok) and _translation_chunk_is_valid(source_chunk, translated_text):
                     output_sha = _sha256_bytes(translated_text.encode("utf-8"))
+                    remote_confirmed = state == "completed"
+                    if not remote_confirmed:
+                        append_pending_worker_job(project_root, {
+                            "role": "translator", "model_id": model_id, "job_id": job_id,
+                            "session_id": running_record.get("session_id"),
+                            "input_signature": input_sha, "output_path": str(output_path),
+                            "receipt_path": str(artifact_paths["receipt"]),
+                            "remote_job_state": state or "UNKNOWN",
+                        })
                     _record_model_attempt(
-                        project_root, "translator", model_id, job_id, "completed",
+                        project_root, "translator", model_id, job_id,
+                        "completed" if remote_confirmed else "artifact_ready_unconfirmed",
                         attempt_started, catalog_source, candidate, usage,
                     )
                     success_record = {
-                        "chunk_id": chunk_id,
-                        "input_sha256": input_sha,
-                        "output_sha256": output_sha,
-                        "output_path": str(output_path),
-                        "model_id": model_id,
-                        "job_id": job_id,
+                        "chunk_id": chunk_id, "input_sha256": input_sha,
+                        "output_sha256": output_sha, "output_path": str(output_path),
+                        "model_id": model_id, "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
                         "attempt": attempt_index,
-                        "state": "complete",
+                        "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                        "remote_job_state": state or "UNKNOWN",
+                        "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
                     }
                     break
 
