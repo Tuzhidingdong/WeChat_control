@@ -19,7 +19,7 @@ try:
     from .wechat_api import load_account, WeChatError
 except ImportError:
     from common import ROOT, read_json
-    from collections import resolve_collection
+    from scripts.collections import resolve_collection
     from delivery_safety import DraftDeliveryLedger, DeliverySafetyError
     from wechat_api import load_account, WeChatError
 
