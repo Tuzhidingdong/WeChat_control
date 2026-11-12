@@ -32,7 +32,10 @@ ACCOUNTS = (
     ("guoke_lowcarbon", "国科低碳视界"),
     ("research_subscription", "成核生长"),
 )
-ACTIVE_STATES = {"CREATED", "PREFLIGHT", "RUNNING", "RECOVERING"}
+ACTIVE_STATES = {
+    "CREATED", "PREFLIGHT", "RUNNING", "RECOVERING",
+    "NEEDS_RECOVERY", "COLLECTION_PENDING", "WAITING_FOR_WORKERS",
+}
 
 
 def _now() -> str:
@@ -71,7 +74,7 @@ def _safe_payload(value: Any) -> Any:
         return {
             str(key): _safe_payload(item)
             for key, item in value.items()
-            if not any(word in str(key).lower() for word in ("secret", "cookie", "access_token", "authorization"))
+            if not any(word in str(key).lower() for word in ("secret", "cookie", "token", "authorization"))
         }
     if isinstance(value, list):
         return [_safe_payload(item) for item in value]
@@ -185,7 +188,10 @@ def _preflight() -> dict[str, Any]:
         account = accounts.get(key)
         if not isinstance(account, dict):
             raise RuntimeError(f"config/accounts.json has no account entry: {key}")
-        profile = Path(account.get("profile_dir", ""))
+        profile_value = str(account.get("profile_dir", "")).strip()
+        if not profile_value:
+            raise RuntimeError(f"Browser profile_dir is empty for {key}.")
+        profile = Path(profile_value)
         if not profile.is_absolute():
             profile = ROOT / profile
         if not profile.is_dir():
@@ -436,19 +442,32 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                     "collection_targets": result.get("collection_targets"),
                     "collection_error": result.get("collection_error"),
                 }))
-                account_state["status"] = "COMPLETED"
                 account_state["result"] = _safe_payload({
                     "appmsgid": result.get("appmsgid"),
                     "delivery_state": result.get("delivery_state"),
                     "collection_state": result.get("collection_state"),
                 })
+                if result.get("collection_state") == "DRAFT_SELECTION_VERIFIED":
+                    account_state["status"] = "COMPLETED"
+                    _event(run_dir, manifest, "ACCOUNT_COMPLETED", {
+                        "account": account_key, "result": account_state["result"],
+                    })
+                else:
+                    # Resume the same delivery checkpoint; never create a replacement draft.
+                    account_state["status"] = "COLLECTION_PENDING"
+                    account_state["collection_error"] = _redact_text(
+                        str(result.get("collection_error") or "Collection selection not verified.")
+                    )
+                    failures.append(account_key)
+                    _event(run_dir, manifest, "ACCOUNT_COLLECTION_PENDING", {
+                        "account": account_key,
+                        "collection_state": result.get("collection_state"),
+                        "appmsgid": result.get("appmsgid"),
+                    })
                 account_state["finished_at"] = _now()
-                _event(run_dir, manifest, "ACCOUNT_COMPLETED", {
-                    "account": account_key, "result": account_state["result"],
-                })
             except Exception as exc:
                 error = _redact_text(f"{type(exc).__name__}: {exc}")
-                account_state["status"] = "FAILED"
+                account_state["status"] = "RECOVERY_REQUIRED"
                 account_state["error"] = error
                 account_state["finished_at"] = _now()
                 failures.append(account_key)
@@ -459,7 +478,14 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
         jobs = _monitor_worker_jobs(pipeline_dirs, run_dir, reconcile_seconds)
         manifest["worker_jobs"] = jobs
         unresolved = [job for job in jobs if job.get("remote_job_state") not in {"completed", "failed", "interrupted"}]
-        manifest["status"] = "COMPLETED_WITH_ERRORS" if failures else "COMPLETED"
+        pending_accounts = [
+            key for key, value in manifest["accounts"].items()
+            if value.get("status") != "COMPLETED"
+        ]
+        manifest["status"] = (
+            "NEEDS_RECOVERY" if failures or pending_accounts or unresolved
+            else "COMPLETED"
+        )
         manifest["finished_at"] = _now()
         manifest["final_report_path"] = str(run_dir / "final_report.json")
         report = {
@@ -486,7 +512,7 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
             "unresolved_worker_job_count": len(unresolved),
         })
         print(json.dumps(_safe_payload(report), ensure_ascii=False, indent=2))
-        return 0 if not failures and not unresolved else 2
+        return 0 if manifest["status"] == "COMPLETED" else 2
     finally:
         lock_path.unlink(missing_ok=True)
 

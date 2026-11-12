@@ -434,6 +434,7 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                     artifact_receipt = consume_worker_artifact(
                         output_path, role="translator", model_id=model_id,
                         input_signature=input_sha, job_id=job_id, remote_job_state=state,
+                        session_id=running_record.get("session_id"),
                     )
                     candidate_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
                     artifact_ok = bool(artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text))
@@ -444,6 +445,7 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                             artifact_receipt = consume_worker_artifact(
                                 output_path, role="translator", model_id=model_id,
                                 input_signature=input_sha, job_id=job_id, remote_job_state=state,
+                        session_id=running_record.get("session_id"),
                             )
                         break
                     if artifact_ok:
@@ -1215,7 +1217,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                 artifact_receipt = consume_worker_artifact(
                     output_file, role="writer", model_id=model_id,
                     input_signature=resume_signature or "", job_id=job_id,
-                    remote_job_state=st,
+                    remote_job_state=st, session_id=worker_session_id,
                 )
                 file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
                 cn_count = count_chinese_chars(file_text)

@@ -80,6 +80,7 @@ def consume_worker_artifact(
     input_signature: str,
     job_id: str | None,
     remote_job_state: str | None,
+    session_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Validate a worker-ready marker and atomically snapshot its staged file."""
     final = Path(final_path)
@@ -126,6 +127,7 @@ def consume_worker_artifact(
         ),
         "remote_job_state": remote_job_state or "UNKNOWN",
         "job_id": job_id,
+        "session_id": session_id,
         "output_path": str(final.resolve()),
         "output_sha256": _sha256(data),
         "size_bytes": len(data),

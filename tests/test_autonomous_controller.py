@@ -19,7 +19,12 @@ from scripts.run_autonomous import (
 class AutonomousControllerTests(unittest.TestCase):
     def test_run_id_is_unique_and_pipeline_compatible(self):
         import re
-        self.assertRegex(_new_run_id(), r"^\\d{8}T\\d{6}-[0-9a-f]{8}$")
+        value = _new_run_id()
+        self.assertEqual(len(value), 24)
+        self.assertEqual(value[8], "T")
+        self.assertEqual(value[15], "-")
+        self.assertTrue(value[:8].isdigit() and value[9:15].isdigit())
+        int(value[16:], 16)
 
     def test_incomplete_run_discovery_is_explicit_and_status_scoped(self):
         with tempfile.TemporaryDirectory() as temp:
