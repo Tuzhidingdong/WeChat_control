@@ -137,6 +137,25 @@ def consume_worker_artifact(
     return receipt
 
 
+def worker_artifact_is_usable(
+    receipt: dict[str, Any] | None,
+    *,
+    content_valid: bool,
+    remote_job_state: str | None,
+) -> bool:
+    """Accept content only with a verified receipt; remote terminal state is independent."""
+    return bool(
+        isinstance(receipt, dict)
+        and receipt.get("protocol") == PROTOCOL
+        and receipt.get("artifact_state") in {
+            "ARTIFACT_READY_CONFIRMED", "ARTIFACT_READY_UNCONFIRMED"
+        }
+        and receipt.get("output_sha256")
+        and content_valid
+        and remote_job_state not in {"failed", "interrupted"}
+    )
+
+
 def append_pending_worker_job(project_root: str | Path, record: dict[str, Any]) -> None:
     """Append an unresolved remote job event for a later controller reconciliation."""
     path = Path(project_root) / "data" / "runtime" / "opencode" / "pending_worker_jobs.jsonl"
