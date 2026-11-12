@@ -301,6 +301,7 @@ class AutonomousControllerTests(unittest.TestCase):
         fake_sync = types.ModuleType("playwright.sync_api")
         fake_sync.sync_playwright = lambda: Manager()
         fake_package = types.ModuleType("playwright")
+        fake_package.__path__ = []
         with patch.dict(sys.modules, {
             "playwright": fake_package,
             "playwright.sync_api": fake_sync,
