@@ -84,3 +84,17 @@ The feed-first path remains the default content-discovery and article-workspace 
 8. **Dual-account end-to-end qualification:** success, partial success, stale catalogue, WebVPN expiry, Worker fallback and ambiguous draft scenarios.
 
 Do not mark a phase complete until its acceptance tests have been run and recorded. A design document or interface stub is not runtime integration.
+
+
+## Delivery-correctness follow-up (2026-11-12)
+
+- [x] Add cover CDN/file-ID collision gate against body images.
+- [x] Add fingerprinted draft submission intent, atomic ledger updates, ambiguity blocking and confirmed-draft reuse.
+- [x] Record per-account pipeline stage transitions and interrupted-stage detection.
+- [x] Require complete Writer slot input/output manifests before disk-cache reuse.
+- [x] Configure bounded Windows Scheduled Task restarts, execution limit and overlap prevention; allow explicit `WECHAT_PYTHON` selection.
+- [x] Make collection-link-only status explicit and add a private-config template.
+- [ ] Implement authenticated native WeChat album assignment from the draft editor and verify membership by reading the target album. The current footer link is not native membership.
+- [ ] Upgrade the run journal into a true stage-resume engine; current journal records progress/interruption, while full restart skipping is not yet implemented.
+- [ ] Add two-account Golden HTML comparison and live mobile/desktop rendering qualification.
+- [ ] Run the expanded test suite on an allocated CI runner and complete real-account failure-injection tests.
