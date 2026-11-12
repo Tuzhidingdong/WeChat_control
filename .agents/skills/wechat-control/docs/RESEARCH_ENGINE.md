@@ -186,25 +186,32 @@ translation_manifest.json 至少保存：
 
 ## 7. 当前实现核查（必须与目标设计区分）
 
-基于当前 main 分支源码核查：
+基于 main 基线与本 PR 分支分别核查：
+
+**main 基线中的原始差距：**
 
 - LiteratureHarvester 已承载 DOI/期刊筛选、OA/出版商及机构访问、PDF 下载等原有获取能力；这些能力在统一编排时必须保留。
 - LiteraturePdfExtractor 已承担 PyMuPDF 原生解析和图表/图注解构，目标是保护其确定性行为并增加回归测试，而不是让 LLM 重新分析 PDF。
-- worker_orchestrator.py 当前在 Slot 1 读取 full_text_extracted.md 后使用 [:32000] 截断，并把这段内容嵌入 Writer 的公众号文章 Prompt；图注有明确的逐子图 1:1 翻译要求，但这不等于独立、完整的论文翻译。
-- 当前 orchestrate_daily_bundle 的主要角色是 Writer / Reviewer；尚未形成独立 Translator Worker、逐章翻译文件、manifest 和可恢复的块级检查点。
-- literature_typesetter.py 中的术语映射、句子替换、确定性图注合成及 grounding assertions 属于排版/结构辅助逻辑，不能替代完整、流畅的自然语言学术翻译。
-- run_daily_draft.py 当前检测到 AUDIT_STATUS: FAIL 时会打印告警，但没有在该位置阻断后续草稿组装；目标实现必须将 FAIL 变成真正的交付门禁。
+- 原始 worker_orchestrator.py 在 Slot 1 读取 full_text_extracted.md 后使用 [:32000] 截断，并将片段嵌入 Writer 的公众号文章 Prompt；图注有逐子图 1:1 翻译要求，但不构成独立的完整论文翻译。
+- 原始 orchestrate_daily_bundle 只有 Writer / Reviewer，没有独立 Translator Worker、翻译 manifest 和块级恢复。
+- 原始 run_daily_draft.py 对 Reviewer FAIL 仅打印告警，未在草稿装配前可靠阻断。
 
-以上均为待修复差距，不应在 README、Skill 或运行报告中描述为已经完成的 Translator Pipeline。
+**本 PR 分支中已加入的 Translator 实现：**
 
-## 8. 实施顺序
+- 新增 run_full_translation_worker，在学术论文 Writer 之前执行；没有 Translator 候选或没有原文提取文件时直接失败，不降级为 32,000 字符片段写作。
+- 对完整 full_text_extracted.md 按段落边界分块；超长段落按字符窗口继续拆分。每个块有源哈希、译文哈希、输出文件、模型 ID 和 Worker Job ID。
+- 每个成功块立即更新 chunks_manifest.json。失败重试时按块哈希验证并复用成功块，不覆盖原始 PDF / 抽取文本。
+- 正文与 full_caption 图注分别翻译，生成 translation/full_translation.md、translation/figure_captions_zh.md 和 translation/translation_manifest.json。
+- 增加数值 token 保留检查；完整译文与图注还必须通过 Reviewer 的唯一 TRANSLATION_STATUS: PASS 才标记为完整。已有通过门禁的翻译包在源文、图注、提示词版本和输出哈希不变时可直接复用。
+- Writer 收到完整译文/图注文件路径，并强制要求两份产物存在；原有 [:32000] 截断已从 Writer 路径移除。
+- 最终文章审核仍要求唯一 AUDIT_STATUS: PASS 才能进入草稿装配。
 
-1. 冻结 LiteratureHarvester、LiteraturePdfExtractor 和 literature_typesetter 的代表性真实样本，建立 Golden Regression Tests。
-2. 定义统一 paper_id、Evidence Package、Translation Package 和 manifest 数据契约。
-3. 新增独立 Translator Worker 角色及模型预授权/回退配置。
-4. 建立章节/块级分段、落盘、检查点、断点恢复和哈希失效机制。
-5. 实施翻译确定性检查与 Reviewer 语义审查，确保 FAIL 阻断。
-6. 让 Writer 消费通过门禁的 Evidence Package + Full Translation Package，不再截断后直接写作。
-7. 最后接入统一 Pipeline Orchestrator 的故障分类、单篇隔离、选题替补和草稿交付账本。
+**仍需真实运行验证的范围：**
 
-**本修订阶段不重写 PDF 下载、WebVPN、PyMuPDF、图表几何提取和图注识别算法。** 实际代码迁移必须另行按上述顺序实施并逐项验证。
+- 当前切块以段落/字符窗口为边界，尚未将原文解析为带稳定标题层级的独立 Abstract、Introduction、Methods 等章节文件。
+- 数值检查只能发现部分机械遗漏，不能证明单位、公式、化学式、引文与语义全部准确；这些仍依赖 Reviewer 和真实文献样本核验。
+- 翻译单元测试已新增，但 GitHub Actions 当前矩阵 Job 未分配 runner（runner_id=0、steps=[]），所以这些测试尚未实际运行。
+- WebVPN、DOI 获取、PyMuPDF 图表几何、子图和证据链算法没有被本次改写；仍需 Golden Regression Fixtures 证明行为保持不变。
+
+
+
