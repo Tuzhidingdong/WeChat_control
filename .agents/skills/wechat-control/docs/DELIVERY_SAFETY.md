@@ -23,7 +23,7 @@ File names are not treated as identity. The upload manifest remains the source o
 
 `collections.py` resolves the account-scoped `biz_id`, `pillar_id`, public album URL, and profile-card template. It adds a reader-facing link; it does not add the draft to the native WeChat album.
 
-The multi-draft adapter now records `collection_state=PENDING_VERIFICATION` and `delivery_state=DRAFT_CREATED_COLLECTION_PENDING` after a successful draft save. It does not claim `DELIVERY_COMPLETE`. The delivery ledger records the intended `pillar_id` and collection URL for every article.
+The multi-draft adapter now records `collection_state=NATIVE_ASSIGNMENT_NOT_IMPLEMENTED` and `delivery_state=DRAFT_CREATED_COLLECTION_PENDING` after a successful draft save. It does not claim `DELIVERY_COMPLETE`. The delivery ledger records the intended `pillar_id` and collection URL for every article.
 
 Native membership must be implemented through the logged-in WeChat editor's supported collection selector and then verified against the album contents. The repository does not currently contain a verified native album-add request contract. Do not invent request fields or treat a public album URL as proof of membership. Until the browser adapter is implemented and qualified, the operator must treat this as a pending/manual step.
 
