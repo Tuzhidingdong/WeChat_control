@@ -23,6 +23,7 @@ from scripts.worker_artifacts import (
     consume_worker_artifact,
     worker_artifact_instruction,
     append_pending_worker_job,
+    worker_artifact_is_usable,
 )
 
 def count_chinese_chars(text: str) -> int:
