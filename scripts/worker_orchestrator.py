@@ -1,5 +1,5 @@
-"""OpenCode Go Free Dual-Worker Orchestrator
-Uses crouton-alpha-free / beam-free to generate and audit multi-article bundles.
+"""OpenCode Go Model-Governed Writer/Reviewer Orchestrator
+Uses the shared live model catalogue and free-first role router.
 File-Drop pattern: drafts are written directly to disk to eliminate Supervisor output tax.
 Upgraded with Stage 2 -> Stage 3 Grounded Figure & Verbatim Caption Injection for Slot 1.
 """
@@ -104,7 +104,7 @@ def run_free_writer_worker(
     catalog_source: str = "unknown",
     allow_over_limit: bool = False,
 ) -> dict:
-    """Dispatches Worker A (writer) with automatic 4-stage cascade fallback across all free models."""
+    """Dispatch Writer through the shared role-specific model route."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
     try:
@@ -224,6 +224,10 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
             job_id = start_res.get("job_id")
             if not job_id:
                 last_error = str(start_res)
+                _record_model_attempt(
+                    project_root, "writer", model_id, None, "start_failed",
+                    attempt_started, catalog_source, candidate,
+                )
                 continue
 
             deadline = time.monotonic() + timeout_seconds
@@ -276,7 +280,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 except Exception:
                     pass
 
-    return {"success": False, "error": f"All free models exhausted. Last error: {last_error}"}
+    return {"success": False, "error": f"All authorized Writer models exhausted. Last error: {last_error}"}
 
 def run_free_reviewer_worker(
     project_root: str,
@@ -287,7 +291,7 @@ def run_free_reviewer_worker(
     catalog_source: str = "unknown",
     allow_over_limit: bool = False,
 ) -> dict:
-    """Dispatches Worker B (reviewer) with automatic cascade fallback across free models."""
+    """Dispatch Reviewer through the shared role-specific model route."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
     try:
@@ -352,6 +356,10 @@ Do NOT execute shell commands."""
             job_id = start_res.get("job_id")
             if not job_id:
                 last_error = str(start_res)
+                _record_model_attempt(
+                    project_root, "reviewer", model_id, None, "start_failed",
+                    attempt_started, catalog_source, candidate,
+                )
                 continue
 
             deadline = time.monotonic() + timeout_seconds
@@ -397,7 +405,7 @@ Do NOT execute shell commands."""
                 except Exception:
                     pass
 
-    return {"success": False, "error": f"All free models exhausted for reviewer. Last error: {last_error}"}
+    return {"success": False, "error": f"All authorized Reviewer models exhausted. Last error: {last_error}"}
 
 def orchestrate_daily_bundle(
     project_root: str,
