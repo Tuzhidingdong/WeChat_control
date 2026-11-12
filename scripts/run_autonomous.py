@@ -714,6 +714,7 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
 
 def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) -> int:
     root = _controller_root()
+    created_new_run = False
     if resume_dir:
         run_dir = resume_dir.resolve()
         manifest_path = run_dir / "controller_manifest.json"
@@ -733,8 +734,18 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
             _atomic_json(run_dir / "controller_manifest.json", manifest)
         else:
             run_dir, manifest = _new_controller(root)
+            created_new_run = True
 
-    lock_path = _acquire_lock(run_dir)
+    try:
+        # A single root-scoped lease prevents two fresh controller processes from
+        # creating concurrent dual-account runs.
+        lock_path = _acquire_lock(root)
+    except Exception:
+        if created_new_run:
+            manifest["status"] = "ABORTED_CONCURRENT_START"
+            manifest["finished_at"] = _now()
+            _atomic_json(run_dir / "controller_manifest.json", manifest)
+        raise
     try:
         _event(run_dir, manifest, "CONTROLLER_STARTED", {
             "controller_run_id": manifest.get("controller_run_id"),
