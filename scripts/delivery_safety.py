@@ -253,9 +253,12 @@ def record_pipeline_checkpoint(
     )
     if status == "FAILED":
         state["status"] = "FAILED"
-    elif status == "COMPLETED":
+    elif status == "COMPLETED" and stage == "DRAFT_DELIVERY":
         state["status"] = "COMPLETED"
         state["completed_at"] = timestamp
+        state["current_stage"] = None
+    elif status == "COMPLETED":
+        state["status"] = "RUNNING"
         state["current_stage"] = None
     _write_json_atomic(state_path, state)
     _append_event(events_path, {
