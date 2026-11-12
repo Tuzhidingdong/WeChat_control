@@ -128,7 +128,7 @@ def _current_article(page, selectors: dict, target: dict) -> None:
           if (nodes.length !== 1) return false;
           const el = nodes[0];
           const value = ("value" in el ? el.value : (el.innerText || el.textContent || ""));
-          return String(value).replace(/\\s+/g, " ").trim() === expected;
+          return String(value).replace(/\s+/g, " ").trim() === expected;
         }""",
         {"selector": title_selector, "expected": target["title"]},
         timeout=10000,
@@ -378,7 +378,7 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
                   const value = e.getAttribute(name);
                   if (value) attrs[name] = value.slice(0,120);
                 }
-                const classes = typeof e.className === 'string' ? e.className.trim().split(/\\s+/).slice(0,5) : [];
+                const classes = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0,5) : [];
                 const selector = e.id ? '#' + CSS.escape(e.id)
                   : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
                   : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
