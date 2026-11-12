@@ -3,47 +3,17 @@ on:
   push:
   pull_request:
 jobs:
-  runner-smoke:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify GitHub-hosted runner
-        run: echo runner-smoke-ok
-  compile-changed:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13']
-        target:
-          - scripts/literature_typesetter.py
-          - scripts/native_collection_assigner.py
-          - scripts/run_autonomous.py
-          - scripts/worker_artifacts.py
-          - scripts/worker_orchestrator.py
-          - tests/test_autonomous_controller.py
-          - tests/test_literature_typesetter_caption.py
-          - tests/test_native_collection_assigner.py
-          - tests/test_worker_artifacts.py
-          - tests/test_worker_cache_safety.py
-    name: compile ${{ matrix.target }} (Python ${{ matrix.python-version }})
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Compile changed file
-        run: python -m py_compile "${{ matrix.target }}"
-  compile-all:
+  compile:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Compile repository
+      - name: Compile
         run: python -m compileall -q scripts tests
   unit-tests:
-    needs: compile-changed
+    needs: compile
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
