@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -162,3 +163,105 @@ class DraftDeliveryLedger:
         record["state"] = state
         self._write(data)
         return record
+
+
+
+def start_pipeline_run(run_dir: str | Path, account_key: str) -> dict:
+    """Initialize a durable per-account run journal and record prior interruption."""
+    root = Path(run_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    state_path = root / "run_state.json"
+    events_path = root / "execution_events.jsonl"
+    state = {"version": 1, "account_key": account_key, "stages": {}}
+    if state_path.is_file():
+        try:
+            previous = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(previous, dict):
+                state = previous
+        except (OSError, json.JSONDecodeError):
+            state["previous_state_error"] = "Existing run_state.json was unreadable"
+    current = state.get("current_stage")
+    if current and state.get("stages", {}).get(current, {}).get("status") == "RUNNING":
+        record_pipeline_checkpoint(root, current, "INTERRUPTED", {"reason": "A previous process ended before recording stage completion."})
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    state.update({
+        "account_key": account_key,
+        "status": "RUNNING",
+        "started_at": datetime.now().astimezone().isoformat(),
+        "current_stage": None,
+    })
+    _write_json_atomic(state_path, state)
+    _append_event(events_path, {
+        "timestamp": datetime.now().astimezone().isoformat(),
+        "account_key": account_key,
+        "event": "RUN_STARTED",
+    })
+    return state
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _append_event(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def record_pipeline_checkpoint(
+    run_dir: str | Path,
+    stage: str,
+    status: str,
+    details: dict | None = None,
+) -> dict:
+    """Persist stage transitions and append an auditable event record."""
+    root = Path(run_dir)
+    state_path = root / "run_state.json"
+    events_path = root / "execution_events.jsonl"
+    if state_path.is_file():
+        try:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise DeliverySafetyError(f"Cannot update unreadable run state: {state_path}") from exc
+    else:
+        state = {"version": 1, "stages": {}}
+    timestamp = datetime.now().astimezone().isoformat()
+    state.setdefault("stages", {})[stage] = {
+        "status": status,
+        "updated_at": timestamp,
+        "details": details or {},
+    }
+    state["current_stage"] = stage if status == "RUNNING" else (
+        None if state.get("current_stage") == stage else state.get("current_stage")
+    )
+    if status == "FAILED":
+        state["status"] = "FAILED"
+    elif status == "COMPLETED":
+        state["status"] = "COMPLETED"
+        state["completed_at"] = timestamp
+        state["current_stage"] = None
+    _write_json_atomic(state_path, state)
+    _append_event(events_path, {
+        "timestamp": timestamp,
+        "stage": stage,
+        "status": status,
+        "details": details or {},
+    })
+    return state
