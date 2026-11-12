@@ -120,8 +120,20 @@ def _current_article(page, selectors: dict, target: dict) -> None:
     if not matches.is_visible() or not matches.is_enabled():
         raise NativeCollectionAssignmentError(f"Article navigation is not visible for slot {target['slot']}.")
     matches.click(timeout=8000)
-    page.wait_for_timeout(250)
-    title = _read_locator(_one_visible(page, selectors.get("title", ""), "title"))
+    title_selector = selectors.get("title", "")
+    _one_visible(page, title_selector, "title")
+    page.wait_for_function(
+        """({selector, expected}) => {
+          const nodes = [...document.querySelectorAll(selector)];
+          if (nodes.length !== 1) return false;
+          const el = nodes[0];
+          const value = ("value" in el ? el.value : (el.innerText || el.textContent || ""));
+          return String(value).replace(/\\s+/g, " ").trim() === expected;
+        }""",
+        {"selector": title_selector, "expected": target["title"]},
+        timeout=10000,
+    )
+    title = _read_locator(_one_visible(page, title_selector, "title"))
     if title != target["title"]:
         raise NativeCollectionAssignmentError(
             f"Article switch mismatch: expected {target['title']!r}, editor shows {title!r}."
