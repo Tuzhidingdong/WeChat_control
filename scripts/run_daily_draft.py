@@ -414,7 +414,8 @@ def run_daily_pipeline(
         "figures_count": len(bundle.get("figures", [])),
         "appmsgid": res.get("appmsgid"),
         "delivery_state": res.get("delivery_state", "UNKNOWN"),
-        "collection_state": res.get("collection_state", "PENDING_VERIFICATION"),
+        "collection_state": res.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
+        "native_album_membership": res.get("native_album_membership", "PENDING_PUBLICATION"),
         "collection_targets": res.get("collection_targets", []),
         "screenshot": res.get("screenshot"),
         "slots": [
