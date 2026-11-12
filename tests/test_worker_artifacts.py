@@ -9,6 +9,7 @@ from scripts.worker_artifacts import (
     PROTOCOL,
     consume_worker_artifact,
     worker_artifact_paths,
+    worker_artifact_is_usable,
 )
 
 
