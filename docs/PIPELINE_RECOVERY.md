@@ -171,7 +171,7 @@ The Controller's manifest is atomically replaced; `events.jsonl` and `worker_job
 
 Account states are independent. A failed account remains `RECOVERY_REQUIRED`; a draft whose collection selection was not verified remains `COLLECTION_PENDING`. Both remain discoverable and resume with the same Pipeline Run ID. The existing `DRAFT_DELIVERY` checkpoint retries only the post-save collection operation when a known appmsgid exists. An ambiguous draft-create result remains blocked by `DraftDeliveryLedger` and must be reconciled; do not submit a second create request.
 
-The Controller preflight validates local account/browser/collection configuration, profile directories, credential environment-variable presence, model routes and the free-only policy. The authenticated browser session is verified later by the existing per-account browser workflow using its configured account-name selector; preflight alone is not proof of a live login.
+The Controller preflight validates local account/browser/collection configuration, profile directories, credential environment-variable presence, Playwright + Microsoft Edge launchability, both persistent WeChat sessions (no QR/2FA challenge), model routes and the free-only policy. The draft editor still re-checks the configured account-name selector before any article operation; preflight does not replace that account-identity gate.
 
 The Controller is draft-only. It does not call publish, scheduled-dispatch, scheduler, or mass-send code. No operating-system scheduled task is installed.
 
