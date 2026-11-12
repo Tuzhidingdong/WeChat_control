@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "catalog": {
+    "api_url": "https://opencode.ai/inference/go/v1/models",
+    "timeout_seconds": 30,
+    "cache_path": "data/runtime/opencode/go_models_cost.json",
+    "metadata_path": "data/runtime/opencode/go_models_cost.meta.json"
+  },
+  "paid_fallback_enabled": false,
+  "unknown_price_policy": "exclude",
+  "allow_over_limit": false,
+  "roles": {
+    "translator": {
+      "min_context_tokens": 0,
+      "min_output_tokens": 0,
+      "allow_paid_fallback": false,
+      "allowed_model_ids": [],
+      "allowed_paid_model_ids": [],
+      "max_estimated_cost_usd": null,
+      "estimated_tokens": {"input": 30000, "output": 30000, "cache_read": 0, "cache_write": 0}
+    },
+    "writer": {
+      "min_context_tokens": 0,
+      "min_output_tokens": 0,
+      "allow_paid_fallback": false,
+      "allowed_model_ids": [],
+      "allowed_paid_model_ids": [],
+      "max_estimated_cost_usd": null,
+      "estimated_tokens": {"input": 40000, "output": 6000, "cache_read": 0, "cache_write": 0}
+    },
+    "reviewer": {
+      "min_context_tokens": 0,
+      "min_output_tokens": 0,
+      "allow_paid_fallback": false,
+      "allowed_model_ids": [],
+      "allowed_paid_model_ids": [],
+      "max_estimated_cost_usd": null,
+      "estimated_tokens": {"input": 30000, "output": 4000, "cache_read": 0, "cache_write": 0}
+    },
+    "recovery": {
+      "min_context_tokens": 0,
+      "min_output_tokens": 0,
+      "allow_paid_fallback": false,
+      "allowed_model_ids": [],
+      "allowed_paid_model_ids": [],
+      "max_estimated_cost_usd": null,
+      "estimated_tokens": {"input": 20000, "output": 4000, "cache_read": 0, "cache_write": 0}
+    },
+    "classification": {
+      "min_context_tokens": 0,
+      "min_output_tokens": 0,
+      "allow_paid_fallback": false,
+      "allowed_model_ids": [],
+      "allowed_paid_model_ids": [],
+      "max_estimated_cost_usd": null,
+      "estimated_tokens": {"input": 8000, "output": 1000, "cache_read": 0, "cache_write": 0}
+    }
+  }
+}
