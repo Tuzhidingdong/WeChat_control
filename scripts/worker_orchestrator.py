@@ -494,6 +494,9 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                 if worker_artifact_is_usable(
                     artifact_receipt,
                     content_valid=_translation_chunk_is_valid(source_chunk, translated_text),
+                    output_sha256=(
+                        _sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None
+                    ),
                     remote_job_state=state,
                 ):
                     output_sha = _sha256_bytes(translated_text.encode("utf-8"))
@@ -1327,7 +1330,11 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
             cn_count = count_chinese_chars(file_text)
             file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
             if worker_artifact_is_usable(
-                artifact_receipt, content_valid=file_ok, remote_job_state=st
+                artifact_receipt, content_valid=file_ok,
+                output_sha256=(
+                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                ),
+                remote_job_state=st
             ) and st != "completed":
                 _atomic_write_json(job_state_path, {
                     "state": "artifact_ready_unconfirmed",
