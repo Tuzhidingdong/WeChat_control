@@ -41,20 +41,50 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 
 ---
 
-## 2. Mandatory 3-Stage Pipeline for Literature Articles (论文精读三阶段全图硬性要求)
+## 2. Mandatory Literature Research & Full-Translation Pipeline (论文精读与全文翻译硬性流程)
 
-凡作为头条主篇（Slot 1）发布的“论文精读”类文章，必须且只能 100% 严格执行三大 Stage：
-1. **Stage 1 (物理 PDF 获取)**：基于 DOI 解析下载真实出版物 PDF，强制校验 `%PDF-` 标头；
-2. **Stage 2 (PyMuPDF 原生图文解构)**：利用 `pymupdf` 在 250 DPI 分辨率下提取全部复合图表（`fig_{1..n}.png`）及完整双栏拼接图注，零截断导出 `full_text_extracted.md` 与 `full_paper_bundle.json`；
-3. **Stage 3 (直译排版与微信装配)**：
-   - 原文逐节精准学术直译，严禁 LLM 自由发挥与虚构子图；
-   - 所有原生复合大图全量上传微信 CDN 并嵌入正文，严格遵守 `图 X ｜ 标题` 中文标点规范；
-   - 绑定独立设计的专用非图封面（如 900×383 科技横幅），严禁使用正文插图作为封面；
-   - 正文汉字数必须 $\ge 1500$（标准 2500~3500 字）。
+凡作为头条主篇（Slot 1）发布的“论文精读”类文章，必须完成以下处理阶段；详细数据契约见 docs/RESEARCH_ENGINE.md：
 
----
+1. **R1 — 真实原文获取**：DOI / 元数据解析、期刊筛选、OA / 出版商端点及用户已配置的机构 WebVPN 访问，下载真实 PDF 并校验 %PDF- 标头。不得将网页摘要或 HTML 错误页当作论文原文。
+2. **R2 — PyMuPDF 原生解构**：沿用现有 250 DPI PDF 解析、正文提取、复合图几何识别、图注拼接和子图识别，输出 full_text_extracted.md、full_paper_bundle.json 及可追溯图表素材。不得让 LLM 替代确定性 PDF/图表提取算法。
+3. **R3 — 独立全文翻译 Worker**：调用预授权的 OpenCode Go Translator Worker，按原文实际章节和文本块完整翻译所有成功提取的实质性正文及图注。保留参数、单位、公式、变量、引用和图表编号；不得将固定长度截断的原文输入 Writer 并冒充完整翻译。
+4. **R4 — 翻译质量门禁**：程序检查章节/文本块覆盖、缺块/重复/截断、数值和单位差异、公式/引用/图表编号及子图字母；Reviewer 检查科学语义。失败时只重译相关块并复核，未通过不得交给 Writer。
+5. **E1 — 公众号文章创作**：Writer 使用原文证据包和通过门禁的完整中文译文创作原创中文文章，不改变论文事实、因果关系和结论，不补造原文没有的实验条件或数据。
+6. **E2 — 文章审查与排版**：Reviewer 审查科学事实、证据链、图表、内容安全、字数和格式；确定性 typesetter 负责图文装配、图注和 grounding 校验、封面隔离及素材上传。Reviewer FAIL 必须阻断该篇草稿交付。
+7. **草稿交付**：只有研究资料、翻译、文章和草稿前置校验均通过后，才能进入账号级草稿交付流程。发布/群发权限仍按独立授权规则执行。
 
-## 3. Multi-Article Draft Packaging & Word Count Redlines (多图文字数与结构红线)
+**保留原则：** 不重写 LiteratureHarvester、机构 WebVPN、LiteraturePdfExtractor / PyMuPDF、现有图表几何提取和 grounding assertions。先建立真实论文 Golden Regression Tests，再通过适配层接入统一编排。
+
+**翻译产物：** 完整中文译文是内部科研资料，不是公众号文章本身；参考文献默认保留原文著录，补充材料翻译由明确配置决定。原始 PDF 与抽取结果不可被翻译或排版产物覆盖。
+
+## 3. Global OpenCode Model Governance
+
+All OpenCode Go Worker calls must use the shared project router. Do not hard-code model IDs or maintain role-specific model lists inside business modules.
+
+- Refresh https://opencode.ai/inference/go/v1/models once per process/project run; validate the data array and unique model IDs.
+- Preserve the complete catalogue at data/runtime/opencode/go_models_cost.json with a metadata/SHA-256 sidecar. Write atomically.
+- On live-query failure, use the last valid cache and mark it stale. With no valid cache, stop before any Worker call.
+- Filter by role capability first; rank eligible zero-cost models first, then authorized paid models by estimated task cost ascending.
+- Unknown prices are never free. Include input, output, cache-read and cache-write rates in estimates.
+- Paid fallback is disabled unless global and role switches, exact model allowlist and per-task USD ceiling are all configured. allow_over_limit is separate and defaults false.
+- Record role, model, job, result, duration, catalogue source, estimate and returned usage. Never log prompts or credentials.
+- New Translator, Recovery and Classification Workers must use scripts/opencode_model_catalog.py, scripts/opencode_model_router.py and scripts/opencode_usage.py.
+
+See docs/MODEL_GOVERNANCE.md.
+
+## 4. Pipeline Reliability & Fail-Closed Delivery
+
+- Isolate state and artifacts by account and article. Failure in one account must not stop another account's run.
+- Save checkpoints and input/output hashes. Resume only failed or stale stages; resume translation by section/chunk.
+- Classify bounded retries: F1 network, F2 WebVPN/access path, F3 invalid source/PDF, F4 Worker/content, F5 unsafe recovery.
+- Never replace a real paper with an abstract; preserve original PDF and extraction outputs.
+- Draft creation is non-idempotent: reconcile draft list and ledger before retrying ambiguous creates.
+- Require exactly one explicit AUDIT_STATUS: PASS before assembly. Missing, malformed, duplicated or FAIL verdicts block.
+- Prefer 1+3 when four articles pass. Partial delivery follows account policy; never create filler or empty drafts.
+
+See docs/PIPELINE_RECOVERY.md.
+
+## 5. Multi-Article Draft Packaging & Word Count Redlines (多图文字数与结构红线)
 
 - **草稿包规格**：标准 1 头条 + 3 次条 = 4 篇图文；
 - **主篇（Slot 1）**：严格 $\ge 1500$ 汉字；
@@ -64,7 +94,7 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 
 ---
 
-## 4. Strict Image Naming & Zero-Fallback Cover Protocol (全要素命名与零回退封面物理规范)
+## 6. Strict Image Naming & Zero-Fallback Cover Protocol (全要素命名与零回退封面物理规范)
 
 ### 4.1 全要素唯一命名空间三元规范（Strict Immutable File Naming Specification）
 所有向微信公众平台素材库（`filepage`）上传的图片文件，**必须且只能**采用包含全局唯一上下文的结构化命名，严禁任何未包含 DOI、日期或栏目的通用文件名（如 `fig_*.png`）：
@@ -85,3 +115,33 @@ These rules stack cumulatively with the Antigravity Global Agent Rules.
 - 彻底废除任何从素材库自动抓取、轮询历史素材填充封面的机制；
 - 草稿打包函数 `build_multi_article_draft` 强制校验：输入的 4 篇文章必须全部显式提供合法的 `file_id` 与 `cdn_url`；
 - 违者直接抛出 `AssertionError("[COVER_MISSING_ERROR] Slot X is missing explicit cover!")`，阻断向微信后台提交。
+
+
+## Draft delivery invariants
+
+- Both official accounts must use the shared `scripts/render_wechat.py` body renderer; account-specific branding belongs only in separately validated footer/profile-card components.
+- Cover media is a distinct asset role. Before any draft save, compare the cover CDN identity and WeChat file ID against every body image; reject collisions.
+- Persist a fingerprinted delivery intent before calling the non-idempotent WeChat draft-save endpoint. An ambiguous result must be reconciled against the draft box before retry; never blindly create a duplicate.
+- A collection footer URL is only a reader-facing link. The authenticated editor can set each saved draft article's native collection; report `DRAFT_SELECTION_VERIFIED` only after saving and reopening the draft to read back the exact selection. This is not public album membership: do not report public membership until the article is published and the actual album listing is re-read.
+- Reuse Writer slot files only when their input signature, prompt/model route, dependent source/translation/figure hashes, output hash and validation manifest all match.
+- Keep per-account stage journals and preserve successful account/slot outputs when another account or slot fails.
+- Do not equate a run journal with full automatic stage resume; document exactly which stages can be reused and which still restart.
+
+
+## 7. Resumable Pipeline Operations (mandatory)
+
+The literature-intensive daily workflow now creates one unique `run_id` per account invocation. Never identify a run by date alone and never resume the latest run implicitly.
+
+- New run: `python scripts/run_daily_draft.py --account <account-key>`
+- Resume exact run: `python scripts/run_daily_draft.py --account <account-key> --resume-run <run_id-or-exact-run-directory>`
+- Unified entry: `python scripts/run_daily.py --workflow drafts --accounts <account-key> --resume-run <run_id>`
+- The dual-account wrapper may resume only one account. `--accounts all` is invalid with `--resume-run`.
+- Reuse requires the recorded input signature plus valid output-file sizes and SHA-256 hashes. Re-run dedupe/preflight immediately before delivery.
+- Translation chunks, Translator Reviewer, Writer slots and article Reviewer persist their OpenCode job IDs. Reattach to the same nonterminal job; do not submit a duplicate because the local process ended.
+- A worker `starting` record without a job ID and a WeChat draft `SUBMITTING` / `OUTCOME_UNKNOWN` state require reconciliation. Never guess whether a remote side effect occurred.
+- When an `appmsgid` is known, resume only post-save operations against that same draft. Never create another bundle to repair collection selection.
+- Public publication and fan mass-send remain outside the automated resume path.
+
+A process-wide run lease prevents concurrent resumes of the same run. A crashed same-host process lease is reclaimed only after its PID is confirmed gone; cross-host or unreadable leases fail closed.
+
+The state schema, invalidation rules, operator recovery procedures and interruption test checklist are defined in [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).

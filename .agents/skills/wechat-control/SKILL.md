@@ -9,7 +9,7 @@ description: "Daily AI/science news discovery, source-backed Chinese article wri
 
 Operate a source-first editorial, multi-article drafting, and publishing workflow for WeChat Official Accounts (e.g. 【成核生长】 `gh_6d97c5e2ef5b`, 【国科低碳视界】 `gh_735490c8b72d`). The system discovers scientific and technological literature/news, selects high-impact topics via a 4-dimensional micro-tagging UCB recommendation engine, drafts articles using free OpenCode Go dual-workers (`writer` + `reviewer`), renders mobile-optimized scientific cards (supporting clean math formulas $\Delta G^*$, $r^*$, $\Delta g_v$, and robust vertical table fractions), injects 1 Header + 3 Sub multi-article drafts into the WeChat backend via headless Playwright, and enables scheduled daily 01:00 AM draft creation with one-click mobile publication.
 
-This is not a content-spinning or full-article translation tool. Do not reproduce entire copyrighted news articles or papers. Extract and explain verifiable facts in original Chinese prose, preserve source attribution, and separate reporting from analysis.
+This is not a content-spinning tool. For academic deep-read tasks, the workflow creates a complete Chinese academic translation as an internal research artifact; that translation is separate from the public-facing WeChat article and must not be republished wholesale. Published articles must remain original Chinese synthesis, preserve source attribution, distinguish source facts from editorial analysis, and respect source copyright and access terms.
 
 ---
 
@@ -91,24 +91,25 @@ $$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{D
 
 ---
 
-## OpenCode Go Free Multi-Model Delegation Architecture (0-Token Cost Pipeline)
+## OpenCode Go Role-Based Worker Delegation (Deterministic + LLM Hybrid)
 
-Implements the zero-token-cost pattern verified across our production workflows:
-- **0-Token Local Computing**:
-  - **UCB Topic Selection**: Pure Python matrix & exploration math (`scripts/topic_rotator.py`), **0 Token**;
-  - **Traffic & Feedback Analysis**: Pure local API / JSON statistics ingestion (`scripts/analytics_collector.py`), **0 Token**;
-  - **PDF Native Deconstruction**: PyMuPDF vector/drawing bounding box inference & 250 DPI rendering, **0 Token**;
-  - **WeChat Academic Typesetting Engine**: LaTeX formula card synthesis, Chinese typography & inline colon absorption (`scripts/render_wechat.py`), **0 Token**.
-- **Worker A (`writer`)**: Uses 100% free models (`crouton-alpha-free`, `beam-free`, `longcat-free`, `iceman-free` with automatic 4-stage cascade fallback) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
-- **Worker B (`reviewer` - Safety & Grounding Audit Gate 终审安全门禁)**:
-  - Uses free models (`crouton-alpha-free` / `beam-free`, read-only explore mode);
-  - Mandatory 4-dimension audit before draft ingestion:
-    1. **微信内容安全与违禁词审查**：排查广告法绝对化用词（“最顶级”、“绝对首创”等）及政策敏感过度解读；
-    2. **事实忠实度与严防虚构编造**：跨越核验子图标识、实验量化数据（电导率、阻抗斜率等），严禁无中生有；
-    3. **字数红线审查**：主篇 $\ge 1500$ 字，次篇 $\ge 1000$ 字；
-    4. **格式完整性审查**：排查未闭合占位符、破损代码块与孤立段首标点。
-  - Output machine-parseable verdict: `AUDIT_STATUS: PASS | FAIL` into `review_report.md`.
-- **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to zero ($0.00 bill).
+Every OpenCode Go Worker call uses the project-wide Model Governance layer:
+
+- **Model catalogue:** query the live Go model directory once per process/project run; retain the complete payload and last-good snapshot.
+- **Free-first routing:** eligible confirmed-zero-cost models come first; authorized paid models follow in ascending estimated task cost.
+- **Paid-call guard:** paid fallback is disabled by default. It requires a global switch, role switch, exact paid-model allowlist and per-task USD ceiling in local policy.
+- **Role separation:** Translator, Writer, Reviewer, Recovery and Classification share the same catalogue/router/usage modules with role-specific token estimates and capability filters.
+- **Usage ledger:** record model ID, role, job ID, state, elapsed time, catalogue source, estimated cost and Worker usage. Never log prompts or credentials.
+
+The legacy Writer and Reviewer workers now use the shared router. Translator and the full Pipeline Orchestrator remain staged work; they must use the same router when implemented.
+
+Local configuration: copy config/opencode_models_policy.example.json to the gitignored config/opencode_models_policy.json. See docs/MODEL_GOVERNANCE.md.
+
+- **0-Token Local Computing:** UCB, deduplication, PyMuPDF extraction, deterministic figure grounding and WeChat typesetting remain Python/code-owned.
+- **Dedicated Translator:** academic deep-read tasks require a separate section/chunk full-text Translation Worker and standalone Full Translation Package.
+- **Writer:** creates original Chinese WeChat articles using the evidence package and a QC-passed translation package for paper tasks.
+- **Reviewer:** emits AUDIT_STATUS: PASS or AUDIT_STATUS: FAIL. Exactly one explicit PASS is required before article assembly.
+- **File-Drop Pattern:** Worker outputs are written to project artifacts rather than copied through the supervisor conversation.
 
 ---
 
@@ -148,77 +149,68 @@ Implements the zero-token-cost pattern verified across our production workflows:
 
 ---
 
-## Mandatory 3-Stage Pipeline for Literature Articles (论文精读全流程硬性门禁)
+## Mandatory Literature Research, Full Translation & Editorial Pipeline
 
-### 🚨 绝不妥协的铁律（Non-Negotiable Hard Invariant）
-凡是在任何公众号作为头条主篇（Slot 1）发布的“论文精读”类文章，**绝对禁止使用任何无图纯文本、静态套话或偷工减料的伪精读！**
-**每一篇论文精读文章，必须且只能 100% 严格执行以下确立的三个 Stage，缺一不可：**
+For every academic deep-read article (Slot 1), the following stages are mandatory. This replaces the older three-stage wording that conflated semantic translation with deterministic typesetting.
 
-1. **Stage 1: 物理 PDF 真实获取与 `%PDF-` 标头校验**（`scripts/literature_harvester.py`）；
-2. **Stage 2: PyMuPDF 250 DPI 原生图文解构**（`scripts/literature_pdf_extractor.py`），提取全部无损正文图表（`fig_{1..n}.png`）与双栏拼接完整图注；
-3. **Stage 3: 1:1 学术直译、微信素材库 CDN 上传与图文并茂装配**（`scripts/literature_typesetter.py`），将所有原生大图嵌入正文并匹配独立图注卡片。
+1. **R1 — Authentic paper acquisition** (scripts/literature_harvester.py): resolve DOI and metadata, apply journal rules, check OA and publisher endpoints, retain the configured institutional WebVPN access route, download the authentic PDF, and validate its %PDF- signature.
+2. **R2 — Deterministic PDF-native extraction** (scripts/literature_pdf_extractor.py): use PyMuPDF to extract text, figures, captions and subpanel inventories; retain the original PDF and raw extraction outputs. Do not ask an LLM to infer figure geometry, invent missing panels, or fill unreported experimental conditions.
+3. **R3 — Complete academic translation**: a dedicated OpenCode Go Worker role (translator) translates all successfully extracted substantive paper sections and figure captions into Chinese. It must work section by section / chunk by chunk, preserve quantitative values, units, formulas, symbols, citations and figure/table references, and save a standalone full translation. This is not the Writer role and must not be replaced by an article-writing prompt.
+4. **R4 — Translation QA**: deterministic coverage and structure checks plus Reviewer semantic checks. Detect missing/duplicate chunks, truncation, numeric/unit/formula/citation/figure-reference differences and subpanel mismatches. A failed or incomplete translation cannot be passed to the Writer as complete.
+5. **E1 — Editorial writing**: the Writer uses both the Paper Evidence Package and QC-passed Full Translation Package to create original Chinese WeChat content. It may select, explain and reorganize supported findings, but may not invent scientific facts or publish a whole-paper translation as the article.
+6. **E2 — Article review and deterministic typesetting**: Reviewer audits scientific grounding, content safety, length, figures and formatting. literature_typesetter.py remains responsible for deterministic caption/layout/grounding support, not full natural-language body translation. AUDIT_STATUS: FAIL must block draft delivery.
 
-### 🛡️ 代码级运行时硬门禁拦截（Runtime Code-Level Enforcement）
-在 `scripts/multi_draft_builder.py` 提交草稿箱前，系统强制执行物理断言：
-- 任何命中“论文精读”或“顶刊直译”标签的文章，必须在正文中包含 $\ge 2$ 张（标准 4~5 张）来自 `mmbiz.qpic.cn` 的正文插图；
-- 违者直接抛出 `AssertionError` 阻断执行并报警，在代码编译/运行层面彻底杜绝任何人工或程序上的偷懒与侥幸心理！
+### Translator / Writer / Reviewer role separation
 
-## PDF-Native Scientific Literature Decomposition & Typesetting Engine (chem-literature Integration)
+- **Translator:** full, faithful internal academic translation; section/chunk outputs and translation manifest.
+- **Writer:** original reader-facing article based on evidence and a complete approved translation.
+- **Reviewer:** translation and article quality gates with machine-readable PASS / FAIL and actionable locations.
+- Daily automation uses configured and pre-authorized OpenCode Go models and bounded fallback; it should not ask the user to approve every normal Worker invocation. If all authorized fallbacks fail or the result cannot be safely validated, stop that paper and use the configured replacement/recovery policy.
 
-Strictly adheres to the deterministic, zero-token-waste PDF deconstruction architecture proven in `chem-literature`:
+### PDF-native extraction remains deterministic
 
-```mermaid
-flowchart TD
-    A["DOI / 学术论文检索"] --> B["Stage 1: 物理 PDF 下载<br/>(WebVPN / 出版商端点，%PDF- 校验)"]
-    B --> C["Stage 2: PyMuPDF 原生解构器<br/>(literature_pdf_extractor.py)"]
-    C --> D["_infer_figure_bbox 几何图层联合分析<br/>250 DPI 高保真复合图表提取"]
-    C --> E["CAPTION_RE 正则与文本块解析<br/>全量摘要与段落提取"]
-    D & E --> F["标准化 paper_bundle.json"]
-    F --> G["Stage 3: 微信图文排版装配<br/>(literature_typesetter.py)"]
-    G --> H["微信素材库 CDN 上传 (mmbiz.qpic.cn)"]
-    H --> I["学术精读正文装配 (居中图+图注卡片+公式卡+免责声明)"]
-    I --> J["原子化草稿箱写入 (Slot 1 头条, >=1500字)"]
-```
+The current PyMuPDF engine remains responsible for page text blocks, figure geometry inference from vector/raster content, high-resolution composite figure export (250 DPI), figure-caption matching and subpanel inventories. It must preserve its existing proven behavior and be protected by Golden Regression Tests before integration changes.
 
-### 1. Stage 1: Authentic Full-Text PDF Acquisition (`scripts/literature_harvester.py`)
-- Resolves DOIs to direct PDF download endpoints or institutional WebVPN sessions (`cookies/*.json`).
-- Enforces `%PDF-` magic byte validation to prevent saving HTML error or redirection pages.
-- Saves the authentic publication document to `data/literature_cache/<doi>/paper.pdf`.
+### Translation artifacts and resumability
 
-### 2. Stage 2: Deterministic PDF-Native Deconstruction (`scripts/literature_pdf_extractor.py`)
-- Directly localized from `chem-literature`'s `SourcePreprocessor` (`source_preprocessor.py`).
-- **Zero Browser & Zero LLM Token Waste**: Operates entirely in pure Python via `pymupdf` (PyMuPDF 2.1). Completely immune to publisher frontend redesigns, DOM anti-scraping, and Cookie overlay masks.
-- **Figure Geometry Inference (`_infer_figure_bbox` & `_clamp`)**:
-  - Traverses drawing vector paths (`page.get_drawings()`) and raster images (`page.get_images()`).
-  - Automatically unions subpanel vectors, axes, and micrograph bounding boxes above each figure caption top boundary.
-  - High-res rasterization at 250 DPI (`_render`), exporting pristine composite figures (`fig_{i}_pdf.png`).
-- **Text & Caption Matching**:
-  - Extracts text blocks via `page.get_text("blocks")`.
-  - Captures figure captions via `CAPTION_RE = re.compile(r"^\s*((?:Figure|Fig\.?|Scheme)\s+[A-Z]?\d+[A-Za-z]?) ", re.I)`.
-  - Captures full untruncated Abstract on page 1.
-- **Output Artifact**: Serializes into standard `data/literature_cache/<doi>/pdf_extracted/paper_bundle.json`.
+Store translation outputs separately from the source PDF and extraction bundle. The target package includes:
 
-### 3. Stage 3: Automated WeChat CDN Ingestion & Academic Typesetting (`scripts/literature_typesetter.py`)
-- **Faithful Direct-Translation Mandate (原文逐节精准对译，取缔 LLM 自由发挥与幻觉)**:
-  - 严禁让 LLM 进行所谓“自由发挥、概括润色”，科技文献具有严格的因果与数据绑定，模型自由发挥是虚构子图（如捏造不存在的插图）与偷工减料的根源。
-  - 正文严格对应 Stage 2 解构出的 `full_text_extracted.md` 核心章节进行精准学术直译，保留所有真实实验量化参数（电导率、动力学斜率 $k'$、扩散系数、容量保持率）。
-  - 图注严格 1:1 直译 `full_paper_bundle.json` 中的 `full_caption`，严格按子图标号（a, b, c...）逐字母对齐，原文没有的内容一个字都不准添加。
-- **Hard Cover Isolation Barrier (专属独立封面物理隔离与硬防线)**:
-  - 头条草稿必须使用专用科技封面（如 `data/covers/slot1_academic_cover.png`），并在脚本中显式绑定 `file_id` 与 `cdn_url`。
-  - `multi_draft_builder.py` 查询素材库时扩展至 100 条以绕过密集图表上传，严格过滤 `fig_*` 图表。
-  - 彻底删除“当非图表素材为空时回退至 materials[0]”的致命代码，并加入前置硬性断言：`assert not chosen_cover_name.startswith("fig_")`，违者直接阻断并抛错。
-- **Nature-Grade Academic Typography & Punctuation Rules (排版避头尾与图注分离规范)**:
-  1. **竖线分割替代冒号**：全篇图注采用 `图 X ｜ 标题` 格式（如 `图 1 ｜ 复合 Si/LPSCl 负极的（电）化学稳定性`），坚决不用 `图 1：`，彻底根除因冒号单独折行导致的“段首冒号”排版缺陷。
-  2. **行内冒号吸收与括号包裹**：列表项与段首强调一律使用 `【核心发现】：` 或 `**核心标题：**`（将冒号包裹在内联标签内部），防止排版引擎将冒号切断至下一行行首。
-  3. **图注分层排版**：标题与详细图注分离渲染，标题加粗置顶（`font-weight: 700; color: #1e293b`），子图文字以常规字重两端对齐（`color: #475569; text-align: justify;`），严禁全段加粗。
-  4. **两端对齐与断字规则**：容器样式注入 `word-break: normal; overflow-wrap: break-word; text-align: justify; text-justify: inter-ideograph; line-break: strict;`。
-- **Media CDN Upload**: Automates headless Playwright upload to `/cgi-bin/filepage?type=2`, obtaining official permanent `https://mmbiz.qpic.cn/...` URLs.
-- **Universal Academic Disclaimer**:
-  `> 【版权声明】本文仅用于学术交流与科研传播，转载请注明出处，如有侵权，请联系后台删除。`
-- **Natural Human By-lines**: Clean 2-3 character names (`撰文：林晨    审核：张斌    编辑：沈青`).
-- **Atomic Multi-Draft Ingestion**: Replaces Slot 1 (Header, strictly >= 1500 Chinese characters, standard 4500-6500 words) and saves atomically via `/cgi-bin/operate_appmsg`.
+- translation_manifest.json with paper/source hashes, extractor and prompt versions, section/chunk IDs, model/task identity, attempts, hashes and QC status;
+- one translated file per actual source section/chunk;
+- figure_captions_zh.md;
+- full_translation.md;
+- translation_review.json.
 
----
+Split by actual section and context budget, not by silently truncating the first fixed number of characters. Save each successful chunk and resume only failed, missing or stale chunks. Keep references and source identifiers traceable. Complete details and the target directory contract are documented in docs/RESEARCH_ENGINE.md.
+
+### Figure grounding, covers and WeChat typesetting
+
+- Figure order must remain 1..N; captions must preserve the original figure and allowed subpanel labels without omissions or inventions.
+- Existing grounding assertions and deterministic repair helpers in literature_typesetter.py remain useful for structural verification; their term substitutions and caption synthesis do not count as full academic translation.
+- The dedicated academic cover must remain separate from paper figures. Never fall back to a body figure as the article cover; the required cover file_id and CDN URL must be explicit.
+- Preserve the current typography requirements: 图 X ｜ 标题, separate bold caption title and regular-weight subpanel detail, justified Chinese text, and protected punctuation/line breaking.
+- Upload body figures and covers through the configured WeChat media path and retain their source-to-CDN mapping.
+
+### Current implementation status — distinguish baseline from this branch
+
+The original main-branch implementation truncated full_text_extracted.md to the first 32,000 characters and injected that partial text into the Slot 1 Writer prompt. This PR branch removes that path for academic deep-read tasks and adds a separate Translation Worker before Writer.
+
+Current branch behavior:
+- Translate the complete extracted full_text_extracted.md in paragraph/character-bounded chunks.
+- Save each successful chunk and its input/output hashes, model ID and Worker Job ID; resume verified chunks after interruption.
+- Translate figure captions separately while retaining FIGURE_ID and allowed subpanel inventory.
+- Produce full_translation.md, figure_captions_zh.md and translation_manifest.json.
+- Run numeric-token checks and require exactly one Reviewer TRANSLATION_STATUS: PASS before Writer can proceed.
+- Writer requires both complete translation files; it no longer receives a fixed first-32,000-character source excerpt.
+- The final article Reviewer still requires exactly one AUDIT_STATUS: PASS before assembly.
+
+Remaining qualification limits:
+- Chunking is paragraph/character based; stable Abstract/Introduction/Methods section mapping is not yet implemented.
+- Deterministic checking currently focuses on number-token retention. Units, formulae, references and meaning require broader checks and real-paper reviewer qualification.
+- Translation and pipeline-resume unit tests are present. Qualification status must be taken from the latest CI run and local test output; do not infer test success from the presence of test files.
+- Existing WebVPN, DOI, PyMuPDF extraction, figure geometry and evidence-grounding algorithms have not been rewritten; Golden Regression Fixtures and live dual-account qualification remain outstanding.
+
+
 ## Daily Scheduled Execution & Safety Invariant
 
 - **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
@@ -231,3 +223,28 @@ flowchart TD
 
 Repository: `https://github.com/Tuzhidingdong/WeChat_control.git`
 Whenever scripts, models, configs, or skill documentation are updated, commit and push to Git.
+
+
+## Resumable daily workflow (mandatory)
+
+- A normal invocation creates a new unique account-scoped run under `data/daily_runs/YYYY-MM-DD/<account_key>/<run_id>/`.
+- When a run stops or fails, do not start a new run merely to continue it. Read its `run_manifest.json` and `run_state.json`, then resume the exact run with `python scripts/run_daily_draft.py --account <account-key> --resume-run <run_id-or-exact-run-directory>`.
+- The unified entry point is `python scripts/run_daily.py --workflow drafts --accounts <account-key> --resume-run <run_id>`. The dual-account wrapper accepts the same option only when exactly one account is selected. Never combine `--resume-run` with `--accounts all`.
+- Resume reuses a stage only when its input signature and every recorded output hash/size match. A stage status without valid artifacts is not sufficient. Dedupe/preflight always reruns against the current history ledger.
+- Translation chunks, translation review, Writer slots and final Reviewer jobs persist input signatures and OpenCode job IDs. Reattach to the exact nonterminal job; never dispatch a duplicate merely because the supervisor process exited or a polling timeout occurred. A `starting` record without a job ID is an ambiguous dispatch and requires bridge reconciliation.
+- The remote WeChat draft ledger is authoritative for create operations. `SUBMITTING` / `OUTCOME_UNKNOWN` blocks another create until the operator reconciles the correct account's draft box. If appmsgid is known, resume only the post-save action against that draft. Do not recreate an already saved bundle.
+- Media upload recovery uses the deterministic media filename to reconcile the existing WeChat media library before uploading again.
+- Publication and fan mass-send remain manual and outside the automated resume path.
+- Full operating contract, state definitions, CLI and interruption test sequence: [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).
+
+## Draft delivery correctness (current branch)
+
+- Both accounts share the same `render_wechat.py` body style; only account-specific collection links and native profile cards may differ.
+- The draft adapter rejects a cover CDN resource or WeChat file ID reused in a body image.
+- A fingerprinted delivery ledger is written before the WeChat save request. Ambiguous responses block retries until draft-box reconciliation; confirmed draft IDs are reused rather than creating duplicates.
+- The per-account workflow now creates a unique `run_id`, uses hash-verified stage checkpoints, and requires an exclusive process lease. Resume is explicit via `--resume-run`; translation chunks, Writer slots and Reviewer jobs reattach by saved OpenCode job ID. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for reuse/invalidation rules and remote-side-effect limits.
+- Writer slot reuse requires a matching input signature and output hash; an old file passing only length checks is not reusable.
+- Native draft collection assignment uses `scripts/native_collection_assigner.py` after a confirmed save: choose the exact mapped collection for each article in the authenticated editor, save, reopen the same draft, and read each selection back. Live selectors must be configured from `inspect-editor` in local `config/browser.json`; missing/ambiguous selectors keep the already-saved draft pending and never trigger a second create. `DRAFT_SELECTION_VERIFIED` means persisted draft-editor selection only; public album visibility remains `PENDING_PUBLICATION` until publication and a separate album-list read-back.
+- The scheduled batch honors `WECHAT_PYTHON`, and Task Scheduler uses bounded retries/overlap prevention.
+
+See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).

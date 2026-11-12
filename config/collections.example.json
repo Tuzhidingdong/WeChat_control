@@ -1,0 +1,79 @@
+{
+  "accounts": {
+    "guoke_lowcarbon": {
+      "display_name": "国科低碳视界",
+      "biz_id": "REPLACE_WITH_ACCOUNT_BIZ_ID",
+      "profile_card_template": "data/profile_cards/guoke_lowcarbon.html",
+      "collections": {
+        "scientific_agents": {
+          "name": "科研智能体",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "computational_chemistry": {
+          "name": "计算化学",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "multiscale_simulation": {
+          "name": "多尺度模拟",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "scientific_ml": {
+          "name": "科学机器学习",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "research_data": {
+          "name": "科研数据",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "literature_manuscript": {
+          "name": "文献精读",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "industrial_rd": {
+          "name": "产业研发",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        }
+      }
+    },
+    "research_subscription": {
+      "display_name": "成核生长",
+      "biz_id": "REPLACE_WITH_ACCOUNT_BIZ_ID",
+      "profile_card_template": "data/profile_cards/research_subscription.html",
+      "collections": {
+        "scientific_agents": {
+          "name": "科研智能体",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "computational_chemistry": {
+          "name": "计算化学",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "multiscale_simulation": {
+          "name": "多尺度模拟",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "scientific_ml": {
+          "name": "科学机器学习",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "research_data": {
+          "name": "科研数据",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "literature_manuscript": {
+          "name": "文献精读",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        },
+        "industrial_rd": {
+          "name": "产业研发",
+          "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=REPLACE_WITH_ACCOUNT_BIZ_ID&action=getalbum&album_id=REPLACE_WITH_ALBUM_ID"
+        }
+      }
+    }
+  },
+  "notes": {
+    "private_config": "Copy to config/collections.json and replace every placeholder with that account's actual biz_id and album_id.",
+    "never_commit": "The populated config/collections.json and native profile-card HTML are local private runtime configuration.",
+    "current_adapter": "The reader-facing link is inserted in article HTML; native draft collection selection is handled by the authenticated editor UI adapter and requires local live selectors. Public album visibility remains pending publication and album-list read-back."
+  }
+}

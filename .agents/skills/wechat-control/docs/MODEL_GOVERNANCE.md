@@ -1,0 +1,98 @@
+# OpenCode Go Model Governance
+
+## Purpose
+
+All OpenCode Go Worker calls in this repository use one shared model-discovery and routing policy. Business modules must not maintain independent fixed model lists or bypass the central router.
+
+The first runtime integration covers the existing Writer and Reviewer workers. The policy defines Translator, Recovery and Classification roles so later workers can use the same interface; those roles are not described as implemented until their execution paths exist.
+
+## Catalog discovery and caching
+
+- At the beginning of a daily Worker run, query the Go model directory at https://opencode.ai/inference/go/v1/models.
+- Send JSON Accept and a project-specific User-Agent; use a bounded timeout.
+- Validate a non-empty data array, object entries and unique non-empty model IDs.
+- Persist the complete model objects without reducing them to a fixed name list. This retains context limits, provider metadata and price rules.
+- Store the raw response data at data/runtime/opencode/go_models_cost.json and refresh metadata/SHA-256 at go_models_cost.meta.json.
+- Write snapshots atomically. A malformed or failed live response must not replace the last valid snapshot.
+- If the query fails, use the last valid cache and mark the source stale_cache. Continue with the last successful snapshot and report its original fetch time and the refresh warning.
+- If neither a valid live response nor a valid cache exists, stop before starting any Worker. Never fall back to an undocumented hard-coded model ID.
+- Fetch once per Python process/project and reuse the same snapshot across both account runs and all Worker roles in that process.
+
+## Pricing and routing order
+
+1. Eligible models with confirmed zero input, output, cache-read and cache-write prices.
+2. Authorized paid models, ordered by estimated task cost from lowest to highest.
+3. Models with unknown or unparseable prices are not automatically treated as free.
+
+Estimated task cost:
+
+(input_tokens × input_rate + output_tokens × output_rate + cache_read_tokens × cache_read_rate + cache_write_tokens × cache_write_rate) / 1,000,000
+
+Rates are USD per million tokens, matching the supplied price-query output. Per-role token estimates are configurable and must be calibrated from observed usage. Cache-read tokens are separate from ordinary input tokens.
+
+The full model object is preserved. Until all context/time-dependent price tiers are explicitly parsed and tested, the initial router uses the highest published numeric rate as a conservative upper bound. It must not assume a cheaper long-context or off-peak rate without evidence. If a price component cannot be parsed, the model is excluded rather than guessed to be free.
+
+## Paid fallback and quota controls
+
+Paid fallback is controlled independently at global and per-role level. The example policy ships with paid fallback disabled, empty paid-model allowlists, no configured task cost cap, and allow_over_limit false. This means the initial runtime will choose eligible free models but will not call a paid model until the project owner explicitly configures:
+
+- global paid_fallback_enabled;
+- the role's allow_paid_fallback;
+- exact allowed_paid_model_ids;
+- max_estimated_cost_usd per task.
+
+This is a deliberate spending safeguard, not a change to the free-first ranking rule. When paid fallback is authorized, candidates are ranked by estimated cost ascending after all eligible free models.
+
+allow_over_limit is separate from price ranking and remains disabled by default. A catalogue price is also not the same metric as actual account billing or Go allowance consumption; usage response fields should be retained independently when provided by the bridge.
+
+The Go model catalogue does not prove that the current local bridge/provider can invoke every listed model. The actual start_worker result is the final availability check. Unavailable models are recorded and the next authorized candidate is attempted.
+
+## Worker roles
+
+| Role | Responsibility | Selection considerations |
+|---|---|---|
+| translator | Full paper translation | Long context, faithful translation, stable chunk output |
+| writer | Original WeChat article | Chinese writing and scientific comprehension |
+| reviewer | Translation/article audit | Reliable reasoning and unambiguous PASS/FAIL |
+| recovery | Targeted repair | Prefer a model different from the failed model |
+| classification | Topic/metadata classification | Low cost and latency |
+
+Every role uses the same catalogue, router, fallback and usage functions. Role-specific capability thresholds, token estimates, allowlists and cost ceilings live in one policy file.
+
+## Usage and audit records
+
+Every current Writer/Reviewer model attempt appends a record to data/runtime/opencode/model_usage.jsonl: UTC timestamp, role, model ID, OpenCode job ID, terminal state, elapsed time, live/stale-cache catalogue source, pricing class, estimated task cost and usage fields returned by the worker bridge.
+
+Prompt contents, cookies, credentials, access tokens and private account content must never be written to this file. Telemetry failure must not make a successful Worker task fail.
+
+## Local configuration
+
+Copy the example policy to the ignored local file:
+
+    Copy-Item config/opencode_models_policy.example.json config/opencode_models_policy.json
+
+The token estimates in the example are starting estimates, not measured values. Calibrate them using the usage ledger before setting realistic cost ceilings.
+
+## Implemented scope and remaining work
+
+Implemented:
+- live Go catalogue refresh and validation;
+- lossless raw model cache, atomic replacement and SHA-256 metadata;
+- last-good-cache fallback;
+- free-first role routing and paid-model allowlist/cost-ceiling guard;
+- Translator/Writer/Reviewer integration using one catalogue snapshot per process/project;
+- per-attempt usage JSONL records;
+- model routing metadata in the legacy bundle result.
+
+Still to implement:
+- independent Recovery and Classification Worker execution paths;
+- real-paper qualification of the new Translator Worker, including section-boundary handling and deeper unit/formula/reference coverage;
+- schema-aware pricing for every context/time tier after representative payloads are captured;
+- model-specific capability/quality qualification using Golden Tasks;
+- calibrated role token estimates and any user-selected paid fallback budgets;
+- full Pipeline Orchestrator state machine.
+
+
+## OpenCode bridge discovery
+
+The Worker bridge module must be importable by the Python runtime. If it is not installed in the active environment, set the environment variable OPENCODE_GO_BRIDGE_DIR to the local bridge directory before launching the daily workflow. Repository scripts do not contain a machine-specific absolute bridge path.

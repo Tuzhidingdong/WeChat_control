@@ -96,6 +96,8 @@ def build_collection_link_footer(account_key: str, pillar_id: str,
         "collection_name": collection["name"],
         "collection_url": collection["url"],
         "account_biz_id": account["biz_id"],
+        "native_album_membership": "NOT_PERFORMED",
+        "collection_link_only": True,
     }
 
 
@@ -133,7 +135,7 @@ def build_publication_footer(account_key: str, pillar_id: str,
 
 def ensure_publication_footer(article_html: str, account_key: str, pillar_id: str,
                               config_path: str | Path | None = None) -> tuple[str, dict]:
-    """Add only missing footer pieces; reject duplicates or cross-account markup."""
+    """Add the account-specific reading link/profile card; this does NOT add native album membership."""
     link_html, details = build_collection_link_footer(account_key, pillar_id, config_path)
     card_html, card_path = load_native_profile_card(account_key, config_path)
     _, account, collection = resolve_collection(account_key, pillar_id, config_path)
@@ -200,5 +202,8 @@ def ensure_publication_footer(article_html: str, account_key: str, pillar_id: st
         "album_link_present_before": album_count == 1,
         "profile_card_present_before": card_count == 1,
         "footer_completed": True,
+        "collection_link_footer_completed": True,
+        "native_album_membership": "NOT_PERFORMED",
+        "collection_link_only": True,
     })
     return article_html, details

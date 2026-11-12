@@ -34,6 +34,31 @@ Local body images emitted by render_wechat.py using data-local-path are validate
 
 Before entering content, the adapter writes a local attempt ledger keyed by account + title + HTML content immediately before content entry. A repeated run for the same content is blocked when the state is editing_started, editing_interrupted, submitting, draft_saved_ui_confirmed, or outcome_unknown. Inspect the WeChat draft box and the ledger before any manual recovery; never delete the ledger just to force a retry.\n\nAn article with remote images is accepted only when their hosts are in allowed_image_hosts. The browser route does not silently leave local file paths or external image URLs in the draft.
 
+
+## Native collection assignment on saved multi-article drafts
+
+The legacy multi-article draft workflow invokes `scripts/native_collection_assigner.py` only after the create request has returned a confirmed `appmsgid`. It opens that exact saved draft in the same account's authenticated Edge profile, switches each article by title, selects the account/pillar-mapped collection in the editor, saves the draft, reopens it, and reads every selection back.
+
+The assignment adapter requires live selectors in local `config/browser.json`: `collection_article_item`, `collection_open`, `collection_search`, `collection_option`, `collection_confirm`, and `collection_selected`, in addition to `account_name`, `title`, and `save_draft`. Use `inspect-editor` on each account's actual editor to choose them. The article row is filtered by exact title; the result option and selected-state element must expose the exact configured collection name. Set `collection_unassigned_text` to the exact empty state shown by the account (example: `未添加`). A different pre-existing selection is never overwritten.
+
+Before configuring selectors, inspect the exact saved multi-article editor without changing it:
+
+```powershell
+python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed
+```
+
+The inspector prints visible inputs, tabs, buttons, list items and selector uniqueness counts from that draft's editor page. The collection search/result/confirm controls may be hidden until the picker is manually opened in the visible page; inspect again after opening it. Do not guess a selector or reuse one from another account.
+
+For an already saved draft that needs repair, run:
+
+```powershell
+python scripts/native_collection_assigner.py --account <account-key> --appmsgid <saved-appmsgid> --headed
+```
+
+This command finds its ordered article targets in the local delivery ledger. It does not call the draft-create endpoint. On missing/ambiguous selectors, account mismatch, timeout or failed read-back, the saved draft remains intact and the ledger remains `NATIVE_ASSIGNMENT_PENDING`; rerunning the assignment command is safe because already-correct per-article selections are skipped. The save action is draft-only. It never clicks publish, schedule or mass-send.
+
+`DRAFT_SELECTION_VERIFIED` means the native collection selection persisted in the saved draft editor and was read back after reopening. It is not proof of public album visibility; that requires a later post-publication album-list read-back.
+
 ## SPA and unsaved-state protection
 
 - Before any URL change, batch-read the configured title/body and dirty marker. If any substantive value exists, navigation is blocked.

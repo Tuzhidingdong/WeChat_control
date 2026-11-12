@@ -29,6 +29,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    Copy-Item config/accounts.example.json config/accounts.json
    Copy-Item config/schedule.example.json config/schedule.json
    Copy-Item config/browser.example.json config/browser.json
+   Copy-Item config/opencode_models_policy.example.json config/opencode_models_policy.json
    ```
 
 3. Set account-specific environment variable names in config/accounts.json, then set those environment variables. Never commit credentials, account configuration, access tokens, or browser profile data.
@@ -37,6 +38,20 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    ```powershell
    python scripts/run_daily.py --prepare-only
    ```
+
+5. The unified entry point also supports the legacy automated draft workflow:
+
+   ~~~powershell
+   # Run both accounts using the legacy full draft pipeline
+   python scripts/run_daily.py --workflow drafts --accounts all
+
+   # Run one account only
+   python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon
+   ~~~
+
+   The default --workflow prepare keeps the feed-first workspace flow; --workflow drafts dispatches the literature-intensive multi-article draft workflow. The old run_dual_account_pipeline.py entry remains available for compatibility.
+
+6. Configure the OpenCode Go bridge location through the environment variable OPENCODE_GO_BRIDGE_DIR when the bridge module is not already importable by Python. Do not hard-code machine-specific bridge paths in repository scripts.
 
 5. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
 
@@ -83,6 +98,12 @@ python scripts/scheduled_dispatch.py issue --account <account-key> --expected-ac
 
 Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.json, set mode to the approved action, and enable the matching per-account flags only after verifying the account's actual permissions. A scheduler external to this repository can invoke the generated artifact at its due time with scheduled_dispatch.py execute. The approval is one-use, expires, and binds the account, media_id, source HTML, metadata, cover image, and body-image hashes. No operating-system scheduled task is installed automatically. See [WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md).
 
+## OpenCode model governance
+
+Existing Translator/Writer/Reviewer Worker calls use the shared OpenCode Go model catalogue and router. The catalogue refreshes once per process/project run and falls back to the last valid snapshot if the API is unavailable. Eligible free models are tried first; paid fallback remains disabled until exact model IDs and per-task cost ceilings are explicitly configured in the local, gitignored config/opencode_models_policy.json. The academic Translator runs before the Slot 1 Writer, saves hash-checked paragraph chunks and a full translation manifest, and requires a translation Reviewer PASS. Model usage is recorded in data/runtime/opencode/model_usage.jsonl.
+
+Set OPENCODE_GO_BRIDGE_DIR if needed. See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
+
 ## Tests
 
 ```powershell
@@ -90,4 +111,30 @@ python -m compileall -q scripts tests
 python -m unittest discover -s tests -v
 ```
 
-See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
+See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODEL_GOVERNANCE.md](docs/MODEL_GOVERNANCE.md), [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
+
+
+## Resumable daily draft runs
+
+Each account invocation creates a unique run directory and a durable manifest/state/event journal. The command prints the `run_id`; retain it so an interrupted run can be resumed explicitly.
+
+```powershell
+# Start a new run for one account
+python scripts/run_daily_draft.py --account guoke_lowcarbon
+
+# Resume the exact run (do not omit --resume-run or substitute a new run)
+python scripts/run_daily_draft.py --account guoke_lowcarbon --resume-run <run_id>
+
+# Equivalent unified entry point
+python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon --resume-run <run_id>
+```
+
+A resume is account-scoped; `--accounts all` is rejected with `--resume-run`. An exclusive process lease prevents two processes from resuming the same run. Completed stages are reused only when their input signatures and artifact hashes validate. Translator chunks, Writer slots and Reviewer jobs retain their OpenCode job IDs so recovery can reattach to the same job. Ambiguous WeChat draft creation outcomes stay blocked until the operator reconciles the account's draft box; no blind second create is allowed. The automated workflow still stops at saved drafts and never publishes or mass-sends. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for the run-state schema and live interruption test procedure.
+
+## Cross-account delivery safeguards
+
+The legacy two-account draft path now uses the same body renderer for both accounts, verifies that a cover CDN asset/file ID is not reused inside body image tags, persists a fingerprinted delivery intent before the non-idempotent WeChat save, and records per-account stage progress. Writer slot cache reuse requires matching input and output hashes rather than file existence/length alone.
+
+The daily scheduled batch accepts an explicit Python executable via `WECHAT_PYTHON`; otherwise it selects `py -3` or `python`. The Windows task uses bounded restarts and prevents overlapping instances.
+
+**Collection status is explicit:** after a confirmed draft save, the adapter selects the mapped native collection for each article through the authenticated WeChat editor, saves the draft and reopens it for exact read-back. The live editor selectors must first be configured in the local ignored `config/browser.json`; failures preserve the saved draft as `DRAFT_CREATED_COLLECTION_PENDING`. A successful read-back is reported as `DRAFT_CREATED_COLLECTION_CONFIGURED`, while public album visibility remains pending actual publication and a later album-list check. Inspect an existing multi-article editor read-only with `python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed`, then repair it without creating another draft with `python scripts/native_collection_assigner.py assign --account <account-key> --appmsgid <saved-appmsgid> --headed`. No publication or mass-send action is performed. See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).

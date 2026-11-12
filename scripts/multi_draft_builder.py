@@ -9,10 +9,22 @@ import os
 import json
 import re
 from pathlib import Path
+from typing import Optional
 from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 from scripts.collections import ensure_publication_footer
 from scripts.literature_typesetter import verify_grounding_assertions
+from scripts.delivery_safety import (
+    DeliveryOutcomeUnknown,
+    DeliverySafetyError,
+    DraftDeliveryLedger,
+    build_delivery_fingerprint,
+    validate_cover_is_not_in_body,
+)
+from scripts.native_collection_assigner import (
+    assign_native_collections_on_page,
+    build_collection_targets,
+)
 
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
@@ -109,7 +121,12 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                     f"Slot {idx+1} is missing pillar_id. Set it to one of the seven configured collection IDs; "
                     "the publisher will not guess a category."
                 )
-            content_html, _ = ensure_publication_footer(art_content, account_name, pillar_id)
+            content_html, collection_details = ensure_publication_footer(art_content, account_name, pillar_id)
+            validate_cover_is_not_in_body(
+                cover_file_id=fid,
+                cover_cdn_url=cdn,
+                article_html=content_html,
+            )
             art_for_dedup = {**art, "html_body": content_html}
             dedup_ignore_id = None if art.get("strict_zero_reuse", False) else update_appmsgid
             is_dup, dup_reason = check_duplicate(art_for_dedup, account_name, ignore_appmsgid=dedup_ignore_id)
@@ -124,12 +141,100 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "digest": art.get("digest", "")[:120],
                 "content": content_html,
                 "file_id": fid,
-                "cdn_url": cdn
+                "cdn_url": cdn,
+                "pillar_id": pillar_id,
+                "collection_details": collection_details,
             })
 
-        # 2. Native Multi-Article POST via in-page session
+        # 2. Resolve native album targets before creating the draft.
+        collection_targets = build_collection_targets(
+            account_name,
+            [{"title": item["title"], "pillar_id": item["pillar_id"]} for item in prepared_articles],
+        )
+
+        # 3. Persist intent before the non-idempotent remote create operation.
+        fingerprint = build_delivery_fingerprint(account_name, articles, update_appmsgid)
+        delivery_ledger = DraftDeliveryLedger()
+        delivery = delivery_ledger.begin(
+            account_name,
+            fingerprint,
+            details={
+                "article_count": len(prepared_articles),
+                "titles": [item["title"] for item in prepared_articles],
+                "pillar_ids": [item["pillar_id"] for item in prepared_articles],
+                "collection_targets": collection_targets,
+                "update_appmsgid": str(update_appmsgid) if update_appmsgid is not None else None,
+            },
+        )
+        if delivery["existing"]:
+            record = delivery["record"]
+            appmsgid = record.get("appmsgid")
+            state = record.get("state")
+            if state == "COLLECTION_CONFIGURED":
+                context.close()
+                return {
+                    "success": True,
+                    "account": account["display_name"],
+                    "appmsgid": appmsgid,
+                    "articles_count": len(prepared_articles),
+                    "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED",
+                    "collection_state": record.get("collection_state", "DRAFT_SELECTION_VERIFIED"),
+                    "native_album_membership": record.get("native_album_membership", "PENDING_PUBLICATION"),
+                    "collection_targets": record.get("collection_targets", collection_targets),
+                    "reused_delivery_record": True,
+                    "screenshot": record.get("screenshot"),
+                }
+            if appmsgid and state in {"DRAFT_CREATED", "COLLECTION_PENDING"}:
+                try:
+                    assignment = assign_native_collections_on_page(
+                        page, account_key=account_name,
+                        account_display_name=account["display_name"],
+                        appmsgid=str(appmsgid), token=token, targets=collection_targets,
+                    )
+                    record = delivery_ledger.transition(
+                        delivery["key"], "COLLECTION_CONFIGURED", **assignment,
+                        collection_targets=assignment["targets"],
+                        delivery_state="DRAFT_CREATED_COLLECTION_CONFIGURED",
+                    )
+                except Exception as exc:
+                    record = delivery_ledger.transition(
+                        delivery["key"], "COLLECTION_PENDING",
+                        collection_state="NATIVE_ASSIGNMENT_PENDING",
+                        collection_error=f"{type(exc).__name__}: {str(exc)[:500]}",
+                        delivery_state="DRAFT_CREATED_COLLECTION_PENDING",
+                    )
+                    print(f"[MultiDraft] Saved draft is preserved; native collection assignment remains pending: {exc}")
+                finally:
+                    context.close()
+                configured = record.get("collection_state") == "DRAFT_SELECTION_VERIFIED"
+                return {
+                    "success": True,
+                    "account": account["display_name"],
+                    "appmsgid": appmsgid,
+                    "articles_count": len(prepared_articles),
+                    "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED" if configured else "DRAFT_CREATED_COLLECTION_PENDING",
+                    "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
+                    "native_album_membership": record.get("native_album_membership", "PENDING_PUBLICATION"),
+                    "collection_targets": record.get("collection_targets", collection_targets),
+                    "reused_delivery_record": True,
+                    "screenshot": record.get("screenshot"),
+                }
+            context.close()
+            return {
+                "success": bool(appmsgid),
+                "account": account["display_name"],
+                "appmsgid": appmsgid,
+                "articles_count": len(prepared_articles),
+                "delivery_state": state or "UNKNOWN",
+                "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
+                "reused_delivery_record": True,
+                "screenshot": record.get("screenshot"),
+            }
+
+        # 3. Native Multi-Article POST via in-page session
         print(f"[MultiDraft] Injecting bundle of {len(prepared_articles)} articles into WeChat backend...")
-        save_res = page.evaluate("""async (payload) => {
+        try:
+            save_res = page.evaluate("""async (payload) => {
             const { tok, articles, update_id } = payload;
             const fd = new FormData();
             fd.append('token', tok);
@@ -164,37 +269,147 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             });
             return await resp.json();
         }""", {"tok": token, "articles": prepared_articles, "update_id": update_appmsgid})
+        except Exception as exc:
+            delivery_ledger.transition(delivery["key"], "OUTCOME_UNKNOWN", error=str(exc))
+            context.close()
+            raise DeliveryOutcomeUnknown(
+                "The WeChat create request ended without a trustworthy response. "
+                "Inspect the account draft box and reconcile the ledger before retrying."
+            ) from exc
 
         print(f"[MultiDraft] Ingest result: {save_res}")
-        if save_res.get("base_resp", {}).get("ret") != 0 and save_res.get("ret") != "0":
+        if not isinstance(save_res, dict):
+            delivery_ledger.transition(delivery["key"], "OUTCOME_UNKNOWN", response_type=type(save_res).__name__)
+            context.close()
+            raise DeliveryOutcomeUnknown("WeChat returned a non-object response; reconcile the draft box before retrying.")
+        ret = save_res.get("base_resp", {}).get("ret")
+        if ret is None:
+            ret = save_res.get("ret")
+        appmsgid = save_res.get("appMsgId")
+        if ret is None:
+            delivery_ledger.transition(
+                delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
+                error="WeChat response omitted both an explicit result code and a reliable create status",
+            )
+            context.close()
+            raise DeliveryOutcomeUnknown(
+                "WeChat response omitted its result code; reconcile the draft box before retrying."
+            )
+        if ret not in (0, "0"):
+            if appmsgid:
+                delivery_ledger.transition(
+                    delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
+                    appmsgid=str(appmsgid), error="WeChat response contains both an error code and an appMsgId",
+                )
+                context.close()
+                raise DeliveryOutcomeUnknown(
+                    "WeChat response is contradictory; reconcile the draft box before retrying."
+                )
+            delivery_ledger.transition(
+                delivery["key"], "REJECTED", response=save_res, error="WeChat explicitly rejected the request"
+            )
             context.close()
             raise RuntimeError(f"WeChat backend returned error on save: {save_res}")
 
-        appmsgid = save_res.get("appMsgId")
-        if appmsgid:
+        if not appmsgid:
+            delivery_ledger.transition(
+                delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
+                error="WeChat returned success without an appMsgId",
+            )
+            context.close()
+            raise DeliveryOutcomeUnknown(
+                "WeChat returned a success-like response without appMsgId; reconcile the draft box before retrying."
+            )
+
+        delivery_ledger.transition(
+            delivery["key"],
+            "COLLECTION_PENDING",
+            appmsgid=str(appmsgid),
+            collection_state="NATIVE_ASSIGNMENT_PENDING",
+            native_album_membership="PENDING_PUBLICATION",
+            collection_targets=collection_targets,
+            note="The draft is saved. Native collection selection must be performed and read back in the authenticated editor.",
+        )
+
+        # The remote draft ID is durable now. Collection assignment edits only this saved
+        # draft; a UI failure must never cause a second draft-create request.
+        collection_assignment = None
+        collection_error = None
+        try:
+            collection_assignment = assign_native_collections_on_page(
+                page, account_key=account_name,
+                account_display_name=account["display_name"],
+                appmsgid=str(appmsgid), token=token, targets=collection_targets,
+            )
+            delivery_ledger.transition(
+                delivery["key"], "COLLECTION_CONFIGURED", **collection_assignment,
+                appmsgid=str(appmsgid),
+                collection_targets=collection_assignment["targets"],
+                delivery_state="DRAFT_CREATED_COLLECTION_CONFIGURED",
+            )
+        except Exception as exc:
+            collection_error = f"{type(exc).__name__}: {str(exc)[:500]}"
+            delivery_ledger.transition(
+                delivery["key"], "COLLECTION_PENDING",
+                appmsgid=str(appmsgid),
+                collection_state="NATIVE_ASSIGNMENT_PENDING",
+                native_album_membership="PENDING_PUBLICATION",
+                collection_error=collection_error,
+                delivery_state="DRAFT_CREATED_COLLECTION_PENDING",
+            )
+            print(f"[MultiDraft] Draft saved; native collection assignment pending: {collection_error}")
+
+        configured = bool(collection_assignment)
+        ledger_state = "COLLECTION_CONFIGURED" if configured else "COLLECTION_PENDING"
+
+        # Local history update is secondary and must not demote a configured draft.
+        try:
             record_draft_batch(account_name, articles, appmsgid)
+        except Exception as exc:
+            delivery_ledger.transition(
+                delivery["key"], ledger_state, history_ledger_error=str(exc)
+            )
+            print(f"[MultiDraft] Draft is saved, but local history ledger update failed: {exc}")
 
-        # 3. Navigate to draft box and capture verification screenshot
+        # 4. Screenshot is diagnostic only; failure must not turn a saved draft into a failed delivery.
         list_url = f"https://mp.weixin.qq.com/cgi-bin/appmsg?begin=0&count=10&type=77&action=list_card&token={token}&lang=zh_CN"
-        page.goto(list_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(4000)
+        shot_dest = Path("data/runtime/delivery_screenshots") / f"{account_name}_{appmsgid}.png"
+        screenshot_path = None
+        cards_summary = []
+        try:
+            shot_dest.parent.mkdir(parents=True, exist_ok=True)
+            page.goto(list_url, wait_until="domcontentloaded")
+            page.wait_for_timeout(4000)
+            page.screenshot(path=str(shot_dest))
+            screenshot_path = str(shot_dest)
+            cards_summary = page.evaluate("""() => {
+                return Array.from(document.querySelectorAll('.appmsg-card, .weui-desktop-card, .appmsg_card_wrp')).map(c => c.innerText.trim());
+            }""")
+        except Exception as exc:
+            print(f"[MultiDraft] Optional draft-box screenshot/summary failed: {exc}")
+        finally:
+            context.close()
 
-        shot_dest = Path(f"C:/Users/Administrator/.gemini/antigravity/brain/f9c3db32-8c7f-4c6c-96af-c28d6ae391ed/{account_name}_multi_draft_verified.png")
-        page.screenshot(path=str(shot_dest))
-        print(f"[MultiDraft] Multi-article draft card screenshot saved: {shot_dest}")
-
-        cards_summary = page.evaluate("""() => {
-            return Array.from(document.querySelectorAll('.appmsg-card, .weui-desktop-card, .appmsg_card_wrp')).map(c => c.innerText.trim());
-        }""")
-
-        context.close()
+        delivery_ledger.transition(
+            delivery["key"], ledger_state, screenshot=screenshot_path,
+            draft_box_observed=bool(cards_summary),
+        )
         return {
             "success": True,
             "account": account["display_name"],
             "appmsgid": appmsgid,
             "articles_count": len(prepared_articles),
-            "screenshot": str(shot_dest),
-            "backend_cards": cards_summary
+            "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED" if configured else "DRAFT_CREATED_COLLECTION_PENDING",
+            "collection_state": (
+                collection_assignment["collection_state"] if configured else "NATIVE_ASSIGNMENT_PENDING"
+            ),
+            "native_album_membership": "PENDING_PUBLICATION",
+            "collection_targets": (
+                collection_assignment["targets"] if configured else collection_targets
+            ),
+            "collection_error": collection_error,
+            "screenshot": screenshot_path,
+            "backend_cards": cards_summary,
         }
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 .env
 config/accounts.json
+config/collections.json
 data/
 work/
 __pycache__/
@@ -11,6 +12,7 @@ htmlcov/
 *.log
 config/browser.json
 config/schedule.json
+config/opencode_models_policy.json
 scratch/
 *.png
 *.html
