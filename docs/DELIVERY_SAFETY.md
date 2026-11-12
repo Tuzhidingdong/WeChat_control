@@ -41,6 +41,14 @@ Copy `config/browser.example.json` to the ignored `config/browser.json`. Run `br
 
 Set `collection_unassigned_text` to the exact unassigned label shown by that account. Do not copy CSS selectors from another account or third-party tutorials. The adapter refuses to proceed if a selector is missing or ambiguous.
 
+Inspect the exact saved multi-article editor first (read-only; it does not save or change content):
+
+```powershell
+python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed
+```
+
+The output lists visible editor control candidates and indicates whether a generated CSS selector is unique. If the collection search/result/confirm controls are hidden, open the collection picker manually in the visible editor, inspect again, and then write the verified selectors to local `config/browser.json`.
+
 A saved draft can be repaired without rerunning content generation or creating a second draft:
 
 ```powershell
