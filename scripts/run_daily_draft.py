@@ -625,6 +625,11 @@ def run_daily_pipeline(
     force_fresh_harvest: bool = False,
     resume_run: Optional[str] = None,
 ):
+    if not use_workers:
+        raise ResumeError(
+            "The resumable daily draft pipeline requires the governed OpenCode Worker path; "
+            "--no-workers is rejected before source acquisition or media upload."
+        )
     run_root = Path("data/daily_runs")
     is_resume = bool(resume_run)
     if resume_run:
@@ -681,7 +686,7 @@ def run_daily_pipeline(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--account", default="guoke_lowcarbon", help="Account identifier")
-    parser.add_argument("--no-workers", action="store_true", help="Skip OpenCode worker generation")
+    parser.add_argument("--no-workers", action="store_true", help="Deprecated fail-closed option; the resumable pipeline requires governed Workers")
     parser.add_argument("--update-appmsgid", default=None, help="Optional existing draft appmsgid to update in-place")
     parser.add_argument("--force-fresh-harvest", action="store_true", help="Force live Stage 1 discovery")
     parser.add_argument("--resume-run", default=None, help="Explicit run_id or exact run directory to resume")
