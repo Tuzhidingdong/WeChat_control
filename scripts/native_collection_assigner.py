@@ -121,6 +121,7 @@ def _current_article(page, selectors: dict, target: dict) -> None:
         raise NativeCollectionAssignmentError(f"Article navigation is not visible for slot {target['slot']}.")
     matches.click(timeout=8000)
     title_selector = selectors.get("title", "")
+    page.locator(title_selector).wait_for(state="visible", timeout=10000)
     _one_visible(page, title_selector, "title")
     page.wait_for_function(
         """({selector, expected}) => {
@@ -157,7 +158,11 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
         )
 
     _one_visible(page, selectors.get("collection_open", ""), "collection_open").click(timeout=8000)
-    search = _one_visible(page, selectors.get("collection_search", ""), "collection_search")
+    search_selector = selectors.get("collection_search", "")
+    if not search_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_search.")
+    page.locator(search_selector).wait_for(state="visible", timeout=10000)
+    search = _one_visible(page, search_selector, "collection_search")
     search.fill(expected, timeout=8000)
 
     option_selector = selectors.get("collection_option", "")
@@ -174,7 +179,11 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
             f"Collection option {expected!r} must match exactly one visible result; matched={len(exact_matches)}."
         )
     exact_matches[0].click(timeout=8000)
-    _one_visible(page, selectors.get("collection_confirm", ""), "collection_confirm").click(timeout=8000)
+    confirm_selector = selectors.get("collection_confirm", "")
+    if not confirm_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_confirm.")
+    page.locator(confirm_selector).wait_for(state="visible", timeout=10000)
+    _one_visible(page, confirm_selector, "collection_confirm").click(timeout=8000)
     page.wait_for_timeout(250)
     observed = _read_selected_collection(page, selectors)
     if observed != expected:
@@ -188,8 +197,10 @@ def _open_collection_settings(page, selectors: dict, target: dict) -> None:
     """Follow the confirmed UI path: Next -> More Settings -> Collection."""
     next_selector = selectors.get("collection_next_step") or ':text-is("下一步")'
     more_selector = selectors.get("more_settings") or ':text-is("更多设置")'
+    page.locator(next_selector).wait_for(state="visible", timeout=10000)
     next_step = _one_visible(page, next_selector, "collection_next_step")
     next_step.click(timeout=8000)
+    page.locator(more_selector).wait_for(state="visible", timeout=10000)
     more_settings = _one_visible(page, more_selector, "more_settings")
     more_settings.click(timeout=8000)
     collection_selector = selectors.get("collection_open", "")
