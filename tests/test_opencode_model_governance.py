@@ -220,7 +220,7 @@ class FakeTranslationWorkerClient:
             target = Path(target_match.group(1))
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
-                "TRANSLATION_STATUS: PASS\n\nAll mocked checks passed.\n",
+                f"TRANSLATION_STATUS: {self.translation_status}\n\nMocked translation review.\n",
                 encoding="utf-8",
             )
         return {"job_id": f"test-job-{len(self.calls)}"}
