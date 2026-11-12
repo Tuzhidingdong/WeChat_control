@@ -106,6 +106,37 @@ _TRANSLATION_NUMBER_RE = re.compile(
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
+WRITER_PROMPT_VERSION = "wechat-writer-v2"
+
+
+def _slot_cache_signature(
+    slot_info: dict,
+    paper_bundle_path: Path | None,
+    full_translation_path: Path | None,
+    translated_captions_path: Path | None,
+    figures_cdn_map: dict[int, str] | None,
+    writer_model_ids: list[str],
+) -> str:
+    """Fingerprint every input that can change a Writer slot's content."""
+    def file_hash(path: Path | None) -> str | None:
+        if path is None or not path.is_file():
+            return None
+        return _sha256_bytes(path.read_bytes())
+
+    payload = {
+        "prompt_version": WRITER_PROMPT_VERSION,
+        "slot_info": slot_info,
+        "paper_bundle_sha256": file_hash(paper_bundle_path),
+        "translation_sha256": file_hash(full_translation_path),
+        "captions_sha256": file_hash(translated_captions_path),
+        "figures_cdn_map": figures_cdn_map or {},
+        "writer_model_ids": writer_model_ids,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
+    return _sha256_bytes(encoded.encode("utf-8"))
+
+
+
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1095,19 +1126,42 @@ def orchestrate_daily_bundle(
     print(f"\n[Orchestrator] Starting dual-worker generation in {target_dir}...")
     for idx, item in enumerate(bundle_plan, 1):
         slot_file = target_dir / f"slot{idx}.md"
+        slot_manifest_path = target_dir / f"slot{idx}.manifest.json"
         req = 1500 if idx == 1 else 1000
-        if slot_file.exists():
-            content = slot_file.read_text(encoding="utf-8", errors="ignore")
-            cn_count = count_chinese_chars(content)
-            if cn_count >= req and "# " in content:
-                print(f"  [Orchestrator] Slot {idx} already authored ({cn_count} Chinese chars >= {req}). Reusing existing draft.")
+        slot_signature = _slot_cache_signature(
+            item,
+            paper_bundle_path if idx == 1 else None,
+            full_translation_path if idx == 1 else None,
+            translated_captions_path if idx == 1 else None,
+            figures_cdn_map if idx == 1 else None,
+            [candidate["model_id"] for candidate in routes["writer"]],
+        )
+        if slot_file.is_file() and slot_manifest_path.is_file():
+            try:
+                slot_manifest = json.loads(slot_manifest_path.read_text(encoding="utf-8"))
+                content = slot_file.read_text(encoding="utf-8")
+                cn_count = count_chinese_chars(content)
+                output_hash = _sha256_bytes(slot_file.read_bytes())
+                cache_valid = (
+                    slot_manifest.get("input_signature") == slot_signature
+                    and slot_manifest.get("output_sha256") == output_hash
+                    and cn_count >= req
+                    and "# " in content
+                    and slot_manifest.get("validation_status") == "WRITER_OUTPUT_VALID"
+                )
+            except (OSError, ValueError, json.JSONDecodeError):
+                cache_valid = False
+                cn_count = 0
+            if cache_valid:
+                print(f"  [Orchestrator] Slot {idx} verified cache reused ({cn_count} Chinese chars; signature and output hash match).")
                 results["slots"].append({
                     "success": True,
-                    "job_id": "cached_disk",
-                    "model": None,
+                    "job_id": slot_manifest.get("job_id", "cached_disk"),
+                    "model": slot_manifest.get("model_id"),
                     "terminal_state": "completed",
                     "output_file": str(slot_file),
-                    "usage": {}
+                    "usage": {},
+                    "reused_cache": True,
                 })
                 continue
 
@@ -1128,6 +1182,25 @@ def orchestrate_daily_bundle(
         results["slots"].append(writer_res)
         if not writer_res.get("success"):
             raise RuntimeError(f"[Option A Abort] Authorized Writer models exhausted for Slot {idx}: {writer_res.get('error')}")
+        if not slot_file.is_file():
+            raise RuntimeError(f"[Writer Output Missing] Slot {idx} reported success but output file is absent.")
+        output_text = slot_file.read_text(encoding="utf-8")
+        output_chars = count_chinese_chars(output_text)
+        if output_chars < req or "# " not in output_text:
+            raise RuntimeError(f"[Writer Output Invalid] Slot {idx} failed deterministic structure/length validation.")
+        _atomic_write_json(
+            slot_manifest_path,
+            {
+                "slot": idx,
+                "input_signature": slot_signature,
+                "output_sha256": _sha256_bytes(slot_file.read_bytes()),
+                "prompt_version": WRITER_PROMPT_VERSION,
+                "model_id": writer_res.get("model"),
+                "job_id": writer_res.get("job_id"),
+                "validation_status": "WRITER_OUTPUT_VALID",
+                "chinese_char_count": output_chars,
+            },
+        )
         
     print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance...")
     rev_res = run_free_reviewer_worker(
