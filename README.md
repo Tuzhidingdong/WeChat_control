@@ -104,9 +104,9 @@ python -m unittest discover -s tests -v
 See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODEL_GOVERNANCE.md](docs/MODEL_GOVERNANCE.md), [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
 
 
-## Resumable daily draft runs
+## Legacy per-account pipeline runs (internal recovery utility)
 
-Each account invocation creates a unique run directory and a durable manifest/state/event journal. The command prints the `run_id`; retain it so an interrupted run can be resumed explicitly.
+`scripts/run_daily_draft.py` remains the internal per-account pipeline component. The supported dual-account workflow is `python scripts/run_autonomous.py`; do not launch the per-account script as a competing top-level controller. The examples below are for isolated compatibility/recovery work only.
 
 ```powershell
 # Start a new run for one account
