@@ -172,8 +172,9 @@ class ModelRouterTests(unittest.TestCase):
 
 
 class FakeTranslationWorkerClient:
-    def __init__(self):
+    def __init__(self, translation_status="PASS"):
         self.calls = []
+        self.translation_status = translation_status
 
     def start_worker(
         self,
@@ -354,6 +355,57 @@ class TranslationWorkerTests(unittest.TestCase):
                         source_path.read_bytes()
                     ),
                 )
+
+
+    def test_translation_reviewer_fail_blocks_complete_package(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from scripts import worker_orchestrator
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paper_dir = root / "run" / "paper"
+            paper_dir.mkdir(parents=True)
+            source_path = paper_dir / "full_text_extracted.md"
+            source_path.write_text(
+                "The capacity was 245 mAh g-1 at 25 °C.\n",
+                encoding="utf-8",
+            )
+            bundle_path = paper_dir / "full_paper_bundle.json"
+            bundle_path.write_text(
+                json.dumps({"meta": {}, "figures": []}),
+                encoding="utf-8",
+            )
+            client = FakeTranslationWorkerClient(translation_status="FAIL")
+            candidate = {
+                "model_id": "test-model",
+                "pricing_class": "free",
+                "estimated_cost_usd": 0.0,
+            }
+            with (
+                patch.object(
+                    worker_orchestrator,
+                    "core",
+                    SimpleNamespace(CLIENT=client),
+                    create=True,
+                ),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+            ):
+                result = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test",
+                )
+            self.assertFalse(result["success"])
+            manifest = json.loads(
+                Path(result["manifest_path"]).read_text(encoding="utf-8")
+            )
+            self.assertFalse(manifest["complete"])
+            self.assertEqual(manifest["review_status"], "FAIL")
 
 
 if __name__ == "__main__":
