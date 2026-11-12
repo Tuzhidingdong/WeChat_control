@@ -111,7 +111,7 @@ Every OpenCode Go Worker call uses the project-wide Model Governance layer:
 - **Role separation:** Translator, Writer, Reviewer, Recovery and Classification share the same catalogue/router/usage modules with role-specific token estimates and capability filters.
 - **Usage ledger:** record model ID, role, job ID, state, elapsed time, catalogue source, estimated cost and Worker usage. Never log prompts or credentials.
 
-The legacy Writer and Reviewer workers now use the shared router. Translator and the full Pipeline Orchestrator remain staged work; they must use the same router when implemented.
+Translator, Writer and Reviewer all use the shared live model catalogue and role-specific free-first router. The full translation pipeline and `run_autonomous.py` controller are implemented; their qualification status must be based on current CI and local end-to-end evidence.
 
 Local configuration: copy config/opencode_models_policy.example.json to the gitignored config/opencode_models_policy.json. See docs/MODEL_GOVERNANCE.md.
 
@@ -223,8 +223,9 @@ Remaining qualification limits:
 
 ## Daily Scheduled Execution & Safety Invariant
 
-- **Script**: `scripts/run_daily_draft.bat` and `scripts/run_daily_draft.py`.
-- **Controller startup**: The user explicitly starts `python scripts/run_autonomous.py`. It is not registered with Windows Task Scheduler and does not run in the background.
+- **Supported entry point**: The user explicitly starts `python scripts/run_autonomous.py` once for the dual-account workflow.
+- **Legacy per-account entry point**: `scripts/run_daily_draft.py` remains an internal pipeline component and recovery utility; do not use it as the overall dual-account controller.
+- **No scheduler**: The autonomous controller is foreground-only and is not registered with Windows Task Scheduler.
 - **Draft-only invariant**: The supported workflow stops after the saved draft and configured collection selections are verified. Do not publish to the public account, schedule publication, or mass-send under any circumstances.
 
 ---
@@ -238,8 +239,9 @@ Whenever scripts, models, configs, or skill documentation are updated, commit an
 ## Resumable daily workflow (mandatory)
 
 - A normal invocation creates a new unique account-scoped run under `data/daily_runs/YYYY-MM-DD/<account_key>/<run_id>/`.
-- When a run stops or fails, do not start a new run merely to continue it. Read its `run_manifest.json` and `run_state.json`, then resume the exact run with `python scripts/run_daily_draft.py --account <account-key> --resume-run <run_id-or-exact-run-directory>`.
-- The unified entry point is `python scripts/run_daily.py --workflow drafts --accounts <account-key> --resume-run <run_id>`. The dual-account wrapper accepts the same option only when exactly one account is selected. Never combine `--resume-run` with `--accounts all`.
+- When the controller stops or fails, restart `python scripts/run_autonomous.py`; it discovers and resumes the single incomplete Controller Run automatically.
+- If multiple incomplete Controller Runs exist, specify `--resume-run <exact-controller-run-directory>`.
+- The Controller resumes the original account-scoped `PipelineRunStore` IDs internally. Do not launch `run_daily_draft.py`, `run_daily.py`, or the dual-account wrapper as a competing top-level controller.
 - Resume reuses a stage only when its input signature and every recorded output hash/size match. A stage status without valid artifacts is not sufficient. Dedupe/preflight always reruns against the current history ledger.
 - Translation chunks, translation review, Writer slots and final Reviewer jobs persist input signatures and OpenCode job IDs. Reattach to the exact nonterminal job; never dispatch a duplicate merely because the supervisor process exited or a polling timeout occurred. A `starting` record without a job ID is an ambiguous dispatch and requires bridge reconciliation.
 - The remote WeChat draft ledger is authoritative for create operations. `SUBMITTING` / `OUTCOME_UNKNOWN` blocks another create until the operator reconciles the correct account's draft box. If appmsgid is known, resume only the post-save action against that draft. Do not recreate an already saved bundle.
