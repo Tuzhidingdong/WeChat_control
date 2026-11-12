@@ -184,7 +184,20 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
         raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_confirm.")
     page.locator(confirm_selector).wait_for(state="visible", timeout=10000)
     _one_visible(page, confirm_selector, "collection_confirm").click(timeout=8000)
-    page.wait_for_timeout(250)
+    selected_selector = selectors.get("collection_selected", "")
+    if not selected_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_selected.")
+    page.wait_for_function(
+        """({selector, expected}) => {
+          const nodes = [...document.querySelectorAll(selector)];
+          if (nodes.length !== 1) return false;
+          const el = nodes[0];
+          const value = ("value" in el ? el.value : (el.innerText || el.textContent || ""));
+          return String(value).replace(/\\s+/g, " ").trim() === expected;
+        }""",
+        {"selector": selected_selector, "expected": expected},
+        timeout=10000,
+    )
     observed = _read_selected_collection(page, selectors)
     if observed != expected:
         raise NativeCollectionAssignmentError(
