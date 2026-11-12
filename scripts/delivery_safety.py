@@ -36,14 +36,14 @@ def _normalized_asset_url(value: str) -> str:
 
 def extract_body_image_urls(article_html: str) -> set[str]:
     urls: set[str] = set()
-    for match in re.finditer(r"<img\\b([^>]*)>", article_html or "", re.IGNORECASE):
+    for match in re.finditer(r"<img\b([^>]*)>", article_html or "", re.IGNORECASE):
         attrs = match.group(1)
-        src = re.search(r"""\\bsrc\\s*=\\s*["']([^"']+)["']""", attrs, re.IGNORECASE)
+        src = re.search(r"""\bsrc\s*=\s*["']([^"']+)["']""", attrs, re.IGNORECASE)
         if src:
             normalized = _normalized_asset_url(src.group(1))
             if normalized:
                 urls.add(normalized)
-        srcset = re.search(r"""\\bsrcset\\s*=\\s*["']([^"']+)["']""", attrs, re.IGNORECASE)
+        srcset = re.search(r"""\bsrcset\s*=\s*["']([^"']+)["']""", attrs, re.IGNORECASE)
         if srcset:
             for candidate in srcset.group(1).split(","):
                 normalized = _normalized_asset_url(candidate.strip().split()[0])
@@ -69,7 +69,7 @@ def validate_cover_is_not_in_body(
         raise DeliverySafetyError("Cover CDN asset is also referenced by a body <img>.")
     # Also catch a body image whose URL embeds the media file ID under another CDN path.
     file_id = str(cover_file_id).strip()
-    for match in re.finditer(r"<img\\b([^>]*)>", article_html or "", re.IGNORECASE):
+    for match in re.finditer(r"<img\b([^>]*)>", article_html or "", re.IGNORECASE):
         attrs = html.unescape(match.group(1))
         if file_id and re.search(r"(?<![A-Za-z0-9])" + re.escape(file_id) + r"(?![A-Za-z0-9])", attrs):
             raise DeliverySafetyError("Cover WeChat file ID is referenced by a body <img>.")
@@ -117,9 +117,9 @@ class DraftDeliveryLedger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=f".{self.path.name}.", suffix=".tmp", dir=str(self.path.parent))
         try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\\n") as stream:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
                 json.dump(data, stream, ensure_ascii=False, indent=2)
-                stream.write("\\n")
+                stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
