@@ -273,21 +273,65 @@ def _pipeline_run_dir(account_key: str, pipeline_run_id: str) -> Path:
     return ROOT / "data" / "daily_runs" / date / account_key / pipeline_run_id
 
 
-def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeout_seconds: int) -> list[dict[str, Any]]:
-    from scripts import worker_orchestrator
+def _collect_worker_receipts(
+    pipeline_run_dirs: Iterable[Path],
+    pending_ledger_path: Path | None = None,
+    project_root: Path = ROOT,
+) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """Find unconfirmed receipts in Pipeline folders and the global Worker ledger.
+
+    Translator artifacts are stored beside the paper translation package, which
+    may be outside data/daily_runs. The append-only pending ledger is therefore
+    the authoritative cross-directory index.
+    """
+    root = project_root.resolve()
     receipts: dict[str, tuple[Path, dict[str, Any]]] = {}
+
+    def add_receipt(receipt_path: Path, expected_job_id: str | None = None) -> None:
+        try:
+            resolved = receipt_path.expanduser().resolve()
+            if not resolved.is_relative_to(root):
+                return
+            receipt = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            return
+        job_id = str(receipt.get("job_id") or "")
+        if not job_id or (expected_job_id and job_id != str(expected_job_id)):
+            return
+        if receipt.get("artifact_state") == "ARTIFACT_READY_UNCONFIRMED":
+            receipts[job_id] = (resolved, receipt)
+
     for pipeline_dir in pipeline_run_dirs:
         if not pipeline_dir.is_dir():
             continue
         for receipt_path in pipeline_dir.rglob("*.worker_result.json"):
-            try:
-                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            job_id = receipt.get("job_id")
-            if job_id and receipt.get("artifact_state") == "ARTIFACT_READY_UNCONFIRMED":
-                receipts[str(job_id)] = (receipt_path, receipt)
+            add_receipt(receipt_path)
 
+    ledger = pending_ledger_path or (root / "data" / "runtime" / "opencode" / "pending_worker_jobs.jsonl")
+    if ledger.is_file():
+        try:
+            lines = ledger.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            receipt_value = record.get("receipt_path")
+            job_id = record.get("job_id")
+            if receipt_value and job_id:
+                receipt_path = Path(receipt_value)
+                if not receipt_path.is_absolute():
+                    receipt_path = root / receipt_path
+                add_receipt(receipt_path, str(job_id))
+
+    return receipts
+
+
+def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeout_seconds: int) -> list[dict[str, Any]]:
+    from scripts import worker_orchestrator
+    receipts = _collect_worker_receipts(pipeline_run_dirs)
     results = []
     for job_id, (receipt_path, receipt) in receipts.items():
         deadline = time.monotonic() + max(0, timeout_seconds)

@@ -186,9 +186,11 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
 
 def _open_collection_settings(page, selectors: dict, target: dict) -> None:
     """Follow the confirmed UI path: Next -> More Settings -> Collection."""
-    next_step = _one_visible(page, selectors.get("collection_next_step", ""), "collection_next_step")
+    next_selector = selectors.get("collection_next_step") or ':text-is("下一步")'
+    more_selector = selectors.get("more_settings") or ':text-is("更多设置")'
+    next_step = _one_visible(page, next_selector, "collection_next_step")
     next_step.click(timeout=8000)
-    more_settings = _one_visible(page, selectors.get("more_settings", ""), "more_settings")
+    more_settings = _one_visible(page, more_selector, "more_settings")
     more_settings.click(timeout=8000)
     collection_selector = selectors.get("collection_open", "")
     if not collection_selector:
@@ -251,8 +253,7 @@ def assign_native_collections_on_page(
     config = read_json(config_path)
     selectors = config.get("selectors", {})
     required = (
-        "account_name", "title", "collection_article_item", "collection_next_step",
-        "more_settings", "collection_open",
+        "account_name", "title", "collection_article_item", "collection_open",
         "collection_search", "collection_option", "collection_confirm", "collection_selected",
         "save_draft",
     )

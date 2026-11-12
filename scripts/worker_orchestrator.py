@@ -1229,7 +1229,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                         artifact_receipt = consume_worker_artifact(
                             output_file, role="writer", model_id=model_id,
                             input_signature=resume_signature or "", job_id=job_id,
-                            remote_job_state=st,
+                            remote_job_state=st, session_id=worker_session_id,
                         )
                     break
                 if artifact_receipt and file_ok:

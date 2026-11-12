@@ -143,6 +143,37 @@ class NativeCollectionAssignerTests(unittest.TestCase):
         }, {"slot": 1})
         self.assertEqual(events, ["click:next", "click:more", "wait:collection"])
 
+    def test_confirmed_default_labels_are_used_when_local_selectors_are_blank(self):
+        from scripts.native_collection_assigner import _open_collection_settings
+
+        events = []
+        class Locator:
+            def __init__(self, selector):
+                self.selector = selector
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def is_enabled(self):
+                return True
+            def click(self, **_kwargs):
+                events.append(self.selector)
+            def wait_for(self, **_kwargs):
+                events.append("wait:" + self.selector)
+
+        class Page:
+            def locator(self, selector):
+                return Locator(selector)
+
+        _open_collection_settings(Page(), {
+            "collection_next_step": "",
+            "more_settings": "",
+            "collection_open": "collection",
+        }, {"slot": 1})
+        self.assertEqual(events, [
+            ':text-is("下一步")', ':text-is("更多设置")', "wait:collection"
+        ])
+
     def test_collection_settings_missing_selector_fails_closed(self):
         from scripts.native_collection_assigner import _open_collection_settings
 
