@@ -232,7 +232,7 @@ Whenever scripts, models, configs, or skill documentation are updated, commit an
 - A fingerprinted delivery ledger is written before the WeChat save request. Ambiguous responses block retries until draft-box reconciliation; confirmed draft IDs are reused rather than creating duplicates.
 - The per-account run journal records stage transitions and marks a still-running stage as interrupted on the next invocation. This is not yet a full stage-resume engine.
 - Writer slot reuse requires a matching input signature and output hash; an old file passing only length checks is not reusable.
-- **Native collection assignment is not yet implemented.** The current code inserts a public album link only. It must report `DRAFT_CREATED_COLLECTION_PENDING`; do not claim the draft is in the native album until the editor action and album read-back verification have succeeded.
+- Native draft collection assignment uses `scripts/native_collection_assigner.py` after a confirmed save: choose the exact mapped collection for each article in the authenticated editor, save, reopen the same draft, and read each selection back. Live selectors must be configured from `inspect-editor` in local `config/browser.json`; missing/ambiguous selectors keep the already-saved draft pending and never trigger a second create. `DRAFT_SELECTION_VERIFIED` means persisted draft-editor selection only; public album visibility remains `PENDING_PUBLICATION` until publication and a separate album-list read-back.
 - The scheduled batch honors `WECHAT_PYTHON`, and Task Scheduler uses bounded retries/overlap prevention.
 
 See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).
