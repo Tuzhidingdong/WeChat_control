@@ -9,6 +9,7 @@ import re
 import tempfile
 from pathlib import Path
 from datetime import datetime
+from contextlib import contextmanager
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -103,6 +104,25 @@ class DraftDeliveryLedger:
     def __init__(self, path: str | Path = "data/runtime/draft_delivery_ledger.json"):
         self.path = Path(path)
 
+    @contextmanager
+    def _locked(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_suffix(self.path.suffix + ".lock")
+        try:
+            descriptor = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError as exc:
+            raise DeliverySafetyError(
+                f"Draft delivery ledger is locked by another process: {lock_path}"
+            ) from exc
+        try:
+            os.close(descriptor)
+            yield
+        finally:
+            try:
+                lock_path.unlink()
+            except FileNotFoundError:
+                pass
+
     def _read(self) -> dict:
         if not self.path.exists():
             return {"version": 1, "deliveries": {}}
@@ -132,37 +152,39 @@ class DraftDeliveryLedger:
             raise
 
     def begin(self, account_key: str, fingerprint: str, details: dict | None = None) -> dict:
-        data = self._read()
-        key = f"{account_key}:{fingerprint}"
-        existing = data["deliveries"].get(key)
-        if existing:
-            state = existing.get("state")
-            if state in {"SUBMITTING", "OUTCOME_UNKNOWN"}:
-                raise DeliveryOutcomeUnknown(
-                    f"Previous draft submission for {account_key} has state {state}; "
-                    "inspect the WeChat draft box and reconcile this delivery before retrying."
-                )
-            if state in {"DRAFT_CREATED", "COLLECTION_PENDING", "DELIVERY_COMPLETE"}:
-                return {"existing": True, "record": existing, "key": key}
-        record = {
-            "account_key": account_key,
-            "fingerprint": fingerprint,
-            "state": "SUBMITTING",
-            "details": details or {},
-        }
-        data["deliveries"][key] = record
-        self._write(data)
-        return {"existing": False, "record": record, "key": key}
+        with self._locked():
+            data = self._read()
+            key = f"{account_key}:{fingerprint}"
+            existing = data["deliveries"].get(key)
+            if existing:
+                state = existing.get("state")
+                if state in {"SUBMITTING", "OUTCOME_UNKNOWN"}:
+                    raise DeliveryOutcomeUnknown(
+                        f"Previous draft submission for {account_key} has state {state}; "
+                        "inspect the WeChat draft box and reconcile this delivery before retrying."
+                    )
+                if state in {"DRAFT_CREATED", "COLLECTION_PENDING", "DELIVERY_COMPLETE"}:
+                    return {"existing": True, "record": existing, "key": key}
+            record = {
+                "account_key": account_key,
+                "fingerprint": fingerprint,
+                "state": "SUBMITTING",
+                "details": details or {},
+            }
+            data["deliveries"][key] = record
+            self._write(data)
+            return {"existing": False, "record": record, "key": key}
 
     def transition(self, key: str, state: str, **fields) -> dict:
-        data = self._read()
-        if key not in data["deliveries"]:
-            raise DeliverySafetyError(f"Unknown delivery ledger key: {key}")
-        record = data["deliveries"][key]
-        record.update(fields)
-        record["state"] = state
-        self._write(data)
-        return record
+        with self._locked():
+            data = self._read()
+            if key not in data["deliveries"]:
+                raise DeliverySafetyError(f"Unknown delivery ledger key: {key}")
+            record = data["deliveries"][key]
+            record.update(fields)
+            record["state"] = state
+            self._write(data)
+            return record
 
 
 
