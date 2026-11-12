@@ -223,3 +223,16 @@ Remaining qualification limits:
 
 Repository: `https://github.com/Tuzhidingdong/WeChat_control.git`
 Whenever scripts, models, configs, or skill documentation are updated, commit and push to Git.
+
+
+## Draft delivery correctness (current branch)
+
+- Both accounts share the same `render_wechat.py` body style; only account-specific collection links and native profile cards may differ.
+- The draft adapter rejects a cover CDN resource or WeChat file ID reused in a body image.
+- A fingerprinted delivery ledger is written before the WeChat save request. Ambiguous responses block retries until draft-box reconciliation; confirmed draft IDs are reused rather than creating duplicates.
+- The per-account run journal records stage transitions and marks a still-running stage as interrupted on the next invocation. This is not yet a full stage-resume engine.
+- Writer slot reuse requires a matching input signature and output hash; an old file passing only length checks is not reusable.
+- **Native collection assignment is not yet implemented.** The current code inserts a public album link only. It must report `DRAFT_CREATED_COLLECTION_PENDING`; do not claim the draft is in the native album until the editor action and album read-back verification have succeeded.
+- The scheduled batch honors `WECHAT_PYTHON`, and Task Scheduler uses bounded retries/overlap prevention.
+
+See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).
