@@ -99,7 +99,7 @@ def _record_model_attempt(
 
 TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v1"
 _TRANSLATION_NUMBER_RE = re.compile(
-    r"(?<![A-Za-z])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?%?(?![A-Za-z])"
+    r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?%?"
 )
 
 
@@ -617,6 +617,8 @@ def run_free_writer_worker(
     preferred_model: str | None = None,
     paper_bundle_path: Path | None = None,
     figures_cdn_map: dict[int, str] | None = None,
+    full_translation_path: Path | None = None,
+    translated_captions_path: Path | None = None,
     timeout_seconds: int = 360,
     model_candidates: list[dict] | None = None,
     catalog_source: str = "unknown",
@@ -638,6 +640,17 @@ def run_free_writer_worker(
     candidate_map = {item["model_id"]: item for item in model_candidates}
 
     slot_num = slot_info.get("slot", 1)
+    if slot_num == 1 and paper_bundle_path:
+        if (
+            full_translation_path is None
+            or not full_translation_path.is_file()
+            or translated_captions_path is None
+            or not translated_captions_path.is_file()
+        ):
+            return {
+                "success": False,
+                "error": "A QC-passed full translation and figure-caption translation are mandatory for academic deep-read writing.",
+            }
     slot_type = slot_info.get("slot_type", "header")
     topic = slot_info.get("topic_name", "")
     micro_tags = slot_info.get("micro_tags", {})
@@ -660,11 +673,6 @@ def run_free_writer_worker(
                 f"    Original English Caption (MUST translate 1:1 by subpanel letter without omission or invention):\n"
                 f"    \"{en_cap}\""
             )
-        full_md_file = paper_bundle_path.parent / "full_text_extracted.md"
-        full_text_content = ""
-        if full_md_file.exists():
-            full_text_content = full_md_file.read_text(encoding="utf-8")[:32000]
-
         stage2_grounding_block = (
             f"\nMANDATORY STAGE 2 & STAGE 3 GROUND-TRUTH LITERATURE REQUIREMENTS (SLOT 1):\n"
             f"- Source Paper Title: {meta.get('title')}\n"
@@ -674,12 +682,16 @@ def run_free_writer_worker(
             f"- Institutions: {', '.join(meta.get('institutions', []))}\n"
             f"- STRICT NATIVE FIGURE ORDER & 1:1 CAPTION TRANSLATION INVARIANT:\n"
             f"  You MUST embed ALL {len(figs)} figures in strict ascending order (图 1 -> 图 {len(figs)}) using `![图 X ｜ 中文标题。a，...；b，...](CDN_URL)`.\n"
-            f"  Every single subpanel letter in Allowed subpanels MUST be fully translated into professional, fluent Chinese without omission or invention. "
-            f"Translate English prepositions and phrasing fully into natural Chinese (e.g. 'from ... simulations' -> '基于...模拟计算', '(top)/(middle)/(bottom)' -> '（上）/（中）/（下）'). "
+            f"  Every single subpanel letter in Allowed subpanels MUST match the Reviewer-approved Chinese caption in the separate figure-caption translation file without omission or invention. "
+            f"Use the corresponding already-translated caption text from the translation package; do not improvise or omit tail subpanels. "
             f"Do NOT stack untranslated English sentences in the caption. NEVER invent subpanel letters beyond the allowed list, NEVER swap chemical elements or characterization techniques between subpanels, and NEVER omit tail subpanels:\n"
             + "\n".join(fig_lines) + "\n\n"
-            f"AUTHENTIC EXTRACTED PAPER FULL TEXT (READ DIRECTLY FROM BELOW, DO NOT RUN SHELL COMMANDS):\n"
-            f"\"\"\"\n{full_text_content}\n\"\"\"\n"
+            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read_file before drafting):\n"
+            f"{full_translation_path.resolve() if full_translation_path else '[MISSING TRANSLATION — DO NOT WRITE]'}\n"
+            f"COMPLETE CHINESE FIGURE-CAPTION TRANSLATION (use the matching FIGURE_ID and ALLOWED_SUBPANELS entries):\n"
+            f"{translated_captions_path.resolve() if translated_captions_path else '[MISSING CAPTION TRANSLATION]'}\n"
+            f"The translation package has already passed deterministic checks and Reviewer semantic review. "
+            f"Do not substitute a partial source excerpt or re-create missing translation text.\n"
         )
 
     prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
@@ -946,6 +958,8 @@ def orchestrate_daily_bundle(
         raise RuntimeError(f"[Model Governance] Catalog initialization failed: {exc}") from exc
     if not routes.get("writer") or not routes.get("reviewer"):
         raise RuntimeError("[Model Governance] No authorized Writer or Reviewer model is available.")
+    if paper_bundle_path and not routes.get("translator"):
+        raise RuntimeError("[Model Governance] No authorized Translator model is available for the academic deep-read task.")
     allow_over_limit = bool(policy.get("allow_over_limit", False))
     results["model_catalog"] = {
         "source": snapshot.source,
@@ -956,6 +970,33 @@ def orchestrate_daily_bundle(
         "reviewer_order": [item["model_id"] for item in routes["reviewer"]],
     }
     
+    translation_result = None
+    full_translation_path = None
+    translated_captions_path = None
+    if paper_bundle_path:
+        translation_result = run_full_translation_worker(
+            project_root=project_root,
+            paper_bundle_path=paper_bundle_path,
+            translator_candidates=routes["translator"],
+            reviewer_candidates=routes["reviewer"],
+            catalog_source=snapshot.source,
+            allow_over_limit=allow_over_limit,
+            timeout_seconds=max(600, writer_timeout),
+        )
+        results["translation"] = translation_result
+        if not translation_result.get("success"):
+            raise RuntimeError(
+                "[Research Engine] Complete translation failed its required gate: "
+                + str(translation_result.get("error"))
+            )
+        full_translation_path = Path(translation_result["full_translation_path"])
+        translated_captions_path = Path(translation_result["figure_captions_path"])
+        print(
+            f"[Research Engine] Full translation PASS; "
+            f"body chunks={translation_result.get('body_chunks')}, "
+            f"caption chunks={translation_result.get('caption_chunks')}."
+        )
+
     print(f"\n[Orchestrator] Starting dual-worker generation in {target_dir}...")
     for idx, item in enumerate(bundle_plan, 1):
         slot_file = target_dir / f"slot{idx}.md"
@@ -985,6 +1026,8 @@ def orchestrate_daily_bundle(
             allow_over_limit=allow_over_limit,
             paper_bundle_path=paper_bundle_path if idx == 1 else None,
             figures_cdn_map=figures_cdn_map if idx == 1 else None,
+            full_translation_path=full_translation_path if idx == 1 else None,
+            translated_captions_path=translated_captions_path if idx == 1 else None,
             timeout_seconds=writer_timeout,
         )
         results["slots"].append(writer_res)
