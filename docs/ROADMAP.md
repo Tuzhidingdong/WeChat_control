@@ -68,6 +68,7 @@ The feed-first path remains the default content-discovery and article-workspace 
 - [x] Record Writer/Reviewer attempts and returned usage to the gitignored JSONL ledger.
 - [x] Require exactly one explicit Reviewer PASS before legacy article assembly.
 - [x] Keep root Skill as a compatibility copy of the canonical .agents Skill.
+- [x] Add unified scripts/run_daily.py workflow/account CLI and route the Windows scheduled draft batch through it.
 
 ### Remaining merge phases
 
