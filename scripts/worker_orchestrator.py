@@ -182,7 +182,7 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
                     else:
                         whitespace_cut = max(
                             paragraph.rfind(" ", lower_bound, end),
-                            paragraph.rfind("\\t", lower_bound, end),
+                            paragraph.rfind("\t", lower_bound, end),
                         )
                         if whitespace_cut >= lower_bound:
                             end = whitespace_cut + 1
