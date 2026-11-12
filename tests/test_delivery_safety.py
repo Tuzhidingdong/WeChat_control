@@ -80,6 +80,8 @@ class DeliverySafetyTests(unittest.TestCase):
             start_pipeline_run(run_dir, "account-a")
             state = __import__("json").loads((run_dir / "run_state.json").read_text(encoding="utf-8"))
             self.assertEqual(state["stages"]["ASSET_UPLOAD"]["status"], "INTERRUPTED")
+            events = (run_dir / "execution_events.jsonl").read_text(encoding="utf-8")
+            self.assertIn('"status": "INTERRUPTED"', events)
 
     def test_confirmed_draft_is_reused_without_second_submission(self):
         with tempfile.TemporaryDirectory() as temp:
