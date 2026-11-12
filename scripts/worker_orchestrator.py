@@ -381,13 +381,16 @@ Write the complete translation directly to the target file using write_file. Do 
                         _atomic_write_json(progress_path, {
                             "schema_version": 1, "asset_name": asset_name,
                             "prompt_version": TRANSLATION_PROMPT_VERSION,
-                            "chunks": new_records + [{**starting_record, "state": "start_failed"}],
+                            "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
                         })
                         _record_model_attempt(
-                            project_root, "translator", model_id, None, "start_failed",
+                            project_root, "translator", model_id, None, "start_outcome_unknown",
                             attempt_started, catalog_source, candidate,
                         )
-                        continue
+                        raise RuntimeError(
+                            f"Translator start for chunk {chunk_id} returned no job_id; "
+                            "inspect the bridge before any retry."
+                        )
                     running_record = {**starting_record, "job_id": job_id, "state": "running"}
                     _atomic_write_json(progress_path, {
                         "schema_version": 1, "asset_name": asset_name,
@@ -470,6 +473,8 @@ Write the complete translation directly to the target file using write_file. Do 
                         core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
                     except Exception:
                         pass
+                if resuming_job:
+                    active_resume = None
             except Exception as exc:
                 last_error = str(exc)
                 if job_id:
@@ -494,6 +499,20 @@ Write the complete translation directly to the target file using write_file. Do 
                     raise RuntimeError(
                         f"Translator job {job_id} may still be active after an exception; "
                         "resume this exact job instead of dispatching a duplicate."
+                    ) from exc
+                if "starting_record" in locals() and starting_record.get("chunk_id") == chunk_id:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+                    })
+                    _record_model_attempt(
+                        project_root, "translator", model_id, None, "start_outcome_unknown",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    raise RuntimeError(
+                        f"Translator dispatch for chunk {chunk_id} raised before a job_id was returned; "
+                        "inspect the bridge before any retry."
                     ) from exc
                 _record_model_attempt(
                     project_root, "translator", model_id, None, "exception",
@@ -794,14 +813,16 @@ Do not run shell commands.
                 if not job_id:
                     last_error = str(start_result)
                     _atomic_write_json(review_job_path, {
-                        "state": "start_failed", "input_signature": review_input_signature,
+                        "state": "outcome_unknown", "input_signature": review_input_signature,
                         "model_id": model_id, "error": last_error,
                     })
                     _record_model_attempt(
-                        project_root, "reviewer", model_id, None, "start_failed",
+                        project_root, "reviewer", model_id, None, "start_outcome_unknown",
                         attempt_started, catalog_source, candidate,
                     )
-                    continue
+                    raise RuntimeError(
+                        "Translation Reviewer start returned no job_id; inspect the bridge before any retry."
+                    )
                 _atomic_write_json(review_job_path, {
                     "state": "running", "input_signature": review_input_signature,
                     "model_id": model_id, "job_id": job_id,
@@ -904,10 +925,17 @@ Do not run shell commands.
                 raise RuntimeError(
                     f"Translation Reviewer job {job_id} may still be active; preserve it and resume/reconcile the same job."
                 ) from exc
+            _atomic_write_json(review_job_path, {
+                "state": "outcome_unknown", "input_signature": review_input_signature,
+                "model_id": model_id, "error": last_error,
+            })
             _record_model_attempt(
-                project_root, "reviewer", model_id, None, "translation_review_exception",
+                project_root, "reviewer", model_id, None, "translation_review_start_outcome_unknown",
                 attempt_started, catalog_source, candidate,
             )
+            raise RuntimeError(
+                "Translation Reviewer dispatch raised before returning a job_id; inspect the bridge before any retry."
+            ) from exc
 
     manifest["review_status"] = "FAIL"
     manifest["status"] = "failed"
@@ -1104,14 +1132,16 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
-                        "state": "start_failed", "input_signature": resume_signature,
+                        "state": "outcome_unknown", "input_signature": resume_signature,
                         "model_id": model_id, "slot": slot_num, "error": last_error,
                     })
                     _record_model_attempt(
-                        project_root, "writer", model_id, None, "start_failed",
+                        project_root, "writer", model_id, None, "start_outcome_unknown",
                         attempt_started, catalog_source, candidate,
                     )
-                    continue
+                    raise RuntimeError(
+                        f"Writer start for Slot {slot_num} returned no job_id; inspect the bridge before any retry."
+                    )
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
@@ -1183,7 +1213,14 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 })
                 _record_model_attempt(project_root, "writer", model_id, job_id, "outcome_unknown", attempt_started, catalog_source, candidate)
                 return {"success": False, "error": f"Writer job {job_id} may still be active; resume this exact job instead of dispatching a duplicate."}
-            _record_model_attempt(project_root, "writer", model_id, None, "exception", attempt_started, catalog_source, candidate)
+            _atomic_write_json(job_state_path, {
+                "state": "outcome_unknown", "input_signature": resume_signature,
+                "model_id": model_id, "slot": slot_num, "error": last_error,
+            })
+            _record_model_attempt(project_root, "writer", model_id, None, "start_outcome_unknown", attempt_started, catalog_source, candidate)
+            raise RuntimeError(
+                f"Writer dispatch for Slot {slot_num} raised before returning a job_id; inspect the bridge before any retry."
+            ) from e
 
     return {"success": False, "error": f"All authorized Writer models exhausted. Last error: {last_error}"}
 
@@ -1243,7 +1280,7 @@ def run_free_reviewer_worker(
                 "model": active_job.get("model_id"), "terminal_state": "completed",
                 "report_file": str(report_file), "usage": {}, "reused_job": True,
             }
-    else:
+    if not active_job:
         try:
             report_file.unlink(missing_ok=True)
         except OSError as exc:
@@ -1303,14 +1340,16 @@ Do NOT execute shell commands."""
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
-                        "state": "start_failed", "input_signature": resume_signature,
+                        "state": "outcome_unknown", "input_signature": resume_signature,
                         "model_id": model_id, "error": last_error,
                     })
                     _record_model_attempt(
-                        project_root, "reviewer", model_id, None, "start_failed",
+                        project_root, "reviewer", model_id, None, "start_outcome_unknown",
                         attempt_started, catalog_source, candidate,
                     )
-                    continue
+                    raise RuntimeError(
+                        "Reviewer start returned no job_id; inspect the bridge before any retry."
+                    )
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "job_id": job_id,
@@ -1373,7 +1412,14 @@ Do NOT execute shell commands."""
                 })
                 _record_model_attempt(project_root, "reviewer", model_id, job_id, "outcome_unknown", attempt_started, catalog_source, candidate)
                 return {"success": False, "error": f"Reviewer job {job_id} may still be active; resume this exact job instead of dispatching a duplicate."}
-            _record_model_attempt(project_root, "reviewer", model_id, None, "exception", attempt_started, catalog_source, candidate)
+            _atomic_write_json(job_state_path, {
+                "state": "outcome_unknown", "input_signature": resume_signature,
+                "model_id": model_id, "error": last_error,
+            })
+            _record_model_attempt(project_root, "reviewer", model_id, None, "start_outcome_unknown", attempt_started, catalog_source, candidate)
+            raise RuntimeError(
+                "Reviewer dispatch raised before returning a job_id; inspect the bridge before any retry."
+            ) from e
 
     return {"success": False, "error": f"All authorized Reviewer models exhausted. Last error: {last_error}"}
 

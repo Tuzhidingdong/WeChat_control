@@ -391,8 +391,10 @@ class PipelineRunStore:
         )
 
     def mark_interrupted(self) -> None:
+        """Mark every unfinished run/article stage interrupted after acquiring the run lease."""
         with self._locked():
             state = _read_json(self.state_path)
+            interrupted = []
             current = state.get("current_stage")
             if current and state.get("stages", {}).get(current, {}).get("status") == "RUNNING":
                 state["stages"][current].update({
@@ -400,23 +402,24 @@ class PipelineRunStore:
                     "interrupted_at": _now(),
                     "interruption_reason": "Process ended before the stage completion checkpoint.",
                 })
-                state["current_stage"] = None
-                for slot_data in state.get("articles", {}).values():
-                    for article_stage in slot_data.get("stages", {}).values():
-                        if article_stage.get("status") == "RUNNING":
-                            article_stage.update({
-                                "status": "INTERRUPTED",
-                                "interrupted_at": _now(),
-                                "interruption_reason": "Process ended before the article checkpoint completed.",
-                            })
-                state["status"] = "INTERRUPTED"
-                state["updated_at"] = _now()
-                _atomic_json(self.state_path, state)
-                self._event("RUN_INTERRUPTED", {"stage": current})
-            else:
-                state["status"] = "RUNNING"
-                state["updated_at"] = _now()
-                _atomic_json(self.state_path, state)
+                interrupted.append({"stage": current})
+
+            for slot, slot_data in state.get("articles", {}).items():
+                for stage, article_stage in slot_data.get("stages", {}).items():
+                    if article_stage.get("status") == "RUNNING":
+                        article_stage.update({
+                            "status": "INTERRUPTED",
+                            "interrupted_at": _now(),
+                            "interruption_reason": "Process ended before the article checkpoint completed.",
+                        })
+                        interrupted.append({"slot": slot, "article_stage": stage})
+
+            state["current_stage"] = None
+            state["status"] = "INTERRUPTED" if interrupted else "RUNNING"
+            state["updated_at"] = _now()
+            _atomic_json(self.state_path, state)
+            if interrupted:
+                self._event("RUN_INTERRUPTED", {"unfinished": interrupted})
 
     def finish(self, status: str = "COMPLETED", details: dict | None = None) -> dict:
         with self._locked():

@@ -40,6 +40,8 @@ class PipelineResumeTests(unittest.TestCase):
             signature = first.signature({"stage": "worker"})
             first.start_stage("WRITER_REVIEW", signature)
             resumed = PipelineRunStore.resume(first.run_dir, "account-a")
+            with resumed.run_lease():
+                resumed.mark_interrupted()
             self.assertEqual(resumed.stage_state("WRITER_REVIEW")["status"], "INTERRUPTED")
             self.assertFalse(resumed.can_reuse_stage("WRITER_REVIEW", signature))
 
@@ -67,6 +69,12 @@ class PipelineResumeTests(unittest.TestCase):
             article_sig = store.signature({"slot": 2, "prompt": "v1"})
             store.start_stage("WRITER_REVIEW", stage_sig)
             store.checkpoint_article_stage(2, "WRITER", "RUNNING", article_sig)
+            # Simulate the narrow boundary where the run-level stage checkpoint
+            # was written but the article-level worker checkpoint was not finalized.
+            state = json.loads(store.state_path.read_text(encoding="utf-8"))
+            state["current_stage"] = None
+            state["stages"]["WRITER_REVIEW"]["status"] = "COMPLETED"
+            store.state_path.write_text(json.dumps(state), encoding="utf-8")
             resumed = PipelineRunStore.resume(store.run_dir, "account-a")
             # The caller acquires the run lease before changing a live stage to interrupted.
             with resumed.run_lease():

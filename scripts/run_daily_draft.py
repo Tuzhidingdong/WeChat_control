@@ -191,17 +191,26 @@ def _run_daily_pipeline_impl(
         run_store.start_stage("SOURCE_ACQUISITION", source_signature, {"account": account_name})
         if source_context_path.is_file():
             candidate = _load_run_json(source_context_path)
-            candidate_pdf = Path(candidate.get("pdf_path", ""))
+            candidate_pdf_value = candidate.get("pdf_path")
             expected_pdf_sha = candidate.get("pdf_sha256")
-            if candidate_pdf.is_file() and expected_pdf_sha and file_sha256(candidate_pdf) == expected_pdf_sha:
-                if plan_path.is_file():
-                    persisted_plan = json.loads(plan_path.read_text(encoding="utf-8"))
-                    if persisted_plan != candidate.get("bundle_plan"):
-                        raise ResumeError("Saved topic plan differs from the source-context checkpoint; refusing to mix task plans.")
-                source_context = candidate
-                print("  [Resume] Recovered source artifact saved before prior process stopped.")
-            elif candidate.get("pdf_path") and candidate_pdf.exists():
-                raise ResumeError("Saved source PDF changed after acquisition; start a new run to avoid silently switching papers.")
+            if not candidate_pdf_value or not expected_pdf_sha:
+                raise ResumeError("Saved source context lacks a PDF path or SHA-256; do not silently reacquire a different paper.")
+            candidate_pdf = Path(candidate_pdf_value)
+            if not candidate_pdf.is_file():
+                raise ResumeError(f"Saved source PDF is missing: {candidate_pdf}. Repair that exact source or start a new run.")
+            if file_sha256(candidate_pdf) != expected_pdf_sha:
+                raise ResumeError("Saved source PDF hash changed after acquisition; start a new run to avoid silently switching papers.")
+            saved_plan = candidate.get("bundle_plan")
+            if not isinstance(saved_plan, list) or len(saved_plan) != 4:
+                raise ResumeError("Saved source context does not contain the original four-slot topic plan.")
+            if plan_path.is_file():
+                persisted_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+                if persisted_plan != saved_plan:
+                    raise ResumeError("Saved topic plan differs from the source-context checkpoint; refusing to mix task plans.")
+            else:
+                _write_run_json(plan_path, saved_plan)
+            source_context = candidate
+            print("  [Resume] Recovered source artifact saved before prior process stopped.")
 
         if source_context is None:
             if plan_path.is_file():
