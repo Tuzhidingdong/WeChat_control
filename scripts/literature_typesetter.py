@@ -259,17 +259,19 @@ def _extract_caption_subpanels(zh_caption: str) -> List[str]:
     found: List[str] = []
     # Strip leading '图 X ｜ 标题。'
     body = re.sub(r"^图\s*\d+\s*[｜|：:][^。；;]*[。；;]?\s*", "", zh_caption.strip())
-    clauses = [c.strip() for c in re.split(r"[；;。]", body) if c.strip()]
+    body_lower = body.lower()
+    clauses = [c.strip() for c in re.split(r"[；;。]|\s*(?:以及|及|与|和)\s*(?=[（(][a-z][）)])", body_lower) if c.strip()]
     for clause in clauses:
         # Match leading subpanel expression at the start of a clause:
-        # e.g., "a，...", "a–c，...", "g-k, ...", "f, g，...", "（a）..."
+        # e.g., "（a）...", "(a) ...", "a，...", "a–c，...", "g-k, ...", "f, g，...", "（e，f）..."
         m_lead = re.match(
-            r"^[（(]?([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]?(?:\s*[，,、：:]|\s+)",
+            r"^(?:[（(]([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]|[（(]?([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]?(?:\s*[，,、：:]|\s+))",
             clause,
+            re.IGNORECASE,
         )
         if not m_lead:
             continue
-        expr = m_lead.group(1)
+        expr = (m_lead.group(1) or m_lead.group(2) or "").lower()
         # Expand any ranges inside the leading expression (e.g. a-c, g-k)
         for rm in re.finditer(r"([a-z])\s*[-–—~至]\s*([a-z])", expr):
             s_c, e_c = ord(rm.group(1)), ord(rm.group(2))
