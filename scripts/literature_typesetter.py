@@ -18,7 +18,10 @@ import shutil
 from pathlib import Path
 from typing import Dict, List, Any, Tuple
 from PIL import Image, ImageDraw, ImageFont
-from playwright.sync_api import sync_playwright
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # Keep deterministic caption utilities importable without browser extras.
+    sync_playwright = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -177,6 +180,8 @@ def stage_and_upload_account_assets(
             except OSError:
                 pass
 
+    if sync_playwright is None:
+        raise RuntimeError("Playwright is required for WeChat CDN uploads; install the browser extra.")
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
             acc["profile_dir"],
