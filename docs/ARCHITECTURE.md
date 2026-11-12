@@ -99,3 +99,10 @@ data/
 ~~~
 
 The data/ and work/ directories are gitignored. Never commit live credentials, access tokens, VPN session files, browser profiles, or private account content.
+
+
+## Delivery correctness implementation
+
+The current legacy draft adapter uses a shared deterministic cover/body collision check and a fingerprinted draft-delivery ledger. The ledger distinguishes `SUBMITTING`, `OUTCOME_UNKNOWN`, `REJECTED`, and `COLLECTION_PENDING`; only a future verified native-album workflow may advance a draft to `DELIVERY_COMPLETE`. Per-account run journals capture stage transitions, while Writer slot cache reuse is gated by complete input and output hashes. These safeguards are implemented incrementally and do not yet constitute the full Pipeline Orchestrator or automatic stage-by-stage resume engine.
+
+The two accounts share the same WeChat body renderer. Their collection links and native profile cards remain account-scoped. Native album membership is still a pending integration: a footer link is not proof that the draft was assigned to a WeChat collection. See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md).
