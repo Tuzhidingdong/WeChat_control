@@ -168,8 +168,8 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
         if len(paragraph) > max_chars:
             flush()
             for start in range(0, len(paragraph), max_chars):
-                piece = paragraph[start:start + max_chars].strip()
-                if piece:
+                piece = paragraph[start:start + max_chars]
+                if piece.strip():
                     chunks.append(piece)
             continue
         added = len(paragraph) + (2 if buffer else 0)
@@ -581,7 +581,7 @@ Do not run shell commands.
         model_id = candidate["model_id"]
         attempt_started = time.monotonic()
         job_id = None
-        report_path.unlink(missing_ok=True)
+        review_path.unlink(missing_ok=True)
         try:
             start_result = core.CLIENT.start_worker(
                 raw_root=project_root,
