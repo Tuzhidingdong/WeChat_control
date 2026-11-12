@@ -12,16 +12,20 @@ import sys
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit, parse_qs
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 try:
     from .common import ROOT, read_json
     from .collections import resolve_collection
-    from .delivery_safety import DraftDeliveryLedger, DeliverySafetyError
-    from .wechat_api import load_account, WeChatError
+    from .delivery_safety import DraftDeliveryLedger
+    from .wechat_api import load_account
 except ImportError:
-    from common import ROOT, read_json
+    from scripts.common import ROOT, read_json
     from scripts.collections import resolve_collection
-    from delivery_safety import DraftDeliveryLedger, DeliverySafetyError
-    from wechat_api import load_account, WeChatError
+    from scripts.delivery_safety import DraftDeliveryLedger
+    from scripts.wechat_api import load_account
 
 
 class NativeCollectionAssignmentError(RuntimeError):
@@ -211,9 +215,9 @@ def assign_native_collections_on_page(
         raise NativeCollectionAssignmentError(
             "Native collection UI selectors are not configured: " + ", ".join(f"selectors.{key}" for key in missing)
         )
-    unassigned_text = normalize_text(config.get("collection_unassigned_text", "未添加"))
-    if not unassigned_text:
+    if "collection_unassigned_text" not in config:
         raise NativeCollectionAssignmentError("collection_unassigned_text must be configured from the live editor.")
+    unassigned_text = normalize_text(config.get("collection_unassigned_text"))
 
     editor_url = build_editor_url(appmsgid, token)
     page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
