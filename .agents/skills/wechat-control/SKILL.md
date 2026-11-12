@@ -191,9 +191,25 @@ Split by actual section and context budget, not by silently truncating the first
 - Preserve the current typography requirements: 图 X ｜ 标题, separate bold caption title and regular-weight subpanel detail, justified Chinese text, and protected punctuation/line breaking.
 - Upload body figures and covers through the configured WeChat media path and retain their source-to-CDN mapping.
 
-### Current implementation gap — do not mistake target rules for shipped behavior
+### Current implementation status — distinguish baseline from this branch
 
-The current worker orchestration still truncates full_text_extracted.md to the first 32,000 characters and injects it into the Slot 1 Writer prompt. The current code does not yet provide an independent Translator Worker, section translation artifacts, a translation manifest or resumable translation checkpoints. literature_typesetter.py does not replace that missing semantic translation stage. The legacy daily draft path now requires exactly one explicit Reviewer AUDIT_STATUS: PASS and blocks missing, duplicate, malformed or FAIL verdicts. The full Translator Worker and resumable translation checkpoints remain explicit implementation gaps; global Writer/Reviewer model governance and fail-closed review enforcement are implemented.
+The original main-branch implementation truncated full_text_extracted.md to the first 32,000 characters and injected that partial text into the Slot 1 Writer prompt. This PR branch removes that path for academic deep-read tasks and adds a separate Translation Worker before Writer.
+
+Current branch behavior:
+- Translate the complete extracted full_text_extracted.md in paragraph/character-bounded chunks.
+- Save each successful chunk and its input/output hashes, model ID and Worker Job ID; resume verified chunks after interruption.
+- Translate figure captions separately while retaining FIGURE_ID and allowed subpanel inventory.
+- Produce full_translation.md, figure_captions_zh.md and translation_manifest.json.
+- Run numeric-token checks and require exactly one Reviewer TRANSLATION_STATUS: PASS before Writer can proceed.
+- Writer requires both complete translation files; it no longer receives a fixed first-32,000-character source excerpt.
+- The final article Reviewer still requires exactly one AUDIT_STATUS: PASS before assembly.
+
+Remaining qualification limits:
+- Chunking is paragraph/character based; stable Abstract/Introduction/Methods section mapping is not yet implemented.
+- Deterministic checking currently focuses on number-token retention. Units, formulae, references and meaning require broader checks and real-paper reviewer qualification.
+- Translation tests have been added but have not yet executed because GitHub Actions jobs terminate before runner allocation (runner_id=0, steps=[]).
+- Existing WebVPN, DOI, PyMuPDF extraction, figure geometry and evidence-grounding algorithms have not been rewritten; Golden Regression Fixtures and live dual-account qualification remain outstanding.
+
 
 ## Daily Scheduled Execution & Safety Invariant
 
