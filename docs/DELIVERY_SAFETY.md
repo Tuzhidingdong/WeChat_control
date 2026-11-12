@@ -19,15 +19,44 @@ Every article cover is passed separately to the WeChat cover fields (`file_id` a
 
 File names are not treated as identity. The upload manifest remains the source of cover and figure asset identifiers. The deterministic check is performed after the account-specific footer has been assembled and before the remote draft request.
 
-## 3. Native album membership is not the same as a footer link
+## 3. Native draft collection selection is separate from public album membership
 
-`collections.py` resolves the account-scoped `biz_id`, `pillar_id`, public album URL, and profile-card template. It adds a reader-facing link; it does not add the draft to the native WeChat album.
+`collections.py` resolves each account's `biz_id`, `pillar_id`, public album URL, album ID and collection name. The article footer remains a reader-facing link only; it does not assign a draft.
 
-The multi-draft adapter now records `collection_state=NATIVE_ASSIGNMENT_NOT_IMPLEMENTED` and `delivery_state=DRAFT_CREATED_COLLECTION_PENDING` after a successful draft save. It does not claim `DELIVERY_COMPLETE`. The delivery ledger records the intended `pillar_id` and collection URL for every article.
+After the multi-article draft is saved and an `appmsgid` is known, `native_collection_assigner.py` opens that exact saved multi-article draft in the authenticated account's Edge profile. It switches each article by its exact title, opens the editor's collection selector, searches for the configured collection, selects the exact matching result, confirms, and saves the draft. It then reopens the same `appmsgid`, switches through every article again, and requires the selected collection name to match exactly.
 
-Native membership must be implemented through the logged-in WeChat editor's supported collection selector and then verified against the album contents. The repository does not currently contain a verified native album-add request contract. Do not invent request fields or treat a public album URL as proof of membership. Until the browser adapter is implemented and qualified, the operator must treat this as a pending/manual step.
+This workflow deliberately uses the authenticated editor UI. The repository does not send guessed `album_id` fields to the `operate_appmsg` create request and does not assume an undocumented native album-add API. All selectors are local, account-specific values learned from the live editor; missing selectors, multiple matches, account mismatch, a pre-existing different collection, save-marker ambiguity or failed read-back leave the already-saved draft in `NATIVE_ASSIGNMENT_PENDING`. The draft is not recreated.
 
-Private runtime mapping belongs in `config/collections.json`; copy `config/collections.example.json` and replace every placeholder with the real account `biz_id` and album ID. Never commit the populated file or account credentials.
+### Required local browser configuration
+
+Copy `config/browser.example.json` to the ignored `config/browser.json`. Run `browser_control.py inspect-editor` on the target account and identify the exact live selectors for:
+
+- `collection_article_item`: one article row/tab, filtered by exact article title;
+- `collection_open`: the collection selector trigger;
+- `collection_search`: the collection search input;
+- `collection_option`: result rows whose visible text is exactly the collection name;
+- `collection_confirm`: the selector confirmation control;
+- `collection_selected`: an element exposing only the selected collection name;
+- existing `title`, `account_name`, and `save_draft` selectors.
+
+Set `collection_unassigned_text` to the exact unassigned label shown by that account. Do not copy CSS selectors from another account or third-party tutorials. The adapter refuses to proceed if a selector is missing or ambiguous.
+
+A saved draft can be repaired without rerunning content generation or creating a second draft:
+
+```powershell
+python scripts/native_collection_assigner.py --account <account-key> --appmsgid <saved-appmsgid> --headed
+```
+
+The command finds the matching account-scoped delivery ledger record and uses its ordered article titles and pillar IDs. The existing multi-draft pipeline also invokes this same assignment function immediately after a confirmed draft save. The operation clicks only the configured **save draft** control; it never publishes, schedules or mass-sends.
+
+### Status semantics
+
+- `DRAFT_CREATED_COLLECTION_PENDING`: WeChat draft save is confirmed, but the native editor selection is not yet verified.
+- `DRAFT_CREATED_COLLECTION_CONFIGURED`: each article's intended collection was saved and read back after reopening the same draft.
+- `native_album_membership=PENDING_PUBLICATION`: expected until the draft is actually published. A draft editor selection is not proof that the article is publicly visible in the album.
+- Public album membership may be marked verified only after publication and a separate read-back of the actual album listing.
+
+Private runtime mapping belongs in `config/collections.json`; copy `config/collections.example.json` and replace every placeholder with that account's real `biz_id` and album ID. Never commit the populated file, credentials, browser config or browser profile.
 
 ## 4. Idempotent draft delivery
 
