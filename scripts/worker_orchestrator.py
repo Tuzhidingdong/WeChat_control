@@ -539,7 +539,12 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                 _atomic_write_json(progress_path, {
                     "schema_version": 1, "asset_name": asset_name,
                     "prompt_version": TRANSLATION_PROMPT_VERSION,
-                    "chunks": new_records + [{**running_record, "state": "failed"}],
+                    "chunks": new_records + [{
+                        **running_record,
+                        "state": "failed",
+                        "remote_job_state": state,
+                        "artifact_state": "ARTIFACT_INVALID_OR_MISSING",
+                    }],
                 })
                 last_error = (
                     f"state={state}; output_exists={output_path.is_file()}; "
@@ -1400,6 +1405,11 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                 _atomic_write_json(job_state_path, {
                     "state": "failed", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "remote_job_state": st,
+                    "artifact_state": (
+                        "ARTIFACT_INVALID_OR_MISSING" if st == "completed"
+                        else "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
+                    ),
                     "error": last_error,
                 })
                 pending_job = None
