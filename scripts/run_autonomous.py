@@ -507,6 +507,40 @@ def _collect_worker_jobs(
     return jobs
 
 
+
+def _merge_reconciled_job_record(
+    saved: dict[str, Any],
+    *,
+    job_id: str,
+    remote_state: str,
+    usage: dict[str, Any] | None = None,
+    receipt: dict[str, Any] | None = None,
+    output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Merge a confirmed remote terminal state without losing artifact cache identity."""
+    if str(saved.get("job_id") or "") != str(job_id):
+        return saved
+    saved["state"] = remote_state
+    saved["remote_job_state"] = remote_state
+    saved["reconciled_at"] = _now()
+    if usage:
+        saved["usage"] = usage
+    if receipt and remote_state == "completed":
+        saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+        expected_hash = receipt.get("output_sha256")
+        candidate_path = Path(output_path) if output_path else None
+        if candidate_path and candidate_path.is_file():
+            actual_hash = hashlib.sha256(candidate_path.read_bytes()).hexdigest()
+            if expected_hash and actual_hash != expected_hash:
+                raise RuntimeError(
+                    f"Reconciled artifact hash mismatch for job {job_id}: "
+                    f"receipt={expected_hash}, file={actual_hash}"
+                )
+            saved["output_sha256"] = actual_hash
+    elif receipt and remote_state in {"failed", "interrupted"}:
+        saved["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
+    return saved
+
 def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeout_seconds: int) -> list[dict[str, Any]]:
     from scripts import worker_orchestrator
 
@@ -632,15 +666,13 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                     _atomic_json(record_path, payload)
                 else:
                     saved = json.loads(record_path.read_text(encoding="utf-8"))
-                    if saved.get("job_id") == job_id:
-                        saved["state"] = remote_state
-                        saved["remote_job_state"] = remote_state
-                        saved["reconciled_at"] = _now()
-                        if usage:
-                            saved["usage"] = usage
-                        if receipt and remote_state == "completed":
-                            saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
-                        _atomic_json(record_path, saved)
+                    saved = _merge_reconciled_job_record(
+                        saved, job_id=job_id, remote_state=remote_state,
+                        usage=usage if isinstance(usage, dict) else None,
+                        receipt=receipt,
+                        output_path=record.get("output_path"),
+                    )
+                    _atomic_json(record_path, saved)
         except Exception as exc:
             remote_state = f"RECONCILE_WRITE_FAILED: {_redact_text(str(exc))[:300]}"
 
