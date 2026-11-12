@@ -9,6 +9,7 @@ import os
 import json
 import re
 from pathlib import Path
+from typing import Optional
 from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 from scripts.collections import ensure_publication_footer
