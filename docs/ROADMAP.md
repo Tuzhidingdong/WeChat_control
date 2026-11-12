@@ -69,14 +69,15 @@ The feed-first path remains the default content-discovery and article-workspace 
 - [x] Require exactly one explicit Reviewer PASS before legacy article assembly.
 - [x] Keep root Skill as a compatibility copy of the canonical .agents Skill.
 - [x] Add unified scripts/run_daily.py workflow/account CLI and route the Windows scheduled draft batch through it.
+- [x] Implement the independent paragraph/chunk Translator Worker, atomic chunk checkpoints, translation manifest, numeric-token guard, separate figure-caption translation and Reviewer TRANSLATION_STATUS: PASS gate; automated tests are added but awaiting execution.
 
 ### Remaining merge phases
 
 0. **Protect Research Engine behavior:** create Golden Regression Fixtures from real papers for DOI/PDF/WebVPN, text, figure geometry, captions, subpanels and grounding.
-1. **Complete model governance:** capture live catalogue payloads; validate context/time pricing tiers; calibrate task token estimates and model capability/quality qualification. Future Translator/Recovery/Classification workers use the shared router.
+1. **Complete model governance:** capture live catalogue payloads; validate context/time pricing tiers; calibrate task token estimates and model capability/quality qualification. Recovery and Classification workers still need runtime paths using the shared router.
 2. **Build Pipeline Orchestrator:** run/account/article state machine, checkpoints, event log, bounded retries, fault classification, partial success and topic replacement.
 3. **Integrate Research Engine:** adapt existing Harvester/Extractor/Typesetter interfaces without replacing deterministic algorithms or institutional access.
-4. **Implement Translator Worker:** section/chunk translation, manifest, hash-based resume, numeric/unit/formula/reference checks and semantic review gate.
+4. **Qualify Translator Worker:** execute its automated tests, validate against representative real papers, add stable section-heading mapping and broaden deterministic checks for units/formulae/references beyond the initial numeric-token guard.
 5. **Unify Writer and Reviewer:** Writer consumes complete evidence/translation packages; Reviewer FAIL remains fail-closed.
 6. **Unify delivery adapters:** official API, Browser and experimental legacy internal multi-article adapter, with reconciliation ledger and account isolation.
 7. **Unify configuration and operator documentation:** one canonical Skill, config templates, recovery rules and health metrics.
