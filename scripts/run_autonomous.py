@@ -764,6 +764,11 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                     pipeline_dir, account_key, create=True,
                     metadata={
                         "controller_run_id": manifest["controller_run_id"],
+                        # Preserve the original pipeline date across midnight/restart recovery.
+                        "run_date": (
+                            f"{pipeline_id[:4]}-{pipeline_id[4:6]}-{pipeline_id[6:8]}"
+                        ),
+                        "date_compact": pipeline_id[:8],
                         "use_workers": True,
                         "force_fresh_harvest": False,
                         "update_appmsgid": None,
