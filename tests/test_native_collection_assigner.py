@@ -141,7 +141,9 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             "more_settings": "more",
             "collection_open": "collection",
         }, {"slot": 1})
-        self.assertEqual(events, ["click:next", "click:more", "wait:collection"])
+        self.assertEqual(events, [
+            "wait:next", "click:next", "wait:more", "click:more", "wait:collection"
+        ])
 
     def test_confirmed_default_labels_are_used_when_local_selectors_are_blank(self):
         from scripts.native_collection_assigner import _open_collection_settings
@@ -171,7 +173,9 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             "collection_open": "collection",
         }, {"slot": 1})
         self.assertEqual(events, [
-            ':text-is("下一步")', ':text-is("更多设置")', "wait:collection"
+            'wait::text-is("下一步")', ':text-is("下一步")',
+            'wait::text-is("更多设置")', ':text-is("更多设置")',
+            "wait:collection",
         ])
 
     def test_collection_settings_missing_selector_fails_closed(self):
