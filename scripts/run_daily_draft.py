@@ -8,7 +8,7 @@ Chains:
   Step 5: Triple Deduplication Barrier (Zero Reuse of Historical or Earlier-Today Content)
   Step 6: Native WeChat Multi-Article Draft Box Ingestion + Ledger Micro-Tag Recording
 
-Scheduled for daily 01:00 AM execution via Windows Task Scheduler (`\WeChat_Daily_Draft_Automation`).
+Internal per-account pipeline component. The supported dual-account entry point is `scripts/run_autonomous.py`; this module is not registered with an external scheduler.
 """
 from __future__ import annotations
 import re
