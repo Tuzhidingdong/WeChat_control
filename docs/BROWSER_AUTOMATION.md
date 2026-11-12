@@ -41,6 +41,14 @@ The legacy multi-article draft workflow invokes `scripts/native_collection_assig
 
 The assignment adapter requires live selectors in local `config/browser.json`: `collection_article_item`, `collection_open`, `collection_search`, `collection_option`, `collection_confirm`, and `collection_selected`, in addition to `account_name`, `title`, and `save_draft`. Use `inspect-editor` on each account's actual editor to choose them. The article row is filtered by exact title; the result option and selected-state element must expose the exact configured collection name. Set `collection_unassigned_text` to the exact empty state shown by the account (example: `未添加`). A different pre-existing selection is never overwritten.
 
+Before configuring selectors, inspect the exact saved multi-article editor without changing it:
+
+```powershell
+python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed
+```
+
+The inspector prints visible inputs, tabs, buttons, list items and selector uniqueness counts from that draft's editor page. The collection search/result/confirm controls may be hidden until the picker is manually opened in the visible page; inspect again after opening it. Do not guess a selector or reuse one from another account.
+
 For an already saved draft that needs repair, run:
 
 ```powershell
