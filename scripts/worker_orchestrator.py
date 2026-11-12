@@ -20,9 +20,11 @@ def count_chinese_chars(text: str) -> int:
     """Counts Chinese characters (CJK Unified Ideographs)."""
     return len(re.findall(r"[\u4e00-\u9fff]", text))
 
-OPENCODE_BRIDGE_DIR = Path(r"E:\AI_Confinguration\opencode-go-bridge")
-if OPENCODE_BRIDGE_DIR.exists():
-    sys.path.insert(0, str(OPENCODE_BRIDGE_DIR))
+BRIDGE_DIR = os.environ.get("OPENCODE_GO_BRIDGE_DIR")
+if BRIDGE_DIR:
+    bridge_path = Path(BRIDGE_DIR).expanduser()
+    if bridge_path.is_dir():
+        sys.path.insert(0, str(bridge_path))
 
 try:
     import opencode_go_worker_core as core
