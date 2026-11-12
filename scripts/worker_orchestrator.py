@@ -490,7 +490,11 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                     artifact_receipt and state not in ("failed", "interrupted")
                     and _translation_chunk_is_valid(source_chunk, translated_text)
                 )
-                if (state == "completed" or artifact_ok) and _translation_chunk_is_valid(source_chunk, translated_text):
+                if worker_artifact_is_usable(
+                    artifact_receipt,
+                    content_valid=_translation_chunk_is_valid(source_chunk, translated_text),
+                    remote_job_state=state,
+                ):
                     output_sha = _sha256_bytes(translated_text.encode("utf-8"))
                     remote_confirmed = state == "completed"
                     if not remote_confirmed:
@@ -1321,7 +1325,9 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
             file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
             file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
-            if artifact_receipt and file_ok and st not in ("failed", "interrupted") and st != "completed":
+            if worker_artifact_is_usable(
+                artifact_receipt, content_valid=file_ok, remote_job_state=st
+            ) and st != "completed":
                 _atomic_write_json(job_state_path, {
                     "state": "artifact_ready_unconfirmed",
                     "remote_job_state": st or "UNKNOWN",
@@ -1349,7 +1355,9 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                     "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
                     "output_file": str(output_file), "usage": {},
                 }
-            if st == "completed" and file_ok:
+            if st == "completed" and worker_artifact_is_usable(
+                artifact_receipt, content_valid=file_ok, remote_job_state=st
+            ):
                 usage = term_res.get("usage_so_far", term_res.get("usage", {}))
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
