@@ -217,6 +217,41 @@ class AutonomousControllerTests(unittest.TestCase):
             )
             self.assertNotIn("external-job", found)
 
+    def test_reconciliation_preserves_writer_artifact_hash_for_cache_reuse(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "slot1.md"
+            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            digest = hashlib.sha256(output.read_bytes()).hexdigest()
+            saved = {
+                "state": "artifact_ready_unconfirmed",
+                "job_id": "writer-job",
+                "input_signature": "input-sha",
+                "model_id": "writer-model",
+            }
+            merged = _merge_reconciled_job_record(
+                saved, job_id="writer-job", remote_state="completed",
+                receipt={"output_sha256": digest}, output_path=output,
+            )
+            self.assertEqual(merged["state"], "completed")
+            self.assertEqual(merged["output_sha256"], digest)
+            self.assertEqual(merged["artifact_state"], "ARTIFACT_READY_CONFIRMED")
+
+    def test_reconciliation_rejects_artifact_hash_mismatch(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "slot1.md"
+            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
+            with self.assertRaisesRegex(RuntimeError, "artifact hash mismatch"):
+                _merge_reconciled_job_record(
+                    saved, job_id="writer-job", remote_state="completed",
+                    receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
+                )
+
     def test_safe_payload_redacts_sensitive_keys_and_inline_tokens(self):
         value = {
             "account": "ok",
