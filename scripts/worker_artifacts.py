@@ -141,6 +141,7 @@ def worker_artifact_is_usable(
     receipt: dict[str, Any] | None,
     *,
     content_valid: bool,
+    output_sha256: str | None,
     remote_job_state: str | None,
 ) -> bool:
     """Accept content only with a verified receipt; remote terminal state is independent."""
@@ -151,6 +152,7 @@ def worker_artifact_is_usable(
             "ARTIFACT_READY_CONFIRMED", "ARTIFACT_READY_UNCONFIRMED"
         }
         and receipt.get("output_sha256")
+        and receipt.get("output_sha256") == output_sha256
         and content_valid
         and remote_job_state not in {"failed", "interrupted"}
     )
