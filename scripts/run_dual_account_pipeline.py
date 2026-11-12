@@ -65,10 +65,13 @@ def main() -> int:
                 raise RuntimeError("Pipeline returned no result object.")
             results[account_key] = result
             delivery_state = result.get("delivery_state", "DRAFT_CREATED")
-            if result.get("collection_state") != "VERIFIED":
-                print(f"  [DRAFT SAVED / COLLECTION PENDING] AppMsgId: {result.get('appmsgid')}")
+            if result.get("collection_state") in {"VERIFIED", "DRAFT_SELECTION_VERIFIED"}:
+                print(
+                    f"  [ACCOUNT COMPLETE / DRAFT COLLECTION VERIFIED] AppMsgId: {result.get('appmsgid')} "
+                    f"| {delivery_state} | public album visibility remains pending publication"
+                )
             else:
-                print(f"  [ACCOUNT COMPLETE] AppMsgId: {result.get('appmsgid')} | {delivery_state}")
+                print(f"  [DRAFT SAVED / COLLECTION PENDING] AppMsgId: {result.get('appmsgid')}")
         except Exception as exc:
             failures.append(account_key)
             results[account_key] = {"error": str(exc)}
