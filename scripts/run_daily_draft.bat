@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "E:\Agent\WeChat"
+cd /d "%~dp0.."
 if not exist "data\logs" mkdir "data\logs"
 set "LOGFILE=data\logs\scheduler.log"
 set "FINAL_RC=0"
