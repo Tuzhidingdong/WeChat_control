@@ -66,8 +66,9 @@ Ledger transitions:
 - `SUBMITTING`: intent persisted before request;
 - `OUTCOME_UNKNOWN`: timeout, transport failure, non-object response, or success-like response without `appMsgId`; do not retry until the draft box is reconciled;
 - `REJECTED`: WeChat explicitly rejected the request; a corrected/retried attempt may proceed;
-- `COLLECTION_PENDING`: WeChat returned an `appMsgId`, and the draft is saved, but native album membership is not yet verified;
-- `DELIVERY_COMPLETE`: reserved for a future implementation that verifies every required delivery condition.
+- `COLLECTION_PENDING`: WeChat returned an `appMsgId`, and the draft is saved, but native draft-editor collection selection is not yet verified;
+- `COLLECTION_CONFIGURED`: every article's mapped collection was saved in the draft editor and read back after reopening the same draft;
+- `DELIVERY_COMPLETE`: reserved for a future implementation that verifies every required delivery condition, including any public-delivery checks required by policy.
 
 The ledger uses atomic replacement and a short exclusive lock around read/modify/write. A repeated fingerprint with a known saved draft returns the existing record rather than creating a second draft. A repeated ambiguous fingerprint is blocked.
 
@@ -112,7 +113,7 @@ Before treating the system as unattended-ready:
 1. run the full Python test matrix on an allocated CI runner;
 2. compare rendered body HTML for both real account configurations and inspect on mobile/desktop WeChat;
 3. test cover/body collision using actual uploaded WeChat assets;
-4. implement the native album assignment UI workflow and verify each article appears in the intended album;
+4. configure and qualify the account-specific collection selectors on both real accounts; test save/reopen read-back for each article, then separately verify public album listing after a later approved publication;
 5. kill the process at each pipeline stage and prove safe restart behavior;
 6. simulate a lost response after WeChat accepted a draft and reconcile without duplicates;
 7. test both accounts independently with real browser profiles and actual local configuration.
