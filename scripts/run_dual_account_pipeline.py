@@ -1,52 +1,92 @@
-"""Dual-Account Pipeline Runner (v2.0 Upgraded)
-Executes the upgraded 6-step daily multi-article draft generation for both:
-1. 【国科低碳视界】 (guoke_lowcarbon)
-2. 【成核生长】 (research_subscription)
-Each account executes fresh Stage 1 OA discovery, Stage 2 PyMuPDF prose-masked figure extraction,
-Stage 3 grounded translation + 3-Gate assertions, standardized cover/figure upload,
-and zero-reuse deduplication before WeChat Draft Box ingestion.
+"""Account-scoped runner for the legacy literature-intensive daily draft workflow.
+
+This remains available for compatibility. New operator invocations should use
+scripts/run_daily.py --workflow drafts --accounts all|<account-key>.
 """
 from __future__ import annotations
-import sys
-import os
+
 import argparse
+import os
+import sys
 
 sys.path.insert(0, os.path.abspath("."))
-sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from scripts.run_daily_draft import run_daily_pipeline
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--guoke-appmsgid", default=None, help="Optional AppMsgId to update for guoke_lowcarbon")
-    parser.add_argument("--chenghue-appmsgid", default=None, help="Optional AppMsgId to update for research_subscription")
+ACCOUNTS = {
+    "guoke_lowcarbon": {
+        "label": "国科低碳视界",
+        "appmsgid_arg": "guoke_appmsgid",
+    },
+    "research_subscription": {
+        "label": "成核生长",
+        "appmsgid_arg": "chenghue_appmsgid",
+    },
+}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run the legacy daily literature/news draft workflow for selected accounts."
+    )
+    parser.add_argument(
+        "--accounts",
+        choices=("all", "guoke_lowcarbon", "research_subscription"),
+        default="all",
+    )
+    parser.add_argument("--guoke-appmsgid", default=None)
+    parser.add_argument("--chenghue-appmsgid", default=None)
     args = parser.parse_args()
 
-    print("\n" + "=" * 70)
-    print("  [1/2] RUNNING UPGRADED PIPELINE FOR 【国科低碳视界】 (guoke_lowcarbon)")
-    print("=" * 70)
-    res_guoke = run_daily_pipeline(
-        account_name="guoke_lowcarbon",
-        use_workers=True,
-        update_appmsgid=args.guoke_appmsgid,
-    )
+    selected = list(ACCOUNTS) if args.accounts == "all" else [args.accounts]
+    results: dict[str, dict] = {}
+    failures: list[str] = []
+
+    for index, account_key in enumerate(selected, 1):
+        account = ACCOUNTS[account_key]
+        print("\n" + "=" * 70)
+        print(
+            f"  [{index}/{len(selected)}] RUNNING PIPELINE FOR "
+            f"{account['label']} ({account_key})"
+        )
+        print("=" * 70)
+
+        appmsgid = getattr(args, account["appmsgid_arg"])
+        try:
+            result = run_daily_pipeline(
+                account_name=account_key,
+                use_workers=True,
+                update_appmsgid=appmsgid,
+            )
+            if not isinstance(result, dict):
+                raise RuntimeError("Pipeline returned no result object.")
+            results[account_key] = result
+            print(f"  [ACCOUNT COMPLETE] AppMsgId: {result.get('appmsgid')}")
+        except Exception as exc:
+            failures.append(account_key)
+            results[account_key] = {"error": str(exc)}
+            print(
+                f"  [ACCOUNT FAILED] {account_key}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+            # Keep processing the other account; account tasks are isolated.
 
     print("\n" + "=" * 70)
-    print("  [2/2] RUNNING UPGRADED PIPELINE FOR 【成核生长】 (research_subscription)")
+    print("  ACCOUNT PIPELINE SUMMARY")
+    for account_key in selected:
+        result = results.get(account_key, {})
+        if "error" in result:
+            print(f"  - {account_key}: FAILED — {result['error']}")
+        else:
+            print(f"  - {account_key}: completed, AppMsgId={result.get('appmsgid')}")
     print("=" * 70)
-    res_chenghue = run_daily_pipeline(
-        account_name="research_subscription",
-        use_workers=True,
-        update_appmsgid=args.chenghue_appmsgid,
-    )
 
-    print("\n" + "=" * 70)
-    print("  DUAL-ACCOUNT UPGRADED PIPELINE COMPLETED SUCCESSFULLY!")
-    print(f"  - 【国科低碳视界】 AppMsgId: {res_guoke.get('appmsgid')}")
-    print(f"  - 【成核生长】     AppMsgId: {res_chenghue.get('appmsgid')}")
-    print("=" * 70)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
