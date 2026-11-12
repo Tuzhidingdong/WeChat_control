@@ -435,7 +435,7 @@ def run_daily_pipeline(
         json.dumps(summary_out, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     record_pipeline_checkpoint(run_dir, "DRAFT_DELIVERY", "COMPLETED", {"appmsgid": str(res.get("appmsgid")), "delivery_state": res.get("delivery_state"), "collection_state": res.get("collection_state")})
-    print(f"\n[Pipeline Complete] {account_name} -> appmsgid={res.get('appmsgid')} | {res.get('delivery_state')}")
+    print(f"\n[Draft Saved] {account_name} -> appmsgid={res.get('appmsgid')} | delivery={res.get('delivery_state')} | collection={res.get('collection_state')}")
     return res
 
 
