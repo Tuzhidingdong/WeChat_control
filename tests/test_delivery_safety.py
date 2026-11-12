@@ -6,6 +6,9 @@ from pathlib import Path
 
 from scripts.delivery_safety import (
     DeliveryOutcomeUnknown,
+    DeliverySafetyError,
+    record_pipeline_checkpoint,
+    start_pipeline_run,
     DraftDeliveryLedger,
     build_delivery_fingerprint,
     extract_body_image_urls,
@@ -22,7 +25,7 @@ class DeliverySafetyTests(unittest.TestCase):
         )
 
     def test_cover_cannot_be_reused_in_body_even_with_rotated_query(self):
-        with self.assertRaisesRegex(ValueError, "Cover CDN asset"):
+        with self.assertRaisesRegex(DeliverySafetyError, "Cover CDN asset"):
             validate_cover_is_not_in_body(
                 cover_file_id="cover-123",
                 cover_cdn_url="https://mmbiz.qpic.cn/a/cover?token=old",
@@ -30,7 +33,7 @@ class DeliverySafetyTests(unittest.TestCase):
             )
 
     def test_cover_file_id_cannot_appear_in_body_image_attributes(self):
-        with self.assertRaisesRegex(ValueError, "file ID"):
+        with self.assertRaisesRegex(DeliverySafetyError, "file ID"):
             validate_cover_is_not_in_body(
                 cover_file_id="cover-123",
                 cover_cdn_url="https://mmbiz.qpic.cn/a/cover",
@@ -63,6 +66,20 @@ class DeliverySafetyTests(unittest.TestCase):
             ledger.transition(started["key"], "OUTCOME_UNKNOWN")
             with self.assertRaises(DeliveryOutcomeUnknown):
                 ledger.begin("account-a", "abc")
+
+    def test_run_journal_records_stage_progress_and_interruption(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir = Path(temp)
+            start_pipeline_run(run_dir, "account-a")
+            record_pipeline_checkpoint(run_dir, "PDF_EXTRACTION", "RUNNING")
+            record_pipeline_checkpoint(run_dir, "PDF_EXTRACTION", "COMPLETED", {"figures": 4})
+            state = __import__("json").loads((run_dir / "run_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["status"], "RUNNING")
+            self.assertEqual(state["stages"]["PDF_EXTRACTION"]["status"], "COMPLETED")
+            record_pipeline_checkpoint(run_dir, "ASSET_UPLOAD", "RUNNING")
+            start_pipeline_run(run_dir, "account-a")
+            state = __import__("json").loads((run_dir / "run_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["stages"]["ASSET_UPLOAD"]["status"], "INTERRUPTED")
 
     def test_confirmed_draft_is_reused_without_second_submission(self):
         with tempfile.TemporaryDirectory() as temp:
