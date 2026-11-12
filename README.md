@@ -39,6 +39,20 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_daily.py --prepare-only
    ```
 
+5. The unified entry point also supports the legacy automated draft workflow:
+
+   ~~~powershell
+   # Run both accounts using the legacy full draft pipeline
+   python scripts/run_daily.py --workflow drafts --accounts all
+
+   # Run one account only
+   python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon
+   ~~~
+
+   The default --workflow prepare keeps the feed-first workspace flow; --workflow drafts dispatches the literature-intensive multi-article draft workflow. The old run_dual_account_pipeline.py entry remains available for compatibility.
+
+6. Configure the OpenCode Go bridge location through the environment variable OPENCODE_GO_BRIDGE_DIR when the bridge module is not already importable by Python. Do not hard-code machine-specific bridge paths in repository scripts.
+
 5. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
 
    ```powershell
@@ -88,7 +102,7 @@ Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.jso
 
 Existing Writer/Reviewer Worker calls use the shared OpenCode Go model catalogue and router. The catalogue refreshes once per process/project run and falls back to the last valid snapshot if the API is unavailable. Eligible free models are tried first; paid fallback remains disabled until exact model IDs and per-task cost ceilings are explicitly configured in the local, gitignored config/opencode_models_policy.json. Model usage is recorded in data/runtime/opencode/model_usage.jsonl.
 
-See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
+Set OPENCODE_GO_BRIDGE_DIR if needed. See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
 
 ## Tests
 
