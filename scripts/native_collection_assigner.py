@@ -148,6 +148,7 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
     if not option_selector:
         raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_option.")
     candidates = page.locator(option_selector).filter(has_text=expected)
+    candidates.first.wait_for(state="visible", timeout=8000)
     exact_matches = []
     for candidate in candidates.all():
         if candidate.is_visible() and normalize_text(_read_locator(candidate)) == expected:
@@ -295,11 +296,17 @@ def _targets_from_record(record: dict) -> list[dict]:
             target["title"] = titles[index]
         if not target.get("pillar_id") and index < len(pillar_ids):
             target["pillar_id"] = pillar_ids[index]
-        if not target.get("collection_name") or not target.get("album_id"):
-            _, _, collection = resolve_collection(record["account_key"], target.get("pillar_id", ""))
-            target["collection_name"] = collection["name"]
-            target["collection_url"] = collection["url"]
-            target["album_id"] = album_id_from_url(collection["url"])
+        # Always re-resolve against the current account-scoped local mapping. A stale or
+        # manually edited ledger must never redirect an article to an unrelated album.
+        _, account, collection = resolve_collection(record["account_key"], target.get("pillar_id", ""))
+        album_id = album_id_from_url(collection["url"])
+        if target.get("collection_name") and target["collection_name"] != collection["name"]:
+            raise NativeCollectionAssignmentError("Saved ledger collection name no longer matches the current pillar mapping.")
+        if target.get("album_id") and str(target["album_id"]) != album_id:
+            raise NativeCollectionAssignmentError("Saved ledger album_id no longer matches the current pillar mapping.")
+        target["collection_name"] = collection["name"]
+        target["collection_url"] = collection["url"]
+        target["album_id"] = album_id
         target.setdefault("slot", index + 1)
         normalized.append(target)
     if not normalized and titles and pillar_ids and len(titles) == len(pillar_ids):
