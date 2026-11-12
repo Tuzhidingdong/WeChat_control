@@ -29,6 +29,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    Copy-Item config/accounts.example.json config/accounts.json
    Copy-Item config/schedule.example.json config/schedule.json
    Copy-Item config/browser.example.json config/browser.json
+   Copy-Item config/opencode_models_policy.example.json config/opencode_models_policy.json
    ```
 
 3. Set account-specific environment variable names in config/accounts.json, then set those environment variables. Never commit credentials, account configuration, access tokens, or browser profile data.
@@ -83,6 +84,12 @@ python scripts/scheduled_dispatch.py issue --account <account-key> --expected-ac
 
 Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.json, set mode to the approved action, and enable the matching per-account flags only after verifying the account's actual permissions. A scheduler external to this repository can invoke the generated artifact at its due time with scheduled_dispatch.py execute. The approval is one-use, expires, and binds the account, media_id, source HTML, metadata, cover image, and body-image hashes. No operating-system scheduled task is installed automatically. See [WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md).
 
+## OpenCode model governance
+
+Existing Writer/Reviewer Worker calls use the shared OpenCode Go model catalogue and router. The catalogue refreshes once per process/project run and falls back to the last valid snapshot if the API is unavailable. Eligible free models are tried first; paid fallback remains disabled until exact model IDs and per-task cost ceilings are explicitly configured in the local, gitignored config/opencode_models_policy.json. Model usage is recorded in data/runtime/opencode/model_usage.jsonl.
+
+See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
+
 ## Tests
 
 ```powershell
@@ -90,4 +97,4 @@ python -m compileall -q scripts tests
 python -m unittest discover -s tests -v
 ```
 
-See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
+See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODEL_GOVERNANCE.md](docs/MODEL_GOVERNANCE.md), [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
