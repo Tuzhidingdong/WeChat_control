@@ -162,7 +162,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "account": account["display_name"],
                 "appmsgid": record.get("appmsgid"),
                 "articles_count": len(prepared_articles),
-                "delivery_state": record.get("state"),
+                "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING" if record.get("state") == "COLLECTION_PENDING" else record.get("state"),
                 "collection_state": record.get("collection_state", "PENDING_VERIFICATION"),
                 "reused_delivery_record": True,
                 "screenshot": record.get("screenshot"),
