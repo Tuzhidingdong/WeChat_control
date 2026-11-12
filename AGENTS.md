@@ -126,3 +126,22 @@ See docs/PIPELINE_RECOVERY.md.
 - Reuse Writer slot files only when their input signature, prompt/model route, dependent source/translation/figure hashes, output hash and validation manifest all match.
 - Keep per-account stage journals and preserve successful account/slot outputs when another account or slot fails.
 - Do not equate a run journal with full automatic stage resume; document exactly which stages can be reused and which still restart.
+
+
+## 7. Resumable Pipeline Operations (mandatory)
+
+The literature-intensive daily workflow now creates one unique `run_id` per account invocation. Never identify a run by date alone and never resume the latest run implicitly.
+
+- New run: `python scripts/run_daily_draft.py --account <account-key>`
+- Resume exact run: `python scripts/run_daily_draft.py --account <account-key> --resume-run <run_id-or-exact-run-directory>`
+- Unified entry: `python scripts/run_daily.py --workflow drafts --accounts <account-key> --resume-run <run_id>`
+- The dual-account wrapper may resume only one account. `--accounts all` is invalid with `--resume-run`.
+- Reuse requires the recorded input signature plus valid output-file sizes and SHA-256 hashes. Re-run dedupe/preflight immediately before delivery.
+- Translation chunks, Translator Reviewer, Writer slots and article Reviewer persist their OpenCode job IDs. Reattach to the same nonterminal job; do not submit a duplicate because the local process ended.
+- A worker `starting` record without a job ID and a WeChat draft `SUBMITTING` / `OUTCOME_UNKNOWN` state require reconciliation. Never guess whether a remote side effect occurred.
+- When an `appmsgid` is known, resume only post-save operations against that same draft. Never create another bundle to repair collection selection.
+- Public publication and fan mass-send remain outside the automated resume path.
+
+A process-wide run lease prevents concurrent resumes of the same run. A crashed same-host process lease is reclaimed only after its PID is confirmed gone; cross-host or unreadable leases fail closed.
+
+The state schema, invalidation rules, operator recovery procedures and interruption test checklist are defined in [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).

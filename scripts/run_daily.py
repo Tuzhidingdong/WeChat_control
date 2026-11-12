@@ -19,7 +19,8 @@ def run_step(script: str, *args: str) -> None:
         raise RuntimeError(f"Step {script} failed with exit code {result.returncode}")
 
 
-def run_draft_workflow(accounts: str, guoke_appmsgid: str | None, chenghue_appmsgid: str | None) -> int:
+def run_draft_workflow(accounts: str, guoke_appmsgid: str | None, chenghue_appmsgid: str | None,
+                       resume_run: str | None = None) -> int:
     command = [
         sys.executable,
         str(ROOT / "scripts" / "run_dual_account_pipeline.py"),
@@ -30,6 +31,8 @@ def run_draft_workflow(accounts: str, guoke_appmsgid: str | None, chenghue_appms
         command.extend(["--guoke-appmsgid", guoke_appmsgid])
     if chenghue_appmsgid:
         command.extend(["--chenghue-appmsgid", chenghue_appmsgid])
+    if resume_run:
+        command.extend(["--resume-run", resume_run])
     print("\n$ " + " ".join(command), flush=True)
     return subprocess.run(command, cwd=ROOT, check=False).returncode
 
@@ -83,6 +86,7 @@ def main() -> int:
     parser.add_argument("--editorial-config", default=str(ROOT / "config" / "editorial.json"))
     parser.add_argument("--guoke-appmsgid")
     parser.add_argument("--chenghue-appmsgid")
+    parser.add_argument("--resume-run", help="Explicit run_id/path; only valid for a single account")
     parser.add_argument(
         "--prepare-only",
         action="store_true",
@@ -91,10 +95,13 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.workflow == "drafts":
+        if args.resume_run and args.accounts == "all":
+            parser.error("--resume-run requires --accounts guoke_lowcarbon or research_subscription.")
         return run_draft_workflow(
             args.accounts,
             args.guoke_appmsgid,
             args.chenghue_appmsgid,
+            args.resume_run,
         )
     if args.guoke_appmsgid or args.chenghue_appmsgid:
         parser.error("AppMsgId arguments are only valid with --workflow drafts.")

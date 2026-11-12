@@ -308,12 +308,29 @@ def _translate_text_asset(
 
         last_error = "No model attempt completed."
         success_record = None
+        active_resume = old if (
+            old and old.get("input_sha256") == input_sha
+            and old.get("state") in {"starting", "running", "outcome_unknown"}
+        ) else None
+        if active_resume and not active_resume.get("job_id"):
+            raise RuntimeError(
+                f"Translation chunk {chunk_id} has an interrupted worker-start intent without a job_id. "
+                "Reconcile the OpenCode bridge before dispatching another job."
+            )
+        if active_resume and active_resume.get("model_id") not in {x.get("model_id") for x in model_candidates}:
+            raise RuntimeError(
+                f"Translation chunk {chunk_id} has an in-flight job on a model no longer in the authorized route."
+            )
         for attempt_index, candidate in enumerate(model_candidates, 1):
             model_id = candidate["model_id"]
+            resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+            if active_resume and not resuming_job:
+                continue
             attempt_started = time.monotonic()
-            job_id = None
+            job_id = active_resume.get("job_id") if resuming_job else None
             terminal = {}
-            output_path.unlink(missing_ok=True)
+            if not resuming_job:
+                output_path.unlink(missing_ok=True)
 
             prompt = f"""[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]
 Translate the complete source chunk below into precise, natural Chinese academic language.
@@ -338,23 +355,47 @@ SOURCE CHUNK END
 Write the complete translation directly to the target file using write_file. Do not use shell commands.
 """
             try:
-                start_result = core.CLIENT.start_worker(
-                    raw_root=project_root,
-                    role="translator",
-                    task=prompt,
-                    model_id=model_id,
-                    worker_slot=f"translator_{asset_name}_{index}",
-                    session_strategy="new",
-                    allow_over_limit=allow_over_limit,
-                )
-                job_id = start_result.get("job_id")
-                if not job_id:
-                    last_error = str(start_result)
-                    _record_model_attempt(
-                        project_root, "translator", model_id, None, "start_failed",
-                        attempt_started, catalog_source, candidate,
+                if not resuming_job:
+                    starting_record = {
+                        "chunk_id": chunk_id, "input_sha256": input_sha,
+                        "output_path": str(output_path), "model_id": model_id,
+                        "attempt": attempt_index, "state": "starting",
+                    }
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [starting_record],
+                    })
+                    start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=f"translator_{asset_name}_{index}",
+                        session_strategy="new",
+                        allow_over_limit=allow_over_limit,
                     )
-                    continue
+                    job_id = start_result.get("job_id")
+                    if not job_id:
+                        last_error = str(start_result)
+                        _atomic_write_json(progress_path, {
+                            "schema_version": 1, "asset_name": asset_name,
+                            "prompt_version": TRANSLATION_PROMPT_VERSION,
+                            "chunks": new_records + [{**starting_record, "state": "start_failed"}],
+                        })
+                        _record_model_attempt(
+                            project_root, "translator", model_id, None, "start_failed",
+                            attempt_started, catalog_source, candidate,
+                        )
+                        continue
+                    running_record = {**starting_record, "job_id": job_id, "state": "running"}
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [running_record],
+                    })
+                else:
+                    running_record = dict(active_resume)
 
                 deadline = time.monotonic() + timeout_seconds
                 state = None
@@ -400,6 +441,21 @@ Write the complete translation directly to the target file using write_file. Do 
                     }
                     break
 
+                if state not in ("completed", "failed", "interrupted"):
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{**running_record, "state": "outcome_unknown"}],
+                    })
+                    raise RuntimeError(
+                        f"Translation chunk {chunk_id} still has non-terminal Worker job {job_id}; "
+                        "the job ID is saved and a later run must resume this exact job, not dispatch a duplicate."
+                    )
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [{**running_record, "state": "failed"}],
+                })
                 last_error = (
                     f"state={state}; output_exists={output_path.is_file()}; "
                     "translation validity/numeric-preservation check failed"
@@ -416,15 +472,33 @@ Write the complete translation directly to the target file using write_file. Do 
                         pass
             except Exception as exc:
                 last_error = str(exc)
-                _record_model_attempt(
-                    project_root, "translator", model_id, job_id, "exception",
-                    attempt_started, catalog_source, candidate,
-                )
                 if job_id:
                     try:
-                        core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                    except Exception:
-                        pass
+                        _atomic_write_json(progress_path, {
+                            "schema_version": 1, "asset_name": asset_name,
+                            "prompt_version": TRANSLATION_PROMPT_VERSION,
+                            "chunks": new_records + [{
+                                **running_record,
+                                "state": "outcome_unknown",
+                            }],
+                        })
+                    except Exception as checkpoint_exc:
+                        raise RuntimeError(
+                            f"Translator job {job_id} exists but its checkpoint could not be persisted; "
+                            "inspect the bridge before any retry."
+                        ) from checkpoint_exc
+                    _record_model_attempt(
+                        project_root, "translator", model_id, job_id, "outcome_unknown",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    raise RuntimeError(
+                        f"Translator job {job_id} may still be active after an exception; "
+                        "resume this exact job instead of dispatching a duplicate."
+                    ) from exc
+                _record_model_attempt(
+                    project_root, "translator", model_id, None, "exception",
+                    attempt_started, catalog_source, candidate,
+                )
 
         if success_record is None:
             raise RuntimeError(
@@ -626,30 +700,115 @@ Write the report directly to:
 {review_path.resolve()}
 Do not run shell commands.
 """
+    review_job_path = translation_dir / "translation_review_job.json"
+    review_input_signature = _sha256_bytes(json.dumps({
+        "prompt_version": TRANSLATION_PROMPT_VERSION,
+        "source_sha256": source_sha,
+        "caption_source_sha256": caption_source_sha,
+        "full_translation_sha256": _sha256_bytes(full_translation_path.read_bytes()),
+        "figure_captions_sha256": _sha256_bytes(captions_translation_path.read_bytes()),
+        "reviewer_models": [item["model_id"] for item in reviewer_candidates],
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    saved_review_job = {}
+    if review_job_path.is_file():
+        try:
+            saved_review_job = json.loads(review_job_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise RuntimeError(f"Unreadable translation Reviewer job checkpoint: {review_job_path}")
+    completed_review_reusable = False
+    if saved_review_job.get("state") == "completed" and saved_review_job.get("input_signature") == review_input_signature:
+        if (review_path.is_file()
+                and saved_review_job.get("output_sha256") == _sha256_bytes(review_path.read_bytes())):
+            cached_text = review_path.read_text(encoding="utf-8", errors="replace")
+            cached_verdicts = re.findall(
+                r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$", cached_text
+            )
+            if cached_verdicts == ["PASS"]:
+                manifest["review_status"] = "PASS"
+                manifest["review_model"] = saved_review_job.get("model_id")
+                manifest["review_job_id"] = saved_review_job.get("job_id")
+                manifest["review_path"] = str(review_path)
+                manifest["status"] = "complete"
+                manifest["complete"] = True
+                _atomic_write_json(manifest_path, manifest)
+                completed_review_reusable = True
+            elif cached_verdicts == ["FAIL"]:
+                manifest["review_status"] = "FAIL"
+                manifest["status"] = "failed"
+                manifest["complete"] = False
+                manifest["review_error"] = "Previously completed Reviewer job returned TRANSLATION_STATUS: FAIL."
+                _atomic_write_json(manifest_path, manifest)
+                return {"success": False, "error": manifest["review_error"], "manifest_path": str(manifest_path)}
+        else:
+            saved_review_job = {}
+    if completed_review_reusable:
+        return {
+            "success": True,
+            "reused_cache": True,
+            "model": manifest.get("review_model"),
+            "job_id": manifest.get("review_job_id"),
+            "full_translation_path": str(full_translation_path),
+            "figure_captions_path": str(captions_translation_path),
+            "manifest_path": str(manifest_path),
+            "review_path": str(review_path),
+            "body_chunks": len(body_records),
+            "caption_chunks": len(caption_records),
+            "usage": {},
+        }
+
+    active_review_job = saved_review_job if saved_review_job.get("state") in {"starting", "running", "outcome_unknown"} else None
+    if active_review_job:
+        if active_review_job.get("input_signature") != review_input_signature:
+            raise RuntimeError("An in-flight translation Reviewer job has stale inputs; reconcile it before starting another.")
+        if active_review_job and not active_review_job.get("job_id"):
+            raise RuntimeError("Translation Reviewer dispatch is ambiguous: STARTING checkpoint has no job_id.")
+        if active_review_job.get("model_id") not in {item["model_id"] for item in reviewer_candidates}:
+            raise RuntimeError("In-flight translation Reviewer job is no longer in the authorized model route.")
     last_error = ""
+    pending_review_job = active_review_job
     for attempt_index, candidate in enumerate(reviewer_candidates, 1):
         model_id = candidate["model_id"]
+        resuming_review_job = bool(pending_review_job and pending_review_job.get("model_id") == model_id)
+        if pending_review_job and not resuming_review_job:
+            continue
         attempt_started = time.monotonic()
-        job_id = None
-        review_path.unlink(missing_ok=True)
+        job_id = pending_review_job.get("job_id") if resuming_review_job else None
+        if not resuming_review_job:
+            review_path.unlink(missing_ok=True)
         try:
-            start_result = core.CLIENT.start_worker(
-                raw_root=project_root,
-                role="reviewer",
-                task=review_prompt,
-                model_id=model_id,
-                worker_slot="paper_translation_review",
-                session_strategy="new",
-                allow_over_limit=allow_over_limit,
-            )
-            job_id = start_result.get("job_id")
-            if not job_id:
-                last_error = str(start_result)
-                _record_model_attempt(
-                    project_root, "reviewer", model_id, None, "start_failed",
-                    attempt_started, catalog_source, candidate,
+            if not resuming_review_job:
+                _atomic_write_json(review_job_path, {
+                    "state": "starting", "input_signature": review_input_signature,
+                    "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
+                })
+                start_result = core.CLIENT.start_worker(
+                    raw_root=project_root,
+                    role="reviewer",
+                    task=review_prompt,
+                    model_id=model_id,
+                    worker_slot="paper_translation_review",
+                    session_strategy="new",
+                    allow_over_limit=allow_over_limit,
                 )
-                continue
+                job_id = start_result.get("job_id")
+                if not job_id:
+                    last_error = str(start_result)
+                    _atomic_write_json(review_job_path, {
+                        "state": "start_failed", "input_signature": review_input_signature,
+                        "model_id": model_id, "error": last_error,
+                    })
+                    _record_model_attempt(
+                        project_root, "reviewer", model_id, None, "start_failed",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    continue
+                _atomic_write_json(review_job_path, {
+                    "state": "running", "input_signature": review_input_signature,
+                    "model_id": model_id, "job_id": job_id,
+                    "started_at": datetime.now().astimezone().isoformat(),
+                })
+            else:
+                print(f"[Research Engine] Resuming translation Reviewer job {job_id}.")
 
             deadline = time.monotonic() + timeout_seconds
             state = None
@@ -678,6 +837,11 @@ Do not run shell commands.
             )
             usage = terminal.get("usage_so_far", terminal.get("usage", {}))
             if state == "completed" and verdicts == ["PASS"]:
+                _atomic_write_json(review_job_path, {
+                    "state": "completed", "input_signature": review_input_signature,
+                    "model_id": model_id, "job_id": job_id,
+                    "output_sha256": _sha256_bytes(review_path.read_bytes()),
+                })
                 _record_model_attempt(
                     project_root, "reviewer", model_id, job_id, "translation_pass",
                     attempt_started, catalog_source, candidate, usage,
@@ -702,6 +866,20 @@ Do not run shell commands.
                     "usage": usage,
                 }
 
+            if state not in ("completed", "failed", "interrupted"):
+                _atomic_write_json(review_job_path, {
+                    "state": "outcome_unknown", "input_signature": review_input_signature,
+                    "model_id": model_id, "job_id": job_id,
+                })
+                raise RuntimeError(
+                    f"Translation Reviewer job {job_id} is not terminal; a later run must resume this exact job."
+                )
+            _atomic_write_json(review_job_path, {
+                "state": "completed" if state == "completed" else "failed",
+                "input_signature": review_input_signature,
+                "model_id": model_id, "job_id": job_id,
+                "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else None,
+            })
             last_error = (
                 f"Reviewer state={state}; verdicts={verdicts or 'missing or malformed'}"
             )
@@ -709,24 +887,27 @@ Do not run shell commands.
                 project_root, "reviewer", model_id, job_id, "translation_review_failed",
                 attempt_started, catalog_source, candidate, usage,
             )
-            if job_id:
-                try:
-                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                except Exception:
-                    pass
+            pending_review_job = None
             if verdicts == ["FAIL"]:
                 break
         except Exception as exc:
             last_error = str(exc)
+            if job_id:
+                _atomic_write_json(review_job_path, {
+                    "state": "outcome_unknown", "input_signature": review_input_signature,
+                    "model_id": model_id, "job_id": job_id, "error": last_error,
+                })
+                _record_model_attempt(
+                    project_root, "reviewer", model_id, job_id, "translation_review_exception",
+                    attempt_started, catalog_source, candidate,
+                )
+                raise RuntimeError(
+                    f"Translation Reviewer job {job_id} may still be active; preserve it and resume/reconcile the same job."
+                ) from exc
             _record_model_attempt(
-                project_root, "reviewer", model_id, job_id, "translation_review_exception",
+                project_root, "reviewer", model_id, None, "translation_review_exception",
                 attempt_started, catalog_source, candidate,
             )
-            if job_id:
-                try:
-                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                except Exception:
-                    pass
 
     manifest["review_status"] = "FAIL"
     manifest["status"] = "failed"
@@ -749,8 +930,9 @@ def run_free_writer_worker(
     model_candidates: list[dict] | None = None,
     catalog_source: str = "unknown",
     allow_over_limit: bool = False,
+    resume_signature: str | None = None,
 ) -> dict:
-    """Dispatch Writer through the shared role-specific model route."""
+    """Dispatch or resume a Writer job using a durable per-slot job record."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
     try:
@@ -764,6 +946,38 @@ def run_free_writer_worker(
     if not model_candidates:
         return {"success": False, "error": "No authorized Writer model is available."}
     candidate_map = {item["model_id"]: item for item in model_candidates}
+    job_state_path = output_file.with_name(output_file.name + ".job.json")
+    saved_job = {}
+    if job_state_path.is_file():
+        try:
+            saved_job = json.loads(job_state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise RuntimeError(f"Unreadable Writer job checkpoint: {job_state_path}")
+    if (saved_job.get("state") == "completed"
+            and saved_job.get("input_signature") == resume_signature
+            and output_file.is_file()
+            and saved_job.get("output_sha256") == _sha256_bytes(output_file.read_bytes())):
+        text_value = output_file.read_text(encoding="utf-8", errors="ignore")
+        if count_chinese_chars(text_value) >= (1500 if slot_info.get("slot_type", "header") == "header" else 1000) and "# " in text_value:
+            return {
+                "success": True, "job_id": saved_job.get("job_id"),
+                "model": saved_job.get("model_id"), "terminal_state": "completed",
+                "output_file": str(output_file), "usage": {}, "reused_job": True,
+            }
+    active_job = saved_job if saved_job.get("state") in {"starting", "running", "outcome_unknown"} else None
+    if active_job:
+        if active_job.get("input_signature") != resume_signature:
+            raise RuntimeError(
+                f"Writer slot {slot_info.get('slot')} has an in-flight job for different inputs; "
+                "reconcile/cancel that exact job before changing the slot."
+            )
+        if active_job and not active_job.get("job_id"):
+            raise RuntimeError(
+                f"Writer slot {slot_info.get('slot')} has a dispatch intent but no job_id; "
+                "inspect the OpenCode bridge before starting another job."
+            )
+        if active_job.get("model_id") not in candidate_map:
+            raise RuntimeError("An in-flight Writer job uses a model outside the current authorized route.")
 
     slot_num = slot_info.get("slot", 1)
     if slot_num == 1 and paper_bundle_path:
@@ -861,30 +1075,50 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
     cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
 
+    pending_job = active_job
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
-        job_id = None
+        resuming_job = bool(pending_job and pending_job.get("model_id") == model_id)
+        if pending_job and not resuming_job:
+            continue
+        job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
         try:
-            output_file.unlink(missing_ok=True)
-            print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying {candidate.get('pricing_class', 'catalog')} model '{model_id}' for Slot {slot_num}...")
-            start_res = core.CLIENT.start_worker(
-                raw_root=project_root,
-                role="writer",
-                task=prompt,
-                model_id=model_id,
-                worker_slot=f"writer_slot_{slot_num}",
-                session_strategy="new",
-                allow_over_limit=allow_over_limit,
-            )
-            job_id = start_res.get("job_id")
-            if not job_id:
-                last_error = str(start_res)
-                _record_model_attempt(
-                    project_root, "writer", model_id, None, "start_failed",
-                    attempt_started, catalog_source, candidate,
+            if not resuming_job:
+                output_file.unlink(missing_ok=True)
+                _atomic_write_json(job_state_path, {
+                    "state": "starting", "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "started_at": datetime.now().astimezone().isoformat(),
+                })
+                print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying {candidate.get('pricing_class', 'catalog')} model '{model_id}' for Slot {slot_num}...")
+                start_res = core.CLIENT.start_worker(
+                    raw_root=project_root,
+                    role="writer",
+                    task=prompt,
+                    model_id=model_id,
+                    worker_slot=f"writer_slot_{slot_num}",
+                    session_strategy="new",
+                    allow_over_limit=allow_over_limit,
                 )
-                continue
+                job_id = start_res.get("job_id")
+                if not job_id:
+                    last_error = str(start_res)
+                    _atomic_write_json(job_state_path, {
+                        "state": "start_failed", "input_signature": resume_signature,
+                        "model_id": model_id, "slot": slot_num, "error": last_error,
+                    })
+                    _record_model_attempt(
+                        project_root, "writer", model_id, None, "start_failed",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    continue
+                _atomic_write_json(job_state_path, {
+                    "state": "running", "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "started_at": datetime.now().astimezone().isoformat(),
+                })
+            else:
+                print(f"  [Worker Writer RESUME] Reattaching to existing job {job_id} for Slot {slot_num}.")
 
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
@@ -905,10 +1139,15 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
             file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
             file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
-            if (st == "completed" or file_ok) and file_ok:
+            if st == "completed" and file_ok:
                 usage = term_res.get("usage_so_far", term_res.get("usage", {}))
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
+                _atomic_write_json(job_state_path, {
+                    "state": "completed", "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "output_sha256": _sha256_bytes(output_file.read_bytes()),
+                })
                 return {
                     "success": True,
                     "job_id": job_id,
@@ -920,21 +1159,31 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
             else:
                 last_error = f"State: {st}, file_exists: {output_file.exists()}, size: {output_file.stat().st_size if output_file.exists() else 0}"
                 _record_model_attempt(project_root, "writer", model_id, job_id, str(st or "timeout"), attempt_started, catalog_source, candidate, term_res.get("usage_so_far", term_res.get("usage", {})))
-                print(f"    [Worker Writer Non-Terminal with {model_id}]: {last_error}")
-                if job_id:
-                    try:
-                        core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                    except Exception:
-                        pass
+                if st not in ("failed", "interrupted", "completed"):
+                    _atomic_write_json(job_state_path, {
+                        "state": "outcome_unknown", "input_signature": resume_signature,
+                        "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                        "error": last_error,
+                    })
+                    return {"success": False, "error": f"Writer job {job_id} did not reach a terminal state; resume this exact job instead of dispatching a duplicate."}
+                _atomic_write_json(job_state_path, {
+                    "state": "failed", "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "error": last_error,
+                })
+                pending_job = None
         except Exception as e:
             last_error = str(e)
-            _record_model_attempt(project_root, "writer", model_id, job_id, "exception", attempt_started, catalog_source, candidate)
             print(f"    [Worker Writer Exception with {model_id}]: {e}")
             if job_id:
-                try:
-                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                except Exception:
-                    pass
+                _atomic_write_json(job_state_path, {
+                    "state": "outcome_unknown", "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "error": last_error,
+                })
+                _record_model_attempt(project_root, "writer", model_id, job_id, "outcome_unknown", attempt_started, catalog_source, candidate)
+                return {"success": False, "error": f"Writer job {job_id} may still be active; resume this exact job instead of dispatching a duplicate."}
+            _record_model_attempt(project_root, "writer", model_id, None, "exception", attempt_started, catalog_source, candidate)
 
     return {"success": False, "error": f"All authorized Writer models exhausted. Last error: {last_error}"}
 
@@ -946,8 +1195,9 @@ def run_free_reviewer_worker(
     model_candidates: list[dict] | None = None,
     catalog_source: str = "unknown",
     allow_over_limit: bool = False,
+    resume_signature: str | None = None,
 ) -> dict:
-    """Dispatch Reviewer through the shared role-specific model route."""
+    """Dispatch or resume a Reviewer job using a durable report/job record."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "opencode-go-bridge not available"}
     try:
@@ -963,10 +1213,41 @@ def run_free_reviewer_worker(
     candidate_map = {item["model_id"]: item for item in model_candidates}
 
     report_file = run_dir / "review_report.md"
-    try:
-        report_file.unlink(missing_ok=True)
-    except OSError as exc:
-        return {"success": False, "error": f"Cannot remove stale Reviewer report: {exc}"}
+    job_state_path = run_dir / "review_report.md.job.json"
+    saved_job = {}
+    if job_state_path.is_file():
+        try:
+            saved_job = json.loads(job_state_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise RuntimeError(f"Unreadable Reviewer job checkpoint: {job_state_path}")
+    active_job = saved_job if saved_job.get("state") in {"starting", "running", "outcome_unknown", "completed"} else None
+    if active_job and active_job.get("state") == "completed" and active_job.get("input_signature") != resume_signature:
+        # A terminal job for old inputs cannot still be running; it is safe to
+        # perform a new review against the changed article set.
+        active_job = None
+    if active_job:
+        if active_job.get("input_signature") != resume_signature:
+            raise RuntimeError("An in-flight Reviewer job belongs to different article inputs; reconcile it before retrying.")
+        if active_job and not active_job.get("job_id"):
+            raise RuntimeError("Reviewer dispatch outcome is unknown because its in-flight job record has no job_id.")
+        if active_job.get("model_id") not in {item["model_id"] for item in model_candidates}:
+            raise RuntimeError("An in-flight Reviewer job uses a model outside the current authorized route.")
+        if active_job.get("state") == "completed" and not report_file.is_file():
+            # The job is known terminal; a missing report can be regenerated safely.
+            active_job = None
+        elif active_job.get("state") == "completed" and report_file.is_file():
+            if active_job.get("output_sha256") != _sha256_bytes(report_file.read_bytes()):
+                raise RuntimeError("Completed Reviewer report hash differs from its job checkpoint; refusing to reuse or overwrite it silently.")
+            return {
+                "success": True, "job_id": active_job.get("job_id"),
+                "model": active_job.get("model_id"), "terminal_state": "completed",
+                "report_file": str(report_file), "usage": {}, "reused_job": True,
+            }
+    else:
+        try:
+            report_file.unlink(missing_ok=True)
+        except OSError as exc:
+            return {"success": False, "error": f"Cannot remove stale Reviewer report: {exc}"}
 
     prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
 ZERO-SHELL INVARIANT:
@@ -995,28 +1276,48 @@ Do NOT execute shell commands."""
     cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
 
+    pending_job = active_job
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
-        job_id = None
+        resuming_job = bool(pending_job and pending_job.get("model_id") == model_id)
+        if pending_job and not resuming_job:
+            continue
+        job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
         try:
-            start_res = core.CLIENT.start_worker(
-                raw_root=project_root,
-                role="reviewer",
-                task=prompt,
-                model_id=model_id,
-                worker_slot="lead_reviewer",
-                session_strategy="new",
-                allow_over_limit=allow_over_limit,
-            )
-            job_id = start_res.get("job_id")
-            if not job_id:
-                last_error = str(start_res)
-                _record_model_attempt(
-                    project_root, "reviewer", model_id, None, "start_failed",
-                    attempt_started, catalog_source, candidate,
+            if not resuming_job:
+                _atomic_write_json(job_state_path, {
+                    "state": "starting", "input_signature": resume_signature,
+                    "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
+                })
+                start_res = core.CLIENT.start_worker(
+                    raw_root=project_root,
+                    role="reviewer",
+                    task=prompt,
+                    model_id=model_id,
+                    worker_slot="lead_reviewer",
+                    session_strategy="new",
+                    allow_over_limit=allow_over_limit,
                 )
-                continue
+                job_id = start_res.get("job_id")
+                if not job_id:
+                    last_error = str(start_res)
+                    _atomic_write_json(job_state_path, {
+                        "state": "start_failed", "input_signature": resume_signature,
+                        "model_id": model_id, "error": last_error,
+                    })
+                    _record_model_attempt(
+                        project_root, "reviewer", model_id, None, "start_failed",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    continue
+                _atomic_write_json(job_state_path, {
+                    "state": "running", "input_signature": resume_signature,
+                    "model_id": model_id, "job_id": job_id,
+                    "started_at": datetime.now().astimezone().isoformat(),
+                })
+            else:
+                print(f"  [Worker Reviewer RESUME] Reattaching to existing job {job_id}.")
 
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
@@ -1033,9 +1334,14 @@ Do NOT execute shell commands."""
                     break
 
             rep_ok = report_file.exists() and report_file.stat().st_size > 30
-            if (st == "completed" or rep_ok) and report_file.exists():
+            if st == "completed" and rep_ok:
                 usage = term_res.get("usage_so_far", term_res.get("usage", {}))
                 _record_model_attempt(project_root, "reviewer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
+                _atomic_write_json(job_state_path, {
+                    "state": "completed", "input_signature": resume_signature,
+                    "model_id": model_id, "job_id": job_id,
+                    "output_sha256": _sha256_bytes(report_file.read_bytes()),
+                })
                 return {
                     "success": True,
                     "job_id": job_id,
@@ -1047,19 +1353,27 @@ Do NOT execute shell commands."""
             else:
                 last_error = f"State: {st}, report_exists: {report_file.exists()}"
                 _record_model_attempt(project_root, "reviewer", model_id, job_id, str(st or "timeout"), attempt_started, catalog_source, candidate, term_res.get("usage_so_far", term_res.get("usage", {})))
-                if job_id:
-                    try:
-                        core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                    except Exception:
-                        pass
+                if st not in ("failed", "interrupted", "completed"):
+                    _atomic_write_json(job_state_path, {
+                        "state": "outcome_unknown", "input_signature": resume_signature,
+                        "model_id": model_id, "job_id": job_id, "error": last_error,
+                    })
+                    return {"success": False, "error": f"Reviewer job {job_id} is not terminal; resume this exact job rather than dispatching another."}
+                _atomic_write_json(job_state_path, {
+                    "state": "failed", "input_signature": resume_signature,
+                    "model_id": model_id, "job_id": job_id, "error": last_error,
+                })
+                pending_job = None
         except Exception as e:
             last_error = str(e)
-            _record_model_attempt(project_root, "reviewer", model_id, job_id, "exception", attempt_started, catalog_source, candidate)
             if job_id:
-                try:
-                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
-                except Exception:
-                    pass
+                _atomic_write_json(job_state_path, {
+                    "state": "outcome_unknown", "input_signature": resume_signature,
+                    "model_id": model_id, "job_id": job_id, "error": last_error,
+                })
+                _record_model_attempt(project_root, "reviewer", model_id, job_id, "outcome_unknown", attempt_started, catalog_source, candidate)
+                return {"success": False, "error": f"Reviewer job {job_id} may still be active; resume this exact job instead of dispatching a duplicate."}
+            _record_model_attempt(project_root, "reviewer", model_id, None, "exception", attempt_started, catalog_source, candidate)
 
     return {"success": False, "error": f"All authorized Reviewer models exhausted. Last error: {last_error}"}
 
@@ -1071,11 +1385,9 @@ def orchestrate_daily_bundle(
     figures_cdn_map: dict[int, str] | None = None,
     writer_timeout: int = 360,
     reviewer_timeout: int = 240,
+    checkpoint_store=None,
 ) -> dict:
-    """Orchestrates dual-worker generation for 1 Header + 3 Sub articles.
-    Under Option A, if worker generation fails for any slot, aborts and reports error
-    rather than writing a cheap placeholder template.
-    """
+    """Resume verified translation chunks and Writer slots; cache Reviewer PASS by exact inputs."""
     target_dir.mkdir(parents=True, exist_ok=True)
     results = {"slots": [], "reviewer": None}
     try:
@@ -1095,7 +1407,7 @@ def orchestrate_daily_bundle(
         "writer_order": [item["model_id"] for item in routes["writer"]],
         "reviewer_order": [item["model_id"] for item in routes["reviewer"]],
     }
-    
+
     translation_result = None
     full_translation_path = None
     translated_captions_path = None
@@ -1123,7 +1435,7 @@ def orchestrate_daily_bundle(
             f"caption chunks={translation_result.get('caption_chunks')}."
         )
 
-    print(f"\n[Orchestrator] Starting dual-worker generation in {target_dir}...")
+    print(f"\n[Orchestrator] Starting resumable dual-worker generation in {target_dir}...")
     for idx, item in enumerate(bundle_plan, 1):
         slot_file = target_dir / f"slot{idx}.md"
         slot_manifest_path = target_dir / f"slot{idx}.manifest.json"
@@ -1136,6 +1448,8 @@ def orchestrate_daily_bundle(
             figures_cdn_map if idx == 1 else None,
             [candidate["model_id"] for candidate in routes["writer"]],
         )
+        cache_valid = False
+        slot_manifest = {}
         if slot_file.is_file() and slot_manifest_path.is_file():
             try:
                 slot_manifest = json.loads(slot_manifest_path.read_text(encoding="utf-8"))
@@ -1152,24 +1466,30 @@ def orchestrate_daily_bundle(
             except (OSError, ValueError, json.JSONDecodeError):
                 cache_valid = False
                 cn_count = 0
-            if cache_valid:
-                print(f"  [Orchestrator] Slot {idx} verified cache reused ({cn_count} Chinese chars; signature and output hash match).")
-                results["slots"].append({
-                    "success": True,
-                    "job_id": slot_manifest.get("job_id", "cached_disk"),
-                    "model": slot_manifest.get("model_id"),
-                    "terminal_state": "completed",
-                    "output_file": str(slot_file),
-                    "usage": {},
-                    "reused_cache": True,
-                })
-                continue
+        if cache_valid:
+            print(f"  [Orchestrator] Slot {idx} verified cache reused ({cn_count} Chinese chars).")
+            results["slots"].append({
+                "success": True, "job_id": slot_manifest.get("job_id", "cached_disk"),
+                "model": slot_manifest.get("model_id"), "terminal_state": "completed",
+                "output_file": str(slot_file), "usage": {}, "reused_cache": True,
+            })
+            if checkpoint_store:
+                checkpoint_store.checkpoint_article_stage(
+                    idx, "WRITER", "COMPLETED", slot_signature,
+                    [slot_file, slot_manifest_path],
+                    {"job_id": slot_manifest.get("job_id"), "model_id": slot_manifest.get("model_id"),
+                     "reused_cache": True},
+                )
+            continue
 
+        if checkpoint_store:
+            checkpoint_store.checkpoint_article_stage(
+                idx, "WRITER", "RUNNING", slot_signature,
+                details={"input_signature": slot_signature},
+            )
         print(f"\n[Orchestrator] Dispatching Writer for Slot {idx}: {item.get('topic_name')}...")
         writer_res = run_free_writer_worker(
-            project_root,
-            item,
-            slot_file,
+            project_root, item, slot_file,
             model_candidates=routes["writer"],
             catalog_source=snapshot.source,
             allow_over_limit=allow_over_limit,
@@ -1178,10 +1498,18 @@ def orchestrate_daily_bundle(
             full_translation_path=full_translation_path if idx == 1 else None,
             translated_captions_path=translated_captions_path if idx == 1 else None,
             timeout_seconds=writer_timeout,
+            resume_signature=slot_signature,
         )
         results["slots"].append(writer_res)
         if not writer_res.get("success"):
-            raise RuntimeError(f"[Option A Abort] Authorized Writer models exhausted for Slot {idx}: {writer_res.get('error')}")
+            if checkpoint_store:
+                checkpoint_store.checkpoint_article_stage(
+                    idx, "WRITER", "FAILED", slot_signature,
+                    details={"error": writer_res.get("error", "writer failed")},
+                )
+            raise RuntimeError(
+                f"[Option A Abort] Authorized Writer models exhausted for Slot {idx}: {writer_res.get('error')}"
+            )
         if not slot_file.is_file():
             raise RuntimeError(f"[Writer Output Missing] Slot {idx} reported success but output file is absent.")
         output_text = slot_file.read_text(encoding="utf-8")
@@ -1191,28 +1519,101 @@ def orchestrate_daily_bundle(
         _atomic_write_json(
             slot_manifest_path,
             {
-                "slot": idx,
-                "input_signature": slot_signature,
+                "slot": idx, "input_signature": slot_signature,
                 "output_sha256": _sha256_bytes(slot_file.read_bytes()),
                 "prompt_version": WRITER_PROMPT_VERSION,
-                "model_id": writer_res.get("model"),
-                "job_id": writer_res.get("job_id"),
-                "validation_status": "WRITER_OUTPUT_VALID",
-                "chinese_char_count": output_chars,
+                "model_id": writer_res.get("model"), "job_id": writer_res.get("job_id"),
+                "validation_status": "WRITER_OUTPUT_VALID", "chinese_char_count": output_chars,
             },
         )
-        
-    print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance...")
-    rev_res = run_free_reviewer_worker(
-        project_root,
-        target_dir,
-        model_candidates=routes["reviewer"],
-        catalog_source=snapshot.source,
-        allow_over_limit=allow_over_limit,
-        timeout_seconds=reviewer_timeout,
+        (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
+        if checkpoint_store:
+            checkpoint_store.checkpoint_article_stage(
+                idx, "WRITER", "COMPLETED", slot_signature,
+                [slot_file, slot_manifest_path],
+                {"job_id": writer_res.get("job_id"), "model_id": writer_res.get("model"),
+                 "reused_cache": False},
+            )
+
+    # The Reviewer result is reusable only when every reviewed input and the
+    # active Reviewer route/prompt version are identical and the exact PASS
+    # report still matches its recorded hash.
+    review_report = target_dir / "review_report.md"
+    review_manifest_path = target_dir / "review_report.manifest.json"
+    review_inputs = {
+        "prompt_version": "wechat-review-v2",
+        "reviewer_models": [item["model_id"] for item in routes["reviewer"]],
+        "slot_outputs": [
+            {
+                "slot": idx,
+                "markdown_sha256": _sha256_bytes((target_dir / f"slot{idx}.md").read_bytes()),
+                "writer_manifest_sha256": _sha256_bytes((target_dir / f"slot{idx}.manifest.json").read_bytes()),
+            }
+            for idx in range(1, len(bundle_plan) + 1)
+        ],
+        "translation_manifest_sha256": None,
+    }
+    if paper_bundle_path:
+        translation_manifest = paper_bundle_path.parent.parent / "translation" / "translation_manifest.json"
+        if translation_manifest.is_file():
+            review_inputs["translation_manifest_sha256"] = _sha256_bytes(translation_manifest.read_bytes())
+    review_signature = _sha256_bytes(
+        json.dumps(review_inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     )
+    review_reused = False
+    review_manifest = {}
+    if review_report.is_file() and review_manifest_path.is_file():
+        try:
+            review_manifest = json.loads(review_manifest_path.read_text(encoding="utf-8"))
+            verdicts = re.findall(
+                r"(?im)^\s*AUDIT_STATUS:\s*(PASS|FAIL)\s*$",
+                review_report.read_text(encoding="utf-8", errors="replace"),
+            )
+            review_reused = (
+                review_manifest.get("input_signature") == review_signature
+                and review_manifest.get("output_sha256") == _sha256_bytes(review_report.read_bytes())
+                and review_manifest.get("validation_status") == "AUDIT_PASS"
+                and verdicts == ["PASS"]
+            )
+        except (OSError, ValueError, json.JSONDecodeError):
+            review_reused = False
+
+    if review_reused:
+        print("[Orchestrator] Reusing hash-verified Reviewer PASS; no duplicate Reviewer job.")
+        rev_res = {
+            "success": True, "job_id": review_manifest.get("job_id", "cached_disk"),
+            "model": review_manifest.get("model_id"), "terminal_state": "completed",
+            "report_file": str(review_report), "usage": {}, "reused_cache": True,
+        }
+    else:
+        print("\n[Orchestrator] Dispatching Reviewer for quality assurance...")
+        rev_res = run_free_reviewer_worker(
+            project_root, target_dir,
+            model_candidates=routes["reviewer"],
+            catalog_source=snapshot.source,
+            allow_over_limit=allow_over_limit,
+            timeout_seconds=reviewer_timeout,
+            resume_signature=review_signature,
+        )
+        if rev_res.get("success") and review_report.is_file():
+            verdicts = re.findall(
+                r"(?im)^\s*AUDIT_STATUS:\s*(PASS|FAIL)\s*$",
+                review_report.read_text(encoding="utf-8", errors="replace"),
+            )
+            if verdicts == ["PASS"]:
+                _atomic_write_json(
+                    review_manifest_path,
+                    {
+                        "input_signature": review_signature,
+                        "output_sha256": _sha256_bytes(review_report.read_bytes()),
+                        "prompt_version": "wechat-review-v2",
+                        "model_id": rev_res.get("model"), "job_id": rev_res.get("job_id"),
+                        "validation_status": "AUDIT_PASS",
+                        "inputs": review_inputs,
+                    },
+                )
+                (target_dir / "review_report.md.job.json").unlink(missing_ok=True)
     results["reviewer"] = rev_res
+    results["reviewer"]["reused_cache"] = review_reused
     return results
 
-if __name__ == "__main__":
-    print(f"OpenCode Go Dual-Worker Orchestrator ready. Bridge loaded: {HAS_OPENCODE}")

@@ -114,6 +114,23 @@ python -m unittest discover -s tests -v
 See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODEL_GOVERNANCE.md](docs/MODEL_GOVERNANCE.md), [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
 
 
+## Resumable daily draft runs
+
+Each account invocation creates a unique run directory and a durable manifest/state/event journal. The command prints the `run_id`; retain it so an interrupted run can be resumed explicitly.
+
+```powershell
+# Start a new run for one account
+python scripts/run_daily_draft.py --account guoke_lowcarbon
+
+# Resume the exact run (do not omit --resume-run or substitute a new run)
+python scripts/run_daily_draft.py --account guoke_lowcarbon --resume-run <run_id>
+
+# Equivalent unified entry point
+python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon --resume-run <run_id>
+```
+
+A resume is account-scoped; `--accounts all` is rejected with `--resume-run`. An exclusive process lease prevents two processes from resuming the same run. Completed stages are reused only when their input signatures and artifact hashes validate. Translator chunks, Writer slots and Reviewer jobs retain their OpenCode job IDs so recovery can reattach to the same job. Ambiguous WeChat draft creation outcomes stay blocked until the operator reconciles the account's draft box; no blind second create is allowed. The automated workflow still stops at saved drafts and never publishes or mass-sends. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for the run-state schema and live interruption test procedure.
+
 ## Cross-account delivery safeguards
 
 The legacy two-account draft path now uses the same body renderer for both accounts, verifies that a cover CDN asset/file ID is not reused inside body image tags, persists a fingerprinted delivery intent before the non-idempotent WeChat save, and records per-account stage progress. Writer slot cache reuse requires matching input and output hashes rather than file existence/length alone.

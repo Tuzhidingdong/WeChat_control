@@ -1,96 +1,140 @@
 # Pipeline Recovery and Delivery Safety
 
-## Scope
+## Purpose and guarantee boundary
 
-This document defines the operating contract for merging the feed-first and literature-intensive paths. It distinguishes current safeguards from the full target Pipeline Orchestrator, which is not yet implemented.
+The daily draft workflow uses an explicit, account-scoped run directory and hash-verified checkpoints. A restart must identify the exact run with `--resume-run`; the program must never guess the latest run or mix two Official Accounts.
 
-## Run and article isolation
+A checkpoint is reusable only when its input signature matches and every recorded output artifact still exists with the same size and SHA-256. A status string alone is not proof of completion.
 
-A run contains account tasks; each account task contains independent article tasks. A failure in one account or one article must not invalidate other articles that passed their gates.
+The system distinguishes three kinds of state:
 
-The target run record contains run ID, account key, start/end time and overall state; source/config/code versions and relevant hashes; model catalogue hash/source, selected model IDs and OpenCode job IDs; stage states, attempts, errors, repair actions and artifact paths; draft IDs and final delivery reconciliation.
+- **Local deterministic state:** source PDF, extraction bundle, generated covers, manifests, article Markdown/HTML and QC reports.
+- **OpenCode Worker state:** role, model, job ID, input signature, terminal state and output artifact hash.
+- **Remote WeChat state:** the delivery ledger and the actual saved `appmsgid`. Local checkpoints never override the remote delivery ledger.
 
-A successful stage is reusable only when its input hashes and relevant configuration/prompt versions still match.
+The workflow does not publish or mass-send. Publication remains an explicit manual action.
 
-## Target article state machine
+## Run layout
 
-    DISCOVERED
-      -> SELECTED
-      -> SOURCE_ACQUIRED
-      -> EXTRACTED
-      -> TRANSLATED                 [academic deep-read only]
-      -> TRANSLATION_QC_PASSED      [academic deep-read only]
-      -> WRITTEN
-      -> REVIEW_PASSED
-      -> RENDERED
-      -> PREFLIGHT_PASSED
-      -> DRAFT_DELIVERED
+Each invocation creates a unique run:
 
-Failure states include RETRY_PENDING, MODEL_FALLBACK, TARGETED_REPAIR, SOURCE_REPLACEMENT, ACCESS_BLOCKED and FAILED.
+```text
+data/daily_runs/YYYY-MM-DD/<account_key>/<run_id>/
+  run_manifest.json
+  run_state.json
+  execution_events.jsonl
+  bundle_plan.json
+  source_context.json
+  pdf_extraction_manifest.json
+  uploaded_assets_manifest.json
+  worker_summary.json
+  slot1.md ... slot4.md
+  slotN.manifest.json
+  review_report.md
+  review_report.manifest.json
+  prepared_articles.json
+  preflight_report.json
+  delivery_result.json
+  pipeline_run_summary.json
+```
 
-News/tool/policy articles do not pass through PDF extraction or paper translation. Academic deep-read articles must pass both extraction and complete translation gates.
+The `run_manifest.json` freezes the run ID, account and invocation settings. `run_state.json` is the current state snapshot. `execution_events.jsonl` is append-only. Do not hand-edit these files to make a failed stage appear complete.
 
-## Fault classes
+An exclusive `.run-lease.json` is held for the entire process lifetime. A second invocation cannot resume the same run concurrently. After a process crash, a same-host lease is reclaimed only after the recorded PID is confirmed gone; a lease from another host or an unreadable lease fails closed and requires operator inspection.
 
-| Class | Example | Recovery |
+## Stage sequence and reuse rules
+
+| Stage | Durable output / signature | Resume behavior |
 |---|---|---|
-| F1 transient network | Timeout or temporary server error | Bounded retry with backoff and partial-file hash verification |
-| F2 access route unavailable | Institutional WebVPN expired or gateway unavailable | Retry configured authorized access route; otherwise mark access_blocked and replace the paper |
-| F3 invalid source artifact | HTML response saved as PDF, corrupt PDF, extraction gap | Quarantine and reacquire; never use an abstract as a substitute for full text |
-| F4 Worker/content failure | Model timeout, truncated translation, Reviewer FAIL | Use shared model routing; retry only the failed chunk or targeted article section |
-| F5 unsafe/ambiguous recovery | Conflicting evidence, changed source hash, fallback exhausted | Stop that article, preserve artifacts/diagnostics and trigger replacement |
+| SOURCE_ACQUISITION | Topic plan, DOI, PDF path and PDF SHA-256 | Reuse the exact saved plan and paper context. Reject a changed PDF. |
+| PDF_EXTRACTION | Bundle, extracted full text, figure artifacts and manifest | Reuse only when PDF SHA-256, extractor contract and all output hashes match. |
+| ASSET_GENERATION_UPLOAD | Cover files and CDN/file-ID manifest | Reuse the manifest only when all recorded output hashes match. If interrupted during upload, the uploader reconciles the media library by deterministic asset filename before uploading again. |
+| WRITER_AND_REVIEW | Translation manifest/chunks, four Writer outputs/manifests, Reviewer report/manifest | Translation chunks and article slots resume independently. Reviewer PASS is reusable only for the exact slot and translation inputs. |
+| ARTICLE_ASSEMBLY | The prepared four-article HTML payload | Reuse only when slot Markdown, cover/media manifest, collection config and renderer contract match. |
+| DEDUPE_AND_PREFLIGHT | Preflight report | Always rerun against the current history ledger immediately before delivery. |
+| DRAFT_DELIVERY | Delivery fingerprint, delivery ledger, appmsgid and saved-editor collection read-back | Reuse a confirmed draft; retry only the post-save collection operation when its saved appmsgid is known. An unknown create outcome is never blindly retried. |
 
-Retries are bounded. Global credential/provider failures are not model-specific and must not cause the system to cycle through every model.
+When a stage's inputs change, that stage and its dependent downstream stages must be regenerated. Unrelated completed stages remain reusable.
 
-## Checkpoint and resume rules
+## Worker job recovery
 
-- Save successful stage outputs immediately with input/output hashes.
-- Reuse a stage only when source hash, prompt/config version and output validation remain valid.
-- Resume translation by stable section/chunk IDs; do not resend successful chunks after an isolated failure.
-- A changed PDF invalidates its dependent extraction and translation outputs.
-- A changed translation prompt invalidates translation artifacts tied to that prompt version.
-- A changed article prompt invalidates the article and its later review/render stages, not source acquisition or PDF extraction.
-- Never overwrite the original PDF or raw extraction outputs with repaired or translated artifacts.
+Every long-running Worker task follows this order:
 
-The target state files are run_state.json and append-only execution_events.jsonl under gitignored data paths.
+1. Atomically persist a `starting` intent with the input signature and selected model before dispatch.
+2. After dispatch returns, persist the exact `job_id` and `running` state.
+3. Poll that same job. Do not create a replacement because a local timeout or process interruption occurred.
+4. Persist the output hash and terminal state before marking the higher-level stage complete.
+5. On resume, reattach to the same job when its signature still matches.
 
-## Review and draft gates
+The rules apply to translation chunks, the translation Reviewer, individual Writer slots and the final article Reviewer.
 
-A draft may be assembled only if:
-1. required source and extraction checks pass;
-2. academic translation and translation QA pass for paper deep-read tasks;
-3. the Writer output exists and passes structural checks;
-4. the report contains exactly one unambiguous AUDIT_STATUS: PASS;
-5. deterministic preflight and all media/cover checks pass.
+| Worker state | Recovery action |
+|---|---|
+| `completed` + valid output hash | Reuse the output; do not call the model again. |
+| `running` / `outcome_unknown` + job ID | Reattach to that exact job and wait for its terminal state. |
+| `starting` without job ID | Stop for bridge reconciliation. The request may have been accepted before the process lost its response. |
+| `failed` / `interrupted` | Record the terminal result, then use the authorized fallback route or retry policy. |
+| Input signature or authorized model route changed while a job is active | Stop; do not redirect the active task to a different input/model. |
 
-Missing Reviewer output, malformed verdict, duplicate verdicts, both PASS and FAIL, or explicit FAIL are blocking conditions. The legacy daily draft path now requires exactly one explicit PASS before article assembly.
+A completed output is reusable only with a matching input signature, a matching output SHA-256, and the deterministic content checks. Writer slot caches do not rely on file length alone. Reviewer PASS caches additionally require exactly one explicit PASS verdict.
 
-## Non-idempotent delivery
+## Remote WeChat draft recovery
 
-Draft creation can create duplicate records when the remote service accepted the request but the response was lost. Therefore:
-- record a delivery intent before submitting;
-- record account, article hash, cover/body media hashes and adapter;
-- on timeout or unknown result, query the draft list and reconcile before retry;
-- never blindly retry an ambiguous create operation;
-- make adapter selection explicit and account-scoped;
-- keep public publication and fan mass-send behind separate authorization.
+Draft creation is non-idempotent. The existing `DraftDeliveryLedger` remains authoritative:
 
-## Partial success
+- Persist the intent and content fingerprint before the create request.
+- Persist a reliable `appmsgid` immediately after a confirmed response.
+- If the request result is ambiguous, preserve `OUTCOME_UNKNOWN` and block another create request.
+- If a saved `appmsgid` is known, resume only the post-save collection assignment against that same draft.
+- Never infer remote success from a local run checkpoint, screenshot attempt, exception text or missing response.
 
-- Prefer 1 Header + 3 Secondary Articles when four articles pass all gates.
-- Three valid articles may be delivered as 1 + 2 when account policy allows.
-- Fewer valid articles are handled only by explicit account policy; never invent filler.
-- Zero valid articles means no empty draft.
-- One account's failed task must not stop another account's valid delivery.
-- Model fallback must follow the shared catalogue, free-first ordering, paid allowlists/cost caps, and the over-limit switch.
+**Operator reconciliation is still required** when the WeChat create response was lost and the ledger is `SUBMITTING` / `OUTCOME_UNKNOWN`. Inspect the correct account's draft box, determine whether the exact delivery exists, and reconcile the ledger before retrying. Automatic exact-match search/reconciliation of ambiguous drafts is not yet claimed by this version.
 
+Native collection selection remains a separate post-save step. `DRAFT_SELECTION_VERIFIED` means the saved draft editor was reopened and every configured selection read back. It does not prove public album visibility. Public membership remains pending until a later authorized publication and a separate public album-list read-back.
 
-## Current implementation update — 2026-11-12
+## CLI
 
-The legacy draft adapter now persists a fingerprinted delivery intent before calling WeChat, blocks blind retries after ambiguous outcomes, and records confirmed draft IDs. Cover CDN resources/file IDs are checked against body image tags before submission. Per-account `run_state.json` and append-only `execution_events.jsonl` record stage progress and identify a stage interrupted by process exit. Writer slot reuse now requires a matching input signature, prompt/model route, translation/caption/figure inputs, and output hash; an old markdown file alone is not reusable.
+Create a new run (default behavior):
 
-Important boundaries:
-- The run journal detects and records interruption but does not yet skip all completed stages on restart. Full stage-by-stage resume remains outstanding.
-- After a confirmed save, the pipeline assigns each article's native collection through the authenticated multi-article editor, saves, reopens the same draft and reads every selection back. Verified draft selections are marked `DRAFT_CREATED_COLLECTION_CONFIGURED`; selector/config/read-back failures remain `DRAFT_CREATED_COLLECTION_PENDING`. Repair uses `python scripts/native_collection_assigner.py --account <account-key> --appmsgid <saved-appmsgid> --headed` and never calls draft creation again. Public album visibility remains pending publication and a separate album-list read-back.
-- Draft-box screenshot and local history-ledger updates are secondary to a confirmed remote save and must not cause duplicate create attempts.
-- See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md) for the complete contracts and remaining qualification tests.
+```powershell
+python scripts/run_daily_draft.py --account guoke_lowcarbon
+```
+
+Resume the exact run printed by the first invocation:
+
+```powershell
+python scripts/run_daily_draft.py --account guoke_lowcarbon --resume-run 20261112T145000-a1b2c3d4
+```
+
+Equivalent unified entry point:
+
+```powershell
+python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon --resume-run 20261112T145000-a1b2c3d4
+```
+
+The dual-account entry point also accepts `--resume-run`, but only with one explicit account:
+
+```powershell
+python scripts/run_dual_account_pipeline.py --accounts research_subscription --resume-run <run_id-or-exact-run-directory>
+```
+
+Do not use `--accounts all` with `--resume-run`: one run belongs to one account. Starting a new run and resuming an existing run are distinct operations. The resume command restores saved invocation settings; an `update_appmsgid` mismatch is rejected.
+
+## Operational sequence for interruption testing
+
+1. Run one account and record the emitted run ID.
+2. Interrupt during a deterministic local stage, then resume the exact run. Verify prior hash-valid stages are reported as reused.
+3. Interrupt while one Writer/Translator/Reviewer job is running. Verify the next invocation reattaches to the same job ID and does not dispatch a duplicate.
+4. Interrupt during media upload. Verify the media-library filename reconciliation reuses uploaded objects.
+5. Test delivery only after local stages pass. Do not simulate a lost WeChat response against a production account unless the operator is prepared to reconcile the remote draft manually.
+6. Confirm no workflow stage publishes or mass-sends.
+
+## Remaining qualification limits
+
+- Unit tests and live Windows/Edge/OpenCode/WeChat qualification must run in the deployed local environment; a repository commit alone does not qualify real account behavior.
+- OpenCode bridge APIs must retain job history and allow `wait_result` / `job_result` for the saved job ID after process restart. If the bridge has purged that job, stop and reconcile instead of silently starting a replacement.
+- The source harvester is resumed from a persisted plan and completed source context. If the process stops before the harvester has returned and the source context was written, source acquisition must run again; deterministic DOI pinning across an interruption inside the harvester is a future enhancement.
+- Unknown WeChat draft creation outcomes still require operator reconciliation as described above.
+- Public album membership is not proven until publication and subsequent public-list verification.
+
+See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md) and the Skill's local deployment checklist for the complete delivery and browser configuration contracts.

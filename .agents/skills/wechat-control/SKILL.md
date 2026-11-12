@@ -207,7 +207,7 @@ Current branch behavior:
 Remaining qualification limits:
 - Chunking is paragraph/character based; stable Abstract/Introduction/Methods section mapping is not yet implemented.
 - Deterministic checking currently focuses on number-token retention. Units, formulae, references and meaning require broader checks and real-paper reviewer qualification.
-- Translation tests have been added but have not yet executed because GitHub Actions jobs terminate before runner allocation (runner_id=0, steps=[]).
+- Translation and pipeline-resume unit tests are present. Qualification status must be taken from the latest CI run and local test output; do not infer test success from the presence of test files.
 - Existing WebVPN, DOI, PyMuPDF extraction, figure geometry and evidence-grounding algorithms have not been rewritten; Golden Regression Fixtures and live dual-account qualification remain outstanding.
 
 
@@ -225,12 +225,24 @@ Repository: `https://github.com/Tuzhidingdong/WeChat_control.git`
 Whenever scripts, models, configs, or skill documentation are updated, commit and push to Git.
 
 
+## Resumable daily workflow (mandatory)
+
+- A normal invocation creates a new unique account-scoped run under `data/daily_runs/YYYY-MM-DD/<account_key>/<run_id>/`.
+- When a run stops or fails, do not start a new run merely to continue it. Read its `run_manifest.json` and `run_state.json`, then resume the exact run with `python scripts/run_daily_draft.py --account <account-key> --resume-run <run_id-or-exact-run-directory>`.
+- The unified entry point is `python scripts/run_daily.py --workflow drafts --accounts <account-key> --resume-run <run_id>`. The dual-account wrapper accepts the same option only when exactly one account is selected. Never combine `--resume-run` with `--accounts all`.
+- Resume reuses a stage only when its input signature and every recorded output hash/size match. A stage status without valid artifacts is not sufficient. Dedupe/preflight always reruns against the current history ledger.
+- Translation chunks, translation review, Writer slots and final Reviewer jobs persist input signatures and OpenCode job IDs. Reattach to the exact nonterminal job; never dispatch a duplicate merely because the supervisor process exited or a polling timeout occurred. A `starting` record without a job ID is an ambiguous dispatch and requires bridge reconciliation.
+- The remote WeChat draft ledger is authoritative for create operations. `SUBMITTING` / `OUTCOME_UNKNOWN` blocks another create until the operator reconciles the correct account's draft box. If appmsgid is known, resume only the post-save action against that draft. Do not recreate an already saved bundle.
+- Media upload recovery uses the deterministic media filename to reconcile the existing WeChat media library before uploading again.
+- Publication and fan mass-send remain manual and outside the automated resume path.
+- Full operating contract, state definitions, CLI and interruption test sequence: [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).
+
 ## Draft delivery correctness (current branch)
 
 - Both accounts share the same `render_wechat.py` body style; only account-specific collection links and native profile cards may differ.
 - The draft adapter rejects a cover CDN resource or WeChat file ID reused in a body image.
 - A fingerprinted delivery ledger is written before the WeChat save request. Ambiguous responses block retries until draft-box reconciliation; confirmed draft IDs are reused rather than creating duplicates.
-- The per-account run journal records stage transitions and marks a still-running stage as interrupted on the next invocation. This is not yet a full stage-resume engine.
+- The per-account workflow now creates a unique `run_id`, uses hash-verified stage checkpoints, and requires an exclusive process lease. Resume is explicit via `--resume-run`; translation chunks, Writer slots and Reviewer jobs reattach by saved OpenCode job ID. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for reuse/invalidation rules and remote-side-effect limits.
 - Writer slot reuse requires a matching input signature and output hash; an old file passing only length checks is not reusable.
 - Native draft collection assignment uses `scripts/native_collection_assigner.py` after a confirmed save: choose the exact mapped collection for each article in the authenticated editor, save, reopen the same draft, and read each selection back. Live selectors must be configured from `inspect-editor` in local `config/browser.json`; missing/ambiguous selectors keep the already-saved draft pending and never trigger a second create. `DRAFT_SELECTION_VERIFIED` means persisted draft-editor selection only; public album visibility remains `PENDING_PUBLICATION` until publication and a separate album-list read-back.
 - The scheduled batch honors `WECHAT_PYTHON`, and Task Scheduler uses bounded retries/overlap prevention.

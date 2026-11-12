@@ -39,7 +39,10 @@ def main() -> int:
     )
     parser.add_argument("--guoke-appmsgid", default=None)
     parser.add_argument("--chenghue-appmsgid", default=None)
+    parser.add_argument("--resume-run", default=None, help="Explicit run_id/path; requires a single --accounts target")
     args = parser.parse_args()
+    if args.resume_run and args.accounts == "all":
+        parser.error("--resume-run requires --accounts guoke_lowcarbon or research_subscription.")
 
     selected = list(ACCOUNTS) if args.accounts == "all" else [args.accounts]
     results: dict[str, dict] = {}
@@ -60,6 +63,7 @@ def main() -> int:
                 account_name=account_key,
                 use_workers=True,
                 update_appmsgid=appmsgid,
+                resume_run=args.resume_run,
             )
             if not isinstance(result, dict):
                 raise RuntimeError("Pipeline returned no result object.")
