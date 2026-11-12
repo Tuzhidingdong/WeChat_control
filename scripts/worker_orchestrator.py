@@ -422,30 +422,63 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                 deadline = time.monotonic() + timeout_seconds
                 state = None
                 artifact_receipt = None
+                retry_delay = 1.0
                 while time.monotonic() < deadline:
                     remaining = max(1, int(deadline - time.monotonic()))
-                    wait_result = core.CLIENT.wait_result(
-                        job_id=job_id,
-                        raw_root=project_root,
-                        timeout_seconds=min(remaining, 45),
-                        poll_interval=3.0,
-                    )
-                    state = wait_result.get("state") or wait_result.get("terminal_state")
+                    try:
+                        wait_result = core.CLIENT.wait_result(
+                            job_id=job_id,
+                            raw_root=project_root,
+                            timeout_seconds=min(remaining, 45),
+                            poll_interval=3.0,
+                        )
+                        state = wait_result.get("state") or wait_result.get("terminal_state")
+                        retry_delay = 1.0
+                    except Exception as exc:
+                        state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                        artifact_receipt = consume_worker_artifact(
+                            output_path, role="translator", model_id=model_id,
+                            input_signature=input_sha, job_id=job_id,
+                            remote_job_state=state,
+                            session_id=running_record.get("session_id"),
+                        )
+                        candidate_text = output_path.read_text(
+                            encoding="utf-8", errors="replace"
+                        ) if output_path.is_file() else ""
+                        if artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text):
+                            break
+                        time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                        retry_delay = min(10.0, retry_delay * 2.0)
+                        continue
+
                     artifact_receipt = consume_worker_artifact(
                         output_path, role="translator", model_id=model_id,
                         input_signature=input_sha, job_id=job_id, remote_job_state=state,
                         session_id=running_record.get("session_id"),
                     )
-                    candidate_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
-                    artifact_ok = bool(artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text))
+                    candidate_text = output_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ) if output_path.is_file() else ""
+                    artifact_ok = bool(
+                        artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text)
+                    )
                     if state in ("completed", "failed", "interrupted"):
-                        terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                        terminal = {}
+                        for result_attempt in range(3):
+                            try:
+                                terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                                break
+                            except Exception:
+                                if result_attempt == 2:
+                                    terminal = {}
+                                else:
+                                    time.sleep(1.0 * (result_attempt + 1))
                         state = terminal.get("state") or terminal.get("terminal_state") or state
                         if artifact_receipt:
                             artifact_receipt = consume_worker_artifact(
                                 output_path, role="translator", model_id=model_id,
                                 input_signature=input_sha, job_id=job_id, remote_job_state=state,
-                        session_id=running_record.get("session_id"),
+                                session_id=running_record.get("session_id"),
                             )
                         break
                     if artifact_ok:
@@ -1209,11 +1242,33 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
             term_res = {}
             st = None
             artifact_receipt = None
+            retry_delay = 1.0
             while time.monotonic() < deadline:
                 remaining = max(1, int(deadline - time.monotonic()))
                 chunk_wait = min(remaining, 45)
-                wait_info = core.CLIENT.wait_result(job_id=job_id, raw_root=project_root, timeout_seconds=chunk_wait, poll_interval=3.0)
-                st = wait_info.get("state") or wait_info.get("terminal_state")
+                try:
+                    wait_info = core.CLIENT.wait_result(
+                        job_id=job_id, raw_root=project_root,
+                        timeout_seconds=chunk_wait, poll_interval=3.0,
+                    )
+                    st = wait_info.get("state") or wait_info.get("terminal_state")
+                    retry_delay = 1.0
+                except Exception as exc:
+                    st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    artifact_receipt = consume_worker_artifact(
+                        output_file, role="writer", model_id=model_id,
+                        input_signature=resume_signature or "", job_id=job_id,
+                        remote_job_state=st, session_id=worker_session_id,
+                    )
+                    file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+                    cn_count = count_chinese_chars(file_text)
+                    file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+                    if artifact_receipt and file_ok:
+                        break
+                    time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
+
                 artifact_receipt = consume_worker_artifact(
                     output_file, role="writer", model_id=model_id,
                     input_signature=resume_signature or "", job_id=job_id,
@@ -1223,7 +1278,16 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                 cn_count = count_chinese_chars(file_text)
                 file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
                 if st in ("completed", "failed", "interrupted"):
-                    term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                    term_res = {}
+                    for result_attempt in range(3):
+                        try:
+                            term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                term_res = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
                     st = term_res.get("state") or term_res.get("terminal_state") or st
                     if artifact_receipt:
                         artifact_receipt = consume_worker_artifact(
