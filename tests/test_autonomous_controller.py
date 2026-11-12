@@ -277,6 +277,55 @@ class AutonomousControllerTests(unittest.TestCase):
                     receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
                 )
 
+    def test_wechat_session_preflight_checks_every_account_profile(self):
+        import sys
+        import types
+        from unittest.mock import patch
+        from scripts.run_autonomous import _preflight_wechat_sessions
+
+        opened = []
+        class Page:
+            def goto(self, *_args, **_kwargs):
+                pass
+            def wait_for_timeout(self, *_args):
+                pass
+        class Context:
+            pages = [Page()]
+            def close(self):
+                pass
+        def start_context(_playwright, profile, headless):
+            opened.append((str(profile), headless))
+            return Context()
+        fake_browser_control = types.ModuleType("scripts.browser_control")
+        fake_browser_control._start_context = start_context
+        fake_browser_control.needs_human = lambda _snapshot: False
+        fake_browser_control.page_probe = lambda _page: {"url": "https://mp.weixin.qq.com/cgi-bin/home"}
+        class Runtime:
+            pass
+        class Manager:
+            def __enter__(self):
+                return Runtime()
+            def __exit__(self, *_args):
+                return False
+        fake_sync = types.ModuleType("playwright.sync_api")
+        fake_sync.sync_playwright = lambda: Manager()
+        fake_package = types.ModuleType("playwright")
+        fake_package.__path__ = []
+        with patch.dict(sys.modules, {
+            "playwright": fake_package,
+            "playwright.sync_api": fake_sync,
+            "scripts.browser_control": fake_browser_control,
+        }):
+            statuses = _preflight_wechat_sessions({
+                "account_a": {"profile_dir": "/profiles/a"},
+                "account_b": {"profile_dir": "/profiles/b"},
+            })
+        self.assertEqual(statuses, {
+            "account_a": "SESSION_READY", "account_b": "SESSION_READY"
+        })
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(all(headless for _profile, headless in opened))
+
     def test_browser_preflight_launches_edge_channel(self):
         import sys
         import types
