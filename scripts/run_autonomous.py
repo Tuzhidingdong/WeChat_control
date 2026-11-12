@@ -26,6 +26,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.pipeline_resume import PipelineRunStore, _process_is_alive
 from scripts.common import read_json
+from scripts.opencode_usage import append_usage_record
 
 
 ACCOUNTS = (
@@ -352,7 +353,7 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
         deadline = time.monotonic() + max(0, timeout_seconds)
         remote_state = receipt.get("remote_job_state", "UNKNOWN")
         terminal_payload = {}
-        while True:
+        while time.monotonic() < deadline:
             try:
                 info = worker_orchestrator.core.CLIENT.wait_result(
                     job_id=job_id, raw_root=str(ROOT),
@@ -370,6 +371,18 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                 remote_state = f"OUTCOME_UNKNOWN: {_redact_text(str(exc))[:300]}"
             if time.monotonic() >= deadline:
                 break
+        usage = terminal_payload.get("usage_so_far", terminal_payload.get("usage", {}))
+        if isinstance(usage, dict) and usage:
+            append_usage_record(ROOT, {
+                "role": receipt.get("role"),
+                "model_id": receipt.get("model_id"),
+                "job_id": job_id,
+                "session_id": receipt.get("session_id"),
+                "state": "remote_job_reconciled",
+                "remote_job_state": remote_state,
+                "telemetry_source": "autonomous_controller",
+                "usage": usage,
+            })
         try:
             receipt["remote_job_state"] = remote_state
             receipt["reconciled_at"] = _now()
@@ -397,7 +410,7 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
             "remote_job_state": remote_state,
             "artifact_state": receipt.get("artifact_state"),
             "receipt_path": str(receipt_path),
-            "usage": terminal_payload.get("usage_so_far", terminal_payload.get("usage", {})),
+            "usage": usage,
         }
         results.append(item)
         _append_jsonl(run_dir / "worker_jobs.jsonl", {"timestamp": _now(), **item})
