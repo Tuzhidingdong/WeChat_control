@@ -215,7 +215,13 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             ) from exc
 
         print(f"[MultiDraft] Ingest result: {save_res}")
-        ret = save_res.get("base_resp", {}).get("ret", save_res.get("ret"))
+        if not isinstance(save_res, dict):
+            delivery_ledger.transition(delivery["key"], "OUTCOME_UNKNOWN", response_type=type(save_res).__name__)
+            context.close()
+            raise DeliveryOutcomeUnknown("WeChat returned a non-object response; reconcile the draft box before retrying.")
+        ret = save_res.get("base_resp", {}).get("ret")
+        if ret is None:
+            ret = save_res.get("ret")
         if ret not in (0, "0"):
             delivery_ledger.transition(
                 delivery["key"], "REJECTED", response=save_res, error="WeChat explicitly rejected the request"
@@ -234,7 +240,6 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "WeChat returned a success-like response without appMsgId; reconcile the draft box before retrying."
             )
 
-        record_draft_batch(account_name, articles, appmsgid)
         delivery_ledger.transition(
             delivery["key"],
             "COLLECTION_PENDING",
@@ -250,16 +255,18 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             ),
         )
 
+        # The remote draft ID is durable now; history-ledger and screenshot work is secondary.
+        record_draft_batch(account_name, articles, appmsgid)
+
         # 4. Screenshot is diagnostic only; failure must not turn a saved draft into a failed delivery.
         list_url = f"https://mp.weixin.qq.com/cgi-bin/appmsg?begin=0&count=10&type=77&action=list_card&token={token}&lang=zh_CN"
-        page.goto(list_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(4000)
-
         shot_dest = Path("data/runtime/delivery_screenshots") / f"{account_name}_{appmsgid}.png"
         shot_dest.parent.mkdir(parents=True, exist_ok=True)
         screenshot_path = None
         cards_summary = []
         try:
+            page.goto(list_url, wait_until="domcontentloaded")
+            page.wait_for_timeout(4000)
             page.screenshot(path=str(shot_dest))
             screenshot_path = str(shot_dest)
             cards_summary = page.evaluate("""() => {
