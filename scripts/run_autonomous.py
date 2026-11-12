@@ -714,6 +714,7 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
 
 def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) -> int:
     root = _controller_root()
+    root.mkdir(parents=True, exist_ok=True)
     created_new_run = False
     if resume_dir:
         run_dir = resume_dir.resolve()
