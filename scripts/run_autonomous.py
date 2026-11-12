@@ -368,77 +368,290 @@ def _collect_worker_receipts(
     return receipts
 
 
+def _collect_worker_jobs(
+    pipeline_run_dirs: Iterable[Path],
+    pending_ledger_path: Path | None = None,
+    project_root: Path = ROOT,
+) -> dict[str, dict[str, Any]]:
+    """Collect resumable jobs from artifact receipts and durable state records."""
+    root = project_root.resolve()
+    pipelines = list(pipeline_run_dirs)
+    jobs: dict[str, dict[str, Any]] = {}
+
+    def add_record(
+        record: dict[str, Any],
+        *,
+        role: str,
+        record_path: Path,
+        record_kind: str,
+        output_path: Path | None = None,
+        receipt_path: Path | None = None,
+    ) -> None:
+        job_id = str(record.get("job_id") or "")
+        state = str(record.get("state") or "")
+        if not job_id:
+            return
+        try:
+            resolved_record = record_path.resolve()
+            if not resolved_record.is_relative_to(root):
+                return
+        except OSError:
+            return
+        active = state in {"starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"}
+        if not active and job_id not in jobs:
+            return
+        existing = jobs.get(job_id, {})
+        item = {
+            **existing,
+            "job_id": job_id,
+            "role": record.get("role") or existing.get("role") or role,
+            "model_id": record.get("model_id") or existing.get("model_id"),
+            "session_id": record.get("session_id") or existing.get("session_id"),
+            "input_signature": record.get("input_signature") or existing.get("input_signature"),
+            "remote_job_state": record.get("remote_job_state") or existing.get("remote_job_state") or state or "UNKNOWN",
+            "record_path": str(resolved_record),
+            "record_kind": record_kind,
+        }
+        if output_path is not None:
+            item["output_path"] = str(output_path.resolve())
+        if receipt_path is not None:
+            try:
+                resolved_receipt = receipt_path.resolve()
+                if resolved_receipt.is_relative_to(root) and resolved_receipt.is_file():
+                    item["receipt_path"] = str(resolved_receipt)
+            except OSError:
+                pass
+        jobs[job_id] = item
+
+    for pipeline_dir in pipelines:
+        if not pipeline_dir.is_dir():
+            continue
+        # Writer and final Reviewer durable sidecars.
+        for sidecar in pipeline_dir.rglob("*.job.json"):
+            try:
+                record = json.loads(sidecar.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            output_path = sidecar.with_name(sidecar.name[:-len(".job.json")])
+            role = "writer" if record.get("slot") is not None else "reviewer"
+            receipt = output_path.with_name(output_path.name + ".worker_result.json")
+            add_record(
+                record, role=role, record_path=sidecar,
+                record_kind="job_sidecar", output_path=output_path,
+                receipt_path=receipt,
+            )
+
+        source_context = pipeline_dir / "source_context.json"
+        if not source_context.is_file():
+            continue
+        try:
+            context = json.loads(source_context.read_text(encoding="utf-8"))
+            paper_dir_value = context.get("paper_dir")
+            paper_dir = Path(paper_dir_value) if paper_dir_value else None
+            if paper_dir is not None and not paper_dir.is_absolute():
+                paper_dir = root / paper_dir
+            if paper_dir is None or not paper_dir.is_dir():
+                continue
+            translation_dir = (paper_dir / "translation").resolve()
+            if not translation_dir.is_relative_to(root) or not translation_dir.is_dir():
+                continue
+
+            for progress_path in translation_dir.rglob("chunks_manifest.json"):
+                try:
+                    payload = json.loads(progress_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                for chunk in payload.get("chunks", []):
+                    if not isinstance(chunk, dict):
+                        continue
+                    chunk_id = str(chunk.get("chunk_id") or "")
+                    output_path = progress_path.parent / f"{chunk_id}.zh.md" if chunk_id else None
+                    receipt = output_path.with_name(output_path.name + ".worker_result.json") if output_path else None
+                    add_record(
+                        chunk, role="translator", record_path=progress_path,
+                        record_kind="translation_chunk_manifest",
+                        output_path=output_path, receipt_path=receipt,
+                    )
+
+            for review_sidecar in translation_dir.rglob("translation_review_job.json"):
+                try:
+                    record = json.loads(review_sidecar.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if isinstance(record, dict):
+                    add_record(
+                        record, role="reviewer", record_path=review_sidecar,
+                        record_kind="translation_review_sidecar",
+                    )
+        except (OSError, ValueError, json.JSONDecodeError):
+            continue
+
+    # The append-only global index also covers translations not referenced by a
+    # still-present daily pipeline folder.
+    receipts = _collect_worker_receipts(
+        pipelines, pending_ledger_path=pending_ledger_path, project_root=root
+    )
+    for job_id, (receipt_file, receipt) in receipts.items():
+        add_record(
+            receipt, role=str(receipt.get("role") or "worker"),
+            record_path=receipt_file, record_kind="artifact_receipt",
+            output_path=Path(receipt.get("output_path", "")) if receipt.get("output_path") else None,
+            receipt_path=receipt_file,
+        )
+    return jobs
+
+
 def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeout_seconds: int) -> list[dict[str, Any]]:
     from scripts import worker_orchestrator
-    receipts = _collect_worker_receipts(pipeline_run_dirs)
+
+    jobs = _collect_worker_jobs(pipeline_run_dirs)
     results = []
-    for job_id, (receipt_path, receipt) in receipts.items():
-        deadline = time.monotonic() + max(0, timeout_seconds)
-        remote_state = receipt.get("remote_job_state", "UNKNOWN")
-        terminal_payload = {}
-        retry_delay = 1.0
-        while time.monotonic() < deadline:
+    terminal_states = {"completed", "failed", "interrupted"}
+
+    for job_id, record in jobs.items():
+        receipt_path = Path(record["receipt_path"]) if record.get("receipt_path") else None
+        receipt = {}
+        if receipt_path and receipt_path.is_file():
             try:
-                remaining = max(0.0, deadline - time.monotonic())
-                info = worker_orchestrator.core.CLIENT.wait_result(
-                    job_id=job_id, raw_root=str(ROOT),
-                    timeout_seconds=min(5, max(1, int(remaining))),
-                    poll_interval=2.0,
-                )
-                remote_state = info.get("state") or info.get("terminal_state") or remote_state
-                if remote_state in {"completed", "failed", "interrupted"}:
+                receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                receipt = {}
+
+        remote_state = str(
+            receipt.get("remote_job_state")
+            or record.get("remote_job_state")
+            or "UNKNOWN"
+        )
+        terminal_payload = {}
+        deadline = time.monotonic() + max(0, timeout_seconds)
+        retry_delay = 1.0
+
+        if remote_state not in terminal_states:
+            while time.monotonic() < deadline:
+                try:
+                    remaining = max(0.0, deadline - time.monotonic())
+                    info = worker_orchestrator.core.CLIENT.wait_result(
+                        job_id=job_id, raw_root=str(ROOT),
+                        timeout_seconds=min(5, max(1, int(remaining))),
+                        poll_interval=2.0,
+                    )
+                    remote_state = info.get("state") or info.get("terminal_state") or remote_state
+                    if remote_state in terminal_states:
+                        for result_attempt in range(3):
+                            try:
+                                terminal_payload = worker_orchestrator.core.CLIENT.job_result(
+                                    job_id=job_id, raw_root=str(ROOT)
+                                )
+                                break
+                            except Exception:
+                                if result_attempt == 2:
+                                    terminal_payload = {}
+                                else:
+                                    time.sleep(float(result_attempt + 1))
+                        remote_state = (
+                            terminal_payload.get("state")
+                            or terminal_payload.get("terminal_state")
+                            or remote_state
+                        )
+                        break
+                    retry_delay = 1.0
+                    time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+                except Exception as exc:
+                    remote_state = f"OUTCOME_UNKNOWN: {_redact_text(str(exc))[:300]}"
+                    remaining = max(0.0, deadline - time.monotonic())
+                    if remaining:
+                        time.sleep(min(retry_delay, remaining))
+                    retry_delay = min(10.0, retry_delay * 2.0)
+
+        if remote_state in terminal_states and not terminal_payload:
+            for result_attempt in range(3):
+                try:
                     terminal_payload = worker_orchestrator.core.CLIENT.job_result(
                         job_id=job_id, raw_root=str(ROOT)
                     )
-                    remote_state = terminal_payload.get("state") or terminal_payload.get("terminal_state") or remote_state
                     break
-                retry_delay = 1.0
-                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
-            except Exception as exc:
-                remote_state = f"OUTCOME_UNKNOWN: {_redact_text(str(exc))[:300]}"
-                remaining = max(0.0, deadline - time.monotonic())
-                if remaining:
-                    time.sleep(min(retry_delay, remaining))
-                retry_delay = min(10.0, retry_delay * 2.0)
+                except Exception:
+                    if result_attempt == 2:
+                        terminal_payload = {}
+                    else:
+                        time.sleep(float(result_attempt + 1))
+
         usage = terminal_payload.get("usage_so_far", terminal_payload.get("usage", {}))
         if isinstance(usage, dict) and usage:
             append_usage_record(ROOT, {
-                "role": receipt.get("role"),
-                "model_id": receipt.get("model_id"),
+                "role": record.get("role") or receipt.get("role"),
+                "model_id": record.get("model_id") or receipt.get("model_id"),
                 "job_id": job_id,
-                "session_id": receipt.get("session_id"),
+                "session_id": record.get("session_id") or receipt.get("session_id"),
                 "state": "remote_job_reconciled",
                 "remote_job_state": remote_state,
                 "telemetry_source": "autonomous_controller",
                 "usage": usage,
             })
+
         try:
-            receipt["remote_job_state"] = remote_state
-            receipt["reconciled_at"] = _now()
-            if remote_state == "completed":
-                receipt["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
-            elif remote_state in {"failed", "interrupted"}:
-                receipt["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
-            _atomic_json(receipt_path, receipt)
-            output_path = Path(receipt.get("output_path", ""))
-            sidecar = output_path.with_name(output_path.name + ".job.json")
-            if sidecar.is_file():
-                saved = json.loads(sidecar.read_text(encoding="utf-8"))
-                if saved.get("job_id") == job_id and remote_state in {"completed", "failed", "interrupted"}:
-                    saved["state"] = remote_state
-                    saved["remote_job_state"] = remote_state
-                    saved["reconciled_at"] = _now()
-                    if terminal_payload:
-                        saved["usage"] = terminal_payload.get("usage_so_far", terminal_payload.get("usage", {}))
-                    _atomic_json(sidecar, saved)
+            if receipt and receipt_path:
+                receipt["remote_job_state"] = remote_state
+                receipt["reconciled_at"] = _now()
+                if remote_state == "completed":
+                    receipt["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+                elif remote_state in {"failed", "interrupted"}:
+                    receipt["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
+                _atomic_json(receipt_path, receipt)
+
+            record_path_value = record.get("record_path")
+            if record_path_value and remote_state in terminal_states:
+                record_path = Path(record_path_value)
+                if record.get("record_kind") == "translation_chunk_manifest":
+                    payload = json.loads(record_path.read_text(encoding="utf-8"))
+                    for chunk in payload.get("chunks", []):
+                        if str(chunk.get("job_id") or "") != job_id:
+                            continue
+                        chunk["remote_job_state"] = remote_state
+                        chunk["remote_job_reconciled_at"] = _now()
+                        if remote_state in {"failed", "interrupted"}:
+                            chunk["state"] = "failed"
+                        elif remote_state == "completed":
+                            output_path = Path(record.get("output_path", ""))
+                            expected_hash = chunk.get("output_sha256")
+                            valid_output = (
+                                output_path.is_file() and expected_hash
+                                and hashlib.sha256(output_path.read_bytes()).hexdigest() == expected_hash
+                            )
+                            if valid_output:
+                                chunk["state"] = "complete"
+                                chunk["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+                        if usage:
+                            chunk["usage"] = usage
+                    _atomic_json(record_path, payload)
+                else:
+                    saved = json.loads(record_path.read_text(encoding="utf-8"))
+                    if saved.get("job_id") == job_id:
+                        saved["state"] = remote_state
+                        saved["remote_job_state"] = remote_state
+                        saved["reconciled_at"] = _now()
+                        if usage:
+                            saved["usage"] = usage
+                        if receipt and remote_state == "completed":
+                            saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+                        _atomic_json(record_path, saved)
         except Exception as exc:
             remote_state = f"RECONCILE_WRITE_FAILED: {_redact_text(str(exc))[:300]}"
+
         item = {
-            "job_id": job_id, "role": receipt.get("role"),
-            "model_id": receipt.get("model_id"), "session_id": receipt.get("session_id"),
+            "job_id": job_id,
+            "role": record.get("role") or receipt.get("role"),
+            "model_id": record.get("model_id") or receipt.get("model_id"),
+            "session_id": record.get("session_id") or receipt.get("session_id"),
             "remote_job_state": remote_state,
-            "artifact_state": receipt.get("artifact_state"),
-            "receipt_path": str(receipt_path),
+            "artifact_state": (
+                receipt.get("artifact_state") if receipt
+                else record.get("artifact_state")
+            ),
+            "receipt_path": str(receipt_path) if receipt_path else None,
+            "record_path": record.get("record_path"),
             "usage": usage,
         }
         results.append(item)
