@@ -222,14 +222,32 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         ret = save_res.get("base_resp", {}).get("ret")
         if ret is None:
             ret = save_res.get("ret")
+        appmsgid = save_res.get("appMsgId")
+        if ret is None:
+            delivery_ledger.transition(
+                delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
+                error="WeChat response omitted both an explicit result code and a reliable create status",
+            )
+            context.close()
+            raise DeliveryOutcomeUnknown(
+                "WeChat response omitted its result code; reconcile the draft box before retrying."
+            )
         if ret not in (0, "0"):
+            if appmsgid:
+                delivery_ledger.transition(
+                    delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
+                    appmsgid=str(appmsgid), error="WeChat response contains both an error code and an appMsgId",
+                )
+                context.close()
+                raise DeliveryOutcomeUnknown(
+                    "WeChat response is contradictory; reconcile the draft box before retrying."
+                )
             delivery_ledger.transition(
                 delivery["key"], "REJECTED", response=save_res, error="WeChat explicitly rejected the request"
             )
             context.close()
             raise RuntimeError(f"WeChat backend returned error on save: {save_res}")
 
-        appmsgid = save_res.get("appMsgId")
         if not appmsgid:
             delivery_ledger.transition(
                 delivery["key"], "OUTCOME_UNKNOWN", response=save_res,
