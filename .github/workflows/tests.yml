@@ -3,6 +3,11 @@ on:
   push:
   pull_request:
 jobs:
+  runner-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify GitHub-hosted runner
+        run: echo runner-smoke-ok
   compile-changed:
     runs-on: ubuntu-latest
     strategy:
