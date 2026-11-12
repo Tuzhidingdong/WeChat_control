@@ -91,6 +91,6 @@ The legacy draft adapter now persists a fingerprinted delivery intent before cal
 
 Important boundaries:
 - The run journal detects and records interruption but does not yet skip all completed stages on restart. Full stage-by-stage resume remains outstanding.
-- A saved draft is currently marked `DRAFT_CREATED_COLLECTION_PENDING`. The existing footer adds a public album link only; native WeChat album membership has not yet been automated or verified.
+- After a confirmed save, the pipeline assigns each article's native collection through the authenticated multi-article editor, saves, reopens the same draft and reads every selection back. Verified draft selections are marked `DRAFT_CREATED_COLLECTION_CONFIGURED`; selector/config/read-back failures remain `DRAFT_CREATED_COLLECTION_PENDING`. Repair uses `python scripts/native_collection_assigner.py --account <account-key> --appmsgid <saved-appmsgid> --headed` and never calls draft creation again. Public album visibility remains pending publication and a separate album-list read-back.
 - Draft-box screenshot and local history-ledger updates are secondary to a confirmed remote save and must not cause duplicate create attempts.
 - See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md) for the complete contracts and remaining qualification tests.
