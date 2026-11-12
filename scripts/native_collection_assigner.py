@@ -326,6 +326,105 @@ def _targets_from_record(record: dict) -> list[dict]:
     return normalized
 
 
+def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False,
+                       accounts_config: Path | None = None) -> int:
+    """Read-only inspection of the actual saved multi-article editor and its visible controls."""
+    context = None
+    try:
+        account = load_account(account_key, accounts_config)
+        profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+        if not profile.is_absolute():
+            profile = ROOT / profile
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            context = pw.chromium.launch_persistent_context(
+                str(profile), channel="msedge", headless=not headed,
+                viewport={"width": 1440, "height": 1000},
+                args=["--no-first-run", "--disable-background-networking"],
+            )
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            token_match = re.search(r"token=(\d+)", page.url)
+            if not token_match:
+                raise NativeCollectionAssignmentError(
+                    "No authenticated WeChat token found. Run browser_control.py status --headed and complete QR/2FA manually."
+                )
+            editor_url = build_editor_url(appmsgid, token_match.group(1))
+            page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
+            if opened != str(appmsgid):
+                raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
+            report = page.evaluate("""() => {
+              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+              const describe = e => {
+                const attrs = {};
+                for (const name of ['id','role','type','name','placeholder','aria-label','title',
+                                    'data-testid','data-role','contenteditable']) {
+                  const value = e.getAttribute(name);
+                  if (value) attrs[name] = value.slice(0,120);
+                }
+                const classes = typeof e.className === 'string' ? e.className.trim().split(/\\s+/).slice(0,5) : [];
+                const selector = e.id ? '#' + CSS.escape(e.id)
+                  : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
+                  : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
+                  : e.tagName.toLowerCase();
+                let count = 0;
+                try { count = document.querySelectorAll(selector).length; } catch (_) {}
+                return {
+                  tag:e.tagName.toLowerCase(), selector, selector_match_count:count,
+                  text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,100),
+                  attributes:attrs
+                };
+              };
+              const nodes = [...document.querySelectorAll(
+                'button,[role=button],input,textarea,[role=tab],[role=option],[contenteditable=true],li'
+              )].filter(visible);
+              const sanitizedUrl = location.origin + location.pathname
+                + (new URL(location.href).searchParams.has('appmsgid')
+                    ? '?appmsgid=' + encodeURIComponent(new URL(location.href).searchParams.get('appmsgid'))
+                    : '');
+              return {
+                url:sanitizedUrl,
+                title:document.title,
+                candidates:nodes.slice(0,180).map(describe),
+                frames:[...document.querySelectorAll('iframe')].map(e => ({
+                  id:e.id||null,title:e.title||null,name:e.name||null
+                }))
+              };
+            }""")
+            print(json.dumps({
+                "status": "saved_draft_editor_inspection_only",
+                "account": account_key,
+                "appmsgid": str(appmsgid),
+                "page": report,
+                "instruction": (
+                    "Use unique selector candidates with selector_match_count=1. "
+                    "Inspect the collection picker once in the visible editor if its search/option/confirm "
+                    "controls are not yet visible. No article values were changed and no save was clicked."
+                ),
+            }, ensure_ascii=False, indent=2))
+            return 0
+    except Exception as exc:
+        print(json.dumps({
+            "status": "saved_draft_inspection_failed",
+            "account": account_key,
+            "appmsgid": str(appmsgid),
+            "error_type": type(exc).__name__,
+            "message": str(exc)[:600],
+            "note": "Inspection is read-only; no draft save, publication or mass-send was attempted.",
+        }, ensure_ascii=False, indent=2), file=sys.stderr)
+        return 2
+    finally:
+        if context is not None:
+            try:
+                context.close()
+            except Exception:
+                pass
+
+
 def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
                accounts_config: Path | None = None, browser_config: Path | None = None,
                ledger_path: Path | None = None) -> int:
@@ -408,7 +507,8 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Assign and verify native WeChat collections on an existing saved draft.")
+    parser = argparse.ArgumentParser(description="Inspect, assign and verify native WeChat collections on saved drafts.")
+    parser.add_argument("action", choices=("inspect", "assign"), nargs="?", default="assign")
     parser.add_argument("--account", required=True)
     parser.add_argument("--appmsgid", required=True)
     parser.add_argument("--accounts-config", type=Path)
@@ -416,6 +516,11 @@ def main() -> int:
     parser.add_argument("--ledger", type=Path, default=ROOT / "data/runtime/draft_delivery_ledger.json")
     parser.add_argument("--headed", action="store_true", help="Open Edge visibly; this does not bypass QR/2FA.")
     args = parser.parse_args()
+    if args.action == "inspect":
+        return inspect_saved_draft(
+            args.account, args.appmsgid, headed=args.headed,
+            accounts_config=args.accounts_config,
+        )
     return run_repair(
         args.account, args.appmsgid, headed=args.headed,
         accounts_config=args.accounts_config, browser_config=args.browser_config,
