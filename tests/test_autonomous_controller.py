@@ -38,6 +38,55 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(_find_incomplete_runs(root), [running.resolve()])
             self.assertIn("RUNNING", ACTIVE_STATES)
 
+    def test_pending_ledger_finds_translator_receipt_outside_pipeline_folder(self):
+        from scripts.run_autonomous import _collect_worker_receipts
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            paper_translation = root / "data" / "papers" / "paper-1" / "translation"
+            paper_translation.mkdir(parents=True)
+            receipt_path = paper_translation / "chunk.worker_result.json"
+            receipt_path.write_text(json.dumps({
+                "job_id": "job-translator-1",
+                "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+                "output_path": str(paper_translation / "chunk.md"),
+            }), encoding="utf-8")
+            ledger = root / "data" / "runtime" / "opencode" / "pending_worker_jobs.jsonl"
+            ledger.parent.mkdir(parents=True)
+            ledger.write_text(json.dumps({
+                "event": "ARTIFACT_READY_UNCONFIRMED",
+                "job_id": "job-translator-1",
+                "receipt_path": str(receipt_path),
+            }) + "\\n", encoding="utf-8")
+
+            found = _collect_worker_receipts(
+                [pipeline], pending_ledger_path=ledger, project_root=root
+            )
+            self.assertIn("job-translator-1", found)
+            self.assertEqual(found["job-translator-1"][0], receipt_path.resolve())
+
+    def test_pending_ledger_rejects_receipts_outside_project_root(self):
+        from scripts.run_autonomous import _collect_worker_receipts
+
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as outside:
+            root = Path(temp)
+            receipt_path = Path(outside) / "external.worker_result.json"
+            receipt_path.write_text(json.dumps({
+                "job_id": "external-job",
+                "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+            }), encoding="utf-8")
+            ledger = root / "pending.jsonl"
+            ledger.write_text(json.dumps({
+                "job_id": "external-job",
+                "receipt_path": str(receipt_path),
+            }) + "\\n", encoding="utf-8")
+            found = _collect_worker_receipts(
+                [], pending_ledger_path=ledger, project_root=root
+            )
+            self.assertNotIn("external-job", found)
+
     def test_safe_payload_redacts_sensitive_keys_and_inline_tokens(self):
         value = {
             "account": "ok",

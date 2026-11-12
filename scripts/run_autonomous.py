@@ -33,7 +33,7 @@ ACCOUNTS = (
     ("research_subscription", "成核生长"),
 )
 ACTIVE_STATES = {
-    "CREATED", "PREFLIGHT", "RUNNING", "RECOVERING",
+    "CREATED", "PREFLIGHT", "RUNNING", "RECOVERING", "FAILED_PREFLIGHT",
     "NEEDS_RECOVERY", "COLLECTION_PENDING", "WAITING_FOR_WORKERS",
 }
 
@@ -171,8 +171,7 @@ def _preflight() -> dict[str, Any]:
     browser_cfg = read_json(browser_path)
     selectors = browser_cfg.get("selectors", {})
     required_selectors = (
-        "account_name", "title", "collection_article_item",
-        "collection_next_step", "more_settings", "collection_open",
+        "account_name", "title", "collection_article_item", "collection_open",
         "collection_search", "collection_option", "collection_confirm",
         "collection_selected", "save_draft",
     )
@@ -188,6 +187,10 @@ def _preflight() -> dict[str, Any]:
         account = accounts.get(key)
         if not isinstance(account, dict):
             raise RuntimeError(f"config/accounts.json has no account entry: {key}")
+        if account.get("allow_api_draft") is not True:
+            raise RuntimeError(f"Account {key} does not explicitly allow draft creation.")
+        if account.get("allow_api_publish") or account.get("allow_api_mass_send"):
+            raise RuntimeError(f"Account {key} must not authorize publishing or mass-send in this draft-only runner.")
         profile_value = str(account.get("profile_dir", "")).strip()
         if not profile_value:
             raise RuntimeError(f"Browser profile_dir is empty for {key}.")
@@ -212,9 +215,15 @@ def _preflight() -> dict[str, Any]:
         snapshot, policy, routes = worker_orchestrator._load_runtime_model_routes(str(ROOT))
     except Exception as exc:
         raise RuntimeError(f"OpenCode Bridge/model preflight failed: {exc}") from exc
-    if bool(policy.get("allow_over_limit", False)):
-        raise RuntimeError("Model policy allows over-limit/paid fallback; autonomous draft run is fail-closed.")
-    for role in ("writer", "reviewer"):
+    if bool(policy.get("allow_over_limit", False)) or bool(policy.get("paid_fallback_enabled", False)):
+        raise RuntimeError("Model policy allows over-limit or paid fallback; autonomous draft run is fail-closed.")
+    roles_policy = policy.get("roles", {}) if isinstance(policy.get("roles"), dict) else {}
+    if any(
+        bool(role_policy.get("allow_paid_fallback", False))
+        for role_policy in roles_policy.values() if isinstance(role_policy, dict)
+    ):
+        raise RuntimeError("At least one role allows paid fallback; autonomous draft run is fail-closed.")
+    for role in ("translator", "writer", "reviewer"):
         if not routes.get(role):
             raise RuntimeError(f"No authorized {role} model is available under the current policy.")
 
