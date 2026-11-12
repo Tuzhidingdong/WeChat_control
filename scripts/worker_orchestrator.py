@@ -1127,7 +1127,7 @@ def orchestrate_daily_bundle(
         )
         results["slots"].append(writer_res)
         if not writer_res.get("success"):
-            raise RuntimeError(f"[Option A Abort] Free Worker Writer failed for Slot {idx}: {writer_res.get('error')}")
+            raise RuntimeError(f"[Option A Abort] Authorized Writer models exhausted for Slot {idx}: {writer_res.get('error')}")
         
     print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance...")
     rev_res = run_free_reviewer_worker(
