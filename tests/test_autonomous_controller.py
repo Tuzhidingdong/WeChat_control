@@ -277,6 +277,20 @@ class AutonomousControllerTests(unittest.TestCase):
                     receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
                 )
 
+    def test_controller_lease_is_global_and_blocks_a_second_run(self):
+        from scripts.run_autonomous import _acquire_lock
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            root.mkdir(exist_ok=True)
+            lease = _acquire_lock(root)
+            try:
+                self.assertEqual(lease, root / ".controller-lease.json")
+                with self.assertRaisesRegex(RuntimeError, "Another controller process is still active"):
+                    _acquire_lock(root)
+            finally:
+                lease.unlink(missing_ok=True)
+
     def test_safe_payload_redacts_sensitive_keys_and_inline_tokens(self):
         value = {
             "account": "ok",
