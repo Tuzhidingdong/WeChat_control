@@ -6,11 +6,18 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $DailyTaskName = "WeChat_Daily_Draft_Automation"
 $DailyAction = New-ScheduledTaskAction -Execute (Join-Path $PSScriptRoot "run_daily_draft.bat") -WorkingDirectory $RepoRoot
 $DailyTrigger = New-ScheduledTaskTrigger -Daily -At 01:00AM
-$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$Settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable `
+    -RestartCount 3 `
+    -RestartInterval (New-TimeSpan -Minutes 15) `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 6) `
+    -MultipleInstances IgnoreNew
 
 try {
     Unregister-ScheduledTask -TaskName $DailyTaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Register-ScheduledTask -TaskName $DailyTaskName -Action $DailyAction -Trigger $DailyTrigger -Settings $Settings -Description "Daily 01:00 AM WeChat Multi-Article Draft Generator (v3.0)" | Out-Null
+    Register-ScheduledTask -TaskName $DailyTaskName -Action $DailyAction -Trigger $DailyTrigger -Settings $Settings -Description "Daily 01:00 AM WeChat Multi-Article Draft Generator with bounded retry (v3.1)" | Out-Null
     Write-Host "[SUCCESS] Task '$DailyTaskName' registered to run daily at 01:00 AM!" -ForegroundColor Green
 } catch {
     Write-Host "[ERROR] Failed to register daily task: $_" -ForegroundColor Red
