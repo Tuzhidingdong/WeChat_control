@@ -204,11 +204,28 @@ def _translate_text_asset(
     if not chunks:
         return "", []
 
+    progress_path = output_dir / "chunks_manifest.json"
+    progress_records: list[dict] = []
+    try:
+        progress_payload = json.loads(progress_path.read_text(encoding="utf-8"))
+        if (
+            progress_payload.get("asset_name") == asset_name
+            and progress_payload.get("prompt_version") == TRANSLATION_PROMPT_VERSION
+        ):
+            progress_records = progress_payload.get("chunks", [])
+    except (OSError, json.JSONDecodeError, AttributeError):
+        progress_records = []
+
     previous = {
         item.get("chunk_id"): item
         for item in (previous_records or [])
         if isinstance(item, dict) and item.get("chunk_id")
     }
+    previous.update({
+        item.get("chunk_id"): item
+        for item in progress_records
+        if isinstance(item, dict) and item.get("chunk_id")
+    })
     new_records: list[dict] = []
     translated_parts: list[str] = []
 
@@ -227,6 +244,15 @@ def _translate_text_asset(
             ):
                 new_records.append(old)
                 translated_parts.append(existing_text.strip())
+                _atomic_write_json(
+                    progress_path,
+                    {
+                        "schema_version": 1,
+                        "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records,
+                    },
+                )
                 print(f"  [Translator] Reusing verified chunk {chunk_id}")
                 continue
 
@@ -356,6 +382,15 @@ Write the complete translation directly to the target file using write_file. Do 
             )
         new_records.append(success_record)
         translated_parts.append(output_path.read_text(encoding="utf-8").strip())
+        _atomic_write_json(
+            progress_path,
+            {
+                "schema_version": 1,
+                "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "chunks": new_records,
+            },
+        )
 
     return "\n\n".join(part for part in translated_parts if part).strip() + "\n", new_records
 
@@ -711,7 +746,7 @@ def run_free_writer_worker(
             fig_lines.append(
                 f"  - 图 {fid} (Allowed subpanels ONLY: {subs})\n"
                 f"    CDN URL: {cdn_u}\n"
-                f"    Original English Caption (MUST translate 1:1 by subpanel letter without omission or invention):\n"
+                f"    Original English Caption (source evidence; use the Reviewer-approved Chinese translation from the separate caption file):\n"
                 f"    \"{en_cap}\""
             )
         stage2_grounding_block = (
