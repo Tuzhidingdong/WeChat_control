@@ -40,11 +40,11 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
 
     def test_remote_completed_without_verified_receipt_is_not_usable(self):
         self.assertFalse(worker_artifact_is_usable(
-            None, content_valid=True, remote_job_state="completed"
+            None, content_valid=True, output_sha256="a" * 64, remote_job_state="completed"
         ))
         self.assertFalse(worker_artifact_is_usable(
             {"protocol": PROTOCOL, "artifact_state": "ARTIFACT_READY_UNCONFIRMED"},
-            content_valid=True, remote_job_state="completed"
+            content_valid=True, output_sha256="a" * 64, remote_job_state="completed"
         ))
 
     def test_verified_artifact_can_be_used_before_remote_job_completes(self):
@@ -54,13 +54,24 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
             "output_sha256": "a" * 64,
         }
         self.assertTrue(worker_artifact_is_usable(
-            receipt, content_valid=True, remote_job_state="running"
+            receipt, content_valid=True, output_sha256="a" * 64, remote_job_state="running"
         ))
         self.assertFalse(worker_artifact_is_usable(
-            receipt, content_valid=False, remote_job_state="running"
+            receipt, content_valid=False, output_sha256="a" * 64, remote_job_state="running"
         ))
         self.assertFalse(worker_artifact_is_usable(
-            receipt, content_valid=True, remote_job_state="failed"
+            receipt, content_valid=True, output_sha256="a" * 64, remote_job_state="failed"
+        ))
+
+    def test_modified_snapshot_is_rejected_even_when_content_shape_is_valid(self):
+        receipt = {
+            "protocol": PROTOCOL,
+            "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+            "output_sha256": "a" * 64,
+        }
+        self.assertFalse(worker_artifact_is_usable(
+            receipt, content_valid=True, output_sha256="b" * 64,
+            remote_job_state="running",
         ))
 
     def test_wrong_input_or_role_is_rejected(self):
