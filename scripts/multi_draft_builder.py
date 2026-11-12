@@ -265,10 +265,10 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         # 4. Screenshot is diagnostic only; failure must not turn a saved draft into a failed delivery.
         list_url = f"https://mp.weixin.qq.com/cgi-bin/appmsg?begin=0&count=10&type=77&action=list_card&token={token}&lang=zh_CN"
         shot_dest = Path("data/runtime/delivery_screenshots") / f"{account_name}_{appmsgid}.png"
-        shot_dest.parent.mkdir(parents=True, exist_ok=True)
         screenshot_path = None
         cards_summary = []
         try:
+            shot_dest.parent.mkdir(parents=True, exist_ok=True)
             page.goto(list_url, wait_until="domcontentloaded")
             page.wait_for_timeout(4000)
             page.screenshot(path=str(shot_dest))
@@ -291,7 +291,7 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             "appmsgid": appmsgid,
             "articles_count": len(prepared_articles),
             "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING",
-            "collection_state": "PENDING_VERIFICATION",
+            "collection_state": "NATIVE_ASSIGNMENT_NOT_IMPLEMENTED",
             "collection_targets": [
                 {"pillar_id": item["pillar_id"], "collection_url": item["collection_details"]["collection_url"]}
                 for item in prepared_articles
