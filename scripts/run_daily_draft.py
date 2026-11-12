@@ -39,6 +39,7 @@ from scripts.literature_typesetter import (
     truncate_wechat_title,
 )
 from scripts.dedup_checker import check_duplicate, load_ledger
+from scripts.delivery_safety import start_pipeline_run, record_pipeline_checkpoint
 
 
 def slugify(text: str) -> str:
@@ -138,11 +139,13 @@ def run_daily_pipeline(
 
     run_dir = Path(f"data/daily_runs/{today_str}/{account_name}")
     run_dir.mkdir(parents=True, exist_ok=True)
+    start_pipeline_run(run_dir, account_name)
 
     # -------------------------------------------------------------------------
     # Step 1: UCB Topic Selection + Stage 1 Ultra-Recent Literature Discovery
     # -------------------------------------------------------------------------
     print("[Pipeline Step 1/6] UCB Secondary Optimization & Stage 1 Literature Discovery...")
+    record_pipeline_checkpoint(run_dir, "SOURCE_ACQUISITION", "RUNNING")
     bundle_plan = select_daily_bundle(k_sub=3, account_key=account_name)
     pref_domain = bundle_plan[0].get("domain_tag") if bundle_plan else None
     doi, paper_dir, paper_meta = resolve_stage1_paper(
@@ -154,6 +157,7 @@ def run_daily_pipeline(
     assert pdf_path.exists() and pdf_path.read_bytes()[:5] == b"%PDF-", (
         f"[Stage 1 Error] Missing or invalid PDF header at {pdf_path}"
     )
+    record_pipeline_checkpoint(run_dir, "SOURCE_ACQUISITION", "COMPLETED", {"doi": doi, "pdf_path": str(pdf_path), "download_channel": paper_meta.get("download_channel", "Cached")})
     print(
         f"  [Stage 1 PASS] Fresh DOI: {doi} ({paper_meta.get('publication_date', paper_meta.get('year', '2025'))}) "
         f"| Channel: {paper_meta.get('download_channel', 'Cached')} | PDF: {pdf_path} ({pdf_path.stat().st_size:,} bytes)"
@@ -163,6 +167,7 @@ def run_daily_pipeline(
     # Step 2: Stage 2 PyMuPDF 250-DPI Deconstruction & Prose-Masking Extraction
     # -------------------------------------------------------------------------
     print("\n[Pipeline Step 2/6] Stage 2 Native PyMuPDF 250-DPI Deconstruction...")
+    record_pipeline_checkpoint(run_dir, "PDF_EXTRACTION", "RUNNING", {"pdf_path": str(pdf_path)})
     extracted_dir = paper_dir / "pdf_extracted"
     bundle_json_path = extracted_dir / "full_paper_bundle.json"
     extractor = LiteraturePdfExtractor(dpi=250)
@@ -180,6 +185,7 @@ def run_daily_pipeline(
         },
     )
     stats = bundle.get("deconstruction_statistics", {})
+    record_pipeline_checkpoint(run_dir, "PDF_EXTRACTION", "COMPLETED", {"bundle_path": str(bundle_json_path), "figures": len(bundle.get("figures", [])), "words": stats.get("total_words_extracted", 0)})
     print(
         f"  [Stage 2 PASS] Extracted {stats.get('total_figures_extracted', len(bundle.get('figures', [])))} clean figures, "
         f"{stats.get('total_words_extracted', 0)} words -> {bundle_json_path}"
@@ -203,6 +209,7 @@ def run_daily_pipeline(
     # Step 3: Standardized Cover Generation & Immutable Naming CDN Upload
     # -------------------------------------------------------------------------
     print("\n[Pipeline Step 3/6] Standardized Asset Generation & WeChat CDN Upload...")
+    record_pipeline_checkpoint(run_dir, "ASSET_GENERATION_UPLOAD", "RUNNING")
     acc_short = account_short_key(account_name)
     doi_slug = slugify(doi)
     covers_dir = run_dir / "staged_covers"
@@ -277,11 +284,13 @@ def run_daily_pipeline(
         json.dumps(assets_manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     print(f"  [Step 3 PASS] All covers and {len(assets_manifest['figures_cdn'])} figures uploaded to WeChat CDN.")
+    record_pipeline_checkpoint(run_dir, "ASSET_GENERATION_UPLOAD", "COMPLETED", {"manifest_path": str(assets_manifest_path), "covers": len(assets_manifest.get("covers", {})), "figures": len(assets_manifest.get("figures_cdn", {}))})
 
     # -------------------------------------------------------------------------
     # Step 4: Content Generation via OpenCode Go Free Dual Workers (Writer + Reviewer)
     # -------------------------------------------------------------------------
     print("\n[Pipeline Step 4/6] Generating & Reviewing Articles via Free Dual Workers...")
+    record_pipeline_checkpoint(run_dir, "WRITER_AND_REVIEW", "RUNNING")
     fig_cdn_map = {int(k): v for k, v in assets_manifest["figures_cdn"].items()}
 
     if use_workers:
@@ -324,6 +333,7 @@ def run_daily_pipeline(
             "Draft assembly is prohibited."
         )
     print("  [PASS] Reviewer explicitly certified all articles as compliant & grounded.")
+    record_pipeline_checkpoint(run_dir, "WRITER_AND_REVIEW", "COMPLETED", {"review_report": str(report_file), "audit_status": "PASS"})
 
     articles_data = []
     for idx in range(1, 5):
@@ -377,6 +387,7 @@ def run_daily_pipeline(
     # Step 5: Triple Deduplication Barrier (Zero Reuse Verification)
     # -------------------------------------------------------------------------
     print("\n[Pipeline Step 5/6] Enforcing Triple Deduplication Barrier...")
+    record_pipeline_checkpoint(run_dir, "DEDUPE_AND_PREFLIGHT", "RUNNING")
     for art in articles_data:
         dedup_ignore = update_appmsgid if update_appmsgid else None
         is_dup, dup_reason = check_duplicate(art, account_name, ignore_appmsgid=dedup_ignore)
@@ -385,11 +396,13 @@ def run_daily_pipeline(
                 f"[STEP 5 DEDUP GATE REJECTION] Slot {art['slot']} '{art['title']}' failed zero-reuse check:\n{dup_reason}"
             )
         print(f"  [Dedup PASS] Slot {art['slot']}: '{art['title'][:36]}...' -> 0% collision with history ledger.")
+    record_pipeline_checkpoint(run_dir, "DEDUPE_AND_PREFLIGHT", "COMPLETED", {"articles": len(articles_data), "status": "PASS"})
 
     # -------------------------------------------------------------------------
     # Step 6: Multi-Article Ingestion into WeChat Draft Box
     # -------------------------------------------------------------------------
     print(f"\n[Pipeline Step 6/6] Ingesting 4-article bundle into WeChat Draft Box ({account_name})...")
+    record_pipeline_checkpoint(run_dir, "DRAFT_DELIVERY", "RUNNING", {"article_count": len(articles_data)})
     res = build_multi_article_draft(account_name, articles_data, update_appmsgid=update_appmsgid)
 
     summary_out = {
@@ -400,6 +413,9 @@ def run_daily_pipeline(
         "paper_title": bundle.get("meta", {}).get("title", ""),
         "figures_count": len(bundle.get("figures", [])),
         "appmsgid": res.get("appmsgid"),
+        "delivery_state": res.get("delivery_state", "UNKNOWN"),
+        "collection_state": res.get("collection_state", "PENDING_VERIFICATION"),
+        "collection_targets": res.get("collection_targets", []),
         "screenshot": res.get("screenshot"),
         "slots": [
             {
@@ -418,7 +434,8 @@ def run_daily_pipeline(
     (run_dir / "pipeline_run_summary.json").write_text(
         json.dumps(summary_out, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    print(f"\n[Pipeline Complete] {account_name} -> appmsgid={res.get('appmsgid')}")
+    record_pipeline_checkpoint(run_dir, "DRAFT_DELIVERY", "COMPLETED", {"appmsgid": str(res.get("appmsgid")), "delivery_state": res.get("delivery_state"), "collection_state": res.get("collection_state")})
+    print(f"\n[Pipeline Complete] {account_name} -> appmsgid={res.get('appmsgid')} | {res.get('delivery_state')}")
     return res
 
 
