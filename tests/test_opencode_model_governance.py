@@ -249,6 +249,7 @@ class TranslationWorkerTests(unittest.TestCase):
         )
         self.assertGreater(len(chunks), 1)
         self.assertEqual("".join(chunks), paragraph)
+        self.assertTrue(all(chunk[-1] in ".?!。？！;； \\t" for chunk in chunks[:-1]))
 
     def test_translation_numeric_guard_detects_missing_values(self):
         from scripts import worker_orchestrator
