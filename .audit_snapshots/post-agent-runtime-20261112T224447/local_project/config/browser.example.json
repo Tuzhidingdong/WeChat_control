@@ -1,0 +1,42 @@
+{
+  "editor_url": "",
+  "save_timeout_ms": 20000,
+  "save_success_markers": [],
+  "allowed_image_hosts": [
+    "mmbiz.qpic.cn",
+    "mmbiz.qlogo.cn",
+    "wx.qlogo.cn"
+  ],
+  "selectors": {
+    "title": "",
+    "body": "",
+    "profile_card_body": "",
+    "author": "",
+    "digest": "",
+    "save_draft": "",
+    "image_file_input": "",
+    "dirty_marker": "",
+    "account_name": "",
+    "collection_article_item": "",
+    "collection_open": "",
+    "collection_search": "",
+    "collection_option": "",
+    "collection_confirm": "",
+    "collection_selected": ""
+  },
+  "_instructions": [
+    "Run inspect-editor first and identify selectors from the live account UI.",
+    "Do not guess selectors. Each configured selector must match exactly one visible/enabled target when used.",
+    "Configure selectors.account_name and set the matching real display_name in config/accounts.json; browser draft creation stops on an account-name mismatch.",
+    "Set editor_url to the exact new-draft editor URL observed in your authenticated account.",
+    "image_file_input is required only when the article contains local data-local-path images.",
+    "Set save_success_markers only to a visible UI message observed after a successful draft save.",
+    "Copy this file to config/browser.json; the local config is gitignored.",
+    "Native collection assignment uses the authenticated saved-draft editor; inspect that page for the article navigation item, collection picker, search input, exact option row, confirm button, and selected-collection read-back.",
+    "Set selectors.collection_article_item to one article navigation row (the automation filters it by the exact article title).",
+    "Set selectors.collection_open, collection_search, collection_option, collection_confirm, and collection_selected from the live editor. collection_selected must expose only the selected collection name; no selector is guessed.",
+    "Set collection_unassigned_text to the exact value shown when an article has no collection (the example is '未添加'; verify it on the live account).",
+    "Native assignment saves the draft and reopens it to read back every selection. It never publishes or mass-sends."
+  ],
+  "collection_unassigned_text": "未添加"
+}
