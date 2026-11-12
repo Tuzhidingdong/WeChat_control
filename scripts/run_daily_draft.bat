@@ -1,5 +1,6 @@
 @echo off
 chcp 65001 >nul
+setlocal
 cd /d "%~dp0.."
 if not exist "data\logs" mkdir "data\logs"
 set "LOGFILE=data\logs\scheduler.log"
@@ -11,8 +12,19 @@ echo   Triggered at %date% %time% >> "%LOGFILE%"
 echo ======================================================== >> "%LOGFILE%"
 
 echo [*] Starting unified two-account daily draft workflow... >> "%LOGFILE%"
-python scripts\run_daily.py --workflow drafts --accounts all >> "%LOGFILE%" 2>&1
-if errorlevel 1 set "FINAL_RC=1"
+if defined WECHAT_PYTHON (
+    "%WECHAT_PYTHON%" scripts\run_daily.py --workflow drafts --accounts all >> "%LOGFILE%" 2>&1
+    set "FINAL_RC=%ERRORLEVEL%"
+) else (
+    where py >nul 2>&1
+    if not errorlevel 1 (
+        py -3 scripts\run_daily.py --workflow drafts --accounts all >> "%LOGFILE%" 2>&1
+        set "FINAL_RC=%ERRORLEVEL%"
+    ) else (
+        python scripts\run_daily.py --workflow drafts --accounts all >> "%LOGFILE%" 2>&1
+        set "FINAL_RC=%ERRORLEVEL%"
+    )
+)
 
 echo. >> "%LOGFILE%"
 echo ======================================================== >> "%LOGFILE%"
