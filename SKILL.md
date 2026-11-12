@@ -10,7 +10,7 @@ Key project contracts:
 - Global OpenCode Go calls use the shared live model catalogue, last-good cache, free-first routing, paid-call policy and usage ledger.
 - Academic deep-read tasks preserve the deterministic literature acquisition/PDF extraction path and require a separate full-text Translation Worker.
 - Writer and Reviewer are separate roles. Exactly one explicit Reviewer PASS is required before article assembly.
-- Public publishing and mass-send remain separately authorized.
+- Public publication, scheduled publication and fan mass-send are prohibited in the supported workflow.
 
 Detailed documents:
 - docs/ARCHITECTURE.md

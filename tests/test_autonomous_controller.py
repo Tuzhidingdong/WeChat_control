@@ -67,6 +67,29 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertIn("job-translator-1", found)
             self.assertEqual(found["job-translator-1"][0], receipt_path.resolve())
 
+    def test_pipeline_context_finds_translator_receipts_without_global_ledger(self):
+        from scripts.run_autonomous import _collect_worker_receipts
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            paper = root / "data" / "papers" / "paper-2"
+            translation = paper / "translation" / "sections"
+            pipeline.mkdir(parents=True)
+            translation.mkdir(parents=True)
+            (pipeline / "source_context.json").write_text(
+                json.dumps({"paper_dir": str(paper)}), encoding="utf-8"
+            )
+            receipt = translation / "chunk.worker_result.json"
+            receipt.write_text(json.dumps({
+                "job_id": "translator-from-context",
+                "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+            }), encoding="utf-8")
+            found = _collect_worker_receipts(
+                [pipeline], pending_ledger_path=root / "missing.jsonl", project_root=root
+            )
+            self.assertIn("translator-from-context", found)
+
     def test_pending_ledger_rejects_receipts_outside_project_root(self):
         from scripts.run_autonomous import _collect_worker_receipts
 

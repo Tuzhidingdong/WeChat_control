@@ -196,8 +196,13 @@ def _preflight() -> dict[str, Any]:
             raise RuntimeError(f"config/accounts.json has no account entry: {key}")
         if account.get("allow_api_draft") is not True:
             raise RuntimeError(f"Account {key} does not explicitly allow draft creation.")
-        if account.get("allow_api_publish") or account.get("allow_api_mass_send"):
-            raise RuntimeError(f"Account {key} must not authorize publishing or mass-send in this draft-only runner.")
+        if any(account.get(flag) for flag in (
+            "allow_api_publish", "allow_api_mass_send",
+            "allow_scheduled_publish", "allow_scheduled_mass_send",
+        )):
+            raise RuntimeError(
+                f"Account {key} must keep publish, scheduled-publish and mass-send permissions disabled."
+            )
         profile_value = str(account.get("profile_dir", "")).strip()
         if not profile_value:
             raise RuntimeError(f"Browser profile_dir is empty for {key}.")
@@ -323,6 +328,24 @@ def _collect_worker_receipts(
         for receipt_path in pipeline_dir.rglob("*.worker_result.json"):
             add_receipt(receipt_path)
 
+        # Translator chunks are stored beside the source paper, not necessarily
+        # inside the daily run. Resolve that exact folder from its saved context.
+        source_context = pipeline_dir / "source_context.json"
+        if source_context.is_file():
+            try:
+                context = json.loads(source_context.read_text(encoding="utf-8"))
+                paper_dir_value = context.get("paper_dir")
+                paper_dir = Path(paper_dir_value) if paper_dir_value else None
+                if paper_dir is not None and not paper_dir.is_absolute():
+                    paper_dir = root / paper_dir
+                if paper_dir is not None and paper_dir.is_dir():
+                    translation_dir = paper_dir / "translation"
+                    if translation_dir.is_dir():
+                        for receipt_path in translation_dir.rglob("*.worker_result.json"):
+                            add_receipt(receipt_path)
+            except (OSError, ValueError, json.JSONDecodeError):
+                pass
+
     ledger = pending_ledger_path or (root / "data" / "runtime" / "opencode" / "pending_worker_jobs.jsonl")
     if ledger.is_file():
         try:
@@ -353,11 +376,13 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
         deadline = time.monotonic() + max(0, timeout_seconds)
         remote_state = receipt.get("remote_job_state", "UNKNOWN")
         terminal_payload = {}
+        retry_delay = 1.0
         while time.monotonic() < deadline:
             try:
+                remaining = max(0.0, deadline - time.monotonic())
                 info = worker_orchestrator.core.CLIENT.wait_result(
                     job_id=job_id, raw_root=str(ROOT),
-                    timeout_seconds=min(5, max(1, int(deadline - time.monotonic()))),
+                    timeout_seconds=min(5, max(1, int(remaining))),
                     poll_interval=2.0,
                 )
                 remote_state = info.get("state") or info.get("terminal_state") or remote_state
@@ -367,10 +392,14 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                     )
                     remote_state = terminal_payload.get("state") or terminal_payload.get("terminal_state") or remote_state
                     break
+                retry_delay = 1.0
+                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
             except Exception as exc:
                 remote_state = f"OUTCOME_UNKNOWN: {_redact_text(str(exc))[:300]}"
-            if time.monotonic() >= deadline:
-                break
+                remaining = max(0.0, deadline - time.monotonic())
+                if remaining:
+                    time.sleep(min(retry_delay, remaining))
+                retry_delay = min(10.0, retry_delay * 2.0)
         usage = terminal_payload.get("usage_so_far", terminal_payload.get("usage", {}))
         if isinstance(usage, dict) and usage:
             append_usage_record(ROOT, {
