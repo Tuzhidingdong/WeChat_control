@@ -93,23 +93,23 @@ $$\text{Score} = \text{MeanReward} + c \sqrt{\frac{\ln(N + 1)}{n + 1}} + \text{D
 
 ## OpenCode Go Role-Based Worker Delegation (Deterministic + LLM Hybrid)
 
-Implements the zero-token-cost pattern verified across our production workflows:
-- **0-Token Local Computing**:
-  - **UCB Topic Selection**: Pure Python matrix & exploration math (`scripts/topic_rotator.py`), **0 Token**;
-  - **Traffic & Feedback Analysis**: Pure local API / JSON statistics ingestion (`scripts/analytics_collector.py`), **0 Token**;
-  - **PDF Native Deconstruction**: PyMuPDF vector/drawing bounding box inference & 250 DPI rendering, **0 Token**;
-  - **WeChat Academic Typesetting Engine**: LaTeX formula card synthesis, Chinese typography & inline colon absorption (`scripts/render_wechat.py`), **0 Token**.
-- **Dedicated Translation Worker (translator, required for academic deep-read tasks):** A separate OpenCode Go role translates the complete extracted paper section by section / chunk by chunk and saves a Full Translation Package. It is not the article Writer. The current main-branch code has not yet wired this independent role; see docs/RESEARCH_ENGINE.md.
-- **Worker A (`writer`)**: Uses 100% free models (`crouton-alpha-free`, `beam-free`, `longcat-free`, `iceman-free` with automatic 4-stage cascade fallback) with role `writer`. Generates structured Chinese Markdown articles directly to disk (`data/daily_runs/<date>/slot{1..4}.md`).
-- **Worker B (`reviewer` - Safety & Grounding Audit Gate 终审安全门禁)**:
-  - Uses free models (`crouton-alpha-free` / `beam-free`, read-only explore mode);
-  - Mandatory 4-dimension audit before draft ingestion:
-    1. **微信内容安全与违禁词审查**：排查广告法绝对化用词（“最顶级”、“绝对首创”等）及政策敏感过度解读；
-    2. **事实忠实度与严防虚构编造**：跨越核验子图标识、实验量化数据（电导率、阻抗斜率等），严禁无中生有；
-    3. **字数红线审查**：主篇 $\ge 1500$ 字，次篇 $\ge 1000$ 字；
-    4. **格式完整性审查**：排查未闭合占位符、破损代码块与孤立段首标点。
-  - Output machine-parseable verdict: `AUDIT_STATUS: PASS | FAIL` into `review_report.md`.
-- **File-Drop Pattern**: Heavy drafting outputs never pass through IDE supervisor context, slashing supervisor communication tax to zero ($0.00 bill).
+Every OpenCode Go Worker call uses the project-wide Model Governance layer:
+
+- **Model catalogue:** query the live Go model directory once per process/project run; retain the complete payload and last-good snapshot.
+- **Free-first routing:** eligible confirmed-zero-cost models come first; authorized paid models follow in ascending estimated task cost.
+- **Paid-call guard:** paid fallback is disabled by default. It requires a global switch, role switch, exact paid-model allowlist and per-task USD ceiling in local policy.
+- **Role separation:** Translator, Writer, Reviewer, Recovery and Classification share the same catalogue/router/usage modules with role-specific token estimates and capability filters.
+- **Usage ledger:** record model ID, role, job ID, state, elapsed time, catalogue source, estimated cost and Worker usage. Never log prompts or credentials.
+
+The legacy Writer and Reviewer workers now use the shared router. Translator and the full Pipeline Orchestrator remain staged work; they must use the same router when implemented.
+
+Local configuration: copy config/opencode_models_policy.example.json to the gitignored config/opencode_models_policy.json. See docs/MODEL_GOVERNANCE.md.
+
+- **0-Token Local Computing:** UCB, deduplication, PyMuPDF extraction, deterministic figure grounding and WeChat typesetting remain Python/code-owned.
+- **Dedicated Translator:** academic deep-read tasks require a separate section/chunk full-text Translation Worker and standalone Full Translation Package.
+- **Writer:** creates original Chinese WeChat articles using the evidence package and a QC-passed translation package for paper tasks.
+- **Reviewer:** emits AUDIT_STATUS: PASS or AUDIT_STATUS: FAIL. Exactly one explicit PASS is required before article assembly.
+- **File-Drop Pattern:** Worker outputs are written to project artifacts rather than copied through the supervisor conversation.
 
 ---
 
@@ -193,7 +193,7 @@ Split by actual section and context budget, not by silently truncating the first
 
 ### Current implementation gap — do not mistake target rules for shipped behavior
 
-The current worker orchestration still truncates full_text_extracted.md to the first 32,000 characters and injects it into the Slot 1 Writer prompt. The current code does not yet provide an independent Translator Worker, section translation artifacts, a translation manifest or resumable translation checkpoints. literature_typesetter.py does not replace that missing semantic translation stage. Also, run_daily_draft.py currently logs Reviewer AUDIT_STATUS: FAIL rather than reliably blocking subsequent draft assembly. These are explicit implementation gaps to fix during the staged migration, not completed features.
+The current worker orchestration still truncates full_text_extracted.md to the first 32,000 characters and injects it into the Slot 1 Writer prompt. The current code does not yet provide an independent Translator Worker, section translation artifacts, a translation manifest or resumable translation checkpoints. literature_typesetter.py does not replace that missing semantic translation stage. The legacy daily draft path now requires exactly one explicit Reviewer AUDIT_STATUS: PASS and blocks missing, duplicate, malformed or FAIL verdicts. The full Translator Worker and resumable translation checkpoints remain explicit implementation gaps; global Writer/Reviewer model governance and fail-closed review enforcement are implemented.
 
 ## Daily Scheduled Execution & Safety Invariant
 
