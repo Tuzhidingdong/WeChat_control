@@ -64,7 +64,11 @@ def main() -> int:
             if not isinstance(result, dict):
                 raise RuntimeError("Pipeline returned no result object.")
             results[account_key] = result
-            print(f"  [ACCOUNT COMPLETE] AppMsgId: {result.get('appmsgid')}")
+            delivery_state = result.get("delivery_state", "DRAFT_CREATED")
+            if result.get("collection_state") == "PENDING_VERIFICATION":
+                print(f"  [DRAFT SAVED / COLLECTION PENDING] AppMsgId: {result.get('appmsgid')}")
+            else:
+                print(f"  [ACCOUNT COMPLETE] AppMsgId: {result.get('appmsgid')} | {delivery_state}")
         except Exception as exc:
             failures.append(account_key)
             results[account_key] = {"error": str(exc)}
@@ -82,7 +86,7 @@ def main() -> int:
         if "error" in result:
             print(f"  - {account_key}: FAILED — {result['error']}")
         else:
-            print(f"  - {account_key}: completed, AppMsgId={result.get('appmsgid')}")
+            print(f"  - {account_key}: {result.get('delivery_state', 'DRAFT_CREATED')}, AppMsgId={result.get('appmsgid')}, collection={result.get('collection_state', 'unknown')}")
     print("=" * 70)
 
     return 1 if failures else 0
