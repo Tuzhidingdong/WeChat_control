@@ -213,7 +213,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
         candidate = candidate_map[model_id]
         try:
             output_file.unlink(missing_ok=True)
-            print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying free model '{model_id}' for Slot {slot_num}...")
+            print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying {candidate.get('pricing_class', 'catalog')} model '{model_id}' for Slot {slot_num}...")
             start_res = core.CLIENT.start_worker(
                 raw_root=project_root,
                 role="writer",
