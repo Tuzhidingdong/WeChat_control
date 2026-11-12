@@ -399,6 +399,7 @@ def run_full_translation_worker(
             f"ORIGINAL_CAPTION:\n{caption}"
         )
     captions_source = "\n\n".join(caption_source_parts)
+    caption_source_sha = _sha256_bytes(captions_source.encode("utf-8"))
 
     translation_dir = paper_bundle_path.parent.parent / "translation"
     sections_dir = translation_dir / "sections"
@@ -411,16 +412,61 @@ def run_full_translation_worker(
     old_manifest = {}
     try:
         old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if old_manifest.get("source_sha256") != source_sha:
+        if (
+            old_manifest.get("source_sha256") != source_sha
+            or old_manifest.get("caption_source_sha256") != caption_source_sha
+            or old_manifest.get("prompt_version") != TRANSLATION_PROMPT_VERSION
+        ):
             old_manifest = {}
     except (OSError, json.JSONDecodeError):
         old_manifest = {}
+
+    full_translation_path = translation_dir / "full_translation.md"
+    captions_source_path = translation_dir / "figure_captions_source.md"
+    captions_translation_path = translation_dir / "figure_captions_zh.md"
+    review_path = translation_dir / "translation_review.md"
+    _atomic_write_text(captions_source_path, captions_source)
+
+    if (
+        old_manifest.get("complete") is True
+        and old_manifest.get("status") == "complete"
+        and old_manifest.get("review_status") == "PASS"
+        and full_translation_path.is_file()
+        and captions_translation_path.is_file()
+        and review_path.is_file()
+    ):
+        body_sha = _sha256_bytes(full_translation_path.read_bytes())
+        caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
+        cached_review = review_path.read_text(encoding="utf-8", errors="replace")
+        cached_verdicts = re.findall(
+            r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
+            cached_review,
+        )
+        if (
+            body_sha == old_manifest.get("full_translation_sha256")
+            and caption_sha == old_manifest.get("figure_captions_sha256")
+            and cached_verdicts == ["PASS"]
+        ):
+            return {
+                "success": True,
+                "reused_cache": True,
+                "model": old_manifest.get("review_model"),
+                "job_id": old_manifest.get("review_job_id"),
+                "full_translation_path": str(full_translation_path),
+                "figure_captions_path": str(captions_translation_path),
+                "manifest_path": str(manifest_path),
+                "review_path": str(review_path),
+                "body_chunks": len(old_manifest.get("body_chunks", [])),
+                "caption_chunks": len(old_manifest.get("caption_chunks", [])),
+                "usage": {},
+            }
 
     manifest = {
         "schema_version": 1,
         "paper_bundle": str(paper_bundle_path),
         "source_path": str(source_path),
         "source_sha256": source_sha,
+        "caption_source_sha256": caption_source_sha,
         "prompt_version": TRANSLATION_PROMPT_VERSION,
         "catalog_source": catalog_source,
         "status": "in_progress",
@@ -442,13 +488,9 @@ def run_full_translation_worker(
         previous_records=old_manifest.get("body_chunks", []),
     )
     manifest["body_chunks"] = body_records
-    full_translation_path = translation_dir / "full_translation.md"
     _atomic_write_text(full_translation_path, translated_body)
     _atomic_write_json(manifest_path, manifest)
 
-    captions_source_path = translation_dir / "figure_captions_source.md"
-    captions_translation_path = translation_dir / "figure_captions_zh.md"
-    _atomic_write_text(captions_source_path, captions_source)
     if captions_source.strip():
         translated_captions, caption_records = _translate_text_asset(
             project_root=project_root,
@@ -473,7 +515,6 @@ def run_full_translation_worker(
     )
     _atomic_write_json(manifest_path, manifest)
 
-    review_path = translation_dir / "translation_review.md"
     review_path.unlink(missing_ok=True)
     review_prompt = f"""[ROLE: REVIEWER] [TASK: ACADEMIC TRANSLATION QUALITY GATE]
 Read and compare these files using read_file:
