@@ -115,3 +115,14 @@ See docs/PIPELINE_RECOVERY.md.
 - 彻底废除任何从素材库自动抓取、轮询历史素材填充封面的机制；
 - 草稿打包函数 `build_multi_article_draft` 强制校验：输入的 4 篇文章必须全部显式提供合法的 `file_id` 与 `cdn_url`；
 - 违者直接抛出 `AssertionError("[COVER_MISSING_ERROR] Slot X is missing explicit cover!")`，阻断向微信后台提交。
+
+
+## Draft delivery invariants
+
+- Both official accounts must use the shared `scripts/render_wechat.py` body renderer; account-specific branding belongs only in separately validated footer/profile-card components.
+- Cover media is a distinct asset role. Before any draft save, compare the cover CDN identity and WeChat file ID against every body image; reject collisions.
+- Persist a fingerprinted delivery intent before calling the non-idempotent WeChat draft-save endpoint. An ambiguous result must be reconciled against the draft box before retry; never blindly create a duplicate.
+- A collection footer URL is only a reader-facing link. Never report native album membership unless the authenticated editor action was completed and the album listing was re-read to verify the article.
+- Reuse Writer slot files only when their input signature, prompt/model route, dependent source/translation/figure hashes, output hash and validation manifest all match.
+- Keep per-account stage journals and preserve successful account/slot outputs when another account or slot fails.
+- Do not equate a run journal with full automatic stage resume; document exactly which stages can be reused and which still restart.
