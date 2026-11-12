@@ -83,3 +83,14 @@ Draft creation can create duplicate records when the remote service accepted the
 - Zero valid articles means no empty draft.
 - One account's failed task must not stop another account's valid delivery.
 - Model fallback must follow the shared catalogue, free-first ordering, paid allowlists/cost caps, and the over-limit switch.
+
+
+## Current implementation update — 2026-11-12
+
+The legacy draft adapter now persists a fingerprinted delivery intent before calling WeChat, blocks blind retries after ambiguous outcomes, and records confirmed draft IDs. Cover CDN resources/file IDs are checked against body image tags before submission. Per-account `run_state.json` and append-only `execution_events.jsonl` record stage progress and identify a stage interrupted by process exit. Writer slot reuse now requires a matching input signature, prompt/model route, translation/caption/figure inputs, and output hash; an old markdown file alone is not reusable.
+
+Important boundaries:
+- The run journal detects and records interruption but does not yet skip all completed stages on restart. Full stage-by-stage resume remains outstanding.
+- A saved draft is currently marked `DRAFT_CREATED_COLLECTION_PENDING`. The existing footer adds a public album link only; native WeChat album membership has not yet been automated or verified.
+- Draft-box screenshot and local history-ledger updates are secondary to a confirmed remote save and must not cause duplicate create attempts.
+- See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md) for the complete contracts and remaining qualification tests.
