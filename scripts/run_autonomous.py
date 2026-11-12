@@ -526,17 +526,20 @@ def _merge_reconciled_job_record(
     if usage:
         saved["usage"] = usage
     if receipt and remote_state == "completed":
-        saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
         expected_hash = receipt.get("output_sha256")
         candidate_path = Path(output_path) if output_path else None
-        if candidate_path and candidate_path.is_file():
-            actual_hash = hashlib.sha256(candidate_path.read_bytes()).hexdigest()
-            if expected_hash and actual_hash != expected_hash:
-                raise RuntimeError(
-                    f"Reconciled artifact hash mismatch for job {job_id}: "
-                    f"receipt={expected_hash}, file={actual_hash}"
-                )
-            saved["output_sha256"] = actual_hash
+        if not expected_hash or not candidate_path or not candidate_path.is_file():
+            raise RuntimeError(
+                f"Reconciled artifact for job {job_id} is missing its output hash or file."
+            )
+        actual_hash = hashlib.sha256(candidate_path.read_bytes()).hexdigest()
+        if actual_hash != expected_hash:
+            raise RuntimeError(
+                f"Reconciled artifact hash mismatch for job {job_id}: "
+                f"receipt={expected_hash}, file={actual_hash}"
+            )
+        saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+        saved["output_sha256"] = actual_hash
     elif receipt and remote_state in {"failed", "interrupted"}:
         saved["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
     return saved
@@ -630,6 +633,20 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
             })
 
         try:
+            if receipt and remote_state == "completed":
+                expected_hash = receipt.get("output_sha256")
+                output_value = record.get("output_path") or receipt.get("output_path")
+                output_file = Path(output_value) if output_value else None
+                if not expected_hash or not output_file or not output_file.is_file():
+                    raise RuntimeError(
+                        f"Completed Worker Job {job_id} has no verifiable artifact file/hash."
+                    )
+                actual_hash = hashlib.sha256(output_file.read_bytes()).hexdigest()
+                if actual_hash != expected_hash:
+                    raise RuntimeError(
+                        f"Worker artifact hash mismatch for job {job_id}: "
+                        f"receipt={expected_hash}, file={actual_hash}"
+                    )
             if receipt and receipt_path:
                 receipt["remote_job_state"] = remote_state
                 receipt["reconciled_at"] = _now()
