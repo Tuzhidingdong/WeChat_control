@@ -10,18 +10,33 @@ COMPATIBILITY_SKILL = REPO_ROOT / "SKILL.md"
 GLOBAL_SKILL_DIR = Path.home() / ".gemini" / "config" / "skills" / "wechat-control"
 GLOBAL_SKILL = GLOBAL_SKILL_DIR / "SKILL.md"
 
+COMPATIBILITY_CONTENT = """# WeChat_control Skill — Compatibility Entry
+
+The canonical Skill specification is maintained at:
+.agents/skills/wechat-control/SKILL.md
+
+This file is a discovery pointer only. Do not maintain a second independent set of workflow rules here.
+Read the canonical Skill and its linked documents under docs/ for current project behavior.
+
+Key contracts:
+- All OpenCode Go calls use the shared project model catalogue and free-first router.
+- Academic deep-read work keeps deterministic literature acquisition/PDF extraction and uses a separate full-text Translation Worker.
+- Writer and Reviewer are separate roles. Exactly one explicit Reviewer PASS is required before draft assembly.
+- Public publishing and fan mass-send remain separately authorized.
+"""
+
 
 def main() -> None:
     if not CANONICAL_SKILL.is_file():
         raise FileNotFoundError(f"Canonical skill not found: {CANONICAL_SKILL}")
 
-    content = CANONICAL_SKILL.read_text(encoding="utf-8")
-    targets = (COMPATIBILITY_SKILL, GLOBAL_SKILL)
+    content = CANONICAL_SKILL.read_text(encoding="utf-8").rstrip() + "\n"
+    GLOBAL_SKILL_DIR.mkdir(parents=True, exist_ok=True)
+    GLOBAL_SKILL.write_text(content, encoding="utf-8")
+    print(f"Synced canonical Skill: {GLOBAL_SKILL}")
 
-    for target in targets:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content.rstrip() + "\n", encoding="utf-8")
-        print(f"Synced skill: {target}")
+    COMPATIBILITY_SKILL.write_text(COMPATIBILITY_CONTENT, encoding="utf-8")
+    print(f"Updated compatibility pointer: {COMPATIBILITY_SKILL}")
 
     render_source = REPO_ROOT / "scripts" / "render_wechat.py"
     render_target = GLOBAL_SKILL_DIR / "scripts" / "render_wechat.py"
