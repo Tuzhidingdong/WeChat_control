@@ -1031,7 +1031,9 @@ def run_free_writer_worker(
                 "model": saved_job.get("model_id"), "terminal_state": "completed",
                 "output_file": str(output_file), "usage": {}, "reused_job": True,
             }
-    active_job = saved_job if saved_job.get("state") in {"starting", "running", "outcome_unknown"} else None
+    active_job = saved_job if saved_job.get("state") in {
+        "starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"
+    } else None
     if active_job:
         if active_job.get("input_signature") != resume_signature:
             raise RuntimeError(
@@ -1062,6 +1064,7 @@ def run_free_writer_worker(
     topic = slot_info.get("topic_name", "")
     micro_tags = slot_info.get("micro_tags", {})
     min_chars = 1500 if slot_type == "header" else 1000
+    writer_artifact_paths = worker_artifact_paths(output_file)
 
     stage2_grounding_block = ""
     if slot_num == 1 and paper_bundle_path and paper_bundle_path.exists():
@@ -1135,9 +1138,10 @@ Formatting Requirements:
 7. Clean human by-lines at the bottom: e.g. `撰文：林晨    审核：张斌    编辑：沈青`.
 
 IMPORTANT: Write the entire markdown directly into the target file:
-Target file path: {output_file.resolve()}
-Do NOT execute bash or shell commands. Simply write the content to the target file.
-Do NOT output large blocks of text in your reply message. Simply confirm the file is saved."""
+Supervisor output: {output_file.resolve()} (do not write to this path)
+__WORKER_ARTIFACT_INSTRUCTION__
+Follow the file delivery protocol exactly. Do NOT execute bash or shell commands.
+Do NOT output large blocks of text in your reply message. Simply confirm the staging file and ready marker are saved."""
 
     cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
@@ -1150,9 +1154,17 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
         job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
+        artifact_instruction = worker_artifact_instruction(
+            role="writer", model_id=model_id,
+            input_signature=resume_signature or "", final_path=output_file,
+        )
+        task_prompt = prompt.replace("__WORKER_ARTIFACT_INSTRUCTION__", artifact_instruction)
+        worker_session_id = active_job.get("session_id") if resuming_job else None
         try:
             if not resuming_job:
                 output_file.unlink(missing_ok=True)
+                for artifact_path in writer_artifact_paths.values():
+                    artifact_path.unlink(missing_ok=True)
                 _atomic_write_json(job_state_path, {
                     "state": "starting", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "started_at": datetime.now().astimezone().isoformat(),
@@ -1161,13 +1173,14 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 start_res = core.CLIENT.start_worker(
                     raw_root=project_root,
                     role="writer",
-                    task=prompt,
+                    task=task_prompt,
                     model_id=model_id,
                     worker_slot=f"writer_slot_{slot_num}",
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
                 )
                 job_id = start_res.get("job_id")
+                worker_session_id = start_res.get("session_id") or start_res.get("sessionId")
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
@@ -1184,6 +1197,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "session_id": worker_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
             else:
@@ -1192,22 +1206,64 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
             st = None
+            artifact_receipt = None
             while time.monotonic() < deadline:
                 remaining = max(1, int(deadline - time.monotonic()))
                 chunk_wait = min(remaining, 45)
                 wait_info = core.CLIENT.wait_result(job_id=job_id, raw_root=project_root, timeout_seconds=chunk_wait, poll_interval=3.0)
                 st = wait_info.get("state") or wait_info.get("terminal_state")
+                artifact_receipt = consume_worker_artifact(
+                    output_file, role="writer", model_id=model_id,
+                    input_signature=resume_signature or "", job_id=job_id,
+                    remote_job_state=st,
+                )
                 file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
                 cn_count = count_chinese_chars(file_text)
                 file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
-                if st in ("completed", "failed", "interrupted") or file_ok:
+                if st in ("completed", "failed", "interrupted"):
                     term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
                     st = term_res.get("state") or term_res.get("terminal_state") or st
+                    if artifact_receipt:
+                        artifact_receipt = consume_worker_artifact(
+                            output_file, role="writer", model_id=model_id,
+                            input_signature=resume_signature or "", job_id=job_id,
+                            remote_job_state=st,
+                        )
+                    break
+                if artifact_receipt and file_ok:
                     break
 
             file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
             file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+            if artifact_receipt and file_ok and st not in ("failed", "interrupted") and st != "completed":
+                _atomic_write_json(job_state_path, {
+                    "state": "artifact_ready_unconfirmed",
+                    "remote_job_state": st or "UNKNOWN",
+                    "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "session_id": worker_session_id,
+                    "artifact_receipt": artifact_receipt,
+                })
+                append_pending_worker_job(project_root, {
+                    "role": "writer", "model_id": model_id,
+                    "job_id": job_id, "session_id": worker_session_id,
+                    "input_signature": resume_signature,
+                    "output_path": str(output_file),
+                    "receipt_path": str(writer_artifact_paths["receipt"]),
+                    "remote_job_state": st or "UNKNOWN",
+                })
+                _record_model_attempt(
+                    project_root, "writer", model_id, job_id,
+                    "artifact_ready_unconfirmed", attempt_started,
+                    catalog_source, candidate,
+                )
+                return {
+                    "success": True, "job_id": job_id, "model": model_id,
+                    "terminal_state": st or "running",
+                    "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+                    "output_file": str(output_file), "usage": {},
+                }
             if st == "completed" and file_ok:
                 usage = term_res.get("usage_so_far", term_res.get("usage", {}))
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
@@ -1608,10 +1664,13 @@ def orchestrate_daily_bundle(
                 "output_sha256": _sha256_bytes(slot_file.read_bytes()),
                 "prompt_version": WRITER_PROMPT_VERSION,
                 "model_id": writer_res.get("model"), "job_id": writer_res.get("job_id"),
+                "remote_job_state": writer_res.get("terminal_state"),
+                "artifact_state": writer_res.get("artifact_state", "ARTIFACT_READY_CONFIRMED"),
                 "validation_status": "WRITER_OUTPUT_VALID", "chinese_char_count": output_chars,
             },
         )
-        (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
+        if writer_res.get("terminal_state") == "completed":
+            (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
         if checkpoint_store:
             checkpoint_store.checkpoint_article_stage(
                 idx, "WRITER", "COMPLETED", slot_signature,
