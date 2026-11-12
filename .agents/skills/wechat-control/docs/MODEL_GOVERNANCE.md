@@ -80,12 +80,13 @@ Implemented:
 - lossless raw model cache, atomic replacement and SHA-256 metadata;
 - last-good-cache fallback;
 - free-first role routing and paid-model allowlist/cost-ceiling guard;
-- Writer/Reviewer integration using one catalogue snapshot per process/project;
+- Translator/Writer/Reviewer integration using one catalogue snapshot per process/project;
 - per-attempt usage JSONL records;
 - model routing metadata in the legacy bundle result.
 
 Still to implement:
-- independent Translator, Recovery and Classification Worker execution paths;
+- independent Recovery and Classification Worker execution paths;
+- real-paper qualification of the new Translator Worker, including section-boundary handling and deeper unit/formula/reference coverage;
 - schema-aware pricing for every context/time tier after representative payloads are captured;
 - model-specific capability/quality qualification using Golden Tasks;
 - calibrated role token estimates and any user-selected paid fallback budgets;
