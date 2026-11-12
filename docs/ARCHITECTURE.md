@@ -60,6 +60,18 @@ See [RESEARCH_ENGINE.md](RESEARCH_ENGINE.md), [MODEL_GOVERNANCE.md](MODEL_GOVERN
 - The target is a single orchestrated run model with content-specific branches, not forcing every article through paper translation.
 - The current run_daily.py and legacy run_daily_draft.py are not yet a fully unified implementation. Integration must be incremental and regression-protected.
 
+## Unified operator entry point
+
+scripts/run_daily.py is the operator-facing entry point:
+
+- python scripts/run_daily.py --workflow prepare runs the newer feed-first collection, deduplication, ranking and source-backed workspace preparation. Agent composition and rendering remain a separate step in this workflow.
+- python scripts/run_daily.py --workflow drafts --accounts all dispatches the legacy fully automated multi-article draft workflow for both accounts.
+- The drafts workflow also accepts one account key: guoke_lowcarbon or research_subscription.
+- scripts/run_daily_draft.bat now delegates to the unified CLI for the scheduled two-account run.
+- scripts/run_dual_account_pipeline.py remains as a compatibility adapter.
+
+This is a unified command surface and account dispatcher, not yet the final shared state-machine implementation. The feed-first prepare path and legacy literature-intensive draft path still have separate internal stage implementations. The target Pipeline Orchestrator will progressively unify their run state, checkpoints, retries and delivery ledger without replacing the specialist Research Engine algorithms.
+
 ## Local artifact layout
 
 ~~~text
