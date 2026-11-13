@@ -623,6 +623,10 @@ class OpenCodeCLIClient:
         if not executable:
             raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
         root = Path(raw_root).resolve()
+        agent_path = root / ".opencode" / "agents" / f"{AGENT_ID}.md"
+        if not agent_path.is_file():
+            raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+        agent_policy_sha256 = _validate_worker_agent(agent_path)
         job_id = "cli-" + uuid.uuid4().hex
         paths = self._job_paths(root, job_id)
         paths["directory"].mkdir(parents=True, exist_ok=False)
@@ -640,6 +644,7 @@ class OpenCodeCLIClient:
             "cli_model_id": selected_model,
             "input_signature": input_signature,
             "task_sha256": _sha256(task_bytes),
+            "agent_policy_sha256": agent_policy_sha256,
             "task_file": str(paths["task"].resolve()),
             "events_path": str(paths["events"].resolve()),
             "stderr_path": str(paths["stderr"].resolve()),
