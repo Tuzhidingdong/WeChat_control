@@ -630,7 +630,7 @@ def run_full_translation_worker(
 ) -> dict:
     """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
     if not HAS_OPENCODE:
-        return {"success": False, "error": "opencode-go-bridge not available"}
+        return {"success": False, "error": "OpenCode CLI is not available"}
     if not translator_candidates:
         return {"success": False, "error": "No authorized Translator model is available."}
     if not reviewer_candidates:
@@ -1068,7 +1068,7 @@ def run_free_writer_worker(
 ) -> dict:
     """Dispatch or resume a Writer job using a durable per-slot job record."""
     if not HAS_OPENCODE:
-        return {"success": False, "error": "opencode-go-bridge not available"}
+        return {"success": False, "error": "OpenCode CLI is not available"}
     try:
         if model_candidates is None:
             snapshot, policy, routes = _load_runtime_model_routes(project_root)
@@ -1110,7 +1110,7 @@ def run_free_writer_worker(
         if active_job and not active_job.get("job_id"):
             raise RuntimeError(
                 f"Writer slot {slot_info.get('slot')} has a dispatch intent but no job_id; "
-                "inspect the OpenCode bridge before starting another job."
+                "inspect the saved local OpenCode CLI job record before starting another job."
             )
         if active_job.get("model_id") not in candidate_map:
             raise RuntimeError("An in-flight Writer job uses a model outside the current authorized route.")
@@ -1448,7 +1448,7 @@ def run_free_reviewer_worker(
 ) -> dict:
     """Dispatch or resume a Reviewer job using a durable report/job record."""
     if not HAS_OPENCODE:
-        return {"success": False, "error": "opencode-go-bridge not available"}
+        return {"success": False, "error": "OpenCode CLI is not available"}
     try:
         if model_candidates is None:
             snapshot, policy, routes = _load_runtime_model_routes(project_root)
@@ -1498,7 +1498,7 @@ def run_free_reviewer_worker(
         except OSError as exc:
             return {"success": False, "error": f"Cannot remove stale Reviewer report: {exc}"}
 
-    prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
+    prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [READ-ONLY FINAL-RESPONSE MANDATE]
 ZERO-SHELL INVARIANT:
 Do NOT execute shell or terminal commands and do not write, edit, or patch files. Inspect inputs with read-only file tools only.
 
