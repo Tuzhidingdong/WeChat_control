@@ -99,7 +99,7 @@ The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one
 
 The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Windows launcher stores the resolved executable path in the ignored local `config/windows_runtime.json`. Model IDs from the Go catalogue are passed to OpenCode as `opencode-go/<model-id>`.
 
-Each local Worker Job has a durable directory under `data/runtime/opencode/cli_jobs/<job-id>/`. The Python Controller records the PID, role, model, session ID, input signature, exit code, parsed usage and result artifact hash. CLI JSONL events are retained locally for troubleshooting; sanitized diagnostic bundles intentionally exclude raw events and task prompts.
+Each local Worker Job has a durable directory under `data/runtime/opencode/cli_jobs/<job-id>/`. The Python Controller records the PID and OS process-creation token (to avoid confusing a reused PID with the Worker), role, model, session ID, input signature, exit code, parsed usage and final-result hash. CLI JSONL events are retained locally for troubleshooting; sanitized diagnostic bundles intentionally exclude raw events and task prompts.
 
 The Worker Agent is read-only: it may inspect project files but cannot use shell, edit/write/patch, subagents, MCP or web tools. The Worker returns its complete deliverable as the final response. Python validates and persists that response using the existing SHA-256 artifact protocol.
 
