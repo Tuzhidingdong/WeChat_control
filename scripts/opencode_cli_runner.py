@@ -1,9 +1,8 @@
 """Direct OpenCode CLI process adapter.
 
-This module deliberately has no dependency on Antigravity, MCP, or the legacy
-opencode_go_worker_core Bridge. It offers the small CLIENT interface used by
-worker_orchestrator while executing each Worker as an ordinary OpenCode CLI
-subprocess.
+This module deliberately has no dependency on Antigravity, MCP, or a separate
+Worker service. It exposes a local CLIENT interface while each Worker executes
+as an ordinary OpenCode CLI subprocess.
 """
 from __future__ import annotations
 
@@ -266,9 +265,9 @@ def _usage(events: list[dict[str, Any]]) -> dict[str, Any]:
     }
     found = False
     finish_count = 0
-    for event in events:
-        if event.get("type") not in {"step_finish", "result"}:
-            continue
+    finished_events = [event for event in events if event.get("type") == "step_finish"]
+    selected_events = finished_events or [event for event in events if event.get("type") == "result"]
+    for event in selected_events:
         part = event.get("part") if isinstance(event.get("part"), dict) else event
         tokens = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
         cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
@@ -437,7 +436,7 @@ def _pid_running(pid: int) -> bool:
 
 
 class OpenCodeCLIClient:
-    """Bridge-compatible local process client; no external service is started."""
+    """Local process client; no external service is started."""
 
     def __init__(self) -> None:
         self._processes: dict[str, subprocess.Popen] = {}
