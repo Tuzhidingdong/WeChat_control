@@ -3,24 +3,86 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot
 )
 
 
 class BrowserControlTests(unittest.TestCase):
-    def test_wechat_account_login_landing_page_requires_human_verification(self):
-        snapshot = {
-            "url": "https://mp.weixin.qq.com/",
-            "bodyText": "使用账号登录\\n登录\\n微信扫一扫，选择公众号平台账号登录",
-        }
-        self.assertTrue(needs_human(snapshot))
+    def test_login_page_text_overrides_home_path_and_token(self):
+        snapshots = [
+            {
+                "url": "https://mp.weixin.qq.com/cgi-bin/home?t=home/index&token=123456",
+                "bodyText": "使用账号登录\\n登录\\n微信扫一扫，选择公众号平台账号登录",
+            },
+            {
+                "url": "https://mp.weixin.qq.com/cgi-bin/home?token=abcdef",
+                "bodyText": "微信扫码登录",
+            },
+        ]
+        for snapshot in snapshots:
+            with self.subTest(url=snapshot["url"]):
+                state, _reason = classify_auth_state(
+                    snapshot, "国科低碳视界", "国科低碳视界"
+                )
+                self.assertEqual(state, "login_required")
+                self.assertTrue(needs_human(snapshot))
 
-    def test_authenticated_home_page_is_not_flagged_for_human_verification(self):
+    def test_token_or_home_path_without_identity_is_unknown(self):
         snapshot = {
             "url": "https://mp.weixin.qq.com/cgi-bin/home?t=home/index&token=123456",
             "bodyText": "公众号首页",
         }
         self.assertFalse(needs_human(snapshot))
+        self.assertEqual(
+            classify_auth_state(snapshot, "国科低碳视界"),
+            ("unknown", "account_identity_not_visible"),
+        )
+
+    def test_authenticated_home_requires_exact_configured_account_identity(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home?t=home/index&token=123456",
+            "bodyText": "公众号首页",
+        }
+        self.assertEqual(
+            classify_auth_state(snapshot, "国科低碳视界", "国科低碳视界"),
+            ("authenticated", "configured_account_identity_match"),
+        )
+
+    def test_wrong_account_identity_is_unknown(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home?t=home/index&token=123456",
+            "bodyText": "公众号首页",
+        }
+        self.assertEqual(
+            classify_auth_state(snapshot, "国科低碳视界", "成核生长"),
+            ("unknown", "account_identity_mismatch"),
+        )
+
+    def test_generic_qr_code_word_does_not_mean_login_required(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home",
+            "bodyText": "公众号首页\\n二维码素材管理",
+        }
+        self.assertFalse(needs_human(snapshot))
+        self.assertEqual(
+            classify_auth_state(snapshot, "国科低碳视界"),
+            ("unknown", "account_identity_not_visible"),
+        )
+
+    def test_safe_auth_snapshot_removes_url_query_and_token_like_text(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home?token=secret-value&lang=zh_CN",
+            "title": "公众号首页",
+            "bodyText": "当前 token=body-secret-value",
+            "dialogs": ["access_token:dialog-secret-value"],
+        }
+        safe = safe_auth_snapshot(snapshot)
+        self.assertEqual(safe["url"], "https://mp.weixin.qq.com/cgi-bin/home")
+        self.assertNotIn("secret-value", safe["url"])
+        self.assertNotIn("body-secret-value", safe["bodyText"])
+        self.assertNotIn("dialog-secret-value", safe["dialogs"][0])
+        self.assertIn("[REDACTED]", safe["bodyText"])
+        self.assertIn("[REDACTED]", safe["dialogs"][0])
 
     def test_circuit_breaker_allows_two_retries_then_opens(self):
         breaker = CircuitBreaker(max_retries=2)
