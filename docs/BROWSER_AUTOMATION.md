@@ -41,6 +41,14 @@ The legacy multi-article draft workflow invokes `scripts/native_collection_assig
 
 The assignment adapter requires live selectors in local `config/browser.json`: `collection_article_item`, `collection_open`, `collection_search`, `collection_option`, `collection_confirm`, and `collection_selected`, in addition to `account_name`, `title`, and `save_draft`. Use `inspect-editor` on each account's actual editor to choose them. The article row is filtered by exact title; the result option and selected-state element must expose the exact configured collection name. Set `collection_unassigned_text` to the exact empty state shown by the account (example: `未添加`). A different pre-existing selection is never overwritten.
 
+For the hidden collection-picker controls, use the interactive read-only inspector on an existing saved multi-article draft:
+
+```powershell
+python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <numeric-appmsgid> --headed --hold-open
+```
+
+The command opens only that account's existing persistent Edge profile, verifies the configured account identity, and opens the exact saved draft. While the visible editor is open, reveal the collection picker for an existing article, but do not choose an option, confirm, or save. Return to the terminal and press Enter; the command captures a second DOM snapshot of the revealed controls and then closes the browser. It is read-only: no article content is changed and no draft is created or saved. Run separately for each account, using an existing multi-article draft belonging to that account. If the session or account identity cannot be verified, the command stops without opening a QR/login window or recreating the profile.
+
 Before configuring selectors, inspect the exact saved multi-article editor without changing it:
 
 ```powershell
