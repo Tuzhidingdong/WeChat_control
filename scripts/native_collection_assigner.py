@@ -54,8 +54,9 @@ def _read_session_token(page) -> str:
       if (current && /^\\d+$/.test(current)) return current;
       for (const link of document.querySelectorAll('a[href*="token="]')) {
         try {
-          const token = new URL(link.href, location.href).searchParams.get("token");
-          if (token && /^\\d+$/.test(token)) return token;
+          const target = new URL(link.href, location.href);
+          const token = target.searchParams.get("token");
+          if (target.origin === location.origin && token && /^\\d+$/.test(token)) return token;
         } catch (_) {}
       }
       return "";
