@@ -101,6 +101,6 @@ The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Win
 
 Each local Worker Job has a durable directory under `data/runtime/opencode/cli_jobs/<job-id>/`. The Python Controller records the PID and OS process-creation token (to avoid confusing a reused PID with the Worker), role, model, session ID, input signature, exit code, parsed usage and final-result hash. CLI JSONL events are retained locally for troubleshooting; sanitized diagnostic bundles intentionally exclude raw events and task prompts.
 
-The Worker Agent is read-only: it may inspect project files but cannot use shell, edit/write/patch, subagents, MCP or web tools. The Worker returns its complete deliverable as the final response. Python validates and persists that response using the existing SHA-256 artifact protocol.
+The Worker Agent is read-only and is limited to `read` and `glob`; it cannot use `grep` (which searches by expression rather than target path), shell, edit/write/patch, subagents, MCP or web tools. The Python Controller verifies the exact permission rule list and hash both during preflight and immediately before each dispatch, then persists the Worker final response using the existing SHA-256 artifact protocol.
 
 Model usage reporting distinguishes input, output, reasoning, cache-read and cache-write tokens when the CLI session export exposes those fields. If a field is not available from the CLI session, it is recorded as unavailable rather than guessed.
