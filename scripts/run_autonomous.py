@@ -1105,12 +1105,16 @@ def _run_preflight_only() -> int:
     lock_path = _acquire_lock(root)
     try:
         report = _preflight()
-        print(json.dumps(_safe_payload({
+        payload = _safe_payload({
             "status": "PREFLIGHT_PASSED",
             "worker_dispatch_performed": False,
             "draft_creation_performed": False,
             **report,
-        }), ensure_ascii=False, indent=2))
+        })
+        report_path = root / "preflight_last.json"
+        _atomic_json(report_path, payload)
+        payload["report_path"] = str(report_path)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
     finally:
         lock_path.unlink(missing_ok=True)
