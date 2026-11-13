@@ -263,7 +263,15 @@ def _validate_worker_agent(agent_path: Path) -> str:
         raise OpenCodeCLIError("Restricted Worker Agent must declare V2 permissions.")
     rules = []
     current = None
+    description_seen = False
     for line in frontmatter.splitlines():
+        if not line.strip():
+            continue
+        if line.startswith("description: ") and not description_seen:
+            description_seen = True
+            continue
+        if line in {"mode: primary", "permissions:"}:
+            continue
         if line.startswith("  - action: "):
             if current is not None:
                 rules.append((current.get("action"), current.get("resource"), current.get("effect")))
@@ -272,8 +280,14 @@ def _validate_worker_agent(agent_path: Path) -> str:
             current["resource"] = line.split(":", 1)[1].strip().strip('"').strip("'")
         elif current is not None and line.startswith("    effect: "):
             current["effect"] = line.split(":", 1)[1].strip()
+        else:
+            raise OpenCodeCLIError(
+                "Restricted Worker Agent contains an unapproved frontmatter field or permission entry."
+            )
     if current is not None:
         rules.append((current.get("action"), current.get("resource"), current.get("effect")))
+    if not description_seen:
+        raise OpenCodeCLIError("Restricted Worker Agent description is missing.")
     if tuple(rules) != _EXPECTED_AGENT_RULES:
         raise OpenCodeCLIError(
             "Restricted Worker Agent permissions differ from the approved read/glob-only policy; "
