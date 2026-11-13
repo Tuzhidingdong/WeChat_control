@@ -97,6 +97,28 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     cli.preflight(root)
             self.assertEqual(calls, [["--version"], ["run", "--help"], ["session", "--help"]])
 
+    def test_preflight_rejects_unapproved_agent_frontmatter_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            agent = _write_worker_agent(root)
+            content = agent.read_text(encoding="utf-8")
+            content = content.replace(
+                "mode: primary\\n",
+                "mode: primary\\ntools:\\n  grep: true\\n",
+                1,
+            )
+            agent.write_text(content, encoding="utf-8")
+            outputs = [
+                subprocess.CompletedProcess([], 0, "2.2.5", ""),
+                subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
+                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
+            ]
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+                 patch.object(cli, "_run_capture", side_effect=outputs):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "unapproved frontmatter field"):
+                    cli.preflight(root)
+
     def test_preflight_rejects_unbounded_grep_permission(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
