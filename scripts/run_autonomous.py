@@ -570,6 +570,14 @@ def _collect_worker_jobs(
                 return
         except OSError:
             return
+        resolved_output = None
+        if output_path is not None:
+            try:
+                resolved_output = output_path.resolve()
+                if not resolved_output.is_relative_to(root):
+                    return
+            except OSError:
+                return
         active = state in {"starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"}
         if not active and job_id not in jobs:
             return
@@ -594,8 +602,8 @@ def _collect_worker_jobs(
             "record_path": retained_record_path or str(resolved_record),
             "record_kind": retained_record_kind or record_kind,
         }
-        if output_path is not None:
-            item["output_path"] = str(output_path.resolve())
+        if resolved_output is not None:
+            item["output_path"] = str(resolved_output)
         if receipt_path is not None:
             try:
                 resolved_receipt = receipt_path.resolve()
