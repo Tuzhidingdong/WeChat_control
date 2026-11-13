@@ -80,6 +80,31 @@ class BrowserControlTests(unittest.TestCase):
             ("unknown", "account_identity_not_visible"),
         )
 
+    def test_human_fallback_never_opens_a_headed_login_window(self):
+        from unittest.mock import patch
+
+        class Context:
+            closed = False
+
+            def close(self):
+                self.closed = True
+
+        context = Context()
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/loginpage",
+            "bodyText": "微信扫一扫，使用账号登录",
+        }
+        with patch("scripts.browser_control.page_probe", return_value=snapshot), \
+             patch("scripts.browser_control._start_context") as start_context:
+            new_context, new_page, blocked = _human_fallback(
+                object(), context, object(), Path("profile"), no_interactive=False
+            )
+        self.assertTrue(blocked)
+        self.assertIsNone(new_context)
+        self.assertIsNone(new_page)
+        self.assertTrue(context.closed)
+        start_context.assert_not_called()
+
     def test_account_identity_reader_requires_unique_visible_selector(self):
         class Locator:
             def __init__(self, count=1, visible=True, value="国科低碳视界"):
