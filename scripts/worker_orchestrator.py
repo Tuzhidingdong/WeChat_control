@@ -1716,8 +1716,22 @@ def orchestrate_daily_bundle(
         "fetched_at": snapshot.fetched_at,
         "snapshot_sha256": snapshot.snapshot_sha256,
         "warning": snapshot.warning,
+        "refresh_interval_seconds": _MODEL_ROUTE_CACHE_TTL_SECONDS,
         "writer_order": [item["model_id"] for item in routes["writer"]],
         "reviewer_order": [item["model_id"] for item in routes["reviewer"]],
+        "candidates": {
+            role: [
+                {
+                    "model_id": item["model_id"],
+                    "name": item.get("name") or item["model_id"],
+                    "status": item.get("model_status", "listed"),
+                    "pricing_class": item["pricing_class"],
+                    "estimated_cost_usd": item.get("estimated_cost_usd"),
+                }
+                for item in routes[role]
+            ]
+            for role in ("translator", "writer", "reviewer", "recovery", "classification")
+        },
     }
 
     translation_result = None
