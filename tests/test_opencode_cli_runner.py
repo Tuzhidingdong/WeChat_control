@@ -89,9 +89,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
     def test_preflight_rejects_missing_go_auth(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            agent = root / ".opencode" / "agents" / "wechat-worker.md"
-            agent.parent.mkdir(parents=True)
-            agent.write_text("read-only agent", encoding="utf-8")
+            _write_worker_agent(root)
             outputs = [
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
