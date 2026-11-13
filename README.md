@@ -51,7 +51,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_autonomous.py --preflight-only
    ```
 
-   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts.
+   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts. A missing or revoked WeChat session or wrong account identity stops preflight with an explicit `SESSION_EXPIRED`, `ACCOUNT_IDENTITY_MISMATCH`, or `SESSION_AUTH_UNVERIFIED` state. The routine never opens a QR/login window, captures a QR code, or resets a persistent Profile; re-login is a separate operation requiring explicit authorization.
 
    It runs the two configured accounts sequentially, persists a separate resumable pipeline for each, and writes a controller run under data/autonomous_runs/. If exactly one incomplete controller run exists, the next invocation resumes it automatically. If multiple incomplete runs exist, specify --resume-run with the exact controller run directory. This entry point creates and verifies drafts only; it never publishes, schedules publication, or mass-sends.
 
