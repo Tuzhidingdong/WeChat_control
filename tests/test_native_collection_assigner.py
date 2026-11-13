@@ -45,7 +45,7 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             def __init__(self):
                 self.transitions = []
             def find_by_appmsgid(self, _account, _appmsgid):
-                return ("ledger-key", {"state": "COLLECTION_PENDING"})
+                return {"key": "ledger-key", "record": {"state": "COLLECTION_PENDING"}}
             def transition(self, *args, **kwargs):
                 self.transitions.append((args, kwargs))
 
@@ -57,7 +57,7 @@ class NativeCollectionAssignerTests(unittest.TestCase):
                  patch("scripts.native_collection_assigner._targets_from_record", return_value=[{"slot": 1}]), \
                  patch("scripts.native_collection_assigner.load_account", return_value={
                      "profile_dir": str(profile), "display_name": "国科低碳视界"
-                 }), redirect_stdout(output):
+                 }), redirect_stderr(output):
                 result = run_repair("guoke_lowcarbon", "998877", ledger_path=Path(temp) / "ledger.json")
             self.assertEqual(result, 2)
             self.assertFalse(profile.exists())
