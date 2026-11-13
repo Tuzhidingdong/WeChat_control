@@ -193,7 +193,7 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
     """Verify both persistent Edge profiles are already authenticated before expensive work."""
     try:
         from playwright.sync_api import sync_playwright
-        from scripts.browser_control import _start_context, needs_human, page_probe
+        from scripts.browser_control import AUTH_MARKERS, _start_context, needs_human, page_probe
     except ImportError as exc:
         raise RuntimeError(
             "Playwright/browser-control runtime is unavailable; cannot verify both WeChat sessions."
@@ -210,10 +210,16 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                 page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(1200)
                 snapshot = page_probe(page)
-                if needs_human(snapshot):
+                current_url = str(snapshot.get("url") or "")
+                body_text = str(snapshot.get("bodyText") or "")
+                has_auth_challenge = any(
+                    marker.casefold() in body_text.casefold() for marker in AUTH_MARKERS
+                )
+                has_authenticated_home = "token=" in current_url or "/cgi-bin/home" in current_url
+                if needs_human(snapshot) or has_auth_challenge or not has_authenticated_home:
                     raise RuntimeError(
-                        f"WeChat session for {account_key} needs QR/2FA verification. "
-                        "Complete it first with scripts/browser_control.py status --headed."
+                        f"WeChat session for {account_key} is not positively authenticated. "
+                        "Complete QR/2FA verification first with scripts/browser_control.py status --headed."
                     )
                 statuses[account_key] = "SESSION_READY"
             except Exception as exc:
