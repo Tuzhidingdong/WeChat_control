@@ -849,8 +849,10 @@ class OpenCodeCLIClient:
         paths, record = self._refresh(Path(raw_root).resolve(), job_id)
         state = str(record.get("state") or "outcome_unknown")
         events = _read_events(paths["events"])
-        result = _final_text(events)
-        if not result and state == "completed":
+        result = ""
+        if state == "completed":
+            # Python's atomic result/staging files are populated from the
+            # Session Export final assistant message and outrank event fragments.
             result_path = record.get("result_path")
             if result_path:
                 try:
@@ -864,6 +866,8 @@ class OpenCodeCLIClient:
                     result = staging.read_text(encoding="utf-8") if staging.is_file() else ""
                 except (OSError, ValueError):
                     result = ""
+        if not result:
+            result = _final_text(events)
         usage = record.get("usage") if isinstance(record.get("usage"), dict) else _usage(events)
         return {
             "job_id": job_id,
