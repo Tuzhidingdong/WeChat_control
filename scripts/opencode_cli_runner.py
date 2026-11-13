@@ -678,12 +678,18 @@ class OpenCodeCLIClient:
         model_id: str,
         input_signature: str | None,
         task_sha256: str,
+        artifact_path: str | None,
+        result_path: str | None,
     ) -> dict[str, Any] | None:
         """Reattach an orphaned dispatch instead of creating a duplicate Worker."""
         jobs_root = root / "data" / "runtime" / "opencode" / "cli_jobs"
         if not jobs_root.is_dir():
             return None
-        active = []
+        unresolved = []
+        completed_matches = []
+        expected_artifact = str(Path(artifact_path).resolve()) if artifact_path else None
+        expected_result = str(Path(result_path).resolve()) if result_path else None
+
         for record_path in jobs_root.glob("*/job.json"):
             try:
                 record = json.loads(record_path.read_text(encoding="utf-8"))
@@ -693,46 +699,78 @@ class OpenCodeCLIClient:
                 continue
             if record.get("role") != role or record.get("worker_slot") != worker_slot:
                 continue
-            if record.get("state") not in {"starting", "running", "outcome_unknown"}:
-                continue
-            active.append((record_path, record))
+            state = record.get("state")
+            if state in {"starting", "running", "outcome_unknown"}:
+                unresolved.append((record_path, record))
+            elif state == "completed":
+                same_completed_input = (
+                    record.get("model_id") == model_id
+                    and record.get("input_signature") == input_signature
+                    and record.get("task_sha256") == task_sha256
+                    and record.get("artifact_path") == expected_artifact
+                    and record.get("result_path") == expected_result
+                )
+                if same_completed_input:
+                    completed_matches.append((record_path, record))
 
-        if not active:
-            return None
-        if len(active) > 1:
-            ids = ", ".join(str(item.get("job_id") or item[0].parent.name) for item in active[:5])
+        if len(unresolved) > 1:
+            ids = ", ".join(str(item.get("job_id") or item[0].parent.name) for item in unresolved[:5])
             raise OpenCodeCLIError(
                 f"Multiple unresolved CLI Jobs occupy worker slot {worker_slot!r}: {ids}. "
                 "No new Worker was dispatched."
             )
 
-        record_path, record = active[0]
-        same_input = (
-            record.get("model_id") == model_id
-            and record.get("input_signature") == input_signature
-            and record.get("task_sha256") == task_sha256
-        )
-        if not same_input:
-            raise OpenCodeCLIError(
-                f"Unresolved CLI Job {record.get('job_id') or record_path.parent.name} already "
-                f"occupies worker slot {worker_slot!r} with different model/input/task identity. "
-                "Reconcile that exact Job before dispatching changed input."
+        if unresolved:
+            record_path, record = unresolved[0]
+            same_input = (
+                record.get("model_id") == model_id
+                and record.get("input_signature") == input_signature
+                and record.get("task_sha256") == task_sha256
+                and record.get("artifact_path") == expected_artifact
+                and record.get("result_path") == expected_result
             )
+            if not same_input:
+                raise OpenCodeCLIError(
+                    f"Unresolved CLI Job {record.get('job_id') or record_path.parent.name} already "
+                    f"occupies worker slot {worker_slot!r} with different model/input/task/output identity. "
+                    "Reconcile that exact Job before dispatching changed input."
+                )
+            job_id = str(record.get("job_id") or record_path.parent.name)
+            paths, refreshed = self._refresh(root, job_id)
+            state = str(refreshed.get("state") or "outcome_unknown")
+            return {
+                "job_id": job_id,
+                "session_id": refreshed.get("session_id"),
+                "sessionId": refreshed.get("session_id"),
+                "pid": refreshed.get("pid"),
+                "state": state,
+                "engine": "opencode_cli",
+                "recovered_existing": True,
+                "start_failed": bool(refreshed.get("start_failed", False)),
+                "error": refreshed.get("error"),
+            }
 
-        job_id = str(record.get("job_id") or record_path.parent.name)
-        paths, refreshed = self._refresh(root, job_id)
-        state = str(refreshed.get("state") or "outcome_unknown")
-        return {
-            "job_id": job_id,
-            "session_id": refreshed.get("session_id"),
-            "sessionId": refreshed.get("session_id"),
-            "pid": refreshed.get("pid"),
-            "state": state,
-            "engine": "opencode_cli",
-            "recovered_existing": True,
-            "start_failed": bool(refreshed.get("start_failed", False)),
-            "error": refreshed.get("error"),
-        }
+        if len(completed_matches) > 1:
+            ids = ", ".join(str(item.get("job_id") or item[0].parent.name) for item in completed_matches[:5])
+            raise OpenCodeCLIError(
+                f"Multiple completed CLI Jobs match worker slot {worker_slot!r} and its exact inputs: {ids}. "
+                "No new Worker was dispatched; reconcile the existing artifacts."
+            )
+        if completed_matches:
+            record_path, record = completed_matches[0]
+            job_id = str(record.get("job_id") or record_path.parent.name)
+            return {
+                "job_id": job_id,
+                "session_id": record.get("session_id"),
+                "sessionId": record.get("session_id"),
+                "pid": record.get("pid"),
+                "state": "completed",
+                "engine": "opencode_cli",
+                "recovered_existing": True,
+                "start_failed": False,
+                "error": record.get("error"),
+            }
+        return None
 
     def start_worker(
         self,
@@ -776,6 +814,8 @@ class OpenCodeCLIClient:
             model_id=str(model_id),
             input_signature=input_signature,
             task_sha256=task_sha256,
+            artifact_path=artifact_path,
+            result_path=result_path,
         )
         if existing is not None:
             return existing
