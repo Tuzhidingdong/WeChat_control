@@ -195,8 +195,8 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
             "OpenCode session --help failed; session export is required for safe recovery: "
             + _redact(session_help.stderr[-1200:])
         )
-    session_help_text = session_help.stdout + "\\n" + session_help.stderr
-    if not re.search(r"(?i)\\bexport\\b", session_help_text):
+    session_help_text = session_help.stdout + "\n" + session_help.stderr
+    if not re.search(r"(?i)\bexport\b", session_help_text):
         raise OpenCodeCLIError(
             "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
         )
