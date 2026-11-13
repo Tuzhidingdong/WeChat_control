@@ -479,7 +479,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
 
     def test_session_export_uses_assistant_message_usage_when_session_totals_are_empty(self):
         payload = {
-            "info": {"tokens": {}},
+            "info": {"tokens": {}, "cost": 0.006},
             "messages": [
                 {
                     "info": {
@@ -504,7 +504,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(result["usage"]["reasoning_tokens"], 3)
         self.assertEqual(result["usage"]["cache_read_tokens"], 5)
         self.assertEqual(result["usage"]["cache_write_tokens"], 2)
-        self.assertEqual(result["usage"]["cost_usd"], 0.004)
+        self.assertEqual(result["usage"]["cost_usd"], 0.006)
+        self.assertEqual(result["usage"]["cost_source"], "session_export")
         self.assertEqual(result["usage"]["usage_source"], "assistant_message_export")
 
     def test_session_export_does_not_store_user_prompt_in_result(self):
