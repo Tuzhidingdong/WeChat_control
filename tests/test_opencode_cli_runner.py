@@ -470,12 +470,9 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             with patch.object(cli, "resolve_cli", return_value=None), \
                  patch.object(cli, "_pid_running", return_value=True), \
                  patch.object(cli, "_process_start_token", return_value="test:new"), \
-                 patch.object(cli, "_session_export_summary", return_value={
-                     "final_text": "stale apparent success",
-                     "finish": "stop",
-                     "usage": {"output_tokens": 9},
-                 }):
+                 patch.object(cli, "_session_export_summary") as export_summary:
                 result = client.wait_result(job_id=job_id, raw_root=str(root))
+            export_summary.assert_not_called()
             self.assertEqual(result["state"], "outcome_unknown")
             record = json.loads(paths["record"].read_text(encoding="utf-8"))
             self.assertEqual(record["state"], "outcome_unknown")
