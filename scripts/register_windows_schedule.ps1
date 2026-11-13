@@ -1,6 +1,6 @@
 # PowerShell script to register:
-# 1. Daily 01:00 AM scheduled task for WeChat Multi-Article Draft Automation (`WeChat_Daily_Draft_Automation`)
-# 2. Weekly Sunday 11:30 PM (23:30) scheduled task for WeChat Analytics Scraping & UCB Update (`WeChat_Weekly_Analytics_Sync`)
+# Legacy compatibility helper: daily draft scheduling moved to Install_WeChat_Drafts_Task.ps1.
+# This file now installs only the unrelated weekly analytics task.
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 # The legacy daily draft scheduler has been retired.
