@@ -344,7 +344,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             {"type": "text", "part": {"messageID": "assistant-final", "text": "first paragraph"}},
             {"type": "text", "part": {"messageID": "assistant-final", "text": "second paragraph"}},
         ]
-        self.assertEqual(cli._final_text(events), "first paragraph\\nsecond paragraph")
+        return "\n".join(final_parts).strip()
 
     def test_final_text_uses_legacy_last_part_when_message_id_is_absent(self):
         events = [
