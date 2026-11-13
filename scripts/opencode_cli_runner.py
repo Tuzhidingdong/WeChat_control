@@ -189,7 +189,7 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
     try:
         result = _run_capture(
             executable,
-            ["debug", "config"],
+            ["debug", "--standalone", "config"],
             timeout=30,
             cwd=root,
             extra_env={
@@ -209,15 +209,26 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
             "OpenCode could not resolve its effective permission configuration; Worker dispatch is blocked."
         )
     try:
-        resolved = json.loads(result.stdout or "")
+        entries = json.loads(result.stdout or "")
     except json.JSONDecodeError as exc:
         raise OpenCodeCLIError(
             "OpenCode debug config did not return parseable JSON; effective permissions cannot be verified."
         ) from exc
+    # v2.2.5 debug config returns Config.Entry[] in source precedence order.
+    # Config.latest(entries, "permissions") selects the last document that
+    # actually defines this field. A managed override therefore fails closed.
+    effective_permissions = None
+    if isinstance(entries, list):
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("type") != "document":
+                continue
+            info = entry.get("info")
+            if isinstance(info, dict) and "permissions" in info:
+                effective_permissions = info.get("permissions")
     expected = _worker_permission_config()["permissions"]
-    if not isinstance(resolved, dict) or resolved.get("permissions") != expected:
+    if effective_permissions != expected:
         raise OpenCodeCLIError(
-            "OpenCode's resolved permissions do not match the approved read/glob-only policy; Worker dispatch is blocked."
+            "OpenCode's effective permission rules do not match the approved read/glob-only policy; Worker dispatch is blocked."
         )
 
 
@@ -269,11 +280,14 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         raise OpenCodeCLIError(
             "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
         )
+    if "--standalone" not in session_help_text:
+        raise OpenCodeCLIError(
+            "OpenCode session commands do not advertise --standalone; refusing to use a persistent background service for recovery."
+        )
 
-    # Session export and auth list are local CLI commands. Do not pass
-    # --standalone to them: that flag belongs to `run` and selected
-    # server-backed commands, not the documented `session export`/`auth list`
-    # command forms.
+    # These command groups expose ServerFlags; explicitly request their
+    # short-lived Standalone server rather than the persistent server.
+    auth_result = _run_capture(executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root)
     auth_result = _run_capture(executable, ["auth", "list", "--format", "json"], cwd=root)
     if auth_result.returncode != 0:
         raise OpenCodeCLIError(
@@ -512,7 +526,7 @@ def _session_export_summary(
         return {}
     try:
         exported = _run_capture(
-            executable, ["session", "export", session_id], timeout=45, cwd=project_root
+            executable, ["session", "--standalone", "export", session_id], timeout=45, cwd=project_root
         )
         if exported.returncode != 0:
             return {}
