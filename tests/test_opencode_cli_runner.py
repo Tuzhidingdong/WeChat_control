@@ -65,6 +65,19 @@ def _write_cli_job_record(
 
 
 class OpenCodeCliAdapterTests(unittest.TestCase):
+    def test_capture_pins_pwd_to_requested_working_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.dict(cli.os.environ, {"PWD": "Z:\\\\stale\\\\workspace"}), \\
+                 patch.object(
+                     cli.subprocess,
+                     "run",
+                     return_value=subprocess.CompletedProcess([], 0, "{}", ""),
+                 ) as run:
+                cli._run_capture("/fake/opencode.exe", ["session", "export", "ses_test"], cwd=root)
+            self.assertEqual(run.call_args.kwargs["cwd"], str(root))
+            self.assertEqual(run.call_args.kwargs["env"]["PWD"], str(root))
+
     def test_model_ids_are_provider_qualified(self):
         self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
         self.assertEqual(cli.cli_model_id("opencode-go/kimi-k3"), "opencode-go/kimi-k3")
