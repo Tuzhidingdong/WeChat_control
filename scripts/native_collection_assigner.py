@@ -523,7 +523,7 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
                       const value = e.getAttribute(name);
                       if (value) attrs[name] = value.slice(0,120);
                     }
-                    const classes = typeof e.className === 'string' ? e.className.trim().split(/\\s+/).slice(0,5) : [];
+                    const classes = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0,5) : [];
                     const selector = e.id ? '#' + CSS.escape(e.id)
                       : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
                       : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
