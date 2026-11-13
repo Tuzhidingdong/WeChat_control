@@ -55,10 +55,6 @@ def _write_cli_job_record(
         "agent_policy_sha256": cli._validate_worker_agent(
             root / ".opencode" / "agents" / "wechat-worker.md"
         ),
-        "agent_policy_sha256": cli._validate_worker_agent(
-            root / ".opencode" / "agents" / "wechat-worker.md"
-        ),
-        "state": state,
         "pid": 45123,
         "process_start_token": "test:123",
         "exit_code": None,
