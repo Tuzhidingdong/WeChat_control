@@ -193,36 +193,25 @@ class FakeTranslationWorkerClient:
         )
         if role == "translator":
             import re
+            from scripts.worker_artifacts import prepare_worker_artifact
 
-            staging_match = re.search(
-                r"(?m)^1\. Write the complete output only to: (.+)$", task
-            )
-            ready_match = re.search(
-                r"(?m)^2\. Only after .*? to: (.+)$", task
-            )
-            marker_match = re.search(
-                r"(?ms)^2\. Only after .*? to: .+\n(\{.*?\})\n3\.", task
-            )
             source_match = re.search(
-                r"SOURCE CHUNK BEGIN\n(.*?)\nSOURCE CHUNK END",
+                r"SOURCE CHUNK BEGIN\\n(.*?)\\nSOURCE CHUNK END",
                 task,
                 re.DOTALL,
             )
-            if not staging_match or not ready_match or not marker_match or not source_match:
-                raise AssertionError("Translator prompt is missing its artifact/source protocol markers.")
-            staging = Path(staging_match.group(1))
-            ready = Path(ready_match.group(1))
-            staging.parent.mkdir(parents=True, exist_ok=True)
-            ready.parent.mkdir(parents=True, exist_ok=True)
-            # Simulate the real worker protocol: stage content first, then commit
-            # the exact role/model/input marker. The supervisor creates the receipt.
-            staging.write_text(
-                "中文译文：\n" + source_match.group(1),
-                encoding="utf-8",
-            )
-            ready.write_text(
-                json.dumps(json.loads(marker_match.group(1)), ensure_ascii=False, indent=2),
-                encoding="utf-8",
+            if not source_match or not artifact_path or not input_signature:
+                raise AssertionError(
+                    "Translator dispatch is missing its source or Controller artifact identity."
+                )
+            # The real Worker returns final text only. The Controller-side
+            # adapter persists that response using the shared artifact protocol.
+            prepare_worker_artifact(
+                artifact_path,
+                content="中文译文：\\n" + source_match.group(1),
+                role="translator",
+                model_id=model_id,
+                input_signature=input_signature,
             )
         elif role == "reviewer":
             import re
