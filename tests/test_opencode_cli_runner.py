@@ -315,16 +315,20 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             from scripts.worker_artifacts import worker_artifact_paths
             staging = worker_artifact_paths(final_path)["staging"]
             staging.parent.mkdir(parents=True, exist_ok=True)
-            staging.write_text("recovered final response", encoding="utf-8")
+            staging.write_text("recovered complete final response", encoding="utf-8")
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
+            paths["events"].write_text(
+                json.dumps({"type": "text", "part": {"text": "partial JSONL fragment"}}) + "\\n",
+                encoding="utf-8",
+            )
             paths["record"].write_text(json.dumps({
                 "job_id": job_id, "state": "completed",
                 "artifact_path": str(final_path), "usage": {"output_tokens": 17},
             }), encoding="utf-8")
             result = client.job_result(job_id=job_id, raw_root=str(root))
-            self.assertEqual(result["result"], "recovered final response")
-            self.assertEqual(result["output"], "recovered final response")
+            self.assertEqual(result["result"], "recovered complete final response")
+            self.assertEqual(result["output"], "recovered complete final response")
             self.assertEqual(result["usage"]["output_tokens"], 17)
 
     def test_session_export_does_not_store_user_prompt_in_result(self):
