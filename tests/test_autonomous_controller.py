@@ -438,7 +438,11 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertFalse(report["worker_dispatch_performed"])
             self.assertFalse(report["draft_creation_performed"])
             self.assertFalse((Path(temp) / ".controller-lease.json").exists())
-            self.assertEqual(list(Path(temp).iterdir()), [])
+            report_path = Path(temp) / "preflight_last.json"
+            self.assertTrue(report_path.is_file())
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "PREFLIGHT_PASSED")
+            self.assertFalse(saved["worker_dispatch_performed"])
 
     def test_local_collection_preflight_validates_all_seven_mappings_per_account(self):
         from unittest.mock import patch
