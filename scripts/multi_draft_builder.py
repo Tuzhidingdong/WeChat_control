@@ -388,15 +388,24 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "WeChat returned a success-like response without appMsgId; reconcile the draft box before retrying."
             )
 
-        delivery_ledger.transition(
-            delivery["key"],
-            "COLLECTION_PENDING",
-            appmsgid=str(appmsgid),
-            collection_state="NATIVE_ASSIGNMENT_PENDING",
-            native_album_membership="PENDING_PUBLICATION",
-            collection_targets=collection_targets,
-            note="The draft is saved. Native collection selection must be performed and read back in the authenticated editor.",
-        )
+        try:
+            delivery_ledger.transition(
+                delivery["key"],
+                "COLLECTION_PENDING",
+                appmsgid=str(appmsgid),
+                collection_state="NATIVE_ASSIGNMENT_PENDING",
+                native_album_membership="PENDING_PUBLICATION",
+                collection_targets=collection_targets,
+                note="The draft is saved. Native collection selection must be performed and read back in the authenticated editor.",
+            )
+        except Exception:
+            try:
+                context.close()
+            except Exception:
+                pass
+            # The remote draft may exist, but its ID was not durably recorded.
+            # The ledger remains blocking so a later run cannot create a duplicate.
+            raise
 
         # The remote draft ID is durable now. Collection assignment edits only this saved
         # draft; a UI failure must never cause a second draft-create request.
