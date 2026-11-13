@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
@@ -16,6 +18,7 @@ from scripts.native_collection_assigner import (
     build_collection_targets,
     build_editor_url,
     _read_session_token,
+    run_repair,
 )
 
 
@@ -36,6 +39,30 @@ class NativeCollectionAssignerTests(unittest.TestCase):
         ):
             with self.subTest(value=value), self.assertRaises(NativeCollectionAssignmentError):
                 album_id_from_url(value)
+
+    def test_collection_repair_never_creates_a_missing_persistent_profile(self):
+        class Ledger:
+            def __init__(self):
+                self.transitions = []
+            def find_by_appmsgid(self, _account, _appmsgid):
+                return ("ledger-key", {"state": "COLLECTION_PENDING"})
+            def transition(self, *args, **kwargs):
+                self.transitions.append((args, kwargs))
+
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp) / "missing-existing-profile"
+            ledger = Ledger()
+            output = io.StringIO()
+            with patch("scripts.native_collection_assigner.DraftDeliveryLedger", return_value=ledger), \\
+                 patch("scripts.native_collection_assigner._targets_from_record", return_value=[{"slot": 1}]), \\
+                 patch("scripts.native_collection_assigner.load_account", return_value={
+                     "profile_dir": str(profile), "display_name": "国科低碳视界"
+                 }), redirect_stdout(output):
+                result = run_repair("guoke_lowcarbon", "998877", ledger_path=Path(temp) / "ledger.json")
+            self.assertEqual(result, 2)
+            self.assertFalse(profile.exists())
+            self.assertIn("will not create or replace a browser profile", output.getvalue())
+            self.assertTrue(ledger.transitions)
 
     def test_session_token_reader_checks_url_and_link_targets(self):
         class Page:
