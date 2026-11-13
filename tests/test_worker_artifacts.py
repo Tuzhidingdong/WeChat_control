@@ -8,12 +8,40 @@ from pathlib import Path
 from scripts.worker_artifacts import (
     PROTOCOL,
     consume_worker_artifact,
+    prepare_worker_artifact,
     worker_artifact_paths,
     worker_artifact_is_usable,
 )
 
 
 class WorkerArtifactProtocolTests(unittest.TestCase):
+    def test_controller_prepares_worker_final_response_for_existing_protocol(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "slot1.md"
+            content = "# 标题\\n" + "正文" * 800
+            marker = prepare_worker_artifact(
+                target, content=content, role="writer",
+                model_id="opencode-go/test-free", input_signature="input-sha",
+            )
+            self.assertTrue(marker["ready"])
+            self.assertEqual(marker["content_sha256"], marker["content_sha256"])
+            receipt = consume_worker_artifact(
+                target, role="writer", model_id="opencode-go/test-free",
+                input_signature="input-sha", job_id="cli-123",
+                remote_job_state="completed",
+            )
+            self.assertIsNotNone(receipt)
+            self.assertEqual(receipt["artifact_state"], "ARTIFACT_READY_CONFIRMED")
+            self.assertEqual(target.read_text(encoding="utf-8"), content)
+
+    def test_empty_worker_final_response_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(ValueError, "empty"):
+                prepare_worker_artifact(
+                    Path(temp) / "result.md", content=" ",
+                    role="writer", model_id="opencode-go/test", input_signature="sig",
+                )
+
     def test_ready_artifact_snapshot_keeps_remote_state_separate(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "slot1.md"
