@@ -75,6 +75,20 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 ["auth", "--standalone", "list", "--format", "json"]
             ])
 
+    def test_preflight_rejects_session_export_without_standalone(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            outputs = [
+                subprocess.CompletedProcess([], 0, "2.2.5", ""),
+                subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
+            ]
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_run_capture", side_effect=outputs):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "do not advertise --standalone"):
+                    cli.preflight(root)
+
     def test_preflight_requires_session_export_for_recovery(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -451,8 +465,12 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         with patch.object(
             cli, "_run_capture",
             return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
-        ):
+        ) as capture:
             result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
+        self.assertEqual(
+            capture.call_args.args[1],
+            ["session", "--standalone", "export", "ses_example"],
+        )
         self.assertEqual(result["final_text"], "safe output")
         self.assertNotIn("secret user material", json.dumps(result))
 
