@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -24,7 +25,8 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
                 model_id="opencode-go/test-free", input_signature="input-sha",
             )
             self.assertTrue(marker["ready"])
-            self.assertEqual(marker["content_sha256"], marker["content_sha256"])
+            self.assertEqual(marker["content_sha256"], hashlib.sha256(content.encode("utf-8")).hexdigest())
+            self.assertEqual(marker["size_bytes"], len(content.encode("utf-8")) )
             receipt = consume_worker_artifact(
                 target, role="writer", model_id="opencode-go/test-free",
                 input_signature="input-sha", job_id="cli-123",
