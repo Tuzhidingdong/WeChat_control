@@ -284,11 +284,21 @@ class AutonomousControllerTests(unittest.TestCase):
         from scripts.run_autonomous import _preflight_wechat_sessions
 
         opened = []
+        class Locator:
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def evaluate(self, _script):
+                return self.value
+            value = "国科低碳视界"
         class Page:
             def goto(self, *_args, **_kwargs):
                 pass
             def wait_for_timeout(self, *_args):
                 pass
+            def locator(self, _selector):
+                return Locator()
         class Context:
             pages = [Page()]
             def close(self):
@@ -301,7 +311,15 @@ class AutonomousControllerTests(unittest.TestCase):
         fake_browser_control._start_context = start_context
         fake_browser_control.needs_human = lambda _snapshot: False
         fake_browser_control.page_probe = lambda _page: {"url": "https://mp.weixin.qq.com/cgi-bin/home"}
-        class Runtime:
+        fake_browser_control.verify_account_identity = lambda expected, observed: (
+            None if expected == observed else (_ for _ in ()).throw(RuntimeError("account mismatch"))
+        )
+        with tempfile.TemporaryDirectory() as config_temp:
+            config_path = Path(config_temp) / "browser.json"
+            config_path.write_text(json.dumps({
+                "selectors": {"account_name": "[data-account-name]"}
+            }), encoding="utf-8")
+            class Runtime:
             pass
         class Manager:
             def __enter__(self):
@@ -312,17 +330,18 @@ class AutonomousControllerTests(unittest.TestCase):
         fake_sync.sync_playwright = lambda: Manager()
         fake_package = types.ModuleType("playwright")
         fake_package.__path__ = []
-        with patch.dict(sys.modules, {
-            "playwright": fake_package,
-            "playwright.sync_api": fake_sync,
-            "scripts.browser_control": fake_browser_control,
-        }):
-            statuses = _preflight_wechat_sessions({
-                "account_a": {"profile_dir": "/profiles/a"},
-                "account_b": {"profile_dir": "/profiles/b"},
-            })
+            with patch("scripts.run_autonomous.ROOT", Path(config_temp)), patch.dict(sys.modules, {
+                "playwright": fake_package,
+                "playwright.sync_api": fake_sync,
+                "scripts.browser_control": fake_browser_control,
+            }):
+                statuses = _preflight_wechat_sessions({
+                    "account_a": {"profile_dir": "/profiles/a", "label": "国科低碳视界"},
+                    "account_b": {"profile_dir": "/profiles/b", "label": "国科低碳视界"},
+                })
         self.assertEqual(statuses, {
-            "account_a": "SESSION_READY", "account_b": "SESSION_READY"
+            "account_a": "SESSION_READY_ACCOUNT_VERIFIED",
+            "account_b": "SESSION_READY_ACCOUNT_VERIFIED",
         })
         self.assertEqual(len(opened), 2)
         self.assertTrue(all(headless for _profile, headless in opened))
