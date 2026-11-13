@@ -762,7 +762,11 @@ def _merge_reconciled_job_record(
                 f"Reconciled artifact hash mismatch for job {job_id}: "
                 f"receipt={expected_hash}, file={actual_hash}"
             )
-        saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+        saved["artifact_state"] = (
+            "RESULT_PATH_CONFIRMED"
+            if receipt and receipt.get("verification_source") == "cli_final_text_sha256"
+            else "ARTIFACT_READY_CONFIRMED"
+        )
         saved["output_sha256"] = actual_hash
     elif receipt and remote_state in {"failed", "interrupted"}:
         saved["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
@@ -898,7 +902,8 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                             f"job={expected_text_hash}, file={actual_text_hash}"
                         )
                     receipt = {
-                        "artifact_state": "ARTIFACT_READY_CONFIRMED",
+                        "artifact_state": "RESULT_PATH_CONFIRMED",
+                        "verification_source": "cli_final_text_sha256",
                         "output_path": str(result_file.resolve()),
                         "output_sha256": actual_text_hash,
                     }
