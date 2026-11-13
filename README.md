@@ -51,6 +51,8 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_autonomous.py --preflight-only
    ```
 
+   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts.
+
    It runs the two configured accounts sequentially, persists a separate resumable pipeline for each, and writes a controller run under data/autonomous_runs/. If exactly one incomplete controller run exists, the next invocation resumes it automatically. If multiple incomplete runs exist, specify --resume-run with the exact controller run directory. This entry point creates and verifies drafts only; it never publishes, schedules publication, or mass-sends.
 
    The older run_daily.py and run_dual_account_pipeline.py draft commands remain available for compatibility and single-account diagnosis. They are not the recommended autonomous entry point.
