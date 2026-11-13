@@ -280,14 +280,8 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         raise OpenCodeCLIError(
             "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
         )
-    if "--standalone" not in session_help_text:
-        raise OpenCodeCLIError(
-            "OpenCode session commands do not advertise --standalone; refusing to use a persistent background service for recovery."
-        )
-
-    # These command groups expose ServerFlags; explicitly request their
-    # short-lived Standalone server rather than the persistent server.
-    auth_result = _run_capture(executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root)
+    # `session export` and `auth list` are local CLI commands; the
+    # `--standalone` flag belongs to `opencode run`, not these subcommands.
     auth_result = _run_capture(executable, ["auth", "list", "--format", "json"], cwd=root)
     if auth_result.returncode != 0:
         raise OpenCodeCLIError(
@@ -526,7 +520,7 @@ def _session_export_summary(
         return {}
     try:
         exported = _run_capture(
-            executable, ["session", "--standalone", "export", session_id], timeout=45, cwd=project_root
+            executable, ["session", "export", session_id], timeout=45, cwd=project_root
         )
         if exported.returncode != 0:
             return {}
