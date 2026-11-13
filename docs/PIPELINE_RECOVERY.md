@@ -1,5 +1,13 @@
 # Pipeline Recovery and Delivery Safety
 
+## Runtime and account preflight evidence
+
+Before any Worker dispatch, the controller writes `preflight.json` under the autonomous run directory. Its `runtime` section records the actual Python executable/version, platform, installed Playwright version, Microsoft Edge channel/version, configured `OPENCODE_GO_BRIDGE_DIR`, and the imported Bridge module path. The account section records each configured persistent Profile path, while `wechat_sessions` is marked ready only after both authentication and the configured account-display-name selector have been verified. The `collection_assets` section validates all seven account-scoped album mappings, their album IDs, and each account's native profile-card template before any Worker work. The `--preflight-only` mode runs these checks without dispatching Workers, creating drafts, or creating a controller run.
+
+This report is the source of truth for the environment used by a particular run. Do not infer the Python or Playwright version from another project or install a second Python environment merely because a different machine path appears in an old note.
+
+The current multi-article draft transport reuses the authenticated Edge session and submits through the in-page `/cgi-bin/operate_appmsg` request. Official WeChat AppID/AppSecret values are not prerequisites for this browser transport; account publish, scheduled-publish and mass-send permissions remain disabled.
+
 ## Purpose and guarantee boundary
 
 The daily draft workflow uses an explicit, account-scoped run directory and hash-verified checkpoints. A restart must identify the exact run with `--resume-run`; the program must never guess the latest run or mix two Official Accounts.
@@ -138,3 +146,51 @@ Do not use `--accounts all` with `--resume-run`: one run belongs to one account.
 - Public album membership is not proven until publication and subsequent public-list verification.
 
 See [DELIVERY_SAFETY.md](DELIVERY_SAFETY.md) and the Skill's local deployment checklist for the complete delivery and browser configuration contracts.
+
+
+## Autonomous two-account Controller
+
+The recommended entry point is:
+
+```powershell
+python scripts/run_autonomous.py
+```
+
+The Controller runs `guoke_lowcarbon` and `research_subscription` sequentially. It allocates both account-specific Pipeline Run IDs before invoking either pipeline, creates their existing `PipelineRunStore` records, and calls `run_daily_pipeline(..., resume_run=<same-id>)`. Thus the Controller does not fork or duplicate the existing eight-stage business workflow.
+
+Controller records live under:
+
+```text
+data/autonomous_runs/YYYY-MM-DD/<controller_run_id>/
+  controller_manifest.json
+  events.jsonl
+  worker_jobs.jsonl
+  preflight.json
+  Account_A/account_state.json
+  Account_A/stdout.log
+  Account_A/stderr.log
+  Account_A/delivery_result.json
+  Account_A/collection_result.json
+  Account_B/...
+  final_report.json
+```
+
+The Controller's manifest is atomically replaced; `events.jsonl` and `worker_jobs.jsonl` are append-only. Sensitive account credentials, cookies and access tokens must not appear in the report or logs. A single incomplete run is discovered automatically on the next invocation. Multiple incomplete runs require explicit `--resume-run`. The local process lease prevents two Controller instances from operating on the same run.
+
+Account states are independent. A failed account remains `RECOVERY_REQUIRED`; a draft whose collection selection was not verified remains `COLLECTION_PENDING`. Both remain discoverable and resume with the same Pipeline Run ID. The existing `DRAFT_DELIVERY` checkpoint retries only the post-save collection operation when a known appmsgid exists. An ambiguous draft-create result remains blocked by `DraftDeliveryLedger` and must be reconciled; do not submit a second create request.
+
+The Controller preflight validates local account/browser/collection configuration, both accounts' seven album mappings and native profile-card assets, profile directories, Playwright + Microsoft Edge launchability, both persistent WeChat sessions (no QR/2FA challenge) and their configured account identities, model routes and the free-only policy. The proven draft transport uses the authenticated Edge session and in-page `/cgi-bin/operate_appmsg`; official AppID/AppSecret environment variables are not prerequisites for this transport. The editor checks the account identity again before changing collection selections.
+
+The Controller is draft-only. It does not call publish, scheduled-dispatch, scheduler, or mass-send code. No operating-system scheduled task is installed.
+
+## Atomic Worker artifact handoff
+
+Translator and Writer file handoff uses `scripts/worker_artifacts.py`:
+
+1. The Worker writes the complete content to a separate staging path.
+2. Only after the staging write completes, it writes a ready JSON marker bound to protocol version, role, model ID and exact input signature.
+3. Python validates the marker and UTF-8 content, copies the bytes to the final output through a temporary file plus atomic replace, and writes a SHA-256 receipt.
+4. If the Bridge Job has not reached a terminal state, the receipt is labelled `ARTIFACT_READY_UNCONFIRMED`. The immutable snapshot can be used downstream, while the exact remote Job ID and Session ID remain under reconciliation.
+5. The global `data/runtime/opencode/pending_worker_jobs.jsonl` index allows the Controller to locate receipts even when translation artifacts live beside the paper package outside `data/daily_runs/`.
+
+Never treat a file's mere existence, a PASS message, or a local artifact-ready state as proof that the remote Job completed. The final Reviewer still requires an actual completed remote job and a valid report.

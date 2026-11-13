@@ -18,6 +18,13 @@ from datetime import datetime
 from scripts.opencode_model_catalog import load_model_catalog
 from scripts.opencode_model_router import load_model_policy, rank_models
 from scripts.opencode_usage import append_usage_record
+from scripts.worker_artifacts import (
+    worker_artifact_paths,
+    consume_worker_artifact,
+    worker_artifact_instruction,
+    append_pending_worker_job,
+    worker_artifact_is_usable,
+)
 
 def count_chinese_chars(text: str) -> int:
     """Counts Chinese characters (CJK Unified Ideographs)."""
@@ -188,13 +195,12 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
     def flush() -> None:
         nonlocal buffer, buffer_len
         if buffer:
-            chunks.append("\n\n".join(buffer).strip())
+            chunks.append("\n\n".join(buffer))
             buffer = []
             buffer_len = 0
 
     for paragraph in paragraphs:
-        paragraph = paragraph.strip()
-        if not paragraph:
+        if not paragraph.strip():
             continue
         if len(paragraph) > max_chars:
             flush()
@@ -218,7 +224,7 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
                         if whitespace_cut >= lower_bound:
                             end = whitespace_cut + 1
                 piece = paragraph[start:end]
-                if piece.strip():
+                if piece:
                     chunks.append(piece)
                 start = end
             continue
@@ -236,7 +242,7 @@ def _translation_chunk_is_valid(source_text: str, translated_text: str) -> bool:
         return False
     source_numbers = Counter(_TRANSLATION_NUMBER_RE.findall(source_text))
     translated_numbers = Counter(_TRANSLATION_NUMBER_RE.findall(translated_text))
-    return all(translated_numbers[token] >= count for token, count in source_numbers.items())
+    return translated_numbers == source_numbers
 
 
 def _translate_text_asset(
@@ -310,7 +316,7 @@ def _translate_text_asset(
         success_record = None
         active_resume = old if (
             old and old.get("input_sha256") == input_sha
-            and old.get("state") in {"starting", "running", "outcome_unknown"}
+            and old.get("state") in {"starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"}
         ) else None
         if active_resume and not active_resume.get("job_id"):
             raise RuntimeError(
@@ -329,8 +335,15 @@ def _translate_text_asset(
             attempt_started = time.monotonic()
             job_id = active_resume.get("job_id") if resuming_job else None
             terminal = {}
+            artifact_paths = worker_artifact_paths(output_path)
             if not resuming_job:
                 output_path.unlink(missing_ok=True)
+                for artifact_path in artifact_paths.values():
+                    artifact_path.unlink(missing_ok=True)
+            artifact_instruction = worker_artifact_instruction(
+                role="translator", model_id=model_id,
+                input_signature=input_sha, final_path=output_path,
+            )
 
             prompt = f"""[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]
 Translate the complete source chunk below into precise, natural Chinese academic language.
@@ -346,13 +359,15 @@ Non-negotiable rules:
 
 Asset: {asset_name}
 Chunk ID: {chunk_id}
-Target file: {output_path.resolve()}
+Supervisor output: {output_path.resolve()} (do not write to this path)
+
+{artifact_instruction}
 
 SOURCE CHUNK BEGIN
 {source_chunk}
 SOURCE CHUNK END
 
-Write the complete translation directly to the target file using write_file. Do not use shell commands.
+Follow the file delivery protocol above exactly. Do not use shell commands.
 """
             try:
                 if not resuming_job:
@@ -391,7 +406,11 @@ Write the complete translation directly to the target file using write_file. Do 
                             f"Translator start for chunk {chunk_id} returned no job_id; "
                             "inspect the bridge before any retry."
                         )
-                    running_record = {**starting_record, "job_id": job_id, "state": "running"}
+                    running_record = {
+                        **starting_record, "job_id": job_id,
+                        "session_id": start_result.get("session_id") or start_result.get("sessionId"),
+                        "state": "running",
+                    }
                     _atomic_write_json(progress_path, {
                         "schema_version": 1, "asset_name": asset_name,
                         "prompt_version": TRANSLATION_PROMPT_VERSION,
@@ -402,45 +421,107 @@ Write the complete translation directly to the target file using write_file. Do 
 
                 deadline = time.monotonic() + timeout_seconds
                 state = None
+                artifact_receipt = None
+                retry_delay = 1.0
                 while time.monotonic() < deadline:
                     remaining = max(1, int(deadline - time.monotonic()))
-                    wait_result = core.CLIENT.wait_result(
-                        job_id=job_id,
-                        raw_root=project_root,
-                        timeout_seconds=min(remaining, 45),
-                        poll_interval=3.0,
-                    )
-                    state = wait_result.get("state") or wait_result.get("terminal_state")
-                    if state in ("completed", "failed", "interrupted"):
-                        terminal = core.CLIENT.job_result(
-                            job_id=job_id, raw_root=project_root
+                    try:
+                        wait_result = core.CLIENT.wait_result(
+                            job_id=job_id,
+                            raw_root=project_root,
+                            timeout_seconds=min(remaining, 45),
+                            poll_interval=3.0,
                         )
+                        state = wait_result.get("state") or wait_result.get("terminal_state")
+                        retry_delay = 1.0
+                    except Exception as exc:
+                        state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                        artifact_receipt = consume_worker_artifact(
+                            output_path, role="translator", model_id=model_id,
+                            input_signature=input_sha, job_id=job_id,
+                            remote_job_state=state,
+                            session_id=running_record.get("session_id"),
+                        )
+                        candidate_text = output_path.read_text(
+                            encoding="utf-8", errors="replace"
+                        ) if output_path.is_file() else ""
+                        if artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text):
+                            break
+                        time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                        retry_delay = min(10.0, retry_delay * 2.0)
+                        continue
+
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=input_sha, job_id=job_id, remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+                    candidate_text = output_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ) if output_path.is_file() else ""
+                    artifact_ok = bool(
+                        artifact_receipt and _translation_chunk_is_valid(source_chunk, candidate_text)
+                    )
+                    if state in ("completed", "failed", "interrupted"):
+                        terminal = {}
+                        for result_attempt in range(3):
+                            try:
+                                terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                                break
+                            except Exception:
+                                if result_attempt == 2:
+                                    terminal = {}
+                                else:
+                                    time.sleep(1.0 * (result_attempt + 1))
                         state = terminal.get("state") or terminal.get("terminal_state") or state
+                        if artifact_receipt:
+                            artifact_receipt = consume_worker_artifact(
+                                output_path, role="translator", model_id=model_id,
+                                input_signature=input_sha, job_id=job_id, remote_job_state=state,
+                                session_id=running_record.get("session_id"),
+                            )
+                        break
+                    if artifact_ok:
                         break
 
-                translated_text = (
-                    output_path.read_text(encoding="utf-8", errors="replace")
-                    if output_path.is_file()
-                    else ""
-                )
+                translated_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
                 usage = terminal.get("usage_so_far", terminal.get("usage", {}))
-                if state == "completed" and _translation_chunk_is_valid(
-                    source_chunk, translated_text
+                artifact_ok = bool(
+                    artifact_receipt and state not in ("failed", "interrupted")
+                    and _translation_chunk_is_valid(source_chunk, translated_text)
+                )
+                if worker_artifact_is_usable(
+                    artifact_receipt,
+                    content_valid=_translation_chunk_is_valid(source_chunk, translated_text),
+                    output_sha256=(
+                        _sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None
+                    ),
+                    remote_job_state=state,
                 ):
                     output_sha = _sha256_bytes(translated_text.encode("utf-8"))
+                    remote_confirmed = state == "completed"
+                    if not remote_confirmed:
+                        append_pending_worker_job(project_root, {
+                            "role": "translator", "model_id": model_id, "job_id": job_id,
+                            "session_id": running_record.get("session_id"),
+                            "input_signature": input_sha, "output_path": str(output_path),
+                            "receipt_path": str(artifact_paths["receipt"]),
+                            "remote_job_state": state or "UNKNOWN",
+                        })
                     _record_model_attempt(
-                        project_root, "translator", model_id, job_id, "completed",
+                        project_root, "translator", model_id, job_id,
+                        "completed" if remote_confirmed else "artifact_ready_unconfirmed",
                         attempt_started, catalog_source, candidate, usage,
                     )
                     success_record = {
-                        "chunk_id": chunk_id,
-                        "input_sha256": input_sha,
-                        "output_sha256": output_sha,
-                        "output_path": str(output_path),
-                        "model_id": model_id,
-                        "job_id": job_id,
+                        "chunk_id": chunk_id, "input_sha256": input_sha,
+                        "output_sha256": output_sha, "output_path": str(output_path),
+                        "model_id": model_id, "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
                         "attempt": attempt_index,
-                        "state": "complete",
+                        "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                        "remote_job_state": state or "UNKNOWN",
+                        "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
                     }
                     break
 
@@ -457,7 +538,12 @@ Write the complete translation directly to the target file using write_file. Do 
                 _atomic_write_json(progress_path, {
                     "schema_version": 1, "asset_name": asset_name,
                     "prompt_version": TRANSLATION_PROMPT_VERSION,
-                    "chunks": new_records + [{**running_record, "state": "failed"}],
+                    "chunks": new_records + [{
+                        **running_record,
+                        "state": "failed",
+                        "remote_job_state": state,
+                        "artifact_state": "ARTIFACT_INVALID_OR_MISSING",
+                    }],
                 })
                 last_error = (
                     f"state={state}; output_exists={output_path.is_file()}; "
@@ -559,8 +645,12 @@ def run_full_translation_worker(
     if not source_path.is_file():
         return {"success": False, "error": f"Extracted full text is missing: {source_path}"}
 
-    source_text = source_path.read_text(encoding="utf-8", errors="replace")
-    source_sha = _sha256_bytes(source_text.encode("utf-8"))
+    # Hash the exact source bytes for provenance/cache identity. Text-mode
+    # read_text() normalizes CRLF to LF on Windows and would produce a digest
+    # different from the original extracted file on disk.
+    source_bytes = source_path.read_bytes()
+    source_sha = _sha256_bytes(source_bytes)
+    source_text = source_bytes.decode("utf-8", errors="replace")
     bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
     figures = sorted(
         bundle.get("figures", []),
@@ -810,6 +900,7 @@ Do not run shell commands.
                     allow_over_limit=allow_over_limit,
                 )
                 job_id = start_result.get("job_id")
+                review_session_id = start_result.get("session_id") or start_result.get("sessionId")
                 if not job_id:
                     last_error = str(start_result)
                     _atomic_write_json(review_job_path, {
@@ -826,24 +917,42 @@ Do not run shell commands.
                 _atomic_write_json(review_job_path, {
                     "state": "running", "input_signature": review_input_signature,
                     "model_id": model_id, "job_id": job_id,
+                    "session_id": review_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
             else:
+                review_session_id = active_review_job.get("session_id")
                 print(f"[Research Engine] Resuming translation Reviewer job {job_id}.")
 
             deadline = time.monotonic() + timeout_seconds
             state = None
             terminal = {}
+            retry_delay = 1.0
             while time.monotonic() < deadline:
-                wait_result = core.CLIENT.wait_result(
-                    job_id=job_id,
-                    raw_root=project_root,
-                    timeout_seconds=min(max(1, int(deadline - time.monotonic())), 45),
-                    poll_interval=3.0,
-                )
-                state = wait_result.get("state") or wait_result.get("terminal_state")
+                try:
+                    wait_result = core.CLIENT.wait_result(
+                        job_id=job_id,
+                        raw_root=project_root,
+                        timeout_seconds=min(max(1, int(deadline - time.monotonic())), 45),
+                        poll_interval=3.0,
+                    )
+                    state = wait_result.get("state") or wait_result.get("terminal_state")
+                    retry_delay = 1.0
+                except Exception as exc:
+                    state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
                 if state in ("completed", "failed", "interrupted"):
-                    terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                    for result_attempt in range(3):
+                        try:
+                            terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                terminal = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
                     state = terminal.get("state") or terminal.get("terminal_state") or state
                     break
 
@@ -992,7 +1101,9 @@ def run_free_writer_worker(
                 "model": saved_job.get("model_id"), "terminal_state": "completed",
                 "output_file": str(output_file), "usage": {}, "reused_job": True,
             }
-    active_job = saved_job if saved_job.get("state") in {"starting", "running", "outcome_unknown"} else None
+    active_job = saved_job if saved_job.get("state") in {
+        "starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"
+    } else None
     if active_job:
         if active_job.get("input_signature") != resume_signature:
             raise RuntimeError(
@@ -1023,6 +1134,7 @@ def run_free_writer_worker(
     topic = slot_info.get("topic_name", "")
     micro_tags = slot_info.get("micro_tags", {})
     min_chars = 1500 if slot_type == "header" else 1000
+    writer_artifact_paths = worker_artifact_paths(output_file)
 
     stage2_grounding_block = ""
     if slot_num == 1 and paper_bundle_path and paper_bundle_path.exists():
@@ -1096,9 +1208,10 @@ Formatting Requirements:
 7. Clean human by-lines at the bottom: e.g. `撰文：林晨    审核：张斌    编辑：沈青`.
 
 IMPORTANT: Write the entire markdown directly into the target file:
-Target file path: {output_file.resolve()}
-Do NOT execute bash or shell commands. Simply write the content to the target file.
-Do NOT output large blocks of text in your reply message. Simply confirm the file is saved."""
+Supervisor output: {output_file.resolve()} (do not write to this path)
+__WORKER_ARTIFACT_INSTRUCTION__
+Follow the file delivery protocol exactly. Do NOT execute bash or shell commands.
+Do NOT output large blocks of text in your reply message. Simply confirm the staging file and ready marker are saved."""
 
     cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
@@ -1111,9 +1224,17 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
         job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
+        artifact_instruction = worker_artifact_instruction(
+            role="writer", model_id=model_id,
+            input_signature=resume_signature or "", final_path=output_file,
+        )
+        task_prompt = prompt.replace("__WORKER_ARTIFACT_INSTRUCTION__", artifact_instruction)
+        worker_session_id = active_job.get("session_id") if resuming_job else None
         try:
             if not resuming_job:
                 output_file.unlink(missing_ok=True)
+                for artifact_path in writer_artifact_paths.values():
+                    artifact_path.unlink(missing_ok=True)
                 _atomic_write_json(job_state_path, {
                     "state": "starting", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "started_at": datetime.now().astimezone().isoformat(),
@@ -1122,13 +1243,14 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 start_res = core.CLIENT.start_worker(
                     raw_root=project_root,
                     role="writer",
-                    task=prompt,
+                    task=task_prompt,
                     model_id=model_id,
                     worker_slot=f"writer_slot_{slot_num}",
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
                 )
                 job_id = start_res.get("job_id")
+                worker_session_id = start_res.get("session_id") or start_res.get("sessionId")
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
@@ -1145,6 +1267,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "session_id": worker_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
             else:
@@ -1153,23 +1276,109 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
             st = None
+            artifact_receipt = None
+            retry_delay = 1.0
             while time.monotonic() < deadline:
                 remaining = max(1, int(deadline - time.monotonic()))
                 chunk_wait = min(remaining, 45)
-                wait_info = core.CLIENT.wait_result(job_id=job_id, raw_root=project_root, timeout_seconds=chunk_wait, poll_interval=3.0)
-                st = wait_info.get("state") or wait_info.get("terminal_state")
+                try:
+                    wait_info = core.CLIENT.wait_result(
+                        job_id=job_id, raw_root=project_root,
+                        timeout_seconds=chunk_wait, poll_interval=3.0,
+                    )
+                    st = wait_info.get("state") or wait_info.get("terminal_state")
+                    retry_delay = 1.0
+                except Exception as exc:
+                    st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    artifact_receipt = consume_worker_artifact(
+                        output_file, role="writer", model_id=model_id,
+                        input_signature=resume_signature or "", job_id=job_id,
+                        remote_job_state=st, session_id=worker_session_id,
+                    )
+                    file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+                    cn_count = count_chinese_chars(file_text)
+                    file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+                    if artifact_receipt and file_ok:
+                        break
+                    time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
+
+                artifact_receipt = consume_worker_artifact(
+                    output_file, role="writer", model_id=model_id,
+                    input_signature=resume_signature or "", job_id=job_id,
+                    remote_job_state=st, session_id=worker_session_id,
+                )
                 file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
                 cn_count = count_chinese_chars(file_text)
                 file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
-                if st in ("completed", "failed", "interrupted") or file_ok:
-                    term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                if st in ("completed", "failed", "interrupted"):
+                    term_res = {}
+                    for result_attempt in range(3):
+                        try:
+                            term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                term_res = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
                     st = term_res.get("state") or term_res.get("terminal_state") or st
+                    if artifact_receipt:
+                        artifact_receipt = consume_worker_artifact(
+                            output_file, role="writer", model_id=model_id,
+                            input_signature=resume_signature or "", job_id=job_id,
+                            remote_job_state=st, session_id=worker_session_id,
+                        )
+                    break
+                if artifact_receipt and file_ok:
                     break
 
             file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
             file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
-            if st == "completed" and file_ok:
+            if worker_artifact_is_usable(
+                artifact_receipt, content_valid=file_ok,
+                output_sha256=(
+                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                ),
+                remote_job_state=st
+            ) and st != "completed":
+                _atomic_write_json(job_state_path, {
+                    "state": "artifact_ready_unconfirmed",
+                    "remote_job_state": st or "UNKNOWN",
+                    "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "session_id": worker_session_id,
+                    "artifact_receipt": artifact_receipt,
+                })
+                append_pending_worker_job(project_root, {
+                    "role": "writer", "model_id": model_id,
+                    "job_id": job_id, "session_id": worker_session_id,
+                    "input_signature": resume_signature,
+                    "output_path": str(output_file),
+                    "receipt_path": str(writer_artifact_paths["receipt"]),
+                    "remote_job_state": st or "UNKNOWN",
+                })
+                _record_model_attempt(
+                    project_root, "writer", model_id, job_id,
+                    "artifact_ready_unconfirmed", attempt_started,
+                    catalog_source, candidate,
+                )
+                return {
+                    "success": True, "job_id": job_id, "model": model_id,
+                    "terminal_state": st or "running",
+                    "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+                    "output_file": str(output_file), "usage": {},
+                }
+            if st == "completed" and worker_artifact_is_usable(
+                artifact_receipt,
+                content_valid=file_ok,
+                output_sha256=(
+                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                ),
+                remote_job_state=st,
+            ):
                 usage = term_res.get("usage_so_far", term_res.get("usage", {}))
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
@@ -1199,6 +1408,11 @@ Do NOT output large blocks of text in your reply message. Simply confirm the fil
                 _atomic_write_json(job_state_path, {
                     "state": "failed", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "remote_job_state": st,
+                    "artifact_state": (
+                        "ARTIFACT_INVALID_OR_MISSING" if st == "completed"
+                        else "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
+                    ),
                     "error": last_error,
                 })
                 pending_job = None
@@ -1337,6 +1551,7 @@ Do NOT execute shell commands."""
                     allow_over_limit=allow_over_limit,
                 )
                 job_id = start_res.get("job_id")
+                reviewer_session_id = start_res.get("session_id") or start_res.get("sessionId")
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
@@ -1353,22 +1568,42 @@ Do NOT execute shell commands."""
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "job_id": job_id,
+                    "session_id": reviewer_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
             else:
+                reviewer_session_id = active_job.get("session_id")
                 print(f"  [Worker Reviewer RESUME] Reattaching to existing job {job_id}.")
 
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
             st = None
+            retry_delay = 1.0
             while time.monotonic() < deadline:
                 remaining = max(1, int(deadline - time.monotonic()))
                 chunk_wait = min(remaining, 45)
-                wait_info = core.CLIENT.wait_result(job_id=job_id, raw_root=project_root, timeout_seconds=chunk_wait, poll_interval=3.0)
-                st = wait_info.get("state") or wait_info.get("terminal_state")
-                rep_ok = report_file.exists() and report_file.stat().st_size > 30
-                if st in ("completed", "failed", "interrupted") or rep_ok:
-                    term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                try:
+                    wait_info = core.CLIENT.wait_result(
+                        job_id=job_id, raw_root=project_root,
+                        timeout_seconds=chunk_wait, poll_interval=3.0,
+                    )
+                    st = wait_info.get("state") or wait_info.get("terminal_state")
+                    retry_delay = 1.0
+                except Exception as exc:
+                    st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
+                if st in ("completed", "failed", "interrupted"):
+                    for result_attempt in range(3):
+                        try:
+                            term_res = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                term_res = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
                     st = term_res.get("state") or term_res.get("terminal_state") or st
                     break
 
@@ -1569,10 +1804,13 @@ def orchestrate_daily_bundle(
                 "output_sha256": _sha256_bytes(slot_file.read_bytes()),
                 "prompt_version": WRITER_PROMPT_VERSION,
                 "model_id": writer_res.get("model"), "job_id": writer_res.get("job_id"),
+                "remote_job_state": writer_res.get("terminal_state"),
+                "artifact_state": writer_res.get("artifact_state", "ARTIFACT_READY_CONFIRMED"),
                 "validation_status": "WRITER_OUTPUT_VALID", "chinese_char_count": output_chars,
             },
         )
-        (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
+        if writer_res.get("terminal_state") == "completed":
+            (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
         if checkpoint_store:
             checkpoint_store.checkpoint_article_stage(
                 idx, "WRITER", "COMPLETED", slot_signature,

@@ -192,20 +192,34 @@ class FakeTranslationWorkerClient:
         if role == "translator":
             import re
 
-            target_match = re.search(r"(?m)^Target file: (.+)$", task)
+            staging_match = re.search(
+                r"(?m)^1\. Write the complete output only to: (.+)$", task
+            )
+            ready_match = re.search(
+                r"(?m)^2\. Only after .*? to: (.+)$", task
+            )
+            marker_match = re.search(
+                r"(?ms)^2\. Only after .*? to: .+\n(\{.*?\})\n3\.", task
+            )
             source_match = re.search(
                 r"SOURCE CHUNK BEGIN\n(.*?)\nSOURCE CHUNK END",
                 task,
                 re.DOTALL,
             )
-            if not target_match or not source_match:
-                raise AssertionError("Translator prompt is missing its file/source markers.")
-            target = Path(target_match.group(1))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Keep the original text in this orchestration test so every numeric token
-            # remains present; real semantic quality is gated by the Reviewer Worker.
-            target.write_text(
+            if not staging_match or not ready_match or not marker_match or not source_match:
+                raise AssertionError("Translator prompt is missing its artifact/source protocol markers.")
+            staging = Path(staging_match.group(1))
+            ready = Path(ready_match.group(1))
+            staging.parent.mkdir(parents=True, exist_ok=True)
+            ready.parent.mkdir(parents=True, exist_ok=True)
+            # Simulate the real worker protocol: stage content first, then commit
+            # the exact role/model/input marker. The supervisor creates the receipt.
+            staging.write_text(
                 "中文译文：\n" + source_match.group(1),
+                encoding="utf-8",
+            )
+            ready.write_text(
+                json.dumps(json.loads(marker_match.group(1)), ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
         elif role == "reviewer":

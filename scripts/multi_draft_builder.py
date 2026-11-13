@@ -10,7 +10,6 @@ import json
 import re
 from pathlib import Path
 from typing import Optional
-from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 from scripts.collections import ensure_publication_footer
 from scripts.literature_typesetter import verify_grounding_assertions
@@ -26,9 +25,65 @@ from scripts.native_collection_assigner import (
     build_collection_targets,
 )
 
+def _open_authenticated_context(
+    pw, profile_dir: Path, account_key: str, expected_display_name: str,
+    browser_config_path: str | Path | None = None,
+):
+    """Open the configured Edge profile and positively verify its account before any draft write."""
+    context = pw.chromium.launch_persistent_context(
+        str(profile_dir),
+        channel="msedge",
+        headless=True,
+        viewport={"width": 1440, "height": 960},
+        args=["--no-first-run", "--disable-background-networking"],
+    )
+    try:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+        page.wait_for_timeout(3000)
+        match = re.search(r"token=(\d+)", page.url)
+        if not match:
+            raise RuntimeError(
+                f"Session expired or no authenticated token was found for {account_key}. "
+                "Re-authenticate the configured Edge profile before retrying."
+            )
+
+        config_path = (
+            Path(browser_config_path) if browser_config_path
+            else Path(__file__).resolve().parents[1] / "config" / "browser.json"
+        )
+        if not config_path.is_absolute():
+            config_path = Path(__file__).resolve().parents[1] / config_path
+        if not config_path.is_file():
+            raise FileNotFoundError(f"Required local browser config is missing: {config_path}")
+        browser_config = json.loads(config_path.read_text(encoding="utf-8"))
+        selector = browser_config.get("selectors", {}).get("account_name", "")
+        if not isinstance(selector, str) or not selector.strip():
+            raise RuntimeError("config/browser.json must define selectors.account_name before draft creation.")
+        account_locator = page.locator(selector)
+        if account_locator.count() != 1 or not account_locator.is_visible():
+            raise RuntimeError(
+                f"Account identity selector must match exactly one visible element for {account_key}."
+            )
+        observed_name = account_locator.evaluate(
+            "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+        )
+        from scripts.browser_control import verify_account_identity
+        verify_account_identity(expected_display_name, str(observed_name or ""))
+        print(f"[MultiDraft] Authenticated account verified: {account_key}.")
+        return context, page, match.group(1)
+    except Exception:
+        try:
+            context.close()
+        except Exception:
+            pass
+        raise
+
+
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
-    accounts_file = Path("config/accounts.json")
+    project_root = Path(__file__).resolve().parents[1]
+    accounts_file = project_root / "config" / "accounts.json"
     if not accounts_file.exists():
         raise FileNotFoundError("config/accounts.json not found")
         
@@ -41,27 +96,26 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         
     account = accounts_dict[account_name]
     profile_dir = Path(account["profile_dir"])
-    
+    if not profile_dir.is_absolute():
+        profile_dir = project_root / profile_dir
+
     print(f"\n[MultiDraft] Starting multi-article draft creation for 【{account['display_name']}】...")
-    
+
+    # Import the optional browser dependency only when the live delivery path is invoked.
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "Playwright is not installed. Install the browser extra with: "
+            "python -m pip install -e \".[browser]\""
+        ) from exc
+
+    # Validate and prepare every article before opening the persistent Edge profile.
+    # This prevents a local cover/content/dedup error from leaving the profile locked.
     with sync_playwright() as pw:
-        context = pw.chromium.launch_persistent_context(
-            str(profile_dir),
-            channel="msedge",
-            headless=True,
-            viewport={"width": 1440, "height": 960},
-            args=["--no-first-run", "--disable-background-networking"]
-        )
-        page = context.pages[0] if context.pages else context.new_page()
-        page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded")
-        page.wait_for_timeout(3000)
-        
-        m = re.search(r"token=(\d+)", page.url)
-        if not m:
-            context.close()
-            raise RuntimeError(f"Session expired or failed to find token for {account_name}. Please re-authenticate.")
-        token = m.group(1)
-        print("[MultiDraft] Account session verified.")
+        context = None
+        page = None
+        token = None
 
         # 1. Enforce Explicit Cover Invariant & Paper Figure Quarantine
         prepared_articles = []
@@ -171,7 +225,6 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
             appmsgid = record.get("appmsgid")
             state = record.get("state")
             if state == "COLLECTION_CONFIGURED":
-                context.close()
                 return {
                     "success": True,
                     "account": account["display_name"],
@@ -185,6 +238,9 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                     "screenshot": record.get("screenshot"),
                 }
             if appmsgid and state in {"DRAFT_CREATED", "COLLECTION_PENDING"}:
+                context, page, token = _open_authenticated_context(
+                    pw, profile_dir, account_name, account["display_name"]
+                )
                 try:
                     assignment = assign_native_collections_on_page(
                         page, account_key=account_name,
@@ -219,17 +275,28 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                     "reused_delivery_record": True,
                     "screenshot": record.get("screenshot"),
                 }
-            context.close()
+            # Unknown or rejected create outcomes are not collection failures.
+            # Never retry a non-idempotent create until the draft box has been reconciled.
+            unknown_outcome = state in {"SUBMITTING", "OUTCOME_UNKNOWN"}
             return {
-                "success": bool(appmsgid),
+                "success": False,
                 "account": account["display_name"],
                 "appmsgid": appmsgid,
                 "articles_count": len(prepared_articles),
-                "delivery_state": state or "UNKNOWN",
-                "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
+                "delivery_state": "OUTCOME_UNKNOWN" if unknown_outcome else (state or "UNKNOWN"),
+                "collection_state": (
+                    "BLOCKED_UNKNOWN_DRAFT_OUTCOME" if unknown_outcome
+                    else "BLOCKED_NO_CONFIRMED_DRAFT"
+                ),
+                "recovery_required": True,
                 "reused_delivery_record": True,
                 "screenshot": record.get("screenshot"),
             }
+
+        # Open the existing per-account Edge profile only after all local gates pass.
+        context, page, token = _open_authenticated_context(
+            pw, profile_dir, account_name, account["display_name"]
+        )
 
         # 3. Native Multi-Article POST via in-page session
         print(f"[MultiDraft] Injecting bundle of {len(prepared_articles)} articles into WeChat backend...")
@@ -321,15 +388,24 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                 "WeChat returned a success-like response without appMsgId; reconcile the draft box before retrying."
             )
 
-        delivery_ledger.transition(
-            delivery["key"],
-            "COLLECTION_PENDING",
-            appmsgid=str(appmsgid),
-            collection_state="NATIVE_ASSIGNMENT_PENDING",
-            native_album_membership="PENDING_PUBLICATION",
-            collection_targets=collection_targets,
-            note="The draft is saved. Native collection selection must be performed and read back in the authenticated editor.",
-        )
+        try:
+            delivery_ledger.transition(
+                delivery["key"],
+                "COLLECTION_PENDING",
+                appmsgid=str(appmsgid),
+                collection_state="NATIVE_ASSIGNMENT_PENDING",
+                native_album_membership="PENDING_PUBLICATION",
+                collection_targets=collection_targets,
+                note="The draft is saved. Native collection selection must be performed and read back in the authenticated editor.",
+            )
+        except Exception:
+            try:
+                context.close()
+            except Exception:
+                pass
+            # The remote draft may exist, but its ID was not durably recorded.
+            # The ledger remains blocking so a later run cannot create a duplicate.
+            raise
 
         # The remote draft ID is durable now. Collection assignment edits only this saved
         # draft; a UI failure must never cause a second draft-create request.

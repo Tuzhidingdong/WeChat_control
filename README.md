@@ -16,7 +16,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 - **Draft is not publish:** draft creation, public publication, and fan mass-send are separate operations with different permissions and safety gates.
 - **Per-account policy:** each account has its own intended delivery mode and permissions.
 - **Headless first, headed for human verification:** use an isolated persistent profile; never bypass QR/2FA/CAPTCHA.
-- **Auditable artifacts:** preserve sources, selection rationale, article Markdown, rendered HTML, preflight results, and publication state.
+- **Auditable artifacts:** preserve sources, selection rationale, article Markdown, rendered HTML, preflight results, and draft-delivery state.
 
 ## Quick start
 
@@ -39,17 +39,23 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_daily.py --prepare-only
    ```
 
-5. The unified entry point also supports the legacy automated draft workflow:
+5. For the complete two-account draft workflow, use the autonomous controller after the local configuration, browser profiles and OpenCode Go bridge are ready:
 
-   ~~~powershell
-   # Run both accounts using the legacy full draft pipeline
-   python scripts/run_daily.py --workflow drafts --accounts all
+   ```powershell
+   python scripts/run_autonomous.py
+   ```
 
-   # Run one account only
-   python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon
-   ~~~
+   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, both authenticated account profiles, all seven collection mappings, profile-card assets and Bridge without starting Workers or creating drafts:
 
-   The default --workflow prepare keeps the feed-first workspace flow; --workflow drafts dispatches the literature-intensive multi-article draft workflow. The old run_dual_account_pipeline.py entry remains available for compatibility.
+   ```powershell
+   python scripts/run_autonomous.py --preflight-only
+   ```
+
+   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts.
+
+   It runs the two configured accounts sequentially, persists a separate resumable pipeline for each, and writes a controller run under data/autonomous_runs/. If exactly one incomplete controller run exists, the next invocation resumes it automatically. If multiple incomplete runs exist, specify --resume-run with the exact controller run directory. This entry point creates and verifies drafts only; it never publishes, schedules publication, or mass-sends.
+
+   The older run_daily.py and run_dual_account_pipeline.py draft commands remain available for compatibility and single-account diagnosis. They are not the recommended autonomous entry point.
 
 6. Configure the OpenCode Go bridge location through the environment variable OPENCODE_GO_BRIDGE_DIR when the bridge module is not already importable by Python. Do not hard-code machine-specific bridge paths in repository scripts.
 
@@ -84,19 +90,11 @@ python scripts/browser_control.py draft --account <account-key> --browser-config
 
 The browser command uses native HTML clipboard paste, focus and read-back assertions, configured direct file-input upload for local body images, a guarded save click, and a diagnostic screenshot on failure. It does not publish or mass-send. A UI save-success marker is not an API media_id or proof of public delivery. See [BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
 
-## Account modes
+## Draft-only operating boundary
 
-publish_mode is selected per account and accepts publish or mass_send. It describes the intended final action; it does not grant permission. Effective permission is the intersection of actual platform permissions, account config allow flags, and explicit current-run approval. Scheduled delivery remains disabled by default. When explicitly enabled, it requires a matching per-account permission, a signed one-run approval bound to the exact draft/source hashes, and an external scheduler invocation; this repository does not install the OS/cloud scheduler. No mode silently falls back to a different action.
+The recommended Skill and `scripts/run_autonomous.py` are strictly draft-only. They may create, save, reopen and verify WeChat drafts and their native collection selections. They must not invoke public publication, scheduled publication, fan mass-send, or any external scheduler.
 
-## Scheduled delivery
-
-The default schedule remains disabled. After reviewing an API-created draft, a user can issue a time-limited, HMAC-signed one-run approval:
-
-```powershell
-python scripts/scheduled_dispatch.py issue --account <account-key> --expected-account <account-key> --action publish --media-id <media-id> --article work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json --execute-at 2026-11-10T08:00:00+08:00 --expires-at 2026-11-10T12:00:00+08:00 --confirm-publish-scheduled
-```
-
-Set a 32-byte-or-longer WECHAT_SCHEDULE_APPROVAL_KEY, enable config/schedule.json, set mode to the approved action, and enable the matching per-account flags only after verifying the account's actual permissions. A scheduler external to this repository can invoke the generated artifact at its due time with scheduled_dispatch.py execute. The approval is one-use, expires, and binds the account, media_id, source HTML, metadata, cover image, and body-image hashes. No operating-system scheduled task is installed automatically. See [WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md).
+Keep `allow_api_publish`, `allow_api_mass_send`, `allow_scheduled_publish`, and `allow_scheduled_mass_send` disabled in the local account configuration. Legacy dispatch modules remain in the repository for historical compatibility, but they are outside the supported draft workflow and must not be called by the Skill or autonomous controller.
 
 ## OpenCode model governance
 
@@ -114,9 +112,9 @@ python -m unittest discover -s tests -v
 See [SKILL.md](SKILL.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MODEL_GOVERNANCE.md](docs/MODEL_GOVERNANCE.md), [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md), [docs/WECHAT_OPERATIONS.md](docs/WECHAT_OPERATIONS.md), and [docs/EDITORIAL_GROWTH_STRATEGY.md](docs/EDITORIAL_GROWTH_STRATEGY.md).
 
 
-## Resumable daily draft runs
+## Legacy per-account pipeline runs (internal recovery utility)
 
-Each account invocation creates a unique run directory and a durable manifest/state/event journal. The command prints the `run_id`; retain it so an interrupted run can be resumed explicitly.
+`scripts/run_daily_draft.py` remains the internal per-account pipeline component. The supported dual-account workflow is `python scripts/run_autonomous.py`; do not launch the per-account script as a competing top-level controller. The examples below are for isolated compatibility/recovery work only.
 
 ```powershell
 # Start a new run for one account
@@ -129,12 +127,19 @@ python scripts/run_daily_draft.py --account guoke_lowcarbon --resume-run <run_id
 python scripts/run_daily.py --workflow drafts --accounts guoke_lowcarbon --resume-run <run_id>
 ```
 
-A resume is account-scoped; `--accounts all` is rejected with `--resume-run`. An exclusive process lease prevents two processes from resuming the same run. Completed stages are reused only when their input signatures and artifact hashes validate. Translator chunks, Writer slots and Reviewer jobs retain their OpenCode job IDs so recovery can reattach to the same job. Ambiguous WeChat draft creation outcomes stay blocked until the operator reconciles the account's draft box; no blind second create is allowed. The automated workflow still stops at saved drafts and never publishes or mass-sends. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for the run-state schema and live interruption test procedure.
+The single-account compatibility path is account-scoped; `--accounts all` is rejected with `--resume-run`. The recommended autonomous controller owns both account run IDs, acquires a process lease, and automatically resumes one incomplete Controller Run. Completed stages are reused only when their input signatures and artifact hashes validate. Translator chunks, Writer slots and Reviewer jobs retain their OpenCode job IDs; verified atomic file handoffs may be consumed before remote Job completion, while the remote state is reconciled independently. Ambiguous WeChat draft creation outcomes stay blocked until the operator reconciles the account's draft box; no blind second create is allowed. The controller stops at saved drafts and never publishes, schedules publication or mass-sends. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).
 
 ## Cross-account delivery safeguards
 
 The legacy two-account draft path now uses the same body renderer for both accounts, verifies that a cover CDN asset/file ID is not reused inside body image tags, persists a fingerprinted delivery intent before the non-idempotent WeChat save, and records per-account stage progress. Writer slot cache reuse requires matching input and output hashes rather than file existence/length alone.
 
-The daily scheduled batch accepts an explicit Python executable via `WECHAT_PYTHON`; otherwise it selects `py -3` or `python`. The Windows task uses bounded restarts and prevents overlapping instances.
+The autonomous controller is started explicitly by the user with `python scripts/run_autonomous.py`; it is not installed as a scheduled task and does not depend on an Agent staying alive.
 
-**Collection status is explicit:** after a confirmed draft save, the adapter selects the mapped native collection for each article through the authenticated WeChat editor, saves the draft and reopens it for exact read-back. The live editor selectors must first be configured in the local ignored `config/browser.json`; failures preserve the saved draft as `DRAFT_CREATED_COLLECTION_PENDING`. A successful read-back is reported as `DRAFT_CREATED_COLLECTION_CONFIGURED`, while public album visibility remains pending actual publication and a later album-list check. Inspect an existing multi-article editor read-only with `python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed`, then repair it without creating another draft with `python scripts/native_collection_assigner.py assign --account <account-key> --appmsgid <saved-appmsgid> --headed`. No publication or mass-send action is performed. See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
+**Collection status is explicit:** after a confirmed draft save, the adapter selects the mapped native collection for each article through the authenticated WeChat editor, saves the draft and reopens it for exact read-back. The live editor selectors must first be configured in the local ignored `config/browser.json`; failures preserve the saved draft as `DRAFT_CREATED_COLLECTION_PENDING`. A successful read-back is reported as `DRAFT_CREATED_COLLECTION_CONFIGURED`, while public album visibility remains outside this draft-only workflow. Inspect an existing multi-article editor read-only with `python scripts/native_collection_assigner.py inspect --account <account-key> --appmsgid <saved-appmsgid> --headed`, then repair it without creating another draft with `python scripts/native_collection_assigner.py assign --account <account-key> --appmsgid <saved-appmsgid> --headed`. No publication or mass-send action is performed. See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
+
+
+## Autonomous Controller run records
+
+The controller writes `data/autonomous_runs/YYYY-MM-DD/<controller_run_id>/` with an atomic `controller_manifest.json`, append-only `events.jsonl`, per-account state and logs, `worker_jobs.jsonl`, and `final_report.json`. Worker job IDs, session IDs, roles, model IDs, remote states, artifact states and returned usage are reconciled from the global `data/runtime/opencode/pending_worker_jobs.jsonl` index as well as the pipeline run directories. Runtime records are local and must not be committed.
+
+The browser configuration supports the confirmed collection sequence: `下一步` → `更多设置` → `合集` → exact collection option → confirm → save/reopen/read-back. The default exact-text locators are uniqueness-checked; local selectors can override them. UI ambiguity fails closed and saves local diagnostics. No collection is created automatically.

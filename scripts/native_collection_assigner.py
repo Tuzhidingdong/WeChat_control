@@ -121,9 +121,10 @@ def _current_article(page, selectors: dict, target: dict) -> None:
         raise NativeCollectionAssignmentError(f"Article navigation is not visible for slot {target['slot']}.")
     matches.click(timeout=8000)
     title_selector = selectors.get("title", "")
+    page.locator(title_selector).wait_for(state="visible", timeout=10000)
     _one_visible(page, title_selector, "title")
     page.wait_for_function(
-        """({selector, expected}) => {
+        r"""({selector, expected}) => {
           const nodes = [...document.querySelectorAll(selector)];
           if (nodes.length !== 1) return false;
           const el = nodes[0];
@@ -157,7 +158,11 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
         )
 
     _one_visible(page, selectors.get("collection_open", ""), "collection_open").click(timeout=8000)
-    search = _one_visible(page, selectors.get("collection_search", ""), "collection_search")
+    search_selector = selectors.get("collection_search", "")
+    if not search_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_search.")
+    page.locator(search_selector).wait_for(state="visible", timeout=10000)
+    search = _one_visible(page, search_selector, "collection_search")
     search.fill(expected, timeout=8000)
 
     option_selector = selectors.get("collection_option", "")
@@ -174,14 +179,75 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
             f"Collection option {expected!r} must match exactly one visible result; matched={len(exact_matches)}."
         )
     exact_matches[0].click(timeout=8000)
-    _one_visible(page, selectors.get("collection_confirm", ""), "collection_confirm").click(timeout=8000)
-    page.wait_for_timeout(250)
+    confirm_selector = selectors.get("collection_confirm", "")
+    if not confirm_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_confirm.")
+    page.locator(confirm_selector).wait_for(state="visible", timeout=10000)
+    _one_visible(page, confirm_selector, "collection_confirm").click(timeout=8000)
+    selected_selector = selectors.get("collection_selected", "")
+    if not selected_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_selected.")
+    page.wait_for_function(
+        """({selector, expected}) => {
+          const nodes = [...document.querySelectorAll(selector)];
+          if (nodes.length !== 1) return false;
+          const el = nodes[0];
+          const value = ("value" in el ? el.value : (el.innerText || el.textContent || ""));
+          return String(value).replace(/\\s+/g, " ").trim() === expected;
+        }""",
+        {"selector": selected_selector, "expected": expected},
+        timeout=10000,
+    )
     observed = _read_selected_collection(page, selectors)
     if observed != expected:
         raise NativeCollectionAssignmentError(
             f"Collection selector read-back mismatch for slot {target['slot']}: "
             f"expected {expected!r}, observed {observed!r}."
         )
+
+
+def _open_collection_settings(page, selectors: dict, target: dict) -> None:
+    """Follow the confirmed UI path: Next -> More Settings -> Collection."""
+    configured_next = str(selectors.get("collection_next_step") or "").strip()
+    configured_more = str(selectors.get("more_settings") or "").strip()
+    if bool(configured_next) != bool(configured_more):
+        raise NativeCollectionAssignmentError(
+            "Configure both collection_next_step and more_settings selectors, or leave both blank "
+            "to use the confirmed WeChat labels."
+        )
+    next_selector = configured_next or ':text-is("下一步")'
+    more_selector = configured_more or ':text-is("更多设置")'
+    page.locator(next_selector).wait_for(state="visible", timeout=10000)
+    next_step = _one_visible(page, next_selector, "collection_next_step")
+    next_step.click(timeout=8000)
+    page.locator(more_selector).wait_for(state="visible", timeout=10000)
+    more_settings = _one_visible(page, more_selector, "more_settings")
+    more_settings.click(timeout=8000)
+    collection_selector = selectors.get("collection_open", "")
+    if not collection_selector:
+        raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_open.")
+    picker = page.locator(collection_selector)
+    picker.wait_for(state="visible", timeout=10000)
+    _one_visible(page, collection_selector, "collection_open")
+
+
+def _capture_collection_diagnostic(page, *, account_key: str, appmsgid: str, error: Exception) -> str | None:
+    """Keep local-only screenshot and DOM evidence for a failed UI transition."""
+    try:
+        from datetime import datetime
+        diagnostic_dir = ROOT / "data" / "runtime" / "collection_diagnostics"
+        diagnostic_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S")
+        stem = f"{account_key}_{appmsgid}_{stamp}"
+        screenshot = diagnostic_dir / f"{stem}.png"
+        page.screenshot(path=str(screenshot), full_page=True)
+        (diagnostic_dir / f"{stem}.html").write_text(page.content(), encoding="utf-8")
+        (diagnostic_dir / f"{stem}.error.txt").write_text(
+            f"{type(error).__name__}: {error}\nURL: {page.url}\n", encoding="utf-8"
+        )
+        return str(screenshot)
+    except Exception:
+        return None
 
 
 def _verify_account(page, selectors: dict, expected_name: str) -> None:
@@ -241,10 +307,31 @@ def assign_native_collections_on_page(
         )
     _verify_account(page, selectors, account_display_name)
 
-    # Make the operation resumable: skip an article already carrying the exact target.
-    for target in targets:
-        _current_article(page, selectors, target)
-        _select_one_collection(page, selectors, target, unassigned_text)
+    # Each article follows the confirmed UI path. Never overwrite a different
+    # existing collection; already-correct assignments remain idempotent.
+    try:
+        for target in targets:
+            _current_article(page, selectors, target)
+            selected = _read_selected_collection(page, selectors)
+            expected = target["collection_name"]
+            if selected == expected:
+                continue
+            if selected != unassigned_text:
+                raise NativeCollectionAssignmentError(
+                    f"Slot {target['slot']} already has a different or ambiguous collection value {selected!r}; "
+                    "the automation will not replace it."
+                )
+            _open_collection_settings(page, selectors, target)
+            _select_one_collection(page, selectors, target, unassigned_text)
+    except Exception as exc:
+        screenshot = _capture_collection_diagnostic(
+            page, account_key=account_key, appmsgid=str(appmsgid), error=exc
+        )
+        if screenshot:
+            raise NativeCollectionAssignmentError(
+                f"{exc} Diagnostic screenshot: {screenshot}"
+            ) from exc
+        raise
 
     markers = config.get("save_success_markers", [])
     if not isinstance(markers, list) or not markers or not all(isinstance(x, str) and x.strip() for x in markers):
@@ -369,7 +456,7 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
             opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
             if opened != str(appmsgid):
                 raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
-            report = page.evaluate("""() => {
+            report = page.evaluate(r"""() => {
               const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
               const describe = e => {
                 const attrs = {};

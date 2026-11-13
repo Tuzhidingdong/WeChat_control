@@ -1,0 +1,508 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.run_autonomous import (
+    ACTIVE_STATES,
+    _find_incomplete_runs,
+    _new_run_id,
+    _safe_payload,
+    _atomic_json,
+)
+
+
+class AutonomousControllerTests(unittest.TestCase):
+    def test_run_id_is_unique_and_pipeline_compatible(self):
+        import re
+        value = _new_run_id()
+        self.assertEqual(len(value), 24)
+        self.assertEqual(value[8], "T")
+        self.assertEqual(value[15], "-")
+        self.assertTrue(value[:8].isdigit() and value[9:15].isdigit())
+        int(value[16:], 16)
+
+    def test_incomplete_run_discovery_is_explicit_and_status_scoped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            running = root / "2026-11-12" / "run-a"
+            complete = root / "2026-11-11" / "run-b"
+            running.mkdir(parents=True)
+            complete.mkdir(parents=True)
+            _atomic_json(running / "controller_manifest.json", {"status": "RUNNING"})
+            _atomic_json(complete / "controller_manifest.json", {"status": "COMPLETED"})
+            self.assertEqual(_find_incomplete_runs(root), [running.resolve()])
+            self.assertIn("RUNNING", ACTIVE_STATES)
+
+    def test_collect_worker_jobs_finds_writer_and_reviewer_sidecars(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            writer_sidecar = pipeline / "slot1.md.job.json"
+            writer_sidecar.write_text(json.dumps({
+                "state": "artifact_ready_unconfirmed",
+                "role": "writer", "model_id": "free-model",
+                "job_id": "writer-job", "session_id": "writer-session",
+                "slot": 1, "input_signature": "writer-input",
+            }), encoding="utf-8")
+            reviewer_sidecar = pipeline / "review_report.md.job.json"
+            reviewer_sidecar.write_text(json.dumps({
+                "state": "outcome_unknown", "model_id": "review-model",
+                "job_id": "reviewer-job", "session_id": "review-session",
+                "input_signature": "review-input",
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [pipeline], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+            self.assertEqual(jobs["writer-job"]["role"], "writer")
+            self.assertEqual(jobs["writer-job"]["record_path"], str(writer_sidecar.resolve()))
+            self.assertEqual(jobs["reviewer-job"]["role"], "reviewer")
+            self.assertEqual(jobs["reviewer-job"]["session_id"], "review-session")
+
+    def test_collect_worker_jobs_finds_translator_chunks_and_translation_reviewer(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            paper = root / "data" / "literature_cache" / "paper-a"
+            translation = paper / "translation"
+            sections = translation / "sections"
+            sections.mkdir(parents=True)
+            (pipeline / "source_context.json").write_text(
+                json.dumps({"paper_dir": str(paper)}), encoding="utf-8"
+            )
+            chunks = sections / "chunks_manifest.json"
+            chunks.write_text(json.dumps({
+                "asset_name": "body",
+                "chunks": [{
+                    "chunk_id": "body_0001_abc",
+                    "state": "artifact_ready_unconfirmed",
+                    "job_id": "translator-job",
+                    "model_id": "translator-model",
+                    "session_id": "translator-session",
+                    "input_sha256": "source-sha",
+                }],
+            }), encoding="utf-8")
+            review = translation / "translation_review_job.json"
+            review.write_text(json.dumps({
+                "state": "running", "job_id": "translation-review-job",
+                "model_id": "review-model", "session_id": "review-session",
+                "input_signature": "translation-review-input",
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [pipeline], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+            self.assertEqual(jobs["translator-job"]["role"], "translator")
+            self.assertEqual(jobs["translator-job"]["chunk_id"], "body_0001_abc")
+            self.assertEqual(jobs["translation-review-job"]["role"], "reviewer")
+
+    def test_receipt_merge_preserves_job_sidecar_path(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+        from scripts.worker_artifacts import PROTOCOL, worker_artifact_paths
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            output = pipeline / "slot1.md"
+            sidecar = output.with_name(output.name + ".job.json")
+            sidecar.write_text(json.dumps({
+                "state": "artifact_ready_unconfirmed",
+                "model_id": "writer-model", "job_id": "writer-job",
+                "slot": 1, "input_signature": "input-sha",
+            }), encoding="utf-8")
+            paths = worker_artifact_paths(output)
+            paths["staging"].write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            paths["ready"].write_text(json.dumps({
+                "protocol": PROTOCOL, "schema_version": 1, "ready": True,
+                "role": "writer", "model_id": "writer-model",
+                "input_signature": "input-sha",
+            }), encoding="utf-8")
+            from scripts.worker_artifacts import consume_worker_artifact
+            consume_worker_artifact(
+                output, role="writer", model_id="writer-model",
+                input_signature="input-sha", job_id="writer-job",
+                remote_job_state="running", session_id="writer-session",
+            )
+            jobs = _collect_worker_jobs(
+                [pipeline], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+            self.assertEqual(jobs["writer-job"]["record_path"], str(sidecar.resolve()))
+            self.assertEqual(jobs["writer-job"]["record_kind"], "job_sidecar")
+            self.assertTrue(jobs["writer-job"]["receipt_path"].endswith(".worker_result.json"))
+
+    def test_pending_ledger_finds_translator_receipt_outside_pipeline_folder(self):
+        from scripts.run_autonomous import _collect_worker_receipts
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            pipeline.mkdir(parents=True)
+            paper_translation = root / "data" / "papers" / "paper-1" / "translation"
+            paper_translation.mkdir(parents=True)
+            receipt_path = paper_translation / "chunk.worker_result.json"
+            receipt_path.write_text(json.dumps({
+                "job_id": "job-translator-1",
+                "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+                "output_path": str(paper_translation / "chunk.md"),
+            }), encoding="utf-8")
+            ledger = root / "data" / "runtime" / "opencode" / "pending_worker_jobs.jsonl"
+            ledger.parent.mkdir(parents=True)
+            ledger.write_text(json.dumps({
+                "event": "ARTIFACT_READY_UNCONFIRMED",
+                "job_id": "job-translator-1",
+                "receipt_path": str(receipt_path),
+            }) + "\n", encoding="utf-8")
+
+            found = _collect_worker_receipts(
+                [pipeline], pending_ledger_path=ledger, project_root=root
+            )
+            self.assertIn("job-translator-1", found)
+            self.assertEqual(found["job-translator-1"][0], receipt_path.resolve())
+
+    def test_pipeline_context_finds_translator_receipts_without_global_ledger(self):
+        from scripts.run_autonomous import _collect_worker_receipts
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = root / "data" / "daily_runs" / "run-a"
+            paper = root / "data" / "papers" / "paper-2"
+            translation = paper / "translation" / "sections"
+            pipeline.mkdir(parents=True)
+            translation.mkdir(parents=True)
+            (pipeline / "source_context.json").write_text(
+                json.dumps({"paper_dir": str(paper)}), encoding="utf-8"
+            )
+            receipt = translation / "chunk.worker_result.json"
+            receipt.write_text(json.dumps({
+                "job_id": "translator-from-context",
+                "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+            }), encoding="utf-8")
+            found = _collect_worker_receipts(
+                [pipeline], pending_ledger_path=root / "missing.jsonl", project_root=root
+            )
+            self.assertIn("translator-from-context", found)
+
+    def test_pending_ledger_rejects_receipts_outside_project_root(self):
+        from scripts.run_autonomous import _collect_worker_receipts
+
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as outside:
+            root = Path(temp)
+            receipt_path = Path(outside) / "external.worker_result.json"
+            receipt_path.write_text(json.dumps({
+                "job_id": "external-job",
+                "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
+            }), encoding="utf-8")
+            ledger = root / "pending.jsonl"
+            ledger.write_text(json.dumps({
+                "job_id": "external-job",
+                "receipt_path": str(receipt_path),
+            }) + "\\n", encoding="utf-8")
+            found = _collect_worker_receipts(
+                [], pending_ledger_path=ledger, project_root=root
+            )
+            self.assertNotIn("external-job", found)
+
+    def test_reconciliation_preserves_writer_artifact_hash_for_cache_reuse(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "slot1.md"
+            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            digest = hashlib.sha256(output.read_bytes()).hexdigest()
+            saved = {
+                "state": "artifact_ready_unconfirmed",
+                "job_id": "writer-job",
+                "input_signature": "input-sha",
+                "model_id": "writer-model",
+            }
+            merged = _merge_reconciled_job_record(
+                saved, job_id="writer-job", remote_state="completed",
+                receipt={"output_sha256": digest}, output_path=output,
+            )
+            self.assertEqual(merged["state"], "completed")
+            self.assertEqual(merged["output_sha256"], digest)
+            self.assertEqual(merged["artifact_state"], "ARTIFACT_READY_CONFIRMED")
+
+    def test_reconciliation_rejects_missing_artifact_hash(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "slot1.md"
+            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
+            with self.assertRaisesRegex(RuntimeError, "missing its output hash or file"):
+                _merge_reconciled_job_record(
+                    saved, job_id="writer-job", remote_state="completed",
+                    receipt={}, output_path=output,
+                )
+
+    def test_reconciliation_rejects_missing_artifact_file(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "missing.md"
+            saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
+            with self.assertRaisesRegex(RuntimeError, "missing its output hash or file"):
+                _merge_reconciled_job_record(
+                    saved, job_id="writer-job", remote_state="completed",
+                    receipt={"output_sha256": "a" * 64}, output_path=output,
+                )
+
+    def test_reconciliation_rejects_artifact_hash_mismatch(self):
+        from scripts.run_autonomous import _merge_reconciled_job_record
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "slot1.md"
+            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
+            with self.assertRaisesRegex(RuntimeError, "artifact hash mismatch"):
+                _merge_reconciled_job_record(
+                    saved, job_id="writer-job", remote_state="completed",
+                    receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
+                )
+
+    def test_wechat_session_preflight_checks_every_account_profile(self):
+        import sys
+        import types
+        from unittest.mock import patch
+        from scripts.run_autonomous import _preflight_wechat_sessions
+
+        opened = []
+
+        class Locator:
+            def __init__(self, value):
+                self.value = value
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def evaluate(self, _script):
+                return self.value
+
+        class Page:
+            def __init__(self, account_name):
+                self.account_name = account_name
+            def goto(self, *_args, **_kwargs):
+                pass
+            def wait_for_timeout(self, *_args):
+                pass
+            def locator(self, _selector):
+                return Locator(self.account_name)
+
+        class Context:
+            def __init__(self, account_name):
+                self.pages = [Page(account_name)]
+            def close(self):
+                pass
+
+        def start_context(_playwright, profile, headless):
+            opened.append((str(profile), headless))
+            account_name = "国科低碳视界" if Path(profile).name == "a" else "成核生长"
+            return Context(account_name)
+
+        fake_browser_control = types.ModuleType("scripts.browser_control")
+        fake_browser_control.AUTH_MARKERS = ("请重新登录", "扫码登录")
+        fake_browser_control._start_context = start_context
+        fake_browser_control.needs_human = lambda _snapshot: False
+        fake_browser_control.page_probe = lambda _page: {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home"
+        }
+        fake_browser_control.verify_account_identity = lambda expected, observed: (
+            None if expected == observed else (_ for _ in ()).throw(RuntimeError("account mismatch"))
+        )
+
+        with tempfile.TemporaryDirectory() as config_temp:
+            config_path = Path(config_temp) / "config"
+            config_path.mkdir()
+            (config_path / "browser.json").write_text(json.dumps({
+                "selectors": {"account_name": "[data-account-name]"}
+            }), encoding="utf-8")
+
+            class Runtime:
+                pass
+
+            class Manager:
+                def __enter__(self):
+                    return Runtime()
+                def __exit__(self, *_args):
+                    return False
+
+            fake_sync = types.ModuleType("playwright.sync_api")
+            fake_sync.sync_playwright = lambda: Manager()
+            fake_package = types.ModuleType("playwright")
+            fake_package.__path__ = []
+
+            with patch("scripts.run_autonomous.ROOT", Path(config_temp)), patch.dict(sys.modules, {
+                "playwright": fake_package,
+                "playwright.sync_api": fake_sync,
+                "scripts.browser_control": fake_browser_control,
+            }):
+                statuses = _preflight_wechat_sessions({
+                    "account_a": {
+                        "profile_dir": "/profiles/a", "label": "国科低碳视界"
+                    },
+                    "account_b": {
+                        "profile_dir": "/profiles/b", "label": "成核生长"
+                    },
+                })
+
+        self.assertEqual(statuses, {
+            "account_a": "SESSION_READY_ACCOUNT_VERIFIED",
+            "account_b": "SESSION_READY_ACCOUNT_VERIFIED",
+        })
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(all(headless for _profile, headless in opened))
+
+    def test_browser_preflight_launches_edge_channel(self):
+        import sys
+        import types
+        from unittest.mock import patch
+        from scripts.run_autonomous import _preflight_browser_runtime
+
+        calls = []
+        class Browser:
+            version = "Edge-Test-Version"
+            def close(self):
+                calls.append("close")
+        class Chromium:
+            def launch(self, **kwargs):
+                calls.append(kwargs)
+                return Browser()
+        class Runtime:
+            chromium = Chromium()
+        class Manager:
+            def __enter__(self):
+                return Runtime()
+            def __exit__(self, *_args):
+                return False
+        fake_sync = types.ModuleType("playwright.sync_api")
+        fake_sync.sync_playwright = lambda: Manager()
+        fake_package = types.ModuleType("playwright")
+        fake_package.__path__ = []
+        with patch.dict(sys.modules, {
+            "playwright": fake_package,
+            "playwright.sync_api": fake_sync,
+        }):
+            runtime = _preflight_browser_runtime()
+        self.assertEqual(runtime, {"channel": "msedge", "version": "Edge-Test-Version"})
+        self.assertEqual(calls[0]["channel"], "msedge")
+        self.assertTrue(calls[0]["headless"])
+        self.assertEqual(calls[1], "close")
+
+    def test_controller_lease_is_global_and_blocks_a_second_run(self):
+        from scripts.run_autonomous import _acquire_lock
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            root.mkdir(exist_ok=True)
+            lease = _acquire_lock(root)
+            try:
+                self.assertEqual(lease, root / ".controller-lease.json")
+                with self.assertRaisesRegex(RuntimeError, "Another controller process is still active"):
+                    _acquire_lock(root)
+            finally:
+                lease.unlink(missing_ok=True)
+
+    def test_preflight_only_reports_environment_without_starting_a_run(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from scripts.run_autonomous import _run_preflight_only
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = io.StringIO()
+            with patch("scripts.run_autonomous._controller_root", return_value=Path(temp)), \
+                 patch("scripts.run_autonomous._preflight", return_value={"bridge_available": True}), \
+                 redirect_stdout(output):
+                status = _run_preflight_only()
+
+            self.assertEqual(status, 0)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["status"], "PREFLIGHT_PASSED")
+            self.assertFalse(report["worker_dispatch_performed"])
+            self.assertFalse(report["draft_creation_performed"])
+            self.assertFalse((Path(temp) / ".controller-lease.json").exists())
+            report_path = Path(temp) / "preflight_last.json"
+            self.assertTrue(report_path.is_file())
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "PREFLIGHT_PASSED")
+            self.assertFalse(saved["worker_dispatch_performed"])
+
+    def test_local_collection_preflight_validates_all_seven_mappings_per_account(self):
+        from unittest.mock import patch
+        from scripts.run_autonomous import _validate_local_collection_assets, COLLECTION_PILLAR_IDS
+
+        def resolve(account_key, pillar_id):
+            return {}, {"biz_id": "biz-" + account_key}, {
+                "name": "合集-" + pillar_id,
+                "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-" + account_key
+                      + "&album_id=album-" + pillar_id,
+            }
+
+        with patch("scripts.collections.resolve_collection", side_effect=resolve) as resolver, \
+             patch("scripts.collections.load_native_profile_card",
+                   side_effect=lambda key: ("<div></div>", Path("/data") / (key + ".html"))) as cards, \
+             patch("scripts.native_collection_assigner.album_id_from_url",
+                   side_effect=lambda url: url.split("album_id=", 1)[1]):
+            report = _validate_local_collection_assets()
+
+        self.assertEqual(resolver.call_count, 2 * len(COLLECTION_PILLAR_IDS))
+        self.assertEqual(cards.call_count, 2)
+        self.assertEqual(report["guoke_lowcarbon"]["validated_collection_count"], 7)
+        self.assertEqual(report["research_subscription"]["validated_collection_count"], 7)
+
+    def test_account_result_classification_never_confuses_unknown_create_with_collection_pending(self):
+        from scripts.run_autonomous import _account_result_status
+
+        self.assertEqual(_account_result_status({
+            "appmsgid": "100000433",
+            "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED",
+            "collection_state": "DRAFT_SELECTION_VERIFIED",
+        }), "COMPLETED")
+        self.assertEqual(_account_result_status({
+            "appmsgid": "100000433",
+            "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING",
+            "collection_state": "NATIVE_ASSIGNMENT_PENDING",
+        }), "COLLECTION_PENDING")
+        self.assertEqual(_account_result_status({
+            "appmsgid": "100000433",
+            "delivery_state": "OUTCOME_UNKNOWN",
+            "collection_state": "BLOCKED_UNKNOWN_DRAFT_OUTCOME",
+        }), "RECOVERY_REQUIRED")
+        self.assertEqual(_account_result_status({
+            "delivery_state": "REJECTED",
+            "collection_state": "BLOCKED_NO_CONFIRMED_DRAFT",
+        }), "RECOVERY_REQUIRED")
+
+    def test_safe_payload_redacts_sensitive_keys_and_inline_tokens(self):
+        value = {
+            "account": "ok",
+            "app_secret": "should-not-appear",
+            "url": "https://example.test/?access_token=abc123&x=1",
+            "usage": {"input_tokens": 123, "output_tokens": 45},
+        }
+        safe = _safe_payload(value)
+        self.assertNotIn("app_secret", safe)
+        self.assertNotIn("abc123", safe["url"])
+        self.assertEqual(safe["usage"]["input_tokens"], 123)
+        self.assertEqual(safe["usage"]["output_tokens"], 45)
+
+
+if __name__ == "__main__":
+    unittest.main()

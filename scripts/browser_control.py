@@ -27,7 +27,7 @@ except ImportError:
     from wechat_api import WeChatError, load_account
     from profile_card import extract_native_profile_card
 
-AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "验证码", "安全验证", "二维码", "登录后继续")
+AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "验证码", "安全验证", "二维码", "登录后继续")
 KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱", "我知道了", "插入话题卡片")
 DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
 LOCAL_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
