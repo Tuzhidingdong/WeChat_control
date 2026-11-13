@@ -825,6 +825,18 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
     return results
 
 
+def _account_result_status(result: dict[str, Any]) -> str:
+    """Distinguish a saved draft awaiting collection from an unknown create outcome."""
+    if result.get("appmsgid") and result.get("collection_state") == "DRAFT_SELECTION_VERIFIED":
+        return "COMPLETED"
+    if (
+        result.get("appmsgid")
+        and result.get("delivery_state") == "DRAFT_CREATED_COLLECTION_PENDING"
+    ):
+        return "COLLECTION_PENDING"
+    return "RECOVERY_REQUIRED"
+
+
 def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) -> int:
     root = _controller_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -940,17 +952,20 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                     "collection_error": result.get("collection_error"),
                 }))
                 account_state["result"] = _safe_payload({
+                    "success": result.get("success"),
                     "appmsgid": result.get("appmsgid"),
                     "delivery_state": result.get("delivery_state"),
                     "collection_state": result.get("collection_state"),
+                    "recovery_required": result.get("recovery_required", False),
                 })
-                if result.get("collection_state") == "DRAFT_SELECTION_VERIFIED":
+                result_status = _account_result_status(result)
+                if result_status == "COMPLETED":
                     account_state["status"] = "COMPLETED"
                     _event(run_dir, manifest, "ACCOUNT_COMPLETED", {
                         "account": account_key, "result": account_state["result"],
                     })
-                else:
-                    # Resume the same delivery checkpoint; never create a replacement draft.
+                elif result_status == "COLLECTION_PENDING":
+                    # Resume only this known saved draft; never create a replacement draft.
                     account_state["status"] = "COLLECTION_PENDING"
                     account_state["collection_error"] = _redact_text(
                         str(result.get("collection_error") or "Collection selection not verified.")
@@ -958,6 +973,22 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                     failures.append(account_key)
                     _event(run_dir, manifest, "ACCOUNT_COLLECTION_PENDING", {
                         "account": account_key,
+                        "collection_state": result.get("collection_state"),
+                        "appmsgid": result.get("appmsgid"),
+                    })
+                else:
+                    # Unknown/rejected outcomes require reconciliation, not a collection retry.
+                    account_state["status"] = "RECOVERY_REQUIRED"
+                    account_state["error"] = _redact_text(
+                        str(result.get("error") or (
+                            "Draft creation outcome is not confirmed; inspect the delivery ledger "
+                            "and draft box before any retry."
+                        ))
+                    )
+                    failures.append(account_key)
+                    _event(run_dir, manifest, "ACCOUNT_RECOVERY_REQUIRED", {
+                        "account": account_key,
+                        "delivery_state": result.get("delivery_state"),
                         "collection_state": result.get("collection_state"),
                         "appmsgid": result.get("appmsgid"),
                     })
