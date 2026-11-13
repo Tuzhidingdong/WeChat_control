@@ -101,7 +101,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             ) as run:
                 cli._run_capture(
                     "/fake/opencode.exe",
-                    ["debug", "config"],
+                    ["debug", "--standalone", "config"],
                     cwd=root,
                     extra_env={"OPENCODE_CONFIG_CONTENT": json.dumps(cli._worker_permission_config())},
                 )
@@ -132,11 +132,11 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, help_text, "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export import --standalone", "")
-                if args == ["auth", "list", "--format", "json"]:
+                if args == ["auth", "--standalone", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
                     )
-                if args == ["debug", "config"]:
+                if args == ["debug", "--standalone", "config"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps(_debug_config_entries(cli._worker_permission_config())), ""
                     )
@@ -153,7 +153,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertTrue(report["standalone"])
             self.assertEqual([item[0] for item in calls], [
                 ["--version"], ["run", "--help"], ["session", "--help"],
-                ["auth", "list", "--format", "json"], ["debug", "config"]
+                ["auth", "--standalone", "list", "--format", "json"], ["debug", "--standalone", "config"]
             ])
             self.assertEqual(Path(calls[-1][1]).resolve(), root.resolve())
 
@@ -171,9 +171,9 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export", "")
-                if args == ["auth", "list", "--format", "json"]:
+                if args == ["auth", "--standalone", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
-                if args == ["debug", "config"]:
+                if args == ["debug", "--standalone", "config"]:
                     self.assertEqual(Path(cwd).resolve(), root.resolve())
                     supplied = json.loads(extra_env["OPENCODE_CONFIG_CONTENT"])
                     self.assertEqual(supplied, cli._worker_permission_config())
@@ -185,7 +185,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 report = cli.preflight(root)
             self.assertTrue(report["provider_auth_configured"])
             self.assertEqual([item[0] for item in calls][-2:], [
-                ["auth", "list", "--format", "json"], ["debug", "config"]
+                ["auth", "--standalone", "list", "--format", "json"], ["debug", "--standalone", "config"]
             ])
 
     def test_preflight_fails_closed_when_resolved_permissions_are_modified(self):
@@ -200,9 +200,9 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export", "")
-                if args == ["auth", "list", "--format", "json"]:
+                if args == ["auth", "--standalone", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
-                if args == ["debug", "config"]:
+                if args == ["debug", "--standalone", "config"]:
                     changed = cli._worker_permission_config()
                     changed["permissions"].append({"action": "shell", "resource": "*", "effect": "allow"})
                     return subprocess.CompletedProcess(args, 0, json.dumps(_debug_config_entries(changed)), "")
