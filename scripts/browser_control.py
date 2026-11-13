@@ -699,7 +699,7 @@ def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_c
                 if not headed:
                     context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
                     if blocked:
-                        print(json.dumps({"status":"human_verification_required","profile":str(profile)},ensure_ascii=False,indent=2))
+                        print(json.dumps({"status":"human_verification_required","profile":str(profile),"action":"SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization."},ensure_ascii=False,indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
                     print(json.dumps({"status":"human_verification_required","profile":str(profile),
