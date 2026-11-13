@@ -155,6 +155,20 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["input_signature"], "input-sha")
             self.assertEqual(record["state"], "running")
 
+    def test_start_worker_rejects_unimplemented_session_reuse_instead_of_ignoring_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "session_strategy='new' only"):
+                    client.start_worker(
+                        raw_root=str(root), role="writer", task="Do not run",
+                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        session_strategy="reuse",
+                    )
+            popen.assert_not_called()
+            self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
+
     def test_start_worker_refuses_agent_policy_drift_before_process_launch(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
