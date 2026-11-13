@@ -1,11 +1,9 @@
-"""OpenCode Go Model-Governed Writer/Reviewer Orchestrator
-Uses the shared live model catalogue and free-first role router.
-File-Drop pattern: drafts are written directly to disk to eliminate Supervisor output tax.
-Upgraded with Stage 2 -> Stage 3 Grounded Figure & Verbatim Caption Injection for Slot 1.
+"""OpenCode CLI Worker Orchestrator with shared Go model governance.
+
+Python launches restricted OpenCode CLI processes directly. Worker results are
+returned as final responses and persisted by the Python artifact protocol.
 """
 from __future__ import annotations
-import sys
-import os
 import json
 import time
 import re
@@ -30,17 +28,9 @@ def count_chinese_chars(text: str) -> int:
     """Counts Chinese characters (CJK Unified Ideographs)."""
     return len(re.findall(r"[\u4e00-\u9fff]", text))
 
-BRIDGE_DIR = os.environ.get("OPENCODE_GO_BRIDGE_DIR")
-if BRIDGE_DIR:
-    bridge_path = Path(BRIDGE_DIR).expanduser()
-    if bridge_path.is_dir():
-        sys.path.insert(0, str(bridge_path))
+from scripts import opencode_cli_runner as core
 
-try:
-    import opencode_go_worker_core as core
-    HAS_OPENCODE = True
-except ImportError:
-    HAS_OPENCODE = False
+HAS_OPENCODE = core.available()
 
 
 
@@ -321,7 +311,7 @@ def _translate_text_asset(
         if active_resume and not active_resume.get("job_id"):
             raise RuntimeError(
                 f"Translation chunk {chunk_id} has an interrupted worker-start intent without a job_id. "
-                "Reconcile the OpenCode bridge before dispatching another job."
+                "Reconcile the saved local OpenCode CLI job record before dispatching another task."
             )
         if active_resume and active_resume.get("model_id") not in {x.get("model_id") for x in model_candidates}:
             raise RuntimeError(
@@ -367,7 +357,7 @@ SOURCE CHUNK BEGIN
 {source_chunk}
 SOURCE CHUNK END
 
-Follow the file delivery protocol above exactly. Do not use shell commands.
+Return the complete translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.
 """
             try:
                 if not resuming_job:
@@ -389,6 +379,8 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                         worker_slot=f"translator_{asset_name}_{index}",
                         session_strategy="new",
                         allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=input_sha,
                     )
                     job_id = start_result.get("job_id")
                     if not job_id:
@@ -404,7 +396,7 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                         )
                         raise RuntimeError(
                             f"Translator start for chunk {chunk_id} returned no job_id; "
-                            "inspect the bridge before any retry."
+                            "inspect the saved local CLI job record before any retry."
                         )
                     running_record = {
                         **starting_record, "job_id": job_id,
@@ -433,6 +425,9 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                             poll_interval=3.0,
                         )
                         state = wait_result.get("state") or wait_result.get("terminal_state")
+                        session_id = wait_result.get("session_id") or wait_result.get("sessionId")
+                        if session_id:
+                            running_record["session_id"] = session_id
                         retry_delay = 1.0
                     except Exception as exc:
                         state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
@@ -576,7 +571,7 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                     except Exception as checkpoint_exc:
                         raise RuntimeError(
                             f"Translator job {job_id} exists but its checkpoint could not be persisted; "
-                            "inspect the bridge before any retry."
+                            "inspect the saved local CLI job record before any retry."
                         ) from checkpoint_exc
                     _record_model_attempt(
                         project_root, "translator", model_id, job_id, "outcome_unknown",
@@ -598,7 +593,7 @@ Follow the file delivery protocol above exactly. Do not use shell commands.
                     )
                     raise RuntimeError(
                         f"Translator dispatch for chunk {chunk_id} raised before a job_id was returned; "
-                        "inspect the bridge before any retry."
+                        "inspect the saved local CLI job record before any retry."
                     ) from exc
                 _record_model_attempt(
                     project_root, "translator", model_id, None, "exception",
@@ -785,7 +780,7 @@ def run_full_translation_worker(
 
     review_path.unlink(missing_ok=True)
     review_prompt = f"""[ROLE: REVIEWER] [TASK: ACADEMIC TRANSLATION QUALITY GATE]
-Read and compare these files using read_file:
+Read and compare these files using your read-only file tools:
 - Complete extracted source paper: {source_path.resolve()}
 - Complete Chinese body translation: {full_translation_path.resolve()}
 - Original figure-caption source: {captions_source_path.resolve()}
@@ -805,9 +800,8 @@ TRANSLATION_STATUS: FAIL
 
 A PASS is allowed only when the complete files have been read and no material omission or factual mistranslation is found. Add concise, actionable findings after the verdict.
 
-Write the report directly to:
+Return the complete report as your final assistant response, beginning with exactly one TRANSLATION_STATUS verdict. Do not use shell commands or write files. The Python Controller will save your final response to:
 {review_path.resolve()}
-Do not run shell commands.
 """
     review_job_path = translation_dir / "translation_review_job.json"
     review_input_signature = _sha256_bytes(json.dumps({
@@ -898,6 +892,7 @@ Do not run shell commands.
                     worker_slot="paper_translation_review",
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
+                    result_path=str(review_path),
                 )
                 job_id = start_result.get("job_id")
                 review_session_id = start_result.get("session_id") or start_result.get("sessionId")
@@ -912,7 +907,7 @@ Do not run shell commands.
                         attempt_started, catalog_source, candidate,
                     )
                     raise RuntimeError(
-                        "Translation Reviewer start returned no job_id; inspect the bridge before any retry."
+                        "Translation Reviewer start returned no job_id; inspect the saved local CLI job record before any retry."
                     )
                 _atomic_write_json(review_job_path, {
                     "state": "running", "input_signature": review_input_signature,
@@ -937,6 +932,7 @@ Do not run shell commands.
                         poll_interval=3.0,
                     )
                     state = wait_result.get("state") or wait_result.get("terminal_state")
+                    review_session_id = wait_result.get("session_id") or wait_result.get("sessionId") or review_session_id
                     retry_delay = 1.0
                 except Exception as exc:
                     state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
@@ -970,6 +966,7 @@ Do not run shell commands.
                 _atomic_write_json(review_job_path, {
                     "state": "completed", "input_signature": review_input_signature,
                     "model_id": model_id, "job_id": job_id,
+                    "session_id": review_session_id,
                     "output_sha256": _sha256_bytes(review_path.read_bytes()),
                 })
                 _record_model_attempt(
@@ -1043,7 +1040,7 @@ Do not run shell commands.
                 attempt_started, catalog_source, candidate,
             )
             raise RuntimeError(
-                "Translation Reviewer dispatch raised before returning a job_id; inspect the bridge before any retry."
+                "Translation Reviewer dispatch raised before returning a job_id; inspect the saved local CLI job record before any retry."
             ) from exc
 
     manifest["review_status"] = "FAIL"
@@ -1166,7 +1163,7 @@ def run_free_writer_worker(
             f"Use the corresponding already-translated caption text from the translation package; do not improvise or omit tail subpanels. "
             f"Do NOT stack untranslated English sentences in the caption. NEVER invent subpanel letters beyond the allowed list, NEVER swap chemical elements or characterization techniques between subpanels, and NEVER omit tail subpanels:\n"
             + "\n".join(fig_lines) + "\n\n"
-            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read_file before drafting):\n"
+            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read-only file tools before drafting):\n"
             f"{full_translation_path.resolve() if full_translation_path else '[MISSING TRANSLATION — DO NOT WRITE]'}\n"
             f"COMPLETE CHINESE FIGURE-CAPTION TRANSLATION (use the matching FIGURE_ID and ALLOWED_SUBPANELS entries):\n"
             f"{translated_captions_path.resolve() if translated_captions_path else '[MISSING CAPTION TRANSLATION]'}\n"
@@ -1174,9 +1171,9 @@ def run_free_writer_worker(
             f"Do not substitute a partial source excerpt or re-create missing translation text.\n"
         )
 
-    prompt = f"""[ROLE: WRITER] [FILE-DROP MANDATE]
-ZERO-SHELL INVARIANT:
-You are strictly PROHIBITED from running any bash, shell, terminal, or system commands (such as cat, ls, python, etc.). All background information is provided above. You only need to author the article and save the deliverable using write_file.
+    prompt = f"""[ROLE: WRITER] [READ-ONLY FILE REVIEW + FINAL RESPONSE]
+ZERO-SHELL / READ-ONLY INVARIANT:
+You are strictly PROHIBITED from running shell or terminal commands and from writing, editing, or patching files. Use only read-only file tools to inspect the supplied project context. Author the complete requested article in your final assistant response; the Python Controller will persist it.
 
 You are an authoritative science & technology editor writing for the WeChat Official Account.
 Topic: {topic} ({slot_type.upper()})
@@ -1207,11 +1204,9 @@ Formatting Requirements:
 6. Authentic Metadata Card (`文献信息：`, `项目信息：`, or `文件信息：`).
 7. Clean human by-lines at the bottom: e.g. `撰文：林晨    审核：张斌    编辑：沈青`.
 
-IMPORTANT: Write the entire markdown directly into the target file:
-Supervisor output: {output_file.resolve()} (do not write to this path)
+IMPORTANT: Return the complete Markdown article as your final assistant response. Do not summarize it or confirm that it has been saved.
 __WORKER_ARTIFACT_INSTRUCTION__
-Follow the file delivery protocol exactly. Do NOT execute bash or shell commands.
-Do NOT output large blocks of text in your reply message. Simply confirm the staging file and ready marker are saved."""
+Do not use shell commands or write files."""
 
     cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
@@ -1248,6 +1243,8 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                     worker_slot=f"writer_slot_{slot_num}",
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
+                    artifact_path=str(output_file),
+                    input_signature=resume_signature or "",
                 )
                 job_id = start_res.get("job_id")
                 worker_session_id = start_res.get("session_id") or start_res.get("sessionId")
@@ -1262,7 +1259,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                         attempt_started, catalog_source, candidate,
                     )
                     raise RuntimeError(
-                        f"Writer start for Slot {slot_num} returned no job_id; inspect the bridge before any retry."
+                        f"Writer start for Slot {slot_num} returned no job_id; inspect the saved local CLI job record before any retry."
                     )
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
@@ -1287,6 +1284,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
                         timeout_seconds=chunk_wait, poll_interval=3.0,
                     )
                     st = wait_info.get("state") or wait_info.get("terminal_state")
+                    worker_session_id = wait_info.get("session_id") or wait_info.get("sessionId") or worker_session_id
                     retry_delay = 1.0
                 except Exception as exc:
                     st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
@@ -1433,7 +1431,7 @@ Do NOT output large blocks of text in your reply message. Simply confirm the sta
             })
             _record_model_attempt(project_root, "writer", model_id, None, "start_outcome_unknown", attempt_started, catalog_source, candidate)
             raise RuntimeError(
-                f"Writer dispatch for Slot {slot_num} raised before returning a job_id; inspect the bridge before any retry."
+                f"Writer dispatch for Slot {slot_num} raised before returning a job_id; inspect the saved local CLI job record before any retry."
             ) from e
 
     return {"success": False, "error": f"All authorized Writer models exhausted. Last error: {last_error}"}
@@ -1502,7 +1500,7 @@ def run_free_reviewer_worker(
 
     prompt = f"""[ROLE: REVIEWER] [THOROUGHNESS: VERY THOROUGH] [FILE-DROP MANDATE]
 ZERO-SHELL INVARIANT:
-Do NOT execute any bash, shell, terminal, or system commands. Use file tools (read_file / write_file) directly.
+Do NOT execute shell or terminal commands and do not write, edit, or patch files. Inspect inputs with read-only file tools only.
 
 Inspect all slot markdown files in {run_dir.resolve()} (slot1.md, slot2.md, slot3.md, slot4.md).
 Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory dimensions:
@@ -1520,9 +1518,8 @@ AUDIT_STATUS: PASS
 or
 AUDIT_STATUS: FAIL
 
-Drop your structured inspection report directly into:
-{report_file.resolve()}
-Do NOT execute shell commands."""
+Return the complete structured inspection report as your final assistant response, beginning with exactly one AUDIT_STATUS verdict. Do not write files or execute shell commands. The Python Controller will save your final response to:
+{report_file.resolve()}"""
 
     cascade_chain = [item["model_id"] for item in model_candidates]
     last_error = ""
@@ -1549,6 +1546,7 @@ Do NOT execute shell commands."""
                     worker_slot="lead_reviewer",
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
+                    result_path=str(report_file),
                 )
                 job_id = start_res.get("job_id")
                 reviewer_session_id = start_res.get("session_id") or start_res.get("sessionId")
@@ -1563,7 +1561,7 @@ Do NOT execute shell commands."""
                         attempt_started, catalog_source, candidate,
                     )
                     raise RuntimeError(
-                        "Reviewer start returned no job_id; inspect the bridge before any retry."
+                        "Reviewer start returned no job_id; inspect the saved local CLI job record before any retry."
                     )
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
@@ -1588,6 +1586,7 @@ Do NOT execute shell commands."""
                         timeout_seconds=chunk_wait, poll_interval=3.0,
                     )
                     st = wait_info.get("state") or wait_info.get("terminal_state")
+                    reviewer_session_id = wait_info.get("session_id") or wait_info.get("sessionId") or reviewer_session_id
                     retry_delay = 1.0
                 except Exception as exc:
                     st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
@@ -1614,6 +1613,7 @@ Do NOT execute shell commands."""
                 _atomic_write_json(job_state_path, {
                     "state": "completed", "input_signature": resume_signature,
                     "model_id": model_id, "job_id": job_id,
+                    "session_id": reviewer_session_id,
                     "output_sha256": _sha256_bytes(report_file.read_bytes()),
                 })
                 return {
@@ -1653,7 +1653,7 @@ Do NOT execute shell commands."""
             })
             _record_model_attempt(project_root, "reviewer", model_id, None, "start_outcome_unknown", attempt_started, catalog_source, candidate)
             raise RuntimeError(
-                "Reviewer dispatch raised before returning a job_id; inspect the bridge before any retry."
+                "Reviewer dispatch raised before returning a job_id; inspect the saved local CLI job record before any retry."
             ) from e
 
     return {"success": False, "error": f"All authorized Reviewer models exhausted. Last error: {last_error}"}
