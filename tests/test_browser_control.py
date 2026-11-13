@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity
 )
 
 
@@ -78,6 +78,52 @@ class BrowserControlTests(unittest.TestCase):
         self.assertEqual(
             classify_auth_state(snapshot, "国科低碳视界"),
             ("unknown", "account_identity_not_visible"),
+        )
+
+    def test_account_identity_reader_requires_unique_visible_selector(self):
+        class Locator:
+            def __init__(self, count=1, visible=True, value="国科低碳视界"):
+                self._count = count
+                self._visible = visible
+                self._value = value
+
+            def count(self):
+                return self._count
+
+            def is_visible(self):
+                return self._visible
+
+            def evaluate(self, _script):
+                return self._value
+
+        class Page:
+            def __init__(self, locator):
+                self._locator = locator
+
+            def locator(self, _selector):
+                return self._locator
+
+        self.assertEqual(
+            _read_configured_account_identity(
+                Page(Locator()), ".account-name"
+            ),
+            ("国科低碳视界", None),
+        )
+        self.assertEqual(
+            _read_configured_account_identity(
+                Page(Locator(count=2)), ".account-name"
+            ),
+            (None, "account_name_selector_not_unique"),
+        )
+        self.assertEqual(
+            _read_configured_account_identity(
+                Page(Locator(visible=False)), ".account-name"
+            ),
+            (None, "account_name_selector_not_visible"),
+        )
+        self.assertEqual(
+            _read_configured_account_identity(Page(Locator()), ""),
+            (None, "account_name_selector_not_configured"),
         )
 
     def test_safe_auth_snapshot_removes_url_query_and_token_like_text(self):
