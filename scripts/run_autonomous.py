@@ -1098,6 +1098,24 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
         lock_path.unlink(missing_ok=True)
 
 
+def _run_preflight_only() -> int:
+    """Verify local runtime, both accounts, collections and Bridge without dispatching Workers."""
+    root = _controller_root()
+    root.mkdir(parents=True, exist_ok=True)
+    lock_path = _acquire_lock(root)
+    try:
+        report = _preflight()
+        print(json.dumps(_safe_payload({
+            "status": "PREFLIGHT_PASSED",
+            "worker_dispatch_performed": False,
+            "draft_creation_performed": False,
+            **report,
+        }), ensure_ascii=False, indent=2))
+        return 0
+    finally:
+        lock_path.unlink(missing_ok=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run and recover the complete two-account WeChat draft workflow."
@@ -1105,12 +1123,20 @@ def main() -> int:
     parser.add_argument("--resume-run", default=None, help="Exact autonomous controller run directory.")
     parser.add_argument("--reconcile-seconds", type=int, default=45,
                         help="Maximum bounded reconciliation window per pending Worker Job.")
+    parser.add_argument(
+        "--preflight-only", action="store_true",
+        help="Verify Python, Edge, both account sessions, collections and Bridge without dispatching Workers.",
+    )
     args = parser.parse_args()
     if args.reconcile_seconds < 0 or args.reconcile_seconds > 900:
         parser.error("--reconcile-seconds must be between 0 and 900.")
+    if args.preflight_only and args.resume_run:
+        parser.error("--preflight-only cannot be combined with --resume-run.")
     resume = Path(args.resume_run).expanduser() if args.resume_run else None
     os.chdir(ROOT)
     try:
+        if args.preflight_only:
+            return _run_preflight_only()
         return run_controller(resume, args.reconcile_seconds)
     except Exception as exc:
         print(f"[Autonomous Controller] {type(exc).__name__}: {_redact_text(str(exc))}", file=sys.stderr)
