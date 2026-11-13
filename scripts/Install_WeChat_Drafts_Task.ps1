@@ -5,55 +5,21 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$ConfigDir = Join-Path $RepoRoot "config"
-$RuntimeConfig = Join-Path $ConfigDir "windows_runtime.json"
+$RuntimeConfig = Join-Path $RepoRoot "config\windows_runtime.json"
+$Initializer = Join-Path $PSScriptRoot "Initialize_WeChat_Drafts.ps1"
 $TaskName = "WeChat_Drafts_Autonomous_0100"
 $Runner = Join-Path $PSScriptRoot "Run_WeChat_Drafts.ps1"
 
-if (-not $PythonExe) {
-    if ($env:WECHAT_PYTHON_EXE) {
-        $PythonExe = $env:WECHAT_PYTHON_EXE
-    } else {
-        $PythonCommand = Get-Command python -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($PythonCommand) { $PythonExe = $PythonCommand.Source }
-    }
+if (-not (Test-Path -LiteralPath $Initializer -PathType Leaf)) {
+    throw "Runtime initializer is missing: $Initializer"
 }
-if (-not $PythonExe -or -not (Test-Path -LiteralPath $PythonExe -PathType Leaf)) {
-    throw "Python was not found. Re-run with -PythonExe 'D:\path\to\python.exe'."
+# Reuse the same runtime validation as manual launch, then install the task only
+# because this installer was explicitly invoked by the operator.
+& $Initializer -PythonExe $PythonExe -OpenCodeExe $OpenCodeExe
+if (-not (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf)) {
+    throw "Runtime initialization did not produce: $RuntimeConfig"
 }
-
-$VersionText = (& $PythonExe --version 2>&1 | Out-String).Trim()
-if ($LASTEXITCODE -ne 0) { throw "Cannot execute Python: $VersionText" }
-$VersionMatch = [regex]::Match($VersionText, "(\d+)\.(\d+)")
-if (-not $VersionMatch.Success -or
-    [int]$VersionMatch.Groups[1].Value -lt 3 -or
-    ([int]$VersionMatch.Groups[1].Value -eq 3 -and [int]$VersionMatch.Groups[2].Value -lt 10)) {
-    throw "Python 3.10 or newer is required. Detected: $VersionText"
-}
-
-if (-not $OpenCodeExe) {
-    if ($env:OPENCODE_CLI_PATH) {
-        $OpenCodeExe = $env:OPENCODE_CLI_PATH
-    } else {
-        $OpenCodeCommand = Get-Command opencode -CommandType Application -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-        if ($OpenCodeCommand) { $OpenCodeExe = $OpenCodeCommand.Source }
-    }
-}
-if (-not $OpenCodeExe -or -not (Test-Path -LiteralPath $OpenCodeExe -PathType Leaf)) {
-    throw "OpenCode CLI was not found. Re-run with -OpenCodeExe 'C:\path\to\opencode.exe' or set OPENCODE_CLI_PATH."
-}
-
-New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
-$Runtime = [ordered]@{
-    python_executable = (Resolve-Path -LiteralPath $PythonExe).Path
-    python_version = $VersionText
-    opencode_cli_path = (Resolve-Path -LiteralPath $OpenCodeExe).Path
-    installed_at = (Get-Date).ToString("o")
-    project_root = $RepoRoot
-}
-$Runtime | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $RuntimeConfig -Encoding UTF8
+$Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
 
 $PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 $Arguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $Runner + '" -Mode scheduled'
@@ -74,8 +40,8 @@ if ($LegacyDailyTask) {
     Disable-ScheduledTask -TaskName $LegacyDailyTaskName | Out-Null
     Write-Host "Disabled legacy duplicate task: $LegacyDailyTaskName" -ForegroundColor Yellow
 }
-Write-Host "Configured Python: $PythonExe" -ForegroundColor Green
-Write-Host "Configured OpenCode CLI: $OpenCodeExe" -ForegroundColor Green
+Write-Host "Configured Python: $($Runtime.python_executable) ($($Runtime.python_version))" -ForegroundColor Green
+Write-Host "Configured OpenCode CLI: $($Runtime.opencode_cli_path) ($($Runtime.opencode_cli_version))" -ForegroundColor Green
 Write-Host "Registered task: $TaskName (daily 01:00, current user interactive session)." -ForegroundColor Green
 Write-Host "Screen lock is fine while the user remains signed in. A fully signed-out user session is not supported."
 Write-Host "This script changes only the new WeChat_Drafts_Autonomous_0100 task; existing tasks are untouched."
