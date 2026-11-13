@@ -155,6 +155,29 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["input_signature"], "input-sha")
             self.assertEqual(record["state"], "running")
 
+    def test_process_creation_failure_returns_a_durable_terminal_job(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \
+                 patch.object(cli.subprocess, "Popen", side_effect=OSError("executable cannot start")):
+                started = client.start_worker(
+                    raw_root=str(root), role="writer", task="Do not execute",
+                    model_id="kimi-k3", worker_slot="writer_slot_1",
+                )
+
+            self.assertTrue(started["job_id"].startswith("cli-"))
+            self.assertEqual(started["state"], "failed")
+            self.assertTrue(started["start_failed"])
+            paths = client._job_paths(root, started["job_id"])
+            record = json.loads(paths["record"].read_text(encoding="utf-8"))
+            self.assertEqual(record["state"], "failed")
+            self.assertTrue(record["start_failed"])
+            self.assertEqual(record["pid"], None)
+            self.assertFalse(client._processes)
+
     def test_start_worker_rejects_unimplemented_session_reuse_instead_of_ignoring_it(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
