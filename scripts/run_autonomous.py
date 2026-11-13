@@ -195,7 +195,7 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
     """Verify both persistent Edge profiles are already authenticated before expensive work."""
     try:
         from playwright.sync_api import sync_playwright
-        from scripts.browser_control import AUTH_MARKERS, _start_context, needs_human, page_probe
+        from scripts.browser_control import _start_context, page_probe, classify_auth_state, _read_configured_account_identity
     except ImportError as exc:
         raise RuntimeError(
             "Playwright/browser-control runtime is unavailable; cannot verify both WeChat sessions."
@@ -210,6 +210,7 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
         raise RuntimeError("config/browser.json must define selectors.account_name for account preflight.")
 
     statuses: dict[str, str] = {}
+    failures: list[str] = []
     with sync_playwright() as playwright:
         for account_key, details in account_report.items():
             context = None
@@ -220,39 +221,33 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                 page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(1200)
                 snapshot = page_probe(page)
-                current_url = str(snapshot.get("url") or "")
-                body_text = str(snapshot.get("bodyText") or "")
-                has_auth_challenge = any(
-                    marker.casefold() in body_text.casefold() for marker in AUTH_MARKERS
+                observed_name, identity_error = _read_configured_account_identity(
+                    page, account_selector
                 )
-                has_authenticated_home = "token=" in current_url or "/cgi-bin/home" in current_url
-                if needs_human(snapshot) or has_auth_challenge or not has_authenticated_home:
-                    raise RuntimeError(
-                        f"WeChat session for {account_key} is not positively authenticated. "
-                        "Complete QR/2FA verification first with scripts/browser_control.py status --headed."
-                    )
-                account_locator = page.locator(account_selector)
-                if account_locator.count() != 1 or not account_locator.is_visible():
-                    raise RuntimeError(
-                        f"Account identity selector must match exactly one visible element for {account_key}."
-                    )
-                observed_name = account_locator.evaluate(
-                    "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+                auth_state, auth_reason = classify_auth_state(
+                    snapshot,
+                    expected_account=str(details.get("label") or ""),
+                    observed_account=observed_name,
                 )
-                from scripts.browser_control import verify_account_identity
-                verify_account_identity(str(details.get("label") or ""), str(observed_name or ""))
+                if auth_state != "authenticated":
+                    detail = identity_error or auth_reason
+                    raise RuntimeError(
+                        f"WeChat session is not authenticated for the configured account "
+                        f"(state={auth_state}, reason={detail})."
+                    )
                 statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
             except Exception as exc:
-                raise RuntimeError(
-                    f"WeChat session preflight failed for {account_key}: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
+                error = f"{type(exc).__name__}: {exc}"
+                statuses[account_key] = "SESSION_PREFLIGHT_FAILED"
+                failures.append(f"{account_key}: {error}")
             finally:
                 if context is not None:
                     try:
                         context.close()
                     except Exception:
                         pass
+    if failures:
+        raise RuntimeError("WeChat session preflight failed: " + " | ".join(failures))
     return statuses
 
 
@@ -370,10 +365,11 @@ def _preflight() -> dict[str, Any]:
     try:
         from scripts import worker_orchestrator
         if not worker_orchestrator.HAS_OPENCODE:
-            raise RuntimeError("OpenCode Go Bridge worker core is not importable.")
+            raise RuntimeError("OpenCode CLI executable was not found.")
+        cli_runtime = worker_orchestrator.core.preflight(ROOT)
         snapshot, policy, routes = worker_orchestrator._load_runtime_model_routes(str(ROOT))
     except Exception as exc:
-        raise RuntimeError(f"OpenCode Bridge/model preflight failed: {exc}") from exc
+        raise RuntimeError(f"OpenCode CLI/model preflight failed: {exc}") from exc
     if bool(policy.get("allow_over_limit", False)) or bool(policy.get("paid_fallback_enabled", False)):
         raise RuntimeError("Model policy allows over-limit or paid fallback; autonomous draft run is fail-closed.")
     roles_policy = policy.get("roles", {}) if isinstance(policy.get("roles"), dict) else {}
@@ -394,7 +390,6 @@ def _preflight() -> dict[str, Any]:
     except importlib.metadata.PackageNotFoundError:
         playwright_version = None
 
-    bridge_module = getattr(worker_orchestrator.core, "__file__", None)
     return {
         "project_root": str(ROOT),
         "runtime": {
@@ -403,13 +398,13 @@ def _preflight() -> dict[str, Any]:
             "platform": platform.platform(),
             "playwright_version": playwright_version,
             "edge": edge_runtime,
-            "opencode_bridge_dir_env": os.environ.get("OPENCODE_GO_BRIDGE_DIR"),
-            "opencode_bridge_module": str(Path(bridge_module).resolve()) if bridge_module else None,
+            "worker_engine": "opencode_cli",
+            "opencode_cli": cli_runtime,
         },
         "accounts": account_report,
         "collection_assets": collection_assets,
         "wechat_sessions": session_statuses,
-        "bridge_available": True,
+        "opencode_cli_available": True,
         "model_catalog_source": snapshot.source,
         "model_catalog_sha256": snapshot.snapshot_sha256,
         "model_order": {
@@ -1105,7 +1100,7 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
 
 
 def _run_preflight_only() -> int:
-    """Verify local runtime, both accounts, collections and Bridge without dispatching Workers."""
+    """Verify local runtime, both accounts, collections and OpenCode CLI without dispatching Workers."""
     root = _controller_root()
     root.mkdir(parents=True, exist_ok=True)
     lock_path = _acquire_lock(root)
@@ -1135,7 +1130,7 @@ def main() -> int:
                         help="Maximum bounded reconciliation window per pending Worker Job.")
     parser.add_argument(
         "--preflight-only", action="store_true",
-        help="Verify Python, Edge, both account sessions, collections and Bridge without dispatching Workers.",
+        help="Verify Python, Edge, both account sessions, collections and OpenCode CLI without dispatching Workers.",
     )
     args = parser.parse_args()
     if args.reconcile_seconds < 0 or args.reconcile_seconds > 900:
