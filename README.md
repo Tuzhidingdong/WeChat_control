@@ -39,13 +39,13 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_daily.py --prepare-only
    ```
 
-5. For the complete two-account draft workflow, use the autonomous controller after the local configuration, browser profiles and OpenCode Go bridge are ready:
+5. For the complete two-account draft workflow, use the autonomous controller after the local configuration, browser profiles and OpenCode CLI/OpenCode Go authentication are ready:
 
    ```powershell
    python scripts/run_autonomous.py
    ```
 
-   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, both authenticated account profiles, all seven collection mappings, profile-card assets and Bridge without starting Workers or creating drafts:
+   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, both authenticated account profiles, all seven collection mappings, profile-card assets and OpenCode CLI without starting Workers or creating drafts:
 
    ```powershell
    python scripts/run_autonomous.py --preflight-only
@@ -57,7 +57,17 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 
    The older run_daily.py and run_dual_account_pipeline.py draft commands remain available for compatibility and single-account diagnosis. They are not the recommended autonomous entry point.
 
-6. Configure the OpenCode Go bridge location through the environment variable OPENCODE_GO_BRIDGE_DIR when the bridge module is not already importable by Python. Do not hard-code machine-specific bridge paths in repository scripts.
+6. Install the Windows launcher and daily scheduler once from PowerShell:
+
+   ```powershell
+   .\scripts\Install_WeChat_Drafts_Task.ps1 -PythonExe "D:\Anaconda\python.exe"
+   ```
+
+   The installer discovers OpenCode CLI on PATH, saves the local executable paths in the ignored `config/windows_runtime.json`, and registers only `WeChat_Drafts_Autonomous_0100` at 01:00 local time. If OpenCode is not on PATH, pass `-OpenCodeExe "C:\path\to\opencode.exe"`.
+
+   After installation, double-click `Run_WeChat_Drafts.bat` for a manual run. Otherwise Windows starts the same controller every day at 01:00. The scheduled task runs in the current user's interactive session; the screen may be locked, but the user must remain signed in. Use `scripts/Uninstall_WeChat_Drafts_Task.ps1` to remove only the new task.
+
+   On failure, inspect `logs/launcher/latest_error.txt` and double-click `Collect_Last_Error.bat` to create a sanitized diagnostic ZIP. Raw Worker prompts/events, credentials, cookies and browser profiles are excluded. The old daily task `WeChat_Daily_Draft_Automation`, when present, is disabled by the installer to prevent duplicate 01:00 runs; the unrelated weekly analytics task is untouched.
 
 5. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
 
@@ -100,7 +110,7 @@ Keep `allow_api_publish`, `allow_api_mass_send`, `allow_scheduled_publish`, and 
 
 Existing Translator/Writer/Reviewer Worker calls use the shared OpenCode Go model catalogue and router. The catalogue refreshes once per process/project run and falls back to the last valid snapshot if the API is unavailable. Eligible free models are tried first; paid fallback remains disabled until exact model IDs and per-task cost ceilings are explicitly configured in the local, gitignored config/opencode_models_policy.json. The academic Translator runs before the Slot 1 Writer, saves hash-checked paragraph chunks and a full translation manifest, and requires a translation Reviewer PASS. Model usage is recorded in data/runtime/opencode/model_usage.jsonl.
 
-Set OPENCODE_GO_BRIDGE_DIR if needed. See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
+The Python Controller launches each restricted Worker directly with OpenCode CLI in standalone mode. No Antigravity MCP host or custom Worker Bridge service is required. See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
 
 ## Tests
 
