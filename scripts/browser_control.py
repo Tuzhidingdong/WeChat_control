@@ -496,21 +496,16 @@ def _guard_navigation(page, selectors: dict) -> None:
 
 
 def _human_fallback(pw, context, page, profile: Path, no_interactive: bool):
+    """Never convert an ordinary headless task into an implicit login window."""
+    del pw, profile, no_interactive
     snapshot = page_probe(page)
     if not needs_human(snapshot):
         return context, page, False
-    context.close()
-    if no_interactive or not sys.stdin.isatty():
-        return None, None, True
-    print("Login or human verification required. The headless context is closed.")
-    print("Complete the QR/2FA challenge manually in the headed window; no verification is automated.")
-    context = _start_context(pw, profile, headless=False)
-    page = context.pages[0] if context.pages else context.new_page()
-    page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
-    input("After manual verification, press Enter to re-check the same profile...")
-    page.reload(wait_until="domcontentloaded", timeout=45000)
-    page.wait_for_timeout(1200)
-    return context, page, needs_human(page_probe(page))
+    try:
+        context.close()
+    except Exception:
+        pass
+    return None, None, True
 
 
 def run_status(
@@ -837,7 +832,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 used_headed_fallback = True
                 if blocked:
                     print(json.dumps({"status":"human_verification_required","profile":str(profile),
-                                      "action":"complete QR/2FA in headed mode and rerun the draft command"},
+                                      "action":"SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization."},
                                      ensure_ascii=False,indent=2))
                     return 3
                 # Do not continue after a mode switch without a fresh editor snapshot.
@@ -1060,7 +1055,7 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                     print(json.dumps({
                         "status": "human_verification_required",
                         "account": account_key,
-                        "action": "Run interactively with --headed and complete verification."
+                        "action": "No QR/login window was opened. Reinitialization requires separate explicit user authorization."
                     }, ensure_ascii=False, indent=2))
                     return 3
                 else:
