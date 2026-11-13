@@ -165,7 +165,7 @@ def _acquire_lock(run_dir: Path):
     raise RuntimeError("Unable to acquire the controller process lease.")
 
 
-def _preflight_browser_runtime() -> None:
+def _preflight_browser_runtime() -> dict[str, str | None]:
     """Verify Playwright can launch the configured Microsoft Edge channel before any Worker work."""
     try:
         from playwright.sync_api import sync_playwright
