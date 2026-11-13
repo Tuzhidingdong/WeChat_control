@@ -322,7 +322,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
             paths["events"].write_text(
-                json.dumps({"type": "error", "error": {"message": "provider timeout"}}) + "\\n",
+                json.dumps({"type": "error", "error": {"message": "provider timeout"}}) + "\n",
                 encoding="utf-8",
             )
             paths["record"].write_text(json.dumps({
@@ -413,7 +413,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
             paths["events"].write_text(
-                json.dumps({"type": "text", "part": {"text": "partial JSONL fragment"}}) + "\\n",
+                json.dumps({"type": "text", "part": {"text": "partial JSONL fragment"}}) + "\n",
                 encoding="utf-8",
             )
             paths["record"].write_text(json.dumps({
