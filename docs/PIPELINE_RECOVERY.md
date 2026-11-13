@@ -6,6 +6,8 @@ Before any Worker dispatch, the controller writes `preflight.json` under the aut
 
 This report is the source of truth for the environment used by a particular run. Do not infer the Python or Playwright version from another project or install a second Python environment merely because a different machine path appears in an old note.
 
+The current multi-article draft transport reuses the authenticated Edge session and submits through the in-page `/cgi-bin/operate_appmsg` request. Official WeChat AppID/AppSecret values are not prerequisites for this browser transport; account publish, scheduled-publish and mass-send permissions remain disabled.
+
 ## Purpose and guarantee boundary
 
 The daily draft workflow uses an explicit, account-scoped run directory and hash-verified checkpoints. A restart must identify the exact run with `--resume-run`; the program must never guess the latest run or mix two Official Accounts.
