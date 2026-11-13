@@ -10,6 +10,39 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Diagnose Python syntax before compile
+        if: always()
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import py_compile
+
+          roots = (Path("scripts"), Path("tests"))
+          failures = []
+          checked = 0
+          for root in roots:
+              for path in sorted(root.rglob("*.py")):
+                  checked += 1
+                  try:
+                      py_compile.compile(str(path), doraise=True)
+                  except py_compile.PyCompileError as exc:
+                      failures.append(str(exc))
+          report = Path("compile-diagnostics.txt")
+          report.write_text(
+              f"Checked Python files: {checked}\\n"
+              + ("\\n".join(failures) if failures else "No syntax errors detected.")
+              + "\\n",
+              encoding="utf-8",
+          )
+          print(report.read_text(encoding="utf-8"))
+          PY
+      - name: Upload compile diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compile-diagnostics
+          path: compile-diagnostics.txt
+          if-no-files-found: error
       - name: Compile
         run: python -m compileall -q scripts tests
   unit-tests:
