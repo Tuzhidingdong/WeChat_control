@@ -17,6 +17,9 @@ permissions:
   - action: "list"
     resource: "*"
     effect: allow
+  - action: "external_directory"
+    resource: "*"
+    effect: deny
   - action: "read"
     resource: "config/accounts.json"
     effect: deny
