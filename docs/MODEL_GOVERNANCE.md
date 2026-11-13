@@ -95,7 +95,7 @@ Still to implement:
 
 ## OpenCode CLI execution
 
-The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. The CLI uses the already-authenticated `opencode-go` provider account; it does not require Antigravity, an MCP host, or the legacy `opencode_go_worker_core` bridge module.
+The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. The CLI uses the locally configured `opencode-go` provider credentials; `opencode auth list --format json` confirms that credentials are configured, but does not prove that a live inference request will authenticate. The first actual Worker request is the live authentication check. No Antigravity, MCP host or legacy `opencode_go_worker_core` bridge module is required.
 
 The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Windows launcher stores the resolved executable path in the ignored local `config/windows_runtime.json`. Model IDs from the Go catalogue are passed to OpenCode as `opencode-go/<model-id>`.
 
