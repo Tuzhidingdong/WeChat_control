@@ -181,16 +181,16 @@ Account states are independent. A failed account remains `RECOVERY_REQUIRED`; a 
 
 The Controller preflight validates local account/browser/collection configuration, both accounts' seven album mappings and native profile-card assets, profile directories, Playwright + Microsoft Edge launchability, both persistent WeChat sessions (no QR/2FA challenge) and their configured account identities, model routes and the free-only policy. The proven draft transport uses the authenticated Edge session and in-page `/cgi-bin/operate_appmsg`; official AppID/AppSecret environment variables are not prerequisites for this transport. The editor checks the account identity again before changing collection selections.
 
-The Controller is draft-only. It does not call publish, scheduled-dispatch, scheduler, or mass-send code. No operating-system scheduled task is installed.
+The Controller is draft-only. It does not call publish, scheduled-dispatch, scheduler, or mass-send code. Windows Task Scheduler can start the same controller daily at 01:00 through the independent launcher; the task is installed explicitly by the Windows setup script.
 
 ## Atomic Worker artifact handoff
 
-Translator and Writer file handoff uses `scripts/worker_artifacts.py`:
+Translator and Writer result handoff uses `scripts/worker_artifacts.py`:
 
-1. The Worker writes the complete content to a separate staging path.
-2. Only after the staging write completes, it writes a ready JSON marker bound to protocol version, role, model ID and exact input signature.
-3. Python validates the marker and UTF-8 content, copies the bytes to the final output through a temporary file plus atomic replace, and writes a SHA-256 receipt.
-4. Python creates the staging file and ready marker after receiving the CLI final response. It snapshots the exact bytes, stores the SHA-256 receipt and tracks the local CLI Job ID, PID and Session ID separately.
+1. A restricted OpenCode CLI Worker returns the complete deliverable as its final response. It does not write files or execute shell commands.
+2. The Python CLI adapter writes the response to a separate staging path and creates a ready JSON marker bound to protocol version, role, model ID and exact input signature.
+3. Python validates the marker and UTF-8 content, snapshots bytes to the final output through a temporary file plus atomic replace, and writes a SHA-256 receipt.
+4. The local CLI Job record preserves the process PID, OpenCode Session ID, terminal state, usage and result hash. The controller reconciles that local Job rather than querying a Bridge service.
 5. The global `data/runtime/opencode/pending_worker_jobs.jsonl` index allows the Controller to locate receipts even when translation artifacts live beside the paper package outside `data/daily_runs/`.
 
-Never treat a file's mere existence, a PASS message, or a local artifact-ready state as proof that the remote Job completed. The final Reviewer still requires an actual completed remote job and a valid report.
+Never treat a file's mere existence, a PASS message, or a local artifact-ready state as proof that the remote Job completed. The final Reviewer still requires a completed local CLI Job and a valid report.
