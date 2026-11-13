@@ -1112,8 +1112,8 @@ def _run_preflight_only() -> int:
             **report,
         })
         report_path = root / "preflight_last.json"
-        _atomic_json(report_path, payload)
         payload["report_path"] = str(report_path)
+        _atomic_json(report_path, payload)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
     finally:
