@@ -284,61 +284,84 @@ class AutonomousControllerTests(unittest.TestCase):
         from scripts.run_autonomous import _preflight_wechat_sessions
 
         opened = []
+
         class Locator:
+            def __init__(self, value):
+                self.value = value
             def count(self):
                 return 1
             def is_visible(self):
                 return True
             def evaluate(self, _script):
                 return self.value
-            value = "国科低碳视界"
+
         class Page:
+            def __init__(self, account_name):
+                self.account_name = account_name
             def goto(self, *_args, **_kwargs):
                 pass
             def wait_for_timeout(self, *_args):
                 pass
             def locator(self, _selector):
-                return Locator()
+                return Locator(self.account_name)
+
         class Context:
-            pages = [Page()]
+            def __init__(self, account_name):
+                self.pages = [Page(account_name)]
             def close(self):
                 pass
+
         def start_context(_playwright, profile, headless):
             opened.append((str(profile), headless))
-            return Context()
+            account_name = "国科低碳视界" if str(profile).endswith("/a") else "成核生长"
+            return Context(account_name)
+
         fake_browser_control = types.ModuleType("scripts.browser_control")
         fake_browser_control.AUTH_MARKERS = ("请重新登录", "扫码登录")
         fake_browser_control._start_context = start_context
         fake_browser_control.needs_human = lambda _snapshot: False
-        fake_browser_control.page_probe = lambda _page: {"url": "https://mp.weixin.qq.com/cgi-bin/home"}
+        fake_browser_control.page_probe = lambda _page: {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home"
+        }
         fake_browser_control.verify_account_identity = lambda expected, observed: (
             None if expected == observed else (_ for _ in ()).throw(RuntimeError("account mismatch"))
         )
+
         with tempfile.TemporaryDirectory() as config_temp:
-            config_path = Path(config_temp) / "browser.json"
-            config_path.write_text(json.dumps({
+            config_path = Path(config_temp) / "config"
+            config_path.mkdir()
+            (config_path / "browser.json").write_text(json.dumps({
                 "selectors": {"account_name": "[data-account-name]"}
             }), encoding="utf-8")
+
             class Runtime:
-            pass
-        class Manager:
-            def __enter__(self):
-                return Runtime()
-            def __exit__(self, *_args):
-                return False
-        fake_sync = types.ModuleType("playwright.sync_api")
-        fake_sync.sync_playwright = lambda: Manager()
-        fake_package = types.ModuleType("playwright")
-        fake_package.__path__ = []
+                pass
+
+            class Manager:
+                def __enter__(self):
+                    return Runtime()
+                def __exit__(self, *_args):
+                    return False
+
+            fake_sync = types.ModuleType("playwright.sync_api")
+            fake_sync.sync_playwright = lambda: Manager()
+            fake_package = types.ModuleType("playwright")
+            fake_package.__path__ = []
+
             with patch("scripts.run_autonomous.ROOT", Path(config_temp)), patch.dict(sys.modules, {
                 "playwright": fake_package,
                 "playwright.sync_api": fake_sync,
                 "scripts.browser_control": fake_browser_control,
             }):
                 statuses = _preflight_wechat_sessions({
-                    "account_a": {"profile_dir": "/profiles/a", "label": "国科低碳视界"},
-                    "account_b": {"profile_dir": "/profiles/b", "label": "国科低碳视界"},
+                    "account_a": {
+                        "profile_dir": "/profiles/a", "label": "国科低碳视界"
+                    },
+                    "account_b": {
+                        "profile_dir": "/profiles/b", "label": "成核生长"
+                    },
                 })
+
         self.assertEqual(statuses, {
             "account_a": "SESSION_READY_ACCOUNT_VERIFIED",
             "account_b": "SESSION_READY_ACCOUNT_VERIFIED",
