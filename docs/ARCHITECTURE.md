@@ -6,7 +6,7 @@ The repository contains two generations of workflow: a newer feed-first article/
 
 ~~~mermaid
 flowchart TD
-    A["Daily Pipeline Orchestrator"] --> MG["OpenCode Model Governance<br/>live catalogue / stale cache / free-first / cost guard / usage"]
+    A["Python Controller"] --> CLI["OpenCode CLI subprocess<br/>standalone / JSONL / local Job + PID + Session"]\n    CLI --> GO["OpenCode Go<br/>model inference provider"]\n    A --> MG["OpenCode Model Governance<br/>live catalogue / stale cache / free-first / cost guard / usage"]
     A --> B["Source discovery / topic selection"]
     B --> C{"Content route"}
     C -->|"News / tools / policy"| D["Source evidence package"]
@@ -14,7 +14,7 @@ flowchart TD
     E --> F["Original PDF + source metadata"]
     F --> G["LiteraturePdfExtractor / PyMuPDF<br/>text, figures, captions, subpanels"]
     G --> H["Paper Evidence Package"]
-    H --> I["OpenCode Go Translator Worker<br/>section/chunk full-text translation"]
+    H --> I["OpenCode CLI Translator Worker<br/>OpenCode Go model / section/chunk full-text translation"]
     I --> J["Translation QA<br/>deterministic checks + Reviewer"]
     J --> K["Complete Translation Package"]
     D --> L["Editorial Writer"]
@@ -28,7 +28,7 @@ flowchart TD
     P --> Q["Draft ledger and verification"]
 ~~~
 
-This is the target architecture. This PR branch now wires the independent paragraph/chunk Translator Worker and translation quality gate into the legacy academic deep-read flow. The full run/account/article state machine, section-heading mapping and real-paper qualification remain staged work.
+This is the target architecture. Windows Task Scheduler or a double-click BAT starts the Python Controller; the Controller invokes OpenCode CLI directly. No Antigravity process, MCP host or custom Worker Bridge service is required. This PR branch now wires the independent paragraph/chunk Translator Worker and translation quality gate into the legacy academic deep-read flow. The full run/account/article state machine, section-heading mapping and real-paper qualification remain staged work.
 
 ## Design boundaries
 
@@ -36,7 +36,7 @@ This is the target architecture. This PR branch now wires the independent paragr
 - **Pipeline Orchestrator:** owns run state, per-paper checkpoints, bounded retries, fault classification, fallback policy, partial success, topic replacement, and draft idempotency/ambiguity handling.
 - **Research Engine — deterministic acquisition:** retains DOI resolution, journal allowlists, OA checks, publisher endpoints, institutional WebVPN access, PDF signature validation, raw-PDF preservation, and source metadata.
 - **Research Engine — deterministic extraction:** retains PyMuPDF parsing, page/text-block extraction, figure geometry inference, composite figure export, caption matching, subpanel inventory, and evidence links. LLMs must not replace these extraction algorithms.
-- **Research Engine — semantic translation:** a separate OpenCode Go Translator Worker translates the complete extracted paper section by section. Chunk outputs, hashes, source mapping, model/task identity, attempts, and QC results are saved independently of article writing.
+- **Research Engine — semantic translation:** a separate read-only OpenCode CLI Translator Worker, using OpenCode Go models, translates the complete extracted paper section by section. Chunk outputs, hashes, source mapping, model/task identity, attempts, and QC results are saved independently of article writing.
 - **Editorial Engine:** Writer creates original Chinese WeChat content from the Paper Evidence Package and a QC-passed Full Translation Package. Reviewer checks grounding, scientific accuracy, content safety, length, and formatting.
 - **Deterministic formatting and validation:** renderers, typesetters, preflight checks, figure/caption assertions, and WeChat request builders remain code-owned responsibilities.
 - **Delivery:** draft creation is distinct from public publication or fan mass-send. Official API, browser automation, and the legacy internal multi-article adapter are separate adapters with account-specific permissions and idempotency handling.
