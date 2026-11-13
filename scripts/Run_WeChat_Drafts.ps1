@@ -12,7 +12,15 @@ New-Item -ItemType Directory -Force -Path $LogRoot | Out-Null
 try {
     $Runtime = $null
     if ($Mode -eq "collect") {
-        # Collection must still work when the runtime config itself is the failure.
+        # Use the configured interpreter when possible, but do not let a malformed
+        # runtime config prevent the operator from collecting failure diagnostics.
+        try {
+            if (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf) {
+                $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+            }
+        } catch {
+            $Runtime = $null
+        }
         $Python = if ($Runtime -and $Runtime.python_executable) {
             [string]$Runtime.python_executable
         } else {
