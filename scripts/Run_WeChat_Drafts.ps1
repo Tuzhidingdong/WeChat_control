@@ -10,25 +10,39 @@ $RuntimeConfig = Join-Path $RepoRoot "config\windows_runtime.json"
 New-Item -ItemType Directory -Force -Path $LogRoot | Out-Null
 
 try {
-    if (-not (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf)) {
-        throw "Windows runtime is not configured. Run scripts\Install_WeChat_Drafts_Task.ps1 once."
-    }
-    $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
-    $Python = [string]$Runtime.python_executable
-    if (-not $Python -or -not (Test-Path -LiteralPath $Python -PathType Leaf)) {
-        throw "Configured Python executable is missing: $Python"
-    }
-    if ($Runtime.opencode_cli_path) {
-        $OpenCode = [string]$Runtime.opencode_cli_path
-        if (-not (Test-Path -LiteralPath $OpenCode -PathType Leaf)) {
-            throw "Configured OpenCode CLI executable is missing: $OpenCode"
-        }
-        $env:OPENCODE_CLI_PATH = $OpenCode
+    $Runtime = $null
+    if (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf) {
+        $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
     }
 
     if ($Mode -eq "collect") {
+        # Collection must still work when the runtime config itself is the failure.
+        $Python = if ($Runtime -and $Runtime.python_executable) {
+            [string]$Runtime.python_executable
+        } else {
+            $PythonCommand = Get-Command python -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($PythonCommand) { $PythonCommand.Source } else { "" }
+        }
+        if (-not $Python -or -not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+            throw "Python was not found to build the diagnostic bundle. Restore Python or set it on PATH."
+        }
         & $Python -X utf8 (Join-Path $PSScriptRoot "collect_failure_bundle.py")
     } else {
+        if (-not $Runtime) {
+            throw "Windows runtime is not configured. Run scripts\Install_WeChat_Drafts_Task.ps1 once."
+        }
+        $Python = [string]$Runtime.python_executable
+        if (-not $Python -or -not (Test-Path -LiteralPath $Python -PathType Leaf)) {
+            throw "Configured Python executable is missing: $Python"
+        }
+        if ($Runtime.opencode_cli_path) {
+            $OpenCode = [string]$Runtime.opencode_cli_path
+            if (-not (Test-Path -LiteralPath $OpenCode -PathType Leaf)) {
+                throw "Configured OpenCode CLI executable is missing: $OpenCode"
+            }
+            $env:OPENCODE_CLI_PATH = $OpenCode
+        }
         & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") --mode $Mode
     }
     $Code = $LASTEXITCODE
