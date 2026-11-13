@@ -230,6 +230,16 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(started["state"], "running")
             self.assertTrue(started["job_id"].startswith("cli-"))
             self.assertEqual(captured["kwargs"]["cwd"], str(root))
+            environment = captured["kwargs"]["env"]
+            self.assertEqual(environment["PWD"], str(root))
+            enforced_config = json.loads(environment["OPENCODE_CONFIG_CONTENT"])
+            self.assertEqual(
+                enforced_config["permissions"],
+                [
+                    {"action": action, "resource": resource, "effect": effect}
+                    for action, resource, effect in cli._EXPECTED_AGENT_RULES
+                ],
+            )
             command = captured["command"]
             self.assertIn("--standalone", command)
             self.assertIn("--format", command)
