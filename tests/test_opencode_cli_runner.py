@@ -46,7 +46,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
 
             self.assertEqual(report["version"], "2.2.5")
             self.assertEqual(report["provider"], "opencode-go")
-            self.assertTrue(report["provider_authenticated"])
+            self.assertTrue(report["provider_auth_configured"])
+            self.assertFalse(report["provider_auth_live_verified"])
             self.assertTrue(report["standalone"])
             self.assertEqual([item[0] for item in calls], [
                 ["--version"], ["run", "--help"], ["auth", "list", "--format", "json"]
@@ -85,6 +86,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
 
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_process_start_token", return_value="test:123"), \
                  patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \
                  patch.object(cli.subprocess, "Popen", side_effect=fake_popen):
                 started = client.start_worker(
@@ -115,6 +117,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 .read_text(encoding="utf-8")
             )
             self.assertEqual(record["pid"], 45123)
+            self.assertEqual(record["process_start_token"], "test:123")
             self.assertEqual(record["input_signature"], "input-sha")
             self.assertEqual(record["state"], "running")
 
@@ -150,6 +153,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(result["usage"]["input_tokens"], 120)
         self.assertEqual(result["usage"]["cache_read_tokens"], 1000)
         self.assertEqual(result["usage"]["cost_usd"], 0.0012)
+        self.assertEqual(capture.call_args.args[1], ["session", "export", "ses_example"])
         self.assertEqual(capture.call_args.kwargs["cwd"], Path("/project"))
 
     def test_usage_prefers_step_finish_to_aggregate_result(self):
@@ -170,7 +174,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(usage["cache_read_tokens"], 50)
         self.assertEqual(usage["cost_usd"], 0.01)
 
-    def test_cancel_can_kill_a_recorded_worker_after_controller_restart(self):
+    def test_cancel_after_restart_requires_matching_process_creation_identity(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             client = cli.OpenCodeCLIClient()
@@ -178,15 +182,62 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
             paths["record"].write_text(json.dumps({
-                "job_id": job_id, "pid": 45123, "state": "running",
+                "job_id": job_id, "pid": 45123, "process_start_token": "test:old",
+                "state": "running",
             }), encoding="utf-8")
-            with patch.object(cli, "_pid_running", return_value=True), \
+            with patch.object(cli, "resolve_cli", return_value=None), \
+                 patch.object(cli, "_pid_running", return_value=True), \
+                 patch.object(cli, "_process_start_token", return_value="test:old"), \
                  patch.object(cli.os, "kill") as kill:
                 result = client.cancel_worker(job_id=job_id, raw_root=str(root))
             kill.assert_called_once_with(45123, 15)
             self.assertEqual(result["state"], "interrupted")
+            self.assertTrue(result["terminated"])
             record = json.loads(paths["record"].read_text(encoding="utf-8"))
             self.assertEqual(record["state"], "interrupted")
+
+    def test_cancel_never_kills_a_reused_pid_without_matching_creation_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = cli.OpenCodeCLIClient()
+            job_id = "cli-" + "b" * 32
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            paths["record"].write_text(json.dumps({
+                "job_id": job_id, "pid": 45123, "process_start_token": "test:old",
+                "state": "running",
+            }), encoding="utf-8")
+            with patch.object(cli, "resolve_cli", return_value=None), \
+                 patch.object(cli, "_pid_running", return_value=True), \
+                 patch.object(cli, "_process_start_token", return_value="test:new"), \
+                 patch.object(cli.os, "kill") as kill:
+                result = client.cancel_worker(job_id=job_id, raw_root=str(root))
+            kill.assert_not_called()
+            self.assertEqual(result["state"], "outcome_unknown")
+            self.assertFalse(result["terminated"])
+            record = json.loads(paths["record"].read_text(encoding="utf-8"))
+            self.assertEqual(record["state"], "outcome_unknown")
+
+    def test_job_result_falls_back_to_python_persisted_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = cli.OpenCodeCLIClient()
+            job_id = "cli-" + "c" * 32
+            final_path = root / "translator.md"
+            from scripts.worker_artifacts import worker_artifact_paths
+            staging = worker_artifact_paths(final_path)["staging"]
+            staging.parent.mkdir(parents=True, exist_ok=True)
+            staging.write_text("recovered final response", encoding="utf-8")
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            paths["record"].write_text(json.dumps({
+                "job_id": job_id, "state": "completed",
+                "artifact_path": str(final_path), "usage": {"output_tokens": 17},
+            }), encoding="utf-8")
+            result = client.job_result(job_id=job_id, raw_root=str(root))
+            self.assertEqual(result["result"], "recovered final response")
+            self.assertEqual(result["output"], "recovered final response")
+            self.assertEqual(result["usage"]["output_tokens"], 17)
 
     def test_session_export_does_not_store_user_prompt_in_result(self):
         payload = {
