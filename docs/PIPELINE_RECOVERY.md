@@ -140,7 +140,7 @@ Do not use `--accounts all` with `--resume-run`: one run belongs to one account.
 ## Remaining qualification limits
 
 - Unit tests and live Windows/Edge/OpenCode/WeChat qualification must run in the deployed local environment; a repository commit alone does not qualify real account behavior.
-- Local OpenCode CLI Job records must retain the exact PID, Session ID, input signature and process state. On restart, the controller reattaches to the recorded process/session; if completion cannot be proved, keep `outcome_unknown` and never dispatch a duplicate.
+- Local OpenCode CLI Job records retain the PID, OS process-creation token, Session ID, input signature and process state. After restart, the controller treats a PID as the same Worker only when its creation token still matches; a reused or unverifiable PID is never terminated. The controller then attempts session/event recovery and keeps the result `outcome_unknown` if completion cannot be proved; it must never dispatch a duplicate.
 - The source harvester is resumed from a persisted plan and completed source context. If the process stops before the harvester has returned and the source context was written, source acquisition must run again; deterministic DOI pinning across an interruption inside the harvester is a future enhancement.
 - Unknown WeChat draft creation outcomes still require operator reconciliation as described above.
 - Public album membership is not proven until publication and subsequent public-list verification.
