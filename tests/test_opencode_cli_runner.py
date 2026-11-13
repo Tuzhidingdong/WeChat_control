@@ -31,6 +31,11 @@ def _write_worker_agent(root: Path, rules=None) -> Path:
     return agent
 
 
+def _debug_config_entries(info):
+    """Mirror OpenCode debug config output: ordered Config.Entry documents."""
+    return [{"type": "document", "path": "<test-config>", "info": info}]
+
+
 def _write_cli_job_record(
     root: Path,
     *,
@@ -133,7 +138,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     )
                 if args == ["debug", "config"]:
                     return subprocess.CompletedProcess(
-                        args, 0, json.dumps(cli._worker_permission_config()), ""
+                        args, 0, json.dumps(_debug_config_entries(cli._worker_permission_config())), ""
                     )
                 raise AssertionError(f"Unexpected CLI call: {args}")
 
@@ -150,7 +155,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 ["--version"], ["run", "--help"], ["session", "--help"],
                 ["auth", "list", "--format", "json"], ["debug", "config"]
             ])
-            self.assertEqual(calls[-1][1], root)
+            self.assertEqual(Path(calls[-1][1]).resolve(), root.resolve())
 
     def test_preflight_verifies_resolved_read_only_permissions_without_logging_config(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -169,10 +174,10 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 if args == ["auth", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
                 if args == ["debug", "config"]:
-                    self.assertEqual(cwd, root)
+                    self.assertEqual(Path(cwd).resolve(), root.resolve())
                     supplied = json.loads(extra_env["OPENCODE_CONFIG_CONTENT"])
                     self.assertEqual(supplied, cli._worker_permission_config())
-                    return subprocess.CompletedProcess(args, 0, json.dumps(supplied), "")
+                    return subprocess.CompletedProcess(args, 0, json.dumps(_debug_config_entries(supplied)), "")
                 raise AssertionError(f"Unexpected CLI call: {args}")
 
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
@@ -200,7 +205,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 if args == ["debug", "config"]:
                     changed = cli._worker_permission_config()
                     changed["permissions"].append({"action": "shell", "resource": "*", "effect": "allow"})
-                    return subprocess.CompletedProcess(args, 0, json.dumps(changed), "")
+                    return subprocess.CompletedProcess(args, 0, json.dumps(_debug_config_entries(changed)), "")
                 raise AssertionError(f"Unexpected CLI call: {args}")
 
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
