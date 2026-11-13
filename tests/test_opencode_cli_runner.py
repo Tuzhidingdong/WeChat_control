@@ -100,8 +100,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     help_text = "--format --model --agent --file --standalone"
                     return subprocess.CompletedProcess(args, 0, help_text, "")
                 if args == ["session", "--help"]:
-                    return subprocess.CompletedProcess(args, 0, "session commands: list export import", "")
-                if args == ["auth", "list", "--format", "json"]:
+                    return subprocess.CompletedProcess(args, 0, "session commands: list export import --standalone", "")
+                if args == ["auth", "--standalone", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
                     )
@@ -118,10 +118,11 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertTrue(report["standalone"])
             self.assertEqual([item[0] for item in calls], [
                 ["--version"], ["run", "--help"], ["session", "--help"],
-                ["auth", "list", "--format", "json"]
+                ["auth", "--standalone", "list", "--format", "json"]
             ])
+            self.assertEqual(calls[-1][1], root)
 
-    def test_preflight_accepts_documented_session_export_without_standalone_flag(self):
+    def test_preflight_rejects_session_export_without_standalone_flag(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             _write_worker_agent(root)
@@ -129,12 +130,11 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
                 subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
-                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
             ]
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
                  patch.object(cli, "_run_capture", side_effect=outputs):
-                report = cli.preflight(root)
-            self.assertTrue(report["provider_auth_configured"])
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "do not advertise --standalone"):
+                    cli.preflight(root)
 
     def test_preflight_requires_session_export_for_recovery(self):
         with tempfile.TemporaryDirectory() as temp:
