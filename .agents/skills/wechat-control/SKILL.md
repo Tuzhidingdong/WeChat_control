@@ -29,10 +29,11 @@ Accounts are registered in `config/accounts.json` with dedicated persistent brow
 - **Profile 1**: `data/browser-profiles/research_subscription` (Account: 【成核生长】)
 - **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Account: 【国科低碳视界】)
 
-### Headless Persistence & Remote QR Scan Protocol
-1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
-2. **Offscreen QR Image Crop**: When the session expires or a new account logs in, the script extracts the login QR code (`#login_container img` or `#js_login_qrcode img`) from the DOM, crops it to an artifact image (`wechat_login_qrcode.png`), and alerts the user to scan via their mobile WeChat app.
-3. **Session Cookie Preservation**: Once scanned, authentication cookies and local storage are permanently stored in `data/browser-profiles/<account_key>`, surviving process restarts for weeks.
+### Headless Persistent Profile & Authentication Safety
+1. **Reuse Existing Profile Only**: Launch Edge headlessly with the account's existing persistent context (`msedge`, `channel='msedge'`). Verify the configured account identity before any draft operation. Never clear, recreate, clone, or silently replace a Profile.
+2. **Expired Session Means Stop**: If authentication is missing/revoked, a QR/2FA challenge appears, or the configured account identity cannot be verified, mark that account as `SESSION_EXPIRED` or `ACCOUNT_IDENTITY_MISMATCH` and stop before creating or modifying drafts. Do not extract/crop QR codes, save QR images, open a headed browser, trigger a login flow, or ask the user to scan automatically.
+3. **One-Time Manual Reinitialization Only With Authorization**: Initial Profile setup or re-login after a genuine server-side revocation is a separate, user-authorized operation. Preserve the same Profile directory and existing browser data; proceed with a manual login only after explicit authorization. Daily scheduled runs must never enter this path.
+4. **Session Preservation**: Cookies and local storage remain in `data/browser-profiles/<account_key>`. A failed preflight must not modify the Profile or silently switch account identity.
 
 ---
 
