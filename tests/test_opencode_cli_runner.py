@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import opencode_cli_runner as cli
+
+
+class OpenCodeCliAdapterTests(unittest.TestCase):
+    def test_model_ids_are_provider_qualified(self):
+        self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
+        self.assertEqual(cli.cli_model_id("opencode-go/kimi-k3"), "opencode-go/kimi-k3")
+        with self.assertRaisesRegex(ValueError, "must be unqualified"):
+            cli.cli_model_id("openai/gpt-x")
+        with self.assertRaisesRegex(ValueError, "empty"):
+            cli.cli_model_id("")
+
+    def test_preflight_uses_existing_cli_and_go_auth_without_starting_worker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            agent = root / ".opencode" / "agents" / "wechat-worker.md"
+            agent.parent.mkdir(parents=True)
+            agent.write_text("read-only agent", encoding="utf-8")
+            calls = []
+
+            def capture(_exe, args, timeout=30, cwd=None):
+                calls.append((args, cwd))
+                if args == ["--version"]:
+                    return subprocess.CompletedProcess(args, 0, "2.2.5\n", "")
+                if args == ["run", "--help"]:
+                    help_text = "--format --model --agent --file --standalone"
+                    return subprocess.CompletedProcess(args, 0, help_text, "")
+                if args == ["auth", "list", "--format", "json"]:
+                    return subprocess.CompletedProcess(
+                        args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
+                    )
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_run_capture", side_effect=capture):
+                report = cli.preflight(root)
+
+            self.assertEqual(report["version"], "2.2.5")
+            self.assertEqual(report["provider"], "opencode-go")
+            self.assertTrue(report["provider_authenticated"])
+            self.assertTrue(report["standalone"])
+            self.assertEqual([item[0] for item in calls], [
+                ["--version"], ["run", "--help"], ["auth", "list", "--format", "json"]
+            ])
+
+    def test_preflight_rejects_missing_go_auth(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            agent = root / ".opencode" / "agents" / "wechat-worker.md"
+            agent.parent.mkdir(parents=True)
+            agent.write_text("read-only agent", encoding="utf-8")
+            outputs = [
+                subprocess.CompletedProcess([], 0, "2.2.5", ""),
+                subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
+                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "anthropic"}]), ""),
+            ]
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_run_capture", side_effect=outputs):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "OpenCode Go is not present"):
+                    cli.preflight(root)
+
+    def test_start_worker_launches_standalone_cli_and_persists_job_intent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            captured = {}
+
+            class FakeProcess:
+                pid = 45123
+                def poll(self):
+                    return None
+
+            def fake_popen(command, **kwargs):
+                captured["command"] = command
+                captured["kwargs"] = kwargs
+                return FakeProcess()
+
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \
+                 patch.object(cli.subprocess, "Popen", side_effect=fake_popen):
+                started = client.start_worker(
+                    raw_root=str(root),
+                    role="writer",
+                    task="Write one complete article.",
+                    model_id="kimi-k3",
+                    worker_slot="writer_slot_1",
+                    artifact_path=str(root / "slot1.md"),
+                    input_signature="input-sha",
+                )
+
+            self.assertEqual(started["state"], "running")
+            self.assertTrue(started["job_id"].startswith("cli-"))
+            self.assertEqual(captured["kwargs"]["cwd"], str(root))
+            command = captured["command"]
+            self.assertIn("--standalone", command)
+            self.assertIn("--format", command)
+            self.assertIn("json", command)
+            self.assertIn("--agent", command)
+            self.assertIn("wechat-worker", command)
+            self.assertIn("--model", command)
+            self.assertIn("opencode-go/kimi-k3", command)
+            self.assertNotIn("--archived", command)
+            self.assertNotIn("shell", command)
+            record = json.loads(
+                (root / "data/runtime/opencode/cli_jobs" / started["job_id"] / "job.json")
+                .read_text(encoding="utf-8")
+            )
+            self.assertEqual(record["pid"], 45123)
+            self.assertEqual(record["input_signature"], "input-sha")
+            self.assertEqual(record["state"], "running")
+
+    def test_session_export_extracts_final_response_and_session_usage(self):
+        payload = {
+            "info": {
+                "tokens": {
+                    "input": 120, "output": 45, "reasoning": 9,
+                    "cache": {"read": 1000, "write": 30},
+                },
+                "cost": 0.0012,
+            },
+            "messages": [
+                {
+                    "info": {"role": "user"},
+                    "parts": [{"type": "text", "text": "private prompt"}],
+                },
+                {
+                    "info": {"role": "assistant", "finish": "stop"},
+                    "parts": [{"type": "text", "text": "COMPLETE OUTPUT"}],
+                },
+            ],
+        }
+        with patch.object(
+            cli, "_run_capture",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+        ) as capture:
+            result = cli._session_export_summary(
+                "/fake/opencode.exe", "ses_example", project_root=Path("/project")
+            )
+        self.assertEqual(result["final_text"], "COMPLETE OUTPUT")
+        self.assertEqual(result["finish"], "stop")
+        self.assertEqual(result["usage"]["input_tokens"], 120)
+        self.assertEqual(result["usage"]["cache_read_tokens"], 1000)
+        self.assertEqual(result["usage"]["cost_usd"], 0.0012)
+        self.assertEqual(capture.call_args.kwargs["cwd"], Path("/project"))
+
+    def test_session_export_does_not_store_user_prompt_in_result(self):
+        payload = {
+            "info": {"tokens": {}},
+            "messages": [
+                {"info": {"role": "user"}, "parts": [{"type": "text", "text": "secret user material"}]},
+                {"info": {"role": "assistant", "finish": "stop"}, "parts": [{"type": "text", "text": "safe output"}]},
+            ],
+        }
+        with patch.object(
+            cli, "_run_capture",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+        ):
+            result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
+        self.assertEqual(result["final_text"], "safe output")
+        self.assertNotIn("secret user material", json.dumps(result))
+
+
+if __name__ == "__main__":
+    unittest.main()
