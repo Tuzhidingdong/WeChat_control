@@ -454,6 +454,59 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(result["output"], "recovered complete final response")
             self.assertEqual(result["usage"]["output_tokens"], 17)
 
+    def test_session_export_preserves_latest_assistant_error_after_earlier_text(self):
+        payload = {
+            "info": {"tokens": {}},
+            "messages": [
+                {
+                    "info": {"role": "assistant", "finish": "stop"},
+                    "parts": [{"type": "text", "text": "stale earlier response"}],
+                },
+                {
+                    "info": {"role": "assistant", "finish": "error", "error": {"message": "provider failure"}},
+                    "parts": [],
+                },
+            ],
+        }
+        with patch.object(
+            cli, "_run_capture",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+        ):
+            result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
+        self.assertEqual(result["final_text"], "stale earlier response")
+        self.assertEqual(result["finish"], "error")
+        self.assertEqual(result["error"], {"message": "provider failure"})
+
+    def test_session_export_uses_assistant_message_usage_when_session_totals_are_empty(self):
+        payload = {
+            "info": {"tokens": {}},
+            "messages": [
+                {
+                    "info": {
+                        "role": "assistant", "finish": "stop",
+                        "tokens": {
+                            "input": 11, "output": 7, "reasoning": 3,
+                            "cache": {"read": 5, "write": 2},
+                        },
+                        "cost": 0.004,
+                    },
+                    "parts": [{"type": "text", "text": "final response"}],
+                },
+            ],
+        }
+        with patch.object(
+            cli, "_run_capture",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
+        ):
+            result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
+        self.assertEqual(result["usage"]["input_tokens"], 11)
+        self.assertEqual(result["usage"]["output_tokens"], 7)
+        self.assertEqual(result["usage"]["reasoning_tokens"], 3)
+        self.assertEqual(result["usage"]["cache_read_tokens"], 5)
+        self.assertEqual(result["usage"]["cache_write_tokens"], 2)
+        self.assertEqual(result["usage"]["cost_usd"], 0.004)
+        self.assertEqual(result["usage"]["usage_source"], "assistant_message_export")
+
     def test_session_export_does_not_store_user_prompt_in_result(self):
         payload = {
             "info": {"tokens": {}},
