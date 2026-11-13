@@ -937,9 +937,10 @@ class OpenCodeCLIClient:
         else:
             state = "outcome_unknown"
 
-        if unverified_live_pid and record.get("exit_code") is None and state == "failed":
-            # An old event error cannot prove that the original process exited
-            # when its PID is now owned by an unverifiable process.
+        if unverified_live_pid and record.get("exit_code") is None:
+            # Neither an old error nor a seemingly successful session export proves
+            # that the original process is gone when this PID cannot be identified.
+            # Do not reconcile, complete, retry, or terminate while ownership is ambiguous.
             state = "outcome_unknown"
 
         if state == "completed":
