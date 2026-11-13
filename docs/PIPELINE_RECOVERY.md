@@ -1,5 +1,11 @@
 # Pipeline Recovery and Delivery Safety
 
+## Runtime and account preflight evidence
+
+Before any Worker dispatch, the controller writes `preflight.json` under the autonomous run directory. Its `runtime` section records the actual Python executable/version, platform, installed Playwright version, Microsoft Edge channel/version, configured `OPENCODE_GO_BRIDGE_DIR`, and the imported Bridge module path. The account section records each configured persistent Profile path, while `wechat_sessions` is marked ready only after both authentication and the configured account-display-name selector have been verified.
+
+This report is the source of truth for the environment used by a particular run. Do not infer the Python or Playwright version from another project or install a second Python environment merely because a different machine path appears in an old note.
+
 ## Purpose and guarantee boundary
 
 The daily draft workflow uses an explicit, account-scoped run directory and hash-verified checkpoints. A restart must identify the exact run with `--resume-run`; the program must never guess the latest run or mix two Official Accounts.
