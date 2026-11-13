@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -35,12 +36,15 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def _latest_controller_manifest() -> tuple[Path | None, dict[str, Any]]:
+def _latest_controller_manifest(since_epoch: float) -> tuple[Path | None, dict[str, Any]]:
     root = ROOT / "data" / "autonomous_runs"
     if not root.is_dir():
         return None, {}
     candidates = sorted(
-        root.glob("**/controller_manifest.json"),
+        (
+            path for path in root.glob("**/controller_manifest.json")
+            if path.stat().st_mtime >= since_epoch - 2.0
+        ),
         key=lambda path: path.stat().st_mtime,
         reverse=True,
     )
@@ -72,6 +76,7 @@ def main() -> int:
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     run_stamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S")
     log_path = LOG_ROOT / f"{run_stamp}-{os.getpid()}.log"
+    started_epoch = time.time()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
     command = [sys.executable, "-u", str(AUTONOMOUS)]
     environment = os.environ.copy()
@@ -116,7 +121,7 @@ def main() -> int:
         exit_code = 2
 
     finished_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    manifest_path, manifest = _latest_controller_manifest()
+    manifest_path, manifest = _latest_controller_manifest(started_epoch)
     controller_status = str(manifest.get("status") or "NOT_STARTED")
     run_dir = str(manifest_path.parent) if manifest_path else None
     success = exit_code == 0 and controller_status == "COMPLETED"
