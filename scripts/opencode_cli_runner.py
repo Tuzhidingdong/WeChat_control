@@ -464,10 +464,6 @@ def _session_export_summary(
         })
 
     last_assistant = assistant_messages[-1] if assistant_messages else {}
-    last_text_message = next(
-        (message for message in reversed(assistant_messages) if message.get("text")),
-        {},
-    )
     usage = {}
     session_tokens = session_info.get("tokens")
     session_cache = session_tokens.get("cache") if isinstance(session_tokens, dict) else {}
@@ -528,10 +524,10 @@ def _session_export_summary(
 
     return {
         "session_id": session_id,
-        "final_text": last_text_message.get("text") or "",
-        "finish": last_assistant.get("finish") or last_text_message.get("finish"),
+        "final_text": last_assistant.get("text") or "",
+        "finish": last_assistant.get("finish"),
         "usage": usage,
-        "error": last_assistant.get("error") or last_text_message.get("error"),
+        "error": last_assistant.get("error"),
     }
 
 
