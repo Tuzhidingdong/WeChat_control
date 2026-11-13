@@ -57,27 +57,37 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 
    The older run_daily.py and run_dual_account_pipeline.py draft commands remain available for compatibility and single-account diagnosis. They are not the recommended autonomous entry point.
 
-6. Install the Windows launcher and daily scheduler once from PowerShell:
+6. Initialize the Windows manual launcher without installing or modifying any scheduled task:
 
    ```powershell
-   .\scripts\Install_WeChat_Drafts_Task.ps1 -PythonExe "D:\Anaconda\python.exe"
+   .\scripts\Initialize_WeChat_Drafts.ps1 -PythonExe "D:\\Anaconda\\python.exe"
    ```
 
-   The installer discovers OpenCode CLI on PATH, saves the local executable paths in the ignored `config/windows_runtime.json`, and registers only `WeChat_Drafts_Autonomous_0100` at 01:00 local time. If OpenCode is not on PATH, pass `-OpenCodeExe "C:\path\to\opencode.exe"`.
+   The initializer discovers OpenCode CLI on PATH (or accepts `-OpenCodeExe "C:\\path\\to\\opencode.exe"`), validates Python 3.10+ and OpenCode CLI 2.2.5+, and writes the local ignored `config/windows_runtime.json`. It does not register, enable, disable, or modify any Windows scheduled task.
 
-   After installation, double-click `Run_WeChat_Drafts.bat` for a manual run. Otherwise Windows starts the same controller every day at 01:00. The scheduled task runs in the current user's interactive session; the screen may be locked, but the user must remain signed in. Use `scripts/Uninstall_WeChat_Drafts_Task.ps1` to remove only the new task.
+7. Double-click `Preflight_WeChat_Drafts.bat`. It verifies the local runtime, both authenticated Edge profiles and account identities, all seven collection mappings and profile-card assets, plus OpenCode CLI/model routing. It does not start Workers or create drafts. Fix any reported blocker before continuing. The full report is saved to `data/autonomous_runs/preflight_last.json`.
 
-   On failure, inspect `logs/launcher/latest_error.txt` and double-click `Collect_Last_Error.bat` to create a sanitized diagnostic ZIP. Raw Worker prompts/events, credentials, cookies and browser profiles are excluded. The old daily task `WeChat_Daily_Draft_Automation`, when present, is disabled by the installer to prevent duplicate 01:00 runs; the unrelated weekly analytics task is untouched.
+8. Only after preflight passes, double-click `Run_WeChat_Drafts.bat` to start the complete two-account workflow. It saves and verifies drafts only; it never publishes, schedules publication, or mass-sends. The controller runs the accounts sequentially and records resumable runs under `data/autonomous_runs/`.
 
-7. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
+   Installing the optional 01:00 daily Windows task is a separate, explicit action. Only run the following command when unattended scheduling is actually wanted:
+
+   ```powershell
+   .\scripts\Install_WeChat_Drafts_Task.ps1 -PythonExe "D:\\Anaconda\\python.exe"
+   ```
+
+   The installer registers only `WeChat_Drafts_Autonomous_0100` and disables only the old duplicate task `WeChat_Daily_Draft_Automation`, if present. It does not touch the unrelated weekly Analytics task. The scheduled task runs in the current user's interactive session; the screen may be locked, but the user must remain signed in. Use `scripts/Uninstall_WeChat_Drafts_Task.ps1` to remove only the new task.
+
+   On failure, inspect `logs/launcher/latest_error.txt` and double-click `Collect_Last_Error.bat` to create a sanitized diagnostic ZIP. Raw Worker prompts/events, credentials, cookies and browser profiles are excluded.
+
+9. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
 
    ```powershell
    python scripts/render_wechat.py work/YYYY-MM-DD/article.md
    python scripts/preflight.py work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
    ```
 
-8. The two-account album mapping is committed in config/collections.json. The article metadata must include account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
-9. Create a draft with the WeChat API adapter when the account has the relevant API permission:
+10. The two-account album mapping is committed in config/collections.json. The article metadata must include account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
+11. Create a draft with the WeChat API adapter when the account has the relevant API permission:
 
    ```powershell
    python scripts/wechat_api.py doctor --account <account-key>
