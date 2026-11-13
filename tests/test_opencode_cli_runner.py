@@ -317,7 +317,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertTrue(started["job_id"].startswith("cli-"))
             self.assertEqual(captured["kwargs"]["cwd"], str(root.resolve()))
             environment = captured["kwargs"]["env"]
-            self.assertEqual(environment["PWD"], str(root))
+            self.assertEqual(Path(environment["PWD"]).resolve(), root.resolve())
             enforced_config = json.loads(environment["OPENCODE_CONFIG_CONTENT"])
             self.assertEqual(
                 enforced_config["permissions"],
