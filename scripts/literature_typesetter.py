@@ -281,8 +281,15 @@ def _extract_caption_subpanels(zh_caption: str) -> List[str]:
             base_clause,
             flags=re.IGNORECASE,
         )
-        if len(connected) > 1 and leading_panel.match(connected[0].strip()):
-            clauses.extend(part.strip() for part in connected if part.strip())
+        if len(connected) > 1:
+            first_part = connected[0].strip()
+            # A leading connector (e.g. "以及（b）...") may begin a new
+            # semicolon-delimited panel clause. A connector inside ordinary
+            # prose (e.g. "结果与（a）不同") is not treated as a panel marker.
+            if not first_part or leading_panel.match(first_part):
+                clauses.extend(part.strip() for part in connected if part.strip())
+            else:
+                clauses.append(base_clause)
         else:
             clauses.append(base_clause)
 
