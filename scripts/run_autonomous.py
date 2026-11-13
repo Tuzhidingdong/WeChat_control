@@ -322,8 +322,15 @@ def _preflight() -> dict[str, Any]:
     if missing:
         raise RuntimeError("config/browser.json is missing live UI selectors: " + ", ".join(missing))
     markers = browser_cfg.get("save_success_markers")
-    if not isinstance(markers, list) or not markers:
+    if not isinstance(markers, list) or not markers or not all(
+        isinstance(marker, str) and marker.strip() for marker in markers
+    ):
         raise RuntimeError("config/browser.json must define observed save_success_markers.")
+    unassigned_text = browser_cfg.get("collection_unassigned_text")
+    if not isinstance(unassigned_text, str) or not unassigned_text.strip():
+        raise RuntimeError(
+            "config/browser.json must define the exact collection_unassigned_text shown by the live editor."
+        )
 
     account_report = {}
     for key, label in ACCOUNTS:
