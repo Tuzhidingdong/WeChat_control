@@ -586,6 +586,9 @@ def _collect_worker_jobs(
             "chunk_id": record.get("chunk_id") or existing.get("chunk_id"),
             "input_signature": record.get("input_signature") or existing.get("input_signature"),
             "output_sha256": record.get("output_sha256") or existing.get("output_sha256"),
+            "final_text_sha256": record.get("final_text_sha256") or existing.get("final_text_sha256"),
+            "artifact_path": record.get("artifact_path") or existing.get("artifact_path"),
+            "result_path": record.get("result_path") or existing.get("result_path"),
             "artifact_state": record.get("artifact_state") or existing.get("artifact_state"),
             "remote_job_state": record.get("remote_job_state") or existing.get("remote_job_state") or state or "UNKNOWN",
             "record_path": retained_record_path or str(resolved_record),
@@ -743,7 +746,11 @@ def _merge_reconciled_job_record(
         # A terminal remote state alone is not proof of a usable file artifact.
         # Require a protocol receipt (or a previously persisted sidecar hash) and
         # verify the exact output bytes before marking this job reusable.
-        expected_hash = (receipt or {}).get("output_sha256") or saved.get("output_sha256")
+        expected_hash = (
+            (receipt or {}).get("output_sha256")
+            or saved.get("output_sha256")
+            or saved.get("final_text_sha256")
+        )
         candidate_path = Path(output_path) if output_path else None
         if not expected_hash or not candidate_path or not candidate_path.is_file():
             raise RuntimeError(
@@ -852,8 +859,58 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
             })
 
         try:
+            if remote_state == "completed" and record.get("record_kind") == "cli_job_record":
+                # The Controller may have crashed before the role-specific
+                # sidecar consumed a completed CLI Job. Recreate the missing
+                # artifact receipt from Python's ready marker, or verify a
+                # Reviewer result_path directly against the CLI final-text hash.
+                if record.get("artifact_path"):
+                    from scripts.worker_artifacts import consume_worker_artifact, worker_artifact_paths
+
+                    recovered_receipt = consume_worker_artifact(
+                        record["artifact_path"],
+                        role=str(record.get("role") or "worker"),
+                        model_id=str(record.get("model_id") or ""),
+                        input_signature=str(record.get("input_signature") or ""),
+                        job_id=job_id,
+                        remote_job_state="completed",
+                        session_id=record.get("session_id"),
+                    )
+                    if not recovered_receipt:
+                        raise RuntimeError(
+                            f"Completed orphan CLI Job {job_id} has no valid staging/ready artifact pair."
+                        )
+                    receipt = recovered_receipt
+                    receipt_path = worker_artifact_paths(record["artifact_path"])["receipt"]
+                    record["output_path"] = receipt.get("output_path")
+                    record["output_sha256"] = receipt.get("output_sha256")
+                elif record.get("result_path"):
+                    result_file = Path(record["result_path"])
+                    expected_text_hash = record.get("final_text_sha256")
+                    if not expected_text_hash or not result_file.is_file():
+                        raise RuntimeError(
+                            f"Completed orphan Reviewer Job {job_id} has no result file/final-text hash."
+                        )
+                    actual_text_hash = hashlib.sha256(result_file.read_bytes()).hexdigest()
+                    if actual_text_hash != expected_text_hash:
+                        raise RuntimeError(
+                            f"Orphan Reviewer result hash mismatch for {job_id}: "
+                            f"job={expected_text_hash}, file={actual_text_hash}"
+                        )
+                    receipt = {
+                        "artifact_state": "ARTIFACT_READY_CONFIRMED",
+                        "output_path": str(result_file.resolve()),
+                        "output_sha256": actual_text_hash,
+                    }
+                    record["output_path"] = str(result_file.resolve())
+                    record["output_sha256"] = actual_text_hash
+
             if remote_state == "completed":
-                expected_hash = (receipt or {}).get("output_sha256") or record.get("output_sha256")
+                expected_hash = (
+                    (receipt or {}).get("output_sha256")
+                    or record.get("output_sha256")
+                    or record.get("final_text_sha256")
+                )
                 output_value = record.get("output_path") or (receipt or {}).get("output_path")
                 output_file = Path(output_value) if output_value else None
                 if not expected_hash or not output_file or not output_file.is_file():
