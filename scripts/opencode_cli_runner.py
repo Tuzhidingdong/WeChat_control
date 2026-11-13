@@ -368,6 +368,22 @@ def _validate_worker_agent(agent_path: Path) -> str:
     return _sha256(raw)
 
 
+def _resolve_project_output_path(root: Path, value: str | Path | None, label: str) -> str | None:
+    if value is None or not str(value).strip():
+        return None
+    candidate = Path(value).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise OpenCodeCLIError(
+            f"Worker {label} must remain inside the project root: {resolved}"
+        ) from exc
+    return str(resolved)
+
+
 def available() -> bool:
     return bool(resolve_cli())
 
@@ -870,6 +886,8 @@ class OpenCodeCLIClient:
         if not executable:
             raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
         root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
         agent_path = root / ".opencode" / "agents" / f"{AGENT_ID}.md"
         if not agent_path.is_file():
             raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
@@ -886,8 +904,8 @@ class OpenCodeCLIClient:
             input_signature=input_signature,
             task_sha256=task_sha256,
             agent_policy_sha256=agent_policy_sha256,
-            artifact_path=artifact_path,
-            result_path=result_path,
+            artifact_path=artifact_target,
+            result_path=result_target,
         )
         if existing is not None:
             return existing
@@ -911,8 +929,8 @@ class OpenCodeCLIClient:
             "events_path": str(paths["events"].resolve()),
             "stderr_path": str(paths["stderr"].resolve()),
             "project_root": str(root),
-            "artifact_path": str(Path(artifact_path).resolve()) if artifact_path else None,
-            "result_path": str(Path(result_path).resolve()) if result_path else None,
+            "artifact_path": artifact_target,
+            "result_path": result_target,
             "pid": None,
             "session_id": None,
             "state": "starting",
