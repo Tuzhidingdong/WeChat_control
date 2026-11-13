@@ -24,7 +24,13 @@ permissions:
     resource: "config/browser.json"
     effect: deny
   - action: "read"
-    resource: "data/browser-profiles/*"
+    resource: "data/runtime/opencode/**"
+    effect: deny
+  - action: "read"
+    resource: ".git/**"
+    effect: deny
+  - action: "read"
+    resource: "data/browser-profiles/**"
     effect: deny
   - action: "read"
     resource: ".env"
