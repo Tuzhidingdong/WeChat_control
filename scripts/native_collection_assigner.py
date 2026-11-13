@@ -682,16 +682,29 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
             )
 
         try:
-            from scripts.edge_cdp import ensure_page_safe_for_navigation, open_account_session, resolve_cdp_endpoint
+            from scripts.edge_cdp import (
+                EdgeCDPAccountTabNotFound,
+                ensure_page_safe_for_navigation,
+                open_account_session,
+                resolve_cdp_endpoint,
+            )
         except ImportError:
-            from edge_cdp import ensure_page_safe_for_navigation, open_account_session, resolve_cdp_endpoint
+            from edge_cdp import (
+                EdgeCDPAccountTabNotFound,
+                ensure_page_safe_for_navigation,
+                open_account_session,
+                resolve_cdp_endpoint,
+            )
         endpoint = resolve_cdp_endpoint(browser_cfg)
         try:
             session = open_account_session(
                 account_key, accounts_config=accounts_config, browser_config_path=browser_config_path,
                 endpoint=endpoint, require_unique_lock=True, required_appmsgid=str(appmsgid),
             )
-        except Exception:
+        except EdgeCDPAccountTabNotFound:
+            # Only when the specific saved-draft tab is not found: fall back to the
+            # unique verified account tab. All other failures (identity, endpoint,
+            # lock, unsaved state, etc.) must stop immediately.
             session = open_account_session(
                 account_key, accounts_config=accounts_config, browser_config_path=browser_config_path,
                 endpoint=endpoint, require_unique_lock=True,

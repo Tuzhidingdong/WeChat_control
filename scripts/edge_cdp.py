@@ -49,8 +49,13 @@ except ImportError:
 DEFAULT_CDP_ENDPOINT = "http://127.0.0.1:9222"
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 10.0
 DEFAULT_PAGE_READY_TIMEOUT_MS = 45000
-LOCK_STALE_SECONDS = 300.0
 OFFICIAL_HOST = "mp.weixin.qq.com"
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 
 
 class EdgeCDPError(RuntimeError):
@@ -118,14 +123,17 @@ class EdgeCDPSession:
             self._release_lock()
 
     def _release_lock(self) -> None:
-        lock_path = self._lock_path
-        if lock_path is not None:
+        fd = self._lock_fd
+        if fd is not None:
             try:
-                lock_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            self._lock_path = None
-        self._lock_fd = None
+                _unlock_file(fd)
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            self._lock_fd = None
+        self._lock_path = None
 
 
 def _redact_url(url: str) -> str:
@@ -237,44 +245,77 @@ def load_browser_config(browser_config_path: str | Path | None = None) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+def _lock_file(fd: int) -> None:
+    if os.name == "nt":
+        # Lock 1 byte at offset 0; non-blocking. Held until unlocked or process exit.
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_file(fd: int) -> None:
+    try:
+        if os.name == "nt":
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+
 def _acquire_account_lock(account_key: str) -> tuple[int, Path]:
+    """Acquire an OS-level exclusive account lock bound to this process.
+
+    The lock is not time-based: a live holder cannot be stolen, and an abnormal
+    process exit releases the OS lock so a later process can acquire it.
+    """
     lock_dir = ROOT / "data" / "runtime" / "edge_cdp_locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", account_key)
-    lock_path = lock_dir / f"{safe_name}.json"
-    lease = {
-        "pid": os.getpid(),
-        "hostname": socket.gethostname(),
-        "account_key": account_key,
-        "created_at": time.time(),
-    }
-    for _ in range(2):
+    lock_path = lock_dir / f"{safe_name}.lock"
+    fd = None
+    try:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(lease, stream, ensure_ascii=False)
-            return fd, lock_path
-        except FileExistsError:
-            stale = False
+            _lock_file(fd)
+        except (BlockingIOError, OSError):
+            raise EdgeCDPConcurrentOperation(
+                f"Another process is operating on account {account_key!r}. "
+                f"Refusing concurrent browser automation. Lock: {lock_path}"
+            )
+        lease = {
+            "pid": os.getpid(),
+            "hostname": socket.gethostname(),
+            "account_key": account_key,
+            "created_at": time.time(),
+        }
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, json.dumps(lease, ensure_ascii=False).encode("utf-8"))
             try:
-                old = json.loads(lock_path.read_text(encoding="utf-8"))
-                stale = (
-                    old.get("hostname") != socket.gethostname()
-                    or not _process_is_alive(int(old.get("pid", 0) or 0))
-                    or (time.time() - float(old.get("created_at", 0) or 0)) > LOCK_STALE_SECONDS
-                )
-            except Exception:
-                stale = (time.time() - lock_path.stat().st_mtime) > LOCK_STALE_SECONDS
-            if not stale:
-                raise EdgeCDPConcurrentOperation(
-                    f"Another process is operating on account {account_key!r}. "
-                    f"Refusing concurrent browser automation. Lock: {lock_path}"
-                )
-            try:
-                lock_path.unlink(missing_ok=True)
+                os.fsync(fd)
             except OSError:
                 pass
-    raise EdgeCDPConcurrentOperation(f"Unable to acquire account lock for {account_key!r}.")
+        except OSError:
+            # Metadata is diagnostic only; the OS lock is the concurrency guard.
+            pass
+        return fd, lock_path
+    except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        raise
 
 
 def connect_existing_edge(
@@ -489,12 +530,17 @@ def open_account_session(
         try:
             if session is not None:
                 session.disconnect()
-        finally:
-            if lock_path is not None:
+            elif lock_fd is not None:
                 try:
-                    lock_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                    _unlock_file(lock_fd)
+                finally:
+                    try:
+                        os.close(lock_fd)
+                    except OSError:
+                        pass
+        finally:
+            lock_fd = None
+            lock_path = None
         raise
 
 

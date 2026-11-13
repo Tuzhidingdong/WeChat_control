@@ -384,6 +384,13 @@ def _preflight() -> dict[str, Any]:
     for role in ("translator", "writer", "reviewer"):
         if not routes.get(role):
             raise RuntimeError(f"No authorized {role} model is available under the current policy.")
+        for candidate in routes.get(role, []):
+            prices = candidate.get("prices_per_million_tokens") or {}
+            if any(prices.get(k) is None for k in ("input", "output", "cache_read", "cache_write")):
+                raise RuntimeError(
+                    f"Unknown pricing for model {candidate.get('model_id')!r} in role {role!r}; "
+                    "unknown-price models must be excluded and cannot authorize Worker dispatch."
+                )
 
     import importlib.metadata
     import platform
@@ -392,6 +399,62 @@ def _preflight() -> dict[str, Any]:
         playwright_version = importlib.metadata.version("playwright")
     except importlib.metadata.PackageNotFoundError:
         playwright_version = None
+
+    def _route_detail(role: str) -> dict[str, Any]:
+        candidates = routes.get(role, []) or []
+        role_policy = roles_policy.get(role, {}) if isinstance(roles_policy, dict) else {}
+        estimates = role_policy.get("estimated_tokens", {}) if isinstance(role_policy, dict) else {}
+        detail_candidates = []
+        for idx, item in enumerate(candidates):
+            prices = item.get("prices_per_million_tokens") or {}
+            detail_candidates.append({
+                "order": idx + 1,
+                "is_primary": idx == 0,
+                "model_id": item.get("model_id"),
+                "model_name": item.get("name") or item.get("model_id"),
+                "status": item.get("model_status") or item.get("availability") or "unknown",
+                "availability": item.get("availability"),
+                "pricing_class": item.get("pricing_class"),
+                "prices_per_million_tokens_usd": {
+                    "input": prices.get("input"),
+                    "output": prices.get("output"),
+                    "cache_read": prices.get("cache_read"),
+                    "cache_write": prices.get("cache_write"),
+                },
+                "estimated_tokens": {
+                    "input": (estimates or {}).get("input", 0),
+                    "output": (estimates or {}).get("output", 0),
+                    "cache_read": (estimates or {}).get("cache_read", 0),
+                    "cache_write": (estimates or {}).get("cache_write", 0),
+                },
+                "estimated_cost_usd": item.get("estimated_cost_usd"),
+            })
+        return {
+            "role": role,
+            "primary_model": detail_candidates[0] if detail_candidates else None,
+            "candidates": detail_candidates,
+            "fallback_order": [c.get("model_id") for c in detail_candidates],
+            "authorized_model_ids": [c.get("model_id") for c in detail_candidates],
+            "paid_fallback_enabled_for_role": bool(role_policy.get("allow_paid_fallback", False)) if isinstance(role_policy, dict) else False,
+            "estimated_tokens": estimates or {},
+        }
+
+    worker_authorization = {
+        "catalog_fetched_at": snapshot.fetched_at,
+        "catalog_source": snapshot.source,
+        "catalog_sha256": snapshot.snapshot_sha256,
+        "paid_fallback_enabled": bool(policy.get("paid_fallback_enabled", False)),
+        "allow_over_limit": bool(policy.get("allow_over_limit", False)),
+        "roles": {
+            role: _route_detail(role)
+            for role in ("translator", "writer", "reviewer")
+        },
+        "authorized_models": {
+            role: [c.get("model_id") for c in (routes.get(role) or [])]
+            for role in ("translator", "writer", "reviewer")
+        },
+        "dispatch_allowed_only_for": "authorized OpenCode CLI jobs under current project policy; draft-only",
+    }
 
     return {
         "project_root": str(ROOT),
@@ -410,10 +473,12 @@ def _preflight() -> dict[str, Any]:
         "opencode_cli_available": True,
         "model_catalog_source": snapshot.source,
         "model_catalog_sha256": snapshot.snapshot_sha256,
+        "model_catalog_fetched_at": snapshot.fetched_at,
         "model_order": {
             role: [item.get("model_id") for item in routes.get(role, [])]
             for role in ("translator", "writer", "reviewer")
         },
+        "worker_authorization": worker_authorization,
         "paid_fallback_enabled": False,
         "publication_enabled": False,
     }

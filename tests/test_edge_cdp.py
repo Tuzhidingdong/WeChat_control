@@ -1,5 +1,8 @@
 import json
+import os
+import multiprocessing
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +10,60 @@ from unittest.mock import MagicMock, patch
 
 from scripts import edge_cdp
 from scripts.browser_control import normalize_text
+
+
+def _mp_hold_lock(root, account_key, ready, stop, hold_seconds, path_queue=None):
+    with patch("scripts.edge_cdp.ROOT", Path(root)):
+        fd, path = edge_cdp._acquire_account_lock(account_key)
+        if path_queue is not None:
+            path_queue.put(str(path))
+        ready.set()
+        stop.wait(hold_seconds)
+        edge_cdp._unlock_file(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _mp_hold_lock_then_sleep(root, account_key, ready, hold_seconds):
+    with patch("scripts.edge_cdp.ROOT", Path(root)):
+        fd, _path = edge_cdp._acquire_account_lock(account_key)
+        ready.set()
+        # Keep fd/lock held until process is terminated (simulated abnormal exit).
+        time.sleep(hold_seconds)
+        edge_cdp._unlock_file(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _spawn_lock_holder(root, account_key="guoke_lowcarbon", hold_seconds=10):
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    stop = ctx.Event()
+    proc = ctx.Process(target=_mp_hold_lock, args=(root, account_key, ready, stop, hold_seconds, None))
+    proc.start()
+    return proc, ready, stop
+
+
+def _spawn_lock_holder_with_path(root, account_key="guoke_lowcarbon", hold_seconds=10):
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    stop = ctx.Event()
+    q = ctx.Queue()
+    proc = ctx.Process(target=_mp_hold_lock, args=(root, account_key, ready, stop, hold_seconds, q))
+    proc.start()
+    return proc, ready, stop, q
+
+
+def _spawn_crashing_lock_holder(root, account_key="guoke_lowcarbon", hold_seconds=30):
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    proc = ctx.Process(target=_mp_hold_lock_then_sleep, args=(root, account_key, ready, hold_seconds))
+    proc.start()
+    return proc, ready
 
 
 class FakeLocator:
@@ -237,7 +294,96 @@ class EdgeCDPTests(unittest.TestCase):
                 lock = session._lock_path
                 self.assertTrue(lock and lock.exists())
                 session.disconnect()
-                self.assertFalse(lock.exists())
+                # Lock file may remain as a diagnostic lease, but the OS lock must be released.
+                fd, reacquired = edge_cdp._acquire_account_lock("guoke_lowcarbon")
+                edge_cdp._unlock_file(fd)
+                import os as _os
+                _os.close(fd)
+
+    def test_same_account_second_process_cannot_acquire_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc, ready, stop = _spawn_lock_holder(temp, hold_seconds=10)
+            try:
+                self.assertTrue(ready.wait(5))
+                with patch("scripts.edge_cdp.ROOT", Path(temp)):
+                    with self.assertRaises(edge_cdp.EdgeCDPConcurrentOperation):
+                        edge_cdp._acquire_account_lock("guoke_lowcarbon")
+            finally:
+                stop.set()
+                proc.join(5)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(2)
+
+    def test_lock_remains_valid_while_holder_alive_beyond_300_seconds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc, ready, stop = _spawn_lock_holder(temp, hold_seconds=10)
+            try:
+                self.assertTrue(ready.wait(5))
+                # Age alone must never invalidate a lock held by a live process.
+                with patch("scripts.edge_cdp.ROOT", Path(temp)), \
+                     patch("scripts.edge_cdp.time.time", return_value=10**10):
+                    with self.assertRaises(edge_cdp.EdgeCDPConcurrentOperation):
+                        edge_cdp._acquire_account_lock("guoke_lowcarbon")
+            finally:
+                stop.set()
+                proc.join(5)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(2)
+
+    def test_non_owner_cannot_release_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc, ready, stop, q = _spawn_lock_holder_with_path(temp, hold_seconds=10)
+            try:
+                self.assertTrue(ready.wait(5))
+                lock_path = Path(q.get(timeout=5))
+                # A different session/process must not be able to release another holder's lock.
+                foreign = edge_cdp.EdgeCDPSession(
+                    playwright=MagicMock(), browser=MagicMock(), endpoint="http://127.0.0.1:9222",
+                    account_key="guoke_lowcarbon", _lock_fd=None, _lock_path=lock_path,
+                )
+                foreign.disconnect()  # must not steal
+                with patch("scripts.edge_cdp.ROOT", Path(temp)):
+                    with self.assertRaises(edge_cdp.EdgeCDPConcurrentOperation):
+                        edge_cdp._acquire_account_lock("guoke_lowcarbon")
+            finally:
+                stop.set()
+                proc.join(5)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(2)
+
+    def test_lock_reacquired_after_holder_releases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch("scripts.edge_cdp.ROOT", Path(temp)):
+                fd, _path = edge_cdp._acquire_account_lock("guoke_lowcarbon")
+                edge_cdp._unlock_file(fd)
+                os.close(fd)
+                fd2, _path2 = edge_cdp._acquire_account_lock("guoke_lowcarbon")
+                edge_cdp._unlock_file(fd2)
+                os.close(fd2)
+
+    def test_lock_reacquired_after_abnormal_exit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc, ready = _spawn_crashing_lock_holder(temp)
+            self.assertTrue(ready.wait(5))
+            proc.terminate()
+            proc.join(5)
+            # OS should release the lock when the holder process exits abnormally.
+            with patch("scripts.edge_cdp.ROOT", Path(temp)):
+                fd, _ = edge_cdp._acquire_account_lock("guoke_lowcarbon")
+                edge_cdp._unlock_file(fd)
+                os.close(fd)
+
+    def test_different_accounts_can_hold_locks_simultaneously(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch("scripts.edge_cdp.ROOT", Path(temp)):
+                fd1, _ = edge_cdp._acquire_account_lock("guoke_lowcarbon")
+                fd2, _ = edge_cdp._acquire_account_lock("research_subscription")
+                self.assertNotEqual(fd1, fd2)
+                edge_cdp._unlock_file(fd1); import os as _os; _os.close(fd1)
+                edge_cdp._unlock_file(fd2); _os.close(fd2)
 
 
 if __name__ == "__main__":

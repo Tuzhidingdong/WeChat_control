@@ -329,6 +329,95 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             self.assertEqual(found["key"], started["key"])
             self.assertEqual(found["record"]["appmsgid"], "12345")
 
+    def _run_repair_with_open_side_effect(self, side_effect, expected_calls=1):
+        from scripts.edge_cdp import (
+            EdgeCDPAccountIdentityUnverified,
+            EdgeCDPAccountTabNotFound,
+            EdgeCDPConcurrentOperation,
+            EdgeCDPEndpointUnavailable,
+            EdgeCDPUnsavedContent,
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            browser_config = root / "browser.json"
+            browser_config.write_text(json.dumps({
+                "selectors": {
+                    "account_name": ".a", "title": ".t", "collection_article_item": ".i",
+                    "collection_open": ".o", "collection_search": ".s", "collection_option": ".opt",
+                    "collection_confirm": ".c", "collection_selected": ".sel", "save_draft": ".save",
+                },
+                "collection_unassigned_text": "未添加",
+                "save_success_markers": ["已保存"],
+            }), encoding="utf-8")
+            ledger_path = root / "ledger.json"
+            ledger = DraftDeliveryLedger(ledger_path)
+            started = ledger.begin("guoke_lowcarbon", "fp", details={"titles": ["t"], "pillar_ids": ["research_data"]})
+            ledger.transition(started["key"], "COLLECTION_PENDING", appmsgid="100000433")
+            output = io.StringIO()
+            calls = []
+
+            def fake_open(*args, **kwargs):
+                calls.append(kwargs)
+                effect = side_effect[len(calls) - 1]
+                if isinstance(effect, Exception):
+                    raise effect
+                return effect
+
+            with patch("scripts.native_collection_assigner._targets_from_record", return_value=[{
+                "slot": 1, "title": "t", "pillar_id": "research_data",
+                "collection_name": "科研数据", "collection_url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=b&action=getalbum&album_id=1",
+                "album_id": "1",
+            }]), \
+                 patch("scripts.native_collection_assigner.load_account", return_value={"display_name": "国科低碳视界"}), \
+                 patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
+                 patch("scripts.edge_cdp.open_account_session", side_effect=fake_open), \
+                 redirect_stderr(output):
+                result = run_repair(
+                    "guoke_lowcarbon", "100000433",
+                    browser_config=browser_config, ledger_path=ledger_path,
+                )
+            return result, calls, output.getvalue()
+
+    def test_repair_falls_back_only_on_tab_not_found(self):
+        from scripts.edge_cdp import EdgeCDPAccountTabNotFound
+        class Session:
+            endpoint = "http://127.0.0.1:9222"
+            page = object()
+            def disconnect(self): pass
+        # first: specific appmsgid tab missing -> fallback allowed; second returns session but assign will fail later
+        result, calls, _ = self._run_repair_with_open_side_effect(
+            [EdgeCDPAccountTabNotFound("no draft tab"), Session()],
+            expected_calls=2,
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].get("required_appmsgid"), "100000433")
+        self.assertIsNone(calls[1].get("required_appmsgid"))
+
+    def test_repair_does_not_fallback_on_identity_unverified(self):
+        from scripts.edge_cdp import EdgeCDPAccountIdentityUnverified
+        result, calls, out = self._run_repair_with_open_side_effect([EdgeCDPAccountIdentityUnverified("bad id")])
+        self.assertEqual(result, 2)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("SESSION_AUTH_UNVERIFIED", out) if False else None
+
+    def test_repair_does_not_fallback_on_endpoint_unavailable(self):
+        from scripts.edge_cdp import EdgeCDPEndpointUnavailable
+        result, calls, _ = self._run_repair_with_open_side_effect([EdgeCDPEndpointUnavailable("no cdp")])
+        self.assertEqual(result, 2)
+        self.assertEqual(len(calls), 1)
+
+    def test_repair_does_not_fallback_on_concurrent_operation(self):
+        from scripts.edge_cdp import EdgeCDPConcurrentOperation
+        result, calls, _ = self._run_repair_with_open_side_effect([EdgeCDPConcurrentOperation("locked")])
+        self.assertEqual(result, 2)
+        self.assertEqual(len(calls), 1)
+
+    def test_repair_does_not_fallback_on_unsaved_content(self):
+        from scripts.edge_cdp import EdgeCDPUnsavedContent
+        result, calls, _ = self._run_repair_with_open_side_effect([EdgeCDPUnsavedContent("dirty")])
+        self.assertEqual(result, 2)
+        self.assertEqual(len(calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -115,33 +115,66 @@ def _load_preflight_report() -> dict[str, Any]:
     return {}
 
 
+def _fmt_money(value: Any) -> str:
+    if value is None:
+        return "unknown"
+    try:
+        return f"{float(value):.6f}"
+    except Exception:
+        return str(value)
+
+
 def _print_manual_plan(preflight: dict[str, Any]) -> None:
     print("\n=== WeChat Drafts Preflight / Execution Plan ===")
     accounts = preflight.get("accounts", {}) if isinstance(preflight.get("accounts"), dict) else {}
     sessions = preflight.get("wechat_sessions", {}) if isinstance(preflight.get("wechat_sessions"), dict) else {}
     runtime = preflight.get("runtime", {}) if isinstance(preflight.get("runtime"), dict) else {}
     collection_assets = preflight.get("collection_assets", {}) if isinstance(preflight.get("collection_assets"), dict) else {}
-    print(f"Project: {preflight.get('project_root', str(ROOT))}")
-    print(f"Accounts: {', '.join(accounts.keys()) or 'unknown'}")
+    project_root = preflight.get("project_root", str(ROOT))
+    print(f"Project (absolute path): {Path(project_root).resolve()}")
+    print(f"Accounts to run ({len(accounts)}): {', '.join(accounts.keys()) or 'none'}")
     for key, info in accounts.items():
         label = info.get("label", key) if isinstance(info, dict) else key
         session = sessions.get(key, "unknown")
         cols = collection_assets.get(key, {}) if isinstance(collection_assets, dict) else {}
         col_count = cols.get("validated_collection_count") if isinstance(cols, dict) else "?"
-        print(f"  - {key} ({label}): session={session}, collections={col_count}, transport={info.get('draft_transport') if isinstance(info, dict) else 'unknown'}")
+        transport = info.get("draft_transport") if isinstance(info, dict) else "unknown"
+        print(f"  - {key} ({label}): session={session}, collections={col_count}, transport={transport}")
     edge = runtime.get("edge", {}) if isinstance(runtime, dict) else {}
     print(f"Edge CDP: endpoint={edge.get('endpoint', 'default')} available={edge.get('available', True)} mode={edge.get('connection_mode', 'edge_cdp_existing_browser')}")
-    print(f"OpenCode CLI: {runtime.get('opencode_cli', {}).get('version') if isinstance(runtime.get('opencode_cli'), dict) else runtime.get('opencode_cli')}")
-    print(f"Model catalog source: {preflight.get('model_catalog_source')}")
-    print(f"Model catalog SHA256: {preflight.get('model_catalog_sha256')}")
-    print(f"Paid fallback enabled: {preflight.get('paid_fallback_enabled')}")
-    print(f"Publication enabled: {preflight.get('publication_enabled')}")
-    model_order = preflight.get("model_order", {}) if isinstance(preflight.get("model_order"), dict) else {}
+    cli = runtime.get("opencode_cli")
+    cli_ver = cli.get("version") if isinstance(cli, dict) else cli
+    print(f"OpenCode CLI: {cli_ver}")
+    wa = preflight.get("worker_authorization", {}) if isinstance(preflight.get("worker_authorization"), dict) else {}
+    print(f"Model catalog source: {wa.get('catalog_source') or preflight.get('model_catalog_source')}")
+    print(f"Model catalog fetched at: {wa.get('catalog_fetched_at') or preflight.get('model_catalog_fetched_at')}")
+    print(f"Model catalog SHA256: {wa.get('catalog_sha256') or preflight.get('model_catalog_sha256')}")
+    paid_fallback = wa.get("paid_fallback_enabled", preflight.get("paid_fallback_enabled", False))
+    print(f"Paid fallback enabled (global): {bool(paid_fallback)}")
+    print(f"Publication enabled: {preflight.get('publication_enabled', False)}")
+    roles = wa.get("roles", {}) if isinstance(wa.get("roles"), dict) else {}
+    authorized_all = wa.get("authorized_models", {}) if isinstance(wa.get("authorized_models"), dict) else {}
     for role in ("translator", "writer", "reviewer"):
-        models = model_order.get(role, [])
-        print(f"  - Worker role {role}: candidate models={models}")
-    print("Cost estimate: zero-cost/authorized models are selected by policy; exact per-call cost depends on runtime catalog pricing and token usage. No paid fallback is enabled by autonomous policy.")
-    print("Worker dispatch permission: only governed OpenCode CLI jobs under current project policy; no publish/schedule/mass-send actions.")
+        role_info = roles.get(role, {}) if isinstance(roles, dict) else {}
+        candidates = role_info.get("candidates", []) if isinstance(role_info, dict) else []
+        primary = role_info.get("primary_model") if isinstance(role_info, dict) else None
+        print(f"\n  Worker role: {role}")
+        print(f"    Paid fallback enabled for role: {bool(role_info.get('paid_fallback_enabled_for_role', False))}")
+        if primary:
+            print(f"    Actual primary model: {primary.get('model_id')} ({primary.get('model_name')}), status={primary.get('status')}, pricing={primary.get('pricing_class')}")
+        else:
+            print("    Actual primary model: none")
+        print(f"    Fallback order: {', '.join(role_info.get('fallback_order', []) or []) or 'none'}")
+        print(f"    Authorized models for this run: {', '.join(authorized_all.get(role, []) or []) or 'none'}")
+        for c in candidates:
+            prices = c.get("prices_per_million_tokens_usd") or {}
+            est = c.get("estimated_tokens") or {}
+            print(f"      - [{c.get('order')}] id={c.get('model_id')} name={c.get('model_name')} status={c.get('status')} class={c.get('pricing_class')}")
+            print(f"          unit prices USD/M tokens: input={_fmt_money(prices.get('input'))}, output={_fmt_money(prices.get('output'))}, cache_read={_fmt_money(prices.get('cache_read'))}, cache_write={_fmt_money(prices.get('cache_write'))}")
+            print(f"          estimate params (tokens): input={est.get('input',0)}, output={est.get('output',0)}, cache_read={est.get('cache_read',0)}, cache_write={est.get('cache_write',0)}")
+            print(f"          estimated cost USD (by policy params): {_fmt_money(c.get('estimated_cost_usd'))}")
+    print("\nCost/authorization note: estimates use each role's configured token parameters and the live catalog pricing above. Unknown-price models are excluded. Current policy does not allow paid fallback and no paid model will be used silently.")
+    print("Worker dispatch permission: only the authorized OpenCode CLI models listed above may be called under current project policy; no publish/schedule/mass-send actions.")
     print("Task status: preflight passed; no draft has been created yet.")
     print("Draft safety: draft creation and collection assignment only, with post-save read-back verification. No publication/mass-send.")
     print("================================================\n")
