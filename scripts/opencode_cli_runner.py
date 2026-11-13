@@ -874,9 +874,10 @@ class OpenCodeCLIClient:
         # Pin OpenCode's workspace explicitly. On Windows, inherited PWD can
         # differ from the actual process cwd and redirect the session elsewhere.
         environment["PWD"] = str(root)
-        # Enforce the read-only boundary through the highest-priority inline
-        # config, not only Markdown Agent frontmatter. This protects against
-        # v2 builds that parse Agent permissions but fail to apply them.
+        # Enforce the read-only boundary through OpenCode's inline config
+        # permissions as well as the Markdown Agent frontmatter. This config
+        # layer is applied after project config; machine-managed policy remains
+        # the administrator-controlled final authority.
         environment["OPENCODE_CONFIG_CONTENT"] = json.dumps(
             {
                 "$schema": "https://opencode.ai/config.json",
