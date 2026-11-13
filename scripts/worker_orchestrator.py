@@ -478,6 +478,8 @@ Return the complete translation as your final assistant response, exactly as req
                         break
                     if artifact_ok:
                         break
+                    if state == "outcome_unknown":
+                        break
 
                 translated_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
                 usage = terminal.get("usage_so_far", terminal.get("usage", {}))
@@ -951,6 +953,8 @@ Return the complete report as your final assistant response, beginning with exac
                                 time.sleep(1.0 * (result_attempt + 1))
                     state = terminal.get("state") or terminal.get("terminal_state") or state
                     break
+                if state == "outcome_unknown":
+                    break
 
             report_text = (
                 review_path.read_text(encoding="utf-8", errors="replace")
@@ -1331,6 +1335,8 @@ Do not use shell commands or write files."""
                     break
                 if artifact_receipt and file_ok:
                     break
+                if st == "outcome_unknown":
+                    break
 
             file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
@@ -1604,6 +1610,8 @@ Return the complete structured inspection report as your final assistant respons
                             else:
                                 time.sleep(1.0 * (result_attempt + 1))
                     st = term_res.get("state") or term_res.get("terminal_state") or st
+                    break
+                if st == "outcome_unknown":
                     break
 
             rep_ok = report_file.exists() and report_file.stat().st_size > 30
