@@ -419,6 +419,29 @@ class AutonomousControllerTests(unittest.TestCase):
             finally:
                 lease.unlink(missing_ok=True)
 
+    def test_account_result_classification_never_confuses_unknown_create_with_collection_pending(self):
+        from scripts.run_autonomous import _account_result_status
+
+        self.assertEqual(_account_result_status({
+            "appmsgid": "100000433",
+            "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED",
+            "collection_state": "DRAFT_SELECTION_VERIFIED",
+        }), "COMPLETED")
+        self.assertEqual(_account_result_status({
+            "appmsgid": "100000433",
+            "delivery_state": "DRAFT_CREATED_COLLECTION_PENDING",
+            "collection_state": "NATIVE_ASSIGNMENT_PENDING",
+        }), "COLLECTION_PENDING")
+        self.assertEqual(_account_result_status({
+            "appmsgid": "100000433",
+            "delivery_state": "OUTCOME_UNKNOWN",
+            "collection_state": "BLOCKED_UNKNOWN_DRAFT_OUTCOME",
+        }), "RECOVERY_REQUIRED")
+        self.assertEqual(_account_result_status({
+            "delivery_state": "REJECTED",
+            "collection_state": "BLOCKED_NO_CONFIRMED_DRAFT",
+        }), "RECOVERY_REQUIRED")
+
     def test_safe_payload_redacts_sensitive_keys_and_inline_tokens(self):
         value = {
             "account": "ok",
