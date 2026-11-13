@@ -669,6 +669,71 @@ class OpenCodeCLIClient:
             raise OpenCodeCLIError(f"Local OpenCode CLI job record is unreadable: {job_id}") from exc
         return paths, record
 
+    def _find_active_worker(
+        self,
+        root: Path,
+        *,
+        role: str,
+        worker_slot: str,
+        model_id: str,
+        input_signature: str | None,
+        task_sha256: str,
+    ) -> dict[str, Any] | None:
+        """Reattach an orphaned dispatch instead of creating a duplicate Worker."""
+        jobs_root = root / "data" / "runtime" / "opencode" / "cli_jobs"
+        if not jobs_root.is_dir():
+            return None
+        active = []
+        for record_path in jobs_root.glob("*/job.json"):
+            try:
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            if record.get("role") != role or record.get("worker_slot") != worker_slot:
+                continue
+            if record.get("state") not in {"starting", "running", "outcome_unknown"}:
+                continue
+            active.append((record_path, record))
+
+        if not active:
+            return None
+        if len(active) > 1:
+            ids = ", ".join(str(item.get("job_id") or item[0].parent.name) for item in active[:5])
+            raise OpenCodeCLIError(
+                f"Multiple unresolved CLI Jobs occupy worker slot {worker_slot!r}: {ids}. "
+                "No new Worker was dispatched."
+            )
+
+        record_path, record = active[0]
+        same_input = (
+            record.get("model_id") == model_id
+            and record.get("input_signature") == input_signature
+            and record.get("task_sha256") == task_sha256
+        )
+        if not same_input:
+            raise OpenCodeCLIError(
+                f"Unresolved CLI Job {record.get('job_id') or record_path.parent.name} already "
+                f"occupies worker slot {worker_slot!r} with different model/input/task identity. "
+                "Reconcile that exact Job before dispatching changed input."
+            )
+
+        job_id = str(record.get("job_id") or record_path.parent.name)
+        paths, refreshed = self._refresh(root, job_id)
+        state = str(refreshed.get("state") or "outcome_unknown")
+        return {
+            "job_id": job_id,
+            "session_id": refreshed.get("session_id"),
+            "sessionId": refreshed.get("session_id"),
+            "pid": refreshed.get("pid"),
+            "state": state,
+            "engine": "opencode_cli",
+            "recovered_existing": True,
+            "start_failed": bool(refreshed.get("start_failed", False)),
+            "error": refreshed.get("error"),
+        }
+
     def start_worker(
         self,
         *,
@@ -700,13 +765,25 @@ class OpenCodeCLIClient:
         if not agent_path.is_file():
             raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
         agent_policy_sha256 = _validate_worker_agent(agent_path)
+        task_bytes = str(task).encode("utf-8")
+        task_sha256 = _sha256(task_bytes)
+        selected_model = cli_model_id(model_id)
+
+        existing = self._find_active_worker(
+            root,
+            role=str(role),
+            worker_slot=str(worker_slot),
+            model_id=str(model_id),
+            input_signature=input_signature,
+            task_sha256=task_sha256,
+        )
+        if existing is not None:
+            return existing
+
         job_id = "cli-" + uuid.uuid4().hex
         paths = self._job_paths(root, job_id)
         paths["directory"].mkdir(parents=True, exist_ok=False)
-        task_bytes = str(task).encode("utf-8")
         _atomic_text(paths["task"], str(task))
-
-        selected_model = cli_model_id(model_id)
         record: dict[str, Any] = {
             "schema_version": 1,
             "engine": "opencode_cli",
@@ -716,7 +793,7 @@ class OpenCodeCLIClient:
             "model_id": str(model_id),
             "cli_model_id": selected_model,
             "input_signature": input_signature,
-            "task_sha256": _sha256(task_bytes),
+            "task_sha256": task_sha256,
             "agent_policy_sha256": agent_policy_sha256,
             "task_file": str(paths["task"].resolve()),
             "events_path": str(paths["events"].resolve()),
