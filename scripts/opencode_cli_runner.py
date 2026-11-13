@@ -334,15 +334,32 @@ def _session_id(events: list[dict[str, Any]]) -> str | None:
 
 
 def _final_text(events: list[dict[str, Any]]) -> str:
-    texts = []
+    """Reassemble all text parts from the final assistant message in CLI JSONL."""
+    entries: list[tuple[str | None, str]] = []
+    last_message_id: str | None = None
     for event in events:
         if event.get("type") != "text":
             continue
         part = event.get("part")
-        value = part.get("text") if isinstance(part, dict) else None
-        if isinstance(value, str) and value.strip():
-            texts.append(value)
-    return texts[-1].strip() if texts else ""
+        if not isinstance(part, dict):
+            continue
+        value = part.get("text")
+        if not isinstance(value, str) or not value.strip():
+            continue
+        message_id = part.get("messageID") or part.get("message_id")
+        message_id = message_id if isinstance(message_id, str) and message_id else None
+        entries.append((message_id, value))
+        if message_id:
+            last_message_id = message_id
+
+    if not entries:
+        return ""
+    if last_message_id:
+        final_parts = [value for message_id, value in entries if message_id == last_message_id]
+        return "\\n".join(final_parts).strip()
+    # Older/custom event producers may omit message IDs. Preserve the legacy
+    # fallback rather than concatenating potentially unrelated assistant turns.
+    return entries[-1][1].strip()
 
 
 def _usage(events: list[dict[str, Any]]) -> dict[str, Any]:
