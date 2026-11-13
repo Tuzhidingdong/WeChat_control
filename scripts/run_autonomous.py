@@ -256,6 +256,50 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
     return statuses
 
 
+COLLECTION_PILLAR_IDS = (
+    "scientific_agents",
+    "computational_chemistry",
+    "multiscale_simulation",
+    "scientific_ml",
+    "research_data",
+    "literature_manuscript",
+    "industrial_rd",
+)
+
+
+def _validate_local_collection_assets() -> dict[str, Any]:
+    """Validate both accounts' seven album mappings and native profile-card assets."""
+    from scripts.collections import load_native_profile_card, resolve_collection
+    from scripts.native_collection_assigner import album_id_from_url
+
+    report: dict[str, Any] = {}
+    for account_key, label in ACCOUNTS:
+        validated = []
+        for pillar_id in COLLECTION_PILLAR_IDS:
+            _, account, collection = resolve_collection(account_key, pillar_id)
+            collection_name = str(collection.get("name") or "").strip()
+            if not collection_name:
+                raise RuntimeError(
+                    f"Collection name is empty for {account_key}/{pillar_id}."
+                )
+            album_id = album_id_from_url(collection.get("url", ""))
+            if not account.get("biz_id"):
+                raise RuntimeError(f"collections.json is missing biz_id for {account_key}.")
+            validated.append({
+                "pillar_id": pillar_id,
+                "collection_name": collection_name,
+                "album_id": album_id,
+            })
+        _, profile_card_path = load_native_profile_card(account_key)
+        report[account_key] = {
+            "display_name": label,
+            "validated_collection_count": len(validated),
+            "profile_card_path": str(profile_card_path),
+            "collections": validated,
+        }
+    return report
+
+
 def _preflight() -> dict[str, Any]:
     config_dir = ROOT / "config"
     accounts_path = config_dir / "accounts.json"
@@ -312,6 +356,7 @@ def _preflight() -> dict[str, Any]:
             "draft_transport": "authenticated_edge_session",
         }
 
+    collection_assets = _validate_local_collection_assets()
     edge_runtime = _preflight_browser_runtime()
     session_statuses = _preflight_wechat_sessions(account_report)
 
@@ -355,6 +400,7 @@ def _preflight() -> dict[str, Any]:
             "opencode_bridge_module": str(Path(bridge_module).resolve()) if bridge_module else None,
         },
         "accounts": account_report,
+        "collection_assets": collection_assets,
         "wechat_sessions": session_statuses,
         "bridge_available": True,
         "model_catalog_source": snapshot.source,
