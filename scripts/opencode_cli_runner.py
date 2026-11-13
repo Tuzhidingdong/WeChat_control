@@ -228,7 +228,7 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
     expected = _worker_permission_config()["permissions"]
     if effective_permissions != expected:
         raise OpenCodeCLIError(
-            "OpenCode's effective permission rules do not match the approved read/glob-only policy; Worker dispatch is blocked."
+            "OpenCode's resolved permissions do not match the approved read/glob-only policy; Worker dispatch is blocked."
         )
 
 
