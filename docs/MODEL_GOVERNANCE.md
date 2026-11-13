@@ -1,4 +1,4 @@
-# OpenCode Go Model Governance
+# OpenCode Go Model Governance via OpenCode CLI
 
 ## Purpose
 
@@ -43,9 +43,9 @@ Paid fallback is controlled independently at global and per-role level. The exam
 
 This is a deliberate spending safeguard, not a change to the free-first ranking rule. When paid fallback is authorized, candidates are ranked by estimated cost ascending after all eligible free models.
 
-allow_over_limit is separate from price ranking and remains disabled by default. A catalogue price is also not the same metric as actual account billing or Go allowance consumption; usage response fields should be retained independently when provided by the bridge.
+allow_over_limit is separate from price ranking and remains disabled by default. A catalogue price is also not the same metric as actual account billing or Go allowance consumption; usage fields are collected from the OpenCode CLI session export and JSONL events when available.
 
-The Go model catalogue does not prove that the current local bridge/provider can invoke every listed model. The actual start_worker result is the final availability check. Unavailable models are recorded and the next authorized candidate is attempted.
+The Go model catalogue does not prove that the local OpenCode CLI/provider can invoke every listed model. The actual `opencode run` invocation is the final availability check. Unavailable models are recorded with the CLI exit/error result; only the next model already authorized by the routing policy may be attempted.
 
 ## Worker roles
 
@@ -61,7 +61,7 @@ Every role uses the same catalogue, router, fallback and usage functions. Role-s
 
 ## Usage and audit records
 
-Every current Writer/Reviewer model attempt appends a record to data/runtime/opencode/model_usage.jsonl: UTC timestamp, role, model ID, OpenCode job ID, terminal state, elapsed time, live/stale-cache catalogue source, pricing class, estimated task cost and usage fields returned by the worker bridge.
+Every current Writer/Reviewer model attempt appends a record to data/runtime/opencode/model_usage.jsonl: UTC timestamp, role, model ID, OpenCode job ID, terminal state, elapsed time, live/stale-cache catalogue source, pricing class, estimated task cost and usage fields parsed from the OpenCode CLI session export and JSONL event stream.
 
 Prompt contents, cookies, credentials, access tokens and private account content must never be written to this file. Telemetry failure must not make a successful Worker task fail.
 
@@ -93,6 +93,14 @@ Still to implement:
 - full Pipeline Orchestrator state machine.
 
 
-## OpenCode bridge discovery
+## OpenCode CLI execution
 
-The Worker bridge module must be importable by the Python runtime. If it is not installed in the active environment, set the environment variable OPENCODE_GO_BRIDGE_DIR to the local bridge directory before launching the daily workflow. Repository scripts do not contain a machine-specific absolute bridge path.
+The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. The CLI uses the already-authenticated `opencode-go` provider account; it does not require Antigravity, an MCP host, or the legacy `opencode_go_worker_core` bridge module.
+
+The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Windows launcher stores the resolved executable path in the ignored local `config/windows_runtime.json`. Model IDs from the Go catalogue are passed to OpenCode as `opencode-go/<model-id>`.
+
+Each local Worker Job has a durable directory under `data/runtime/opencode/cli_jobs/<job-id>/`. The Python Controller records the PID, role, model, session ID, input signature, exit code, parsed usage and result artifact hash. CLI JSONL events are retained locally for troubleshooting; sanitized diagnostic bundles intentionally exclude raw events and task prompts.
+
+The Worker Agent is read-only: it may inspect project files but cannot use shell, edit/write/patch, subagents, MCP or web tools. The Worker returns its complete deliverable as the final response. Python validates and persists that response using the existing SHA-256 artifact protocol.
+
+Model usage reporting distinguishes input, output, reasoning, cache-read and cache-write tokens when the CLI session export exposes those fields. If a field is not available from the CLI session, it is recorded as unavailable rather than guessed.
