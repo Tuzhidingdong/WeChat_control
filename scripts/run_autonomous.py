@@ -199,6 +199,14 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
             "Playwright/browser-control runtime is unavailable; cannot verify both WeChat sessions."
         ) from exc
 
+    browser_config_path = ROOT / "config" / "browser.json"
+    if not browser_config_path.is_file():
+        raise RuntimeError(f"Required local browser config is missing: {browser_config_path}")
+    browser_config = read_json(browser_config_path)
+    account_selector = browser_config.get("selectors", {}).get("account_name", "")
+    if not isinstance(account_selector, str) or not account_selector.strip():
+        raise RuntimeError("config/browser.json must define selectors.account_name for account preflight.")
+
     statuses: dict[str, str] = {}
     with sync_playwright() as playwright:
         for account_key, details in account_report.items():
@@ -221,7 +229,17 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                         f"WeChat session for {account_key} is not positively authenticated. "
                         "Complete QR/2FA verification first with scripts/browser_control.py status --headed."
                     )
-                statuses[account_key] = "SESSION_READY"
+                account_locator = page.locator(account_selector)
+                if account_locator.count() != 1 or not account_locator.is_visible():
+                    raise RuntimeError(
+                        f"Account identity selector must match exactly one visible element for {account_key}."
+                    )
+                observed_name = account_locator.evaluate(
+                    "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+                )
+                from scripts.browser_control import verify_account_identity
+                verify_account_identity(str(details.get("label") or ""), str(observed_name or ""))
+                statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
             except Exception as exc:
                 raise RuntimeError(
                     f"WeChat session preflight failed for {account_key}: "
