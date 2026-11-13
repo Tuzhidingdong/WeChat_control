@@ -219,6 +219,8 @@ class NativeCollectionAssignerTests(unittest.TestCase):
                 return True
             def evaluate(self, _script):
                 return "科研数据"
+            def wait_for(self, **_kwargs):
+                events.append("wait:option")
             def click(self, **_kwargs):
                 events.append("choose:科研数据")
                 selected.value = "科研数据"
