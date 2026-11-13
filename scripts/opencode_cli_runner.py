@@ -697,8 +697,21 @@ class OpenCodeCLIClient:
             record["state"] = "failed"
             record["error"] = _redact(f"OpenCode CLI process could not start: {type(exc).__name__}: {exc}")
             record["finished_at"] = _now()
+            record["start_failed"] = True
             _atomic_json(paths["record"], record)
-            return {"state": "failed", "error": record["error"]}
+            # Popen raising proves no Worker process was created. Return the
+            # durable Job ID so the orchestrator can read this terminal failure
+            # and safely move to the next authorized model.
+            return {
+                "job_id": job_id,
+                "session_id": None,
+                "sessionId": None,
+                "pid": None,
+                "state": "failed",
+                "start_failed": True,
+                "error": record["error"],
+                "engine": "opencode_cli",
+            }
 
         process_token = _process_start_token(int(process.pid))
         self._processes[job_id] = process
