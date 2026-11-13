@@ -5,6 +5,7 @@ returned as final responses and persisted by the Python artifact protocol.
 """
 from __future__ import annotations
 import json
+import os
 import time
 import re
 import hashlib
