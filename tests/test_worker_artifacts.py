@@ -50,10 +50,13 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
             paths = worker_artifact_paths(target)
             content = "# 标题\n" + "正文" * 800
             paths["staging"].write_text(content, encoding="utf-8")
+            data = content.encode("utf-8")
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
                 "role": "writer", "model_id": "opencode-go/test-free",
                 "input_signature": "input-sha",
+                "content_sha256": hashlib.sha256(data).hexdigest(),
+                "size_bytes": len(data),
             }), encoding="utf-8")
             receipt = consume_worker_artifact(
                 target, role="writer", model_id="opencode-go/test-free",
@@ -120,6 +123,26 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
                 remote_job_state="running",
             ))
             self.assertFalse(target.exists())
+
+    def test_ready_marker_hash_or_size_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "artifact.md"
+            prepared = prepare_worker_artifact(
+                target, content="verified source content",
+                role="writer", model_id="opencode-go/test-free",
+                input_signature="input-sha",
+            )
+            paths = worker_artifact_paths(target)
+            paths["staging"].write_text("tampered but valid UTF-8", encoding="utf-8")
+            self.assertIsNone(consume_worker_artifact(
+                target, role="writer", model_id="opencode-go/test-free",
+                input_signature="input-sha", job_id="job-123",
+                remote_job_state="running",
+            ))
+            self.assertFalse(target.exists())
+            self.assertEqual(prepared["content_sha256"], hashlib.sha256(
+                b"verified source content"
+            ).hexdigest())
 
     def test_ready_marker_without_staging_file_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
