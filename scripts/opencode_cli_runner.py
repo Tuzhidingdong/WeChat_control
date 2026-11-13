@@ -189,7 +189,7 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
     try:
         result = _run_capture(
             executable,
-            ["debug", "--standalone", "config"],
+            ["debug", "config"],
             timeout=30,
             cwd=root,
             extra_env={
@@ -811,7 +811,7 @@ class OpenCodeCLIClient:
                     completed_matches.append((record_path, record))
 
         if len(unresolved) > 1:
-            ids = ", ".join(str(item.get("job_id") or item[0].parent.name) for item in unresolved[:5])
+            ids = ", ".join(str(item[1].get("job_id") or item[0].parent.name) for item in unresolved[:5])
             raise OpenCodeCLIError(
                 f"Multiple unresolved CLI Jobs occupy worker slot {worker_slot!r}: {ids}. "
                 "No new Worker was dispatched."
