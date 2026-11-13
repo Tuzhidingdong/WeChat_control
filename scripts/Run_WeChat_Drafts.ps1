@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("manual", "scheduled", "collect")]
+    [ValidateSet("manual", "scheduled", "preflight", "collect")]
     [string]$Mode = "manual"
 )
 
@@ -12,8 +12,7 @@ New-Item -ItemType Directory -Force -Path $LogRoot | Out-Null
 try {
     $Runtime = $null
     if ($Mode -eq "collect") {
-        # Use the configured interpreter when possible, but do not let a malformed
-        # runtime config prevent the operator from collecting failure diagnostics.
+        # Diagnostics remain collectable even when the runtime config is missing or malformed.
         try {
             if (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf) {
                 $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -33,24 +32,27 @@ try {
         }
         & $Python -X utf8 (Join-Path $PSScriptRoot "collect_failure_bundle.py")
     } else {
-        if (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf) {
-            $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf)) {
+            throw "Windows runtime is not configured. Run scripts\Initialize_WeChat_Drafts.ps1 once."
         }
-        if (-not $Runtime) {
-            throw "Windows runtime is not configured. Run scripts\Install_WeChat_Drafts_Task.ps1 once."
-        }
+        $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
         $Python = [string]$Runtime.python_executable
         if (-not $Python -or -not (Test-Path -LiteralPath $Python -PathType Leaf)) {
-            throw "Configured Python executable is missing: $Python"
+            throw "Configured Python executable is missing: $Python. Re-run scripts\Initialize_WeChat_Drafts.ps1."
         }
         if ($Runtime.opencode_cli_path) {
             $OpenCode = [string]$Runtime.opencode_cli_path
             if (-not (Test-Path -LiteralPath $OpenCode -PathType Leaf)) {
-                throw "Configured OpenCode CLI executable is missing: $OpenCode"
+                throw "Configured OpenCode CLI executable is missing: $OpenCode. Re-run scripts\Initialize_WeChat_Drafts.ps1."
             }
             $env:OPENCODE_CLI_PATH = $OpenCode
         }
-        & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") --mode $Mode
+
+        if ($Mode -eq "preflight") {
+            & $Python -X utf8 (Join-Path $PSScriptRoot "run_autonomous.py") --preflight-only
+        } else {
+            & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") --mode $Mode
+        }
     }
     $Code = $LASTEXITCODE
     if ($null -eq $Code) { $Code = 2 }
