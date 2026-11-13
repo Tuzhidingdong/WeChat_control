@@ -1116,18 +1116,29 @@ def _run_preflight_only() -> int:
     root.mkdir(parents=True, exist_ok=True)
     lock_path = _acquire_lock(root)
     try:
-        report = _preflight()
-        payload = _safe_payload({
-            "status": "PREFLIGHT_PASSED",
-            "worker_dispatch_performed": False,
-            "draft_creation_performed": False,
-            **report,
-        })
         report_path = root / "preflight_last.json"
+        try:
+            report = _preflight()
+            payload = _safe_payload({
+                "status": "PREFLIGHT_PASSED",
+                "worker_dispatch_performed": False,
+                "draft_creation_performed": False,
+                **report,
+            })
+            exit_code = 0
+        except Exception as exc:
+            payload = {
+                "status": "PREFLIGHT_FAILED",
+                "checked_at": _now(),
+                "worker_dispatch_performed": False,
+                "draft_creation_performed": False,
+                "error": _redact_text(f"{type(exc).__name__}: {exc}"),
+            }
+            exit_code = 2
         payload["report_path"] = str(report_path)
         _atomic_json(report_path, payload)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return 0
+        return exit_code
     finally:
         lock_path.unlink(missing_ok=True)
 
