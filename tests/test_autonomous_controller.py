@@ -38,6 +38,38 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(_find_incomplete_runs(root), [running.resolve()])
             self.assertIn("RUNNING", ACTIVE_STATES)
 
+    def test_collect_worker_jobs_finds_orphaned_cli_job_without_sidecar(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            job_id = "cli-" + "f" * 32
+            job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            output = root / "data" / "daily_runs" / "run-a" / "slot1.md"
+            (job_dir / "job.json").write_text(json.dumps({
+                "job_id": job_id,
+                "role": "writer",
+                "worker_slot": "writer_slot_1",
+                "model_id": "free-model",
+                "session_id": "orphan-session",
+                "state": "running",
+                "artifact_path": str(output),
+                "pid": 45123,
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+
+            self.assertIn(job_id, jobs)
+            self.assertEqual(jobs[job_id]["role"], "writer")
+            self.assertEqual(jobs[job_id]["session_id"], "orphan-session")
+            self.assertEqual(jobs[job_id]["record_kind"], "cli_job_record")
+            self.assertEqual(jobs[job_id]["record_path"], str((job_dir / "job.json").resolve()))
+            self.assertEqual(jobs[job_id]["output_path"], str(output.resolve()))
+
     def test_collect_worker_jobs_finds_writer_and_reviewer_sidecars(self):
         from scripts.run_autonomous import _collect_worker_jobs
 
