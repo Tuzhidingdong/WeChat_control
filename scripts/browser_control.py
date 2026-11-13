@@ -27,7 +27,7 @@ except ImportError:
     from wechat_api import WeChatError, load_account
     from profile_card import extract_native_profile_card
 
-AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "验证码", "安全验证", "二维码", "登录后继续")
+AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "安全验证", "登录后继续")
 KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱", "我知道了", "插入话题卡片")
 DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
 LOCAL_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
@@ -156,26 +156,25 @@ def _read_configured_account_identity(page, selector: str) -> tuple[str | None, 
 
 
 def safe_auth_snapshot(snapshot: dict) -> dict:
-    """Keep useful page diagnostics while removing query strings that may carry tokens."""
+    """Keep useful page diagnostics while removing query strings and token-like body values."""
     safe = dict(snapshot)
     safe["url"] = _safe_page_url(str(snapshot.get("url") or ""))
     body = str(safe.get("bodyText") or "")[:1600]
     safe["bodyText"] = re.sub(
-        r"(?i)\\b(access_token|refresh_token|token)\\b\\s*[:=]\\s*[^\\s,;]+",
-        r"\\1=[REDACTED]",
+        r"(?i)\b(access_token|refresh_token|token)\b\s*[:=]\s*[^\s,;]+",
+        r"\1=[REDACTED]",
         body,
     )
     if isinstance(safe.get("dialogs"), list):
         safe["dialogs"] = [
             re.sub(
-                r"(?i)\\b(access_token|refresh_token|token)\\b\\s*[:=]\\s*[^\\s,;]+",
-                r"\\1=[REDACTED]",
+                r"(?i)\b(access_token|refresh_token|token)\b\s*[:=]\s*[^\s,;]+",
+                r"\1=[REDACTED]",
                 str(item)[:160],
             )
             for item in safe["dialogs"][:4]
         ]
     return safe
-
 
 def safe_modal_guard(page) -> list[dict]:
     # Only harmless, explicitly allow-listed success notices may be dismissed.
