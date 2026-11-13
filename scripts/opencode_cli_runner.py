@@ -261,6 +261,10 @@ def _validate_worker_agent(agent_path: Path) -> str:
         raise OpenCodeCLIError("Restricted Worker Agent must use mode: primary.")
     if "permissions:" not in frontmatter.splitlines():
         raise OpenCodeCLIError("Restricted Worker Agent must declare V2 permissions.")
+    if frontmatter.splitlines().count("mode: primary") != 1:
+        raise OpenCodeCLIError("Restricted Worker Agent must declare mode: primary exactly once.")
+    if frontmatter.splitlines().count("permissions:") != 1:
+        raise OpenCodeCLIError("Restricted Worker Agent must declare permissions exactly once.")
     rules = []
     current = None
     description_seen = False
