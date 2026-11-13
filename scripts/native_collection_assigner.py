@@ -599,7 +599,31 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
         profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
         if not profile.is_absolute():
             profile = ROOT / profile
+        if not profile.is_dir():
+            raise NativeCollectionAssignmentError(
+                f"Persistent Edge profile does not exist: {profile}. "
+                "Collection repair will not create or replace a browser profile."
+            )
         from playwright.sync_api import sync_playwright
+        from scripts.browser_control import (
+            page_probe, classify_auth_state, _read_configured_account_identity,
+        )
+
+        browser_config_path = Path(browser_config) if browser_config else ROOT / "config" / "browser.json"
+        if not browser_config_path.is_absolute():
+            browser_config_path = ROOT / browser_config_path
+        if not browser_config_path.is_file():
+            raise NativeCollectionAssignmentError(
+                f"Browser config is missing: {browser_config_path}"
+            )
+        browser_cfg = read_json(browser_config_path)
+        selectors = browser_cfg.get("selectors", {})
+        account_selector = selectors.get("account_name", "")
+        expected_account = str(account.get("display_name") or "").strip()
+        if not expected_account or not account_selector:
+            raise NativeCollectionAssignmentError(
+                "Cannot positively verify the configured account identity; collection repair is blocked."
+            )
 
         with sync_playwright() as pw:
             context = pw.chromium.launch_persistent_context(
@@ -611,15 +635,30 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
                 page = context.pages[0] if context.pages else context.new_page()
                 page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(1500)
-                token_match = re.search(r"token=(\d+)", page.url)
-                if not token_match:
+                observed_account, identity_error = _read_configured_account_identity(
+                    page, account_selector
+                )
+                auth_state, auth_reason = classify_auth_state(
+                    page_probe(page),
+                    expected_account=expected_account,
+                    observed_account=observed_account,
+                )
+                if auth_state != "authenticated":
                     raise NativeCollectionAssignmentError(
-                        "No authenticated WeChat token found. Run browser_control.py status --headed and complete QR/2FA manually."
+                        f"Existing Edge profile is not positively authenticated for {account_key} "
+                        f"(reason={identity_error or auth_reason}). No QR/login window was opened, "
+                        "and the profile was not cleared or recreated."
+                    )
+                token = _read_session_token(page)
+                if not token:
+                    raise NativeCollectionAssignmentError(
+                        "The authenticated homepage did not expose a session token in its URL or same-origin links. "
+                        "This does not prove the session expired; collection repair stopped without opening QR/login."
                     )
                 result = assign_native_collections_on_page(
-                    page, account_key=account_key, account_display_name=account.get("display_name", ""),
-                    appmsgid=appmsgid, token=token_match.group(1), targets=targets,
-                    browser_config_path=browser_config,
+                    page, account_key=account_key, account_display_name=expected_account,
+                    appmsgid=appmsgid, token=token, targets=targets,
+                    browser_config_path=browser_config_path,
                 )
             finally:
                 context.close()
