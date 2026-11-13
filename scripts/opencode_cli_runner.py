@@ -708,7 +708,9 @@ class OpenCodeCLIClient:
         paths, record = self._load_record(Path(raw_root).resolve(), job_id)
         process = self._processes.get(job_id)
         pid = int(record.get("pid") or 0)
-        if process is not None and process.poll() is None:
+        process_running = process is not None and process.poll() is None
+        recorded_pid_running = process is None and _pid_running(pid)
+        if process_running or recorded_pid_running:
             try:
                 if os.name == "nt":
                     subprocess.run(
@@ -721,11 +723,12 @@ class OpenCodeCLIClient:
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                 else:
-                    process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+                    os.kill(pid, 15)
+                if process is not None:
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
             finally:
                 self._processes.pop(job_id, None)
         record["state"] = "interrupted"
