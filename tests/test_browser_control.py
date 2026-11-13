@@ -12,7 +12,7 @@ class BrowserControlTests(unittest.TestCase):
         snapshots = [
             {
                 "url": "https://mp.weixin.qq.com/cgi-bin/home?t=home/index&token=123456",
-                "bodyText": "使用账号登录\\n登录\\n微信扫一扫，选择公众号平台账号登录",
+                "bodyText": "使用账号登录\n登录\n微信扫一扫，选择公众号平台账号登录",
             },
             {
                 "url": "https://mp.weixin.qq.com/cgi-bin/home?token=abcdef",
@@ -61,7 +61,18 @@ class BrowserControlTests(unittest.TestCase):
     def test_generic_qr_code_word_does_not_mean_login_required(self):
         snapshot = {
             "url": "https://mp.weixin.qq.com/cgi-bin/home",
-            "bodyText": "公众号首页\\n二维码素材管理",
+            "bodyText": "公众号首页\n二维码素材管理",
+        }
+        self.assertFalse(needs_human(snapshot))
+        self.assertEqual(
+            classify_auth_state(snapshot, "国科低碳视界"),
+            ("unknown", "account_identity_not_visible"),
+        )
+
+    def test_generic_verification_word_alone_does_not_mean_login_required(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home",
+            "bodyText": "公众号首页\\n素材说明中包含验证码一词",
         }
         self.assertFalse(needs_human(snapshot))
         self.assertEqual(
