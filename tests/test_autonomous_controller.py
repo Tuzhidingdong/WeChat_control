@@ -293,6 +293,7 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(jobs["translation-review-job"]["role"], "reviewer")
 
     def test_receipt_merge_preserves_job_sidecar_path(self):
+        import hashlib
         from scripts.run_autonomous import _collect_worker_jobs
         from scripts.worker_artifacts import PROTOCOL, worker_artifact_paths
 
