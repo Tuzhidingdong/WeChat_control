@@ -472,6 +472,23 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             popen.assert_not_called()
             self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
 
+    def test_start_worker_rejects_output_paths_outside_project_root(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+                 patch.object(cli.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "must remain inside the project root"):
+                    client.start_worker(
+                        raw_root=str(root), role="writer",
+                        task="Do not write outside the project.",
+                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        artifact_path=str(root.parent / "outside.md"),
+                    )
+            popen.assert_not_called()
+            self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
+
     def test_start_worker_refuses_agent_policy_drift_before_process_launch(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
