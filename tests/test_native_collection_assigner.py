@@ -285,7 +285,7 @@ class NativeCollectionAssignerTests(unittest.TestCase):
         self.assertEqual(page.asserted, "科研数据")
         self.assertEqual(events, [
             "click:open", "wait:search", "search:科研数据",
-            "choose:科研数据", "click:confirm",
+            "choose:科研数据", "wait:confirm", "click:confirm",
         ])
 
     def test_already_correct_collection_is_idempotently_skipped(self):
