@@ -244,7 +244,7 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                     raise RuntimeError(
                         f"{failure_state}: WeChat session cannot be used for the configured account "
                         f"(reason={detail}). No QR code was captured, no headed login window was opened, "
-                        "and the persistent Profile was not modified."
+                        "and the controller did not clear, recreate, or replace the persistent Profile or deliberately alter its authentication data."
                     )
                 statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
             except Exception as exc:
