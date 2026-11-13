@@ -419,6 +419,29 @@ class AutonomousControllerTests(unittest.TestCase):
             finally:
                 lease.unlink(missing_ok=True)
 
+    def test_local_collection_preflight_validates_all_seven_mappings_per_account(self):
+        from unittest.mock import patch
+        from scripts.run_autonomous import _validate_local_collection_assets, COLLECTION_PILLAR_IDS
+
+        def resolve(account_key, pillar_id):
+            return {}, {"biz_id": "biz-" + account_key}, {
+                "name": "合集-" + pillar_id,
+                "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-" + account_key
+                      + "&album_id=album-" + pillar_id,
+            }
+
+        with patch("scripts.collections.resolve_collection", side_effect=resolve) as resolver, \
+             patch("scripts.collections.load_native_profile_card",
+                   side_effect=lambda key: ("<div></div>", Path("/data") / (key + ".html"))) as cards, \
+             patch("scripts.native_collection_assigner.album_id_from_url",
+                   side_effect=lambda url: url.split("album_id=", 1)[1]):
+            report = _validate_local_collection_assets()
+
+        self.assertEqual(resolver.call_count, 2 * len(COLLECTION_PILLAR_IDS))
+        self.assertEqual(cards.call_count, 2)
+        self.assertEqual(report["guoke_lowcarbon"]["validated_collection_count"], 7)
+        self.assertEqual(report["research_subscription"]["validated_collection_count"], 7)
+
     def test_account_result_classification_never_confuses_unknown_create_with_collection_pending(self):
         from scripts.run_autonomous import _account_result_status
 
