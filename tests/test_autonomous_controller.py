@@ -194,6 +194,33 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(jobs[job_id]["record_path"], str((job_dir / "job.json").resolve()))
             self.assertEqual(jobs[job_id]["output_path"], str(output.resolve()))
 
+    def test_collect_worker_jobs_rejects_cli_output_paths_outside_project_root(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            job_id = "cli-" + "d" * 32
+            job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            outside = root.parent / (root.name + "-outside.md")
+            (job_dir / "job.json").write_text(json.dumps({
+                "job_id": job_id,
+                "role": "writer",
+                "worker_slot": "writer_slot_1",
+                "model_id": "free-model",
+                "input_signature": "input-sha",
+                "state": "running",
+                "artifact_path": str(outside),
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+
+            self.assertNotIn(job_id, jobs)
+            self.assertFalse(outside.exists())
+
     def test_collect_worker_jobs_finds_writer_and_reviewer_sidecars(self):
         from scripts.run_autonomous import _collect_worker_jobs
 
