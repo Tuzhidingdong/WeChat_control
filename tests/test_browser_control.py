@@ -3,11 +3,25 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human
 )
 
 
 class BrowserControlTests(unittest.TestCase):
+    def test_wechat_account_login_landing_page_requires_human_verification(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/",
+            "bodyText": "使用账号登录\\n登录\\n微信扫一扫，选择公众号平台账号登录",
+        }
+        self.assertTrue(needs_human(snapshot))
+
+    def test_authenticated_home_page_is_not_flagged_for_human_verification(self):
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home?t=home/index&token=123456",
+            "bodyText": "公众号首页",
+        }
+        self.assertFalse(needs_human(snapshot))
+
     def test_circuit_breaker_allows_two_retries_then_opens(self):
         breaker = CircuitBreaker(max_retries=2)
         calls = []
