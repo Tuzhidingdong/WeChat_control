@@ -10,7 +10,6 @@ import json
 import re
 from pathlib import Path
 from typing import Optional
-from playwright.sync_api import sync_playwright
 from scripts.dedup_checker import check_duplicate, record_draft_batch
 from scripts.collections import ensure_publication_footer
 from scripts.literature_typesetter import verify_grounding_assertions
@@ -101,6 +100,15 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         profile_dir = project_root / profile_dir
 
     print(f"\n[MultiDraft] Starting multi-article draft creation for 【{account['display_name']}】...")
+
+    # Import the optional browser dependency only when the live delivery path is invoked.
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "Playwright is not installed. Install the browser extra with: "
+            "python -m pip install -e \".[browser]\""
+        ) from exc
 
     # Validate and prepare every article before opening the persistent Edge profile.
     # This prevents a local cover/content/dedup error from leaving the profile locked.
