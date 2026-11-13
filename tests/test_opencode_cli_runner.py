@@ -31,6 +31,37 @@ def _write_worker_agent(root: Path, rules=None) -> Path:
     return agent
 
 
+def _write_cli_job_record(
+    root: Path,
+    *,
+    job_id: str,
+    role: str = "writer",
+    worker_slot: str = "writer_slot_1",
+    model_id: str = "kimi-k3",
+    task: str = "Write one complete article.",
+    input_signature: str = "input-sha",
+    state: str = "running",
+) -> Path:
+    client = cli.OpenCodeCLIClient()
+    paths = client._job_paths(root, job_id)
+    paths["directory"].mkdir(parents=True, exist_ok=True)
+    paths["record"].write_text(json.dumps({
+        "job_id": job_id,
+        "role": role,
+        "worker_slot": worker_slot,
+        "model_id": model_id,
+        "input_signature": input_signature,
+        "task_sha256": cli._sha256(task.encode("utf-8")),
+        "state": state,
+        "pid": 45123,
+        "process_start_token": "test:123",
+        "exit_code": None,
+        "session_id": None,
+        "usage": {},
+    }), encoding="utf-8")
+    return paths["record"]
+
+
 class OpenCodeCliAdapterTests(unittest.TestCase):
     def test_model_ids_are_provider_qualified(self):
         self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
@@ -215,6 +246,68 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["process_start_token"], "test:123")
             self.assertEqual(record["input_signature"], "input-sha")
             self.assertEqual(record["state"], "running")
+
+    def test_start_worker_recovers_exact_orphan_job_instead_of_dispatching_duplicate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            job_id = "cli-" + "1" * 32
+            record_path = _write_cli_job_record(root, job_id=job_id)
+            client = cli.OpenCodeCLIClient()
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            paths = client._job_paths(root, job_id)
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(client, "_refresh", return_value=(paths, record)), \
+                 patch.object(cli.subprocess, "Popen") as popen:
+                result = client.start_worker(
+                    raw_root=str(root), role="writer",
+                    task="Write one complete article.",
+                    model_id="kimi-k3", worker_slot="writer_slot_1",
+                    input_signature="input-sha",
+                )
+            popen.assert_not_called()
+            self.assertEqual(result["job_id"], job_id)
+            self.assertTrue(result["recovered_existing"])
+            self.assertEqual(result["state"], "running")
+            self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
+
+    def test_start_worker_blocks_changed_input_when_slot_has_unresolved_job(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            job_id = "cli-" + "2" * 32
+            _write_cli_job_record(root, job_id=job_id)
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task identity"):
+                    client.start_worker(
+                        raw_root=str(root), role="writer",
+                        task="Changed article instructions.",
+                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        input_signature="input-sha",
+                    )
+            popen.assert_not_called()
+            self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
+
+    def test_start_worker_blocks_multiple_unresolved_jobs_in_same_slot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            _write_cli_job_record(root, job_id="cli-" + "3" * 32)
+            _write_cli_job_record(root, job_id="cli-" + "4" * 32)
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Multiple unresolved CLI Jobs"):
+                    client.start_worker(
+                        raw_root=str(root), role="writer",
+                        task="Write one complete article.",
+                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        input_signature="input-sha",
+                    )
+            popen.assert_not_called()
+            self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 2)
 
     def test_process_creation_failure_returns_a_durable_terminal_job(self):
         with tempfile.TemporaryDirectory() as temp:
