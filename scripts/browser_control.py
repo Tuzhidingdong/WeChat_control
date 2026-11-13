@@ -570,7 +570,7 @@ def run_status(
                             "profile": str(profile),
                             "auth_state": "login_required",
                             "page": safe_auth_snapshot(snapshot),
-                            "action": "Run --headed interactively and complete the platform verification manually; no verification was bypassed.",
+                            "action": "SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization.",
                         }, ensure_ascii=False, indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
@@ -580,7 +580,7 @@ def run_status(
                         "profile": str(profile),
                         "auth_state": "login_required",
                         "page": safe_auth_snapshot(snapshot),
-                        "action": "Run --headed from an interactive terminal and complete the platform verification manually.",
+                        "action": "SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization.",
                     }, ensure_ascii=False, indent=2))
                     return 3
                 else:
@@ -1048,7 +1048,7 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                         print(json.dumps({
                             "status": "human_verification_required",
                             "account": account_key,
-                            "action": "Complete QR/2FA in the headed browser, then rerun this read-only extraction."
+                            "action": "The explicitly requested headed maintenance session did not complete verification. No draft was changed; stop and request explicit reinitialization authorization before retrying."
                         }, ensure_ascii=False, indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
