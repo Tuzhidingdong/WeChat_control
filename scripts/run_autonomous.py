@@ -191,6 +191,14 @@ def _preflight_browser_runtime() -> dict[str, str | None]:
         ) from exc
 
 
+def _session_preflight_failure_state(auth_state: str, auth_reason: str) -> str:
+    if auth_state == "login_required":
+        return "SESSION_EXPIRED"
+    if auth_reason == "account_identity_mismatch":
+        return "ACCOUNT_IDENTITY_MISMATCH"
+    return "SESSION_AUTH_UNVERIFIED"
+
+
 def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]:
     """Verify both persistent Edge profiles are already authenticated before expensive work."""
     try:
@@ -231,12 +239,7 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                 )
                 if auth_state != "authenticated":
                     detail = identity_error or auth_reason
-                    if auth_state == "login_required":
-                        failure_state = "SESSION_EXPIRED"
-                    elif auth_reason == "account_identity_mismatch":
-                        failure_state = "ACCOUNT_IDENTITY_MISMATCH"
-                    else:
-                        failure_state = "SESSION_AUTH_UNVERIFIED"
+                    failure_state = _session_preflight_failure_state(auth_state, auth_reason)
                     statuses[account_key] = failure_state
                     raise RuntimeError(
                         f"{failure_state}: WeChat session cannot be used for the configured account "
