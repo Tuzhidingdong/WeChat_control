@@ -92,8 +92,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             _write_worker_agent(root)
             calls = []
 
-            def capture(_exe, args, timeout=30, cwd=None):
-                calls.append((args, cwd))
+            def capture(_exe, args, timeout=30, cwd=None, extra_env=None):
+                calls.append((args, cwd, extra_env))
                 if args == ["--version"]:
                     return subprocess.CompletedProcess(args, 0, "2.2.5\n", "")
                 if args == ["run", "--help"]:
