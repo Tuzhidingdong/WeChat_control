@@ -38,6 +38,30 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(_find_incomplete_runs(root), [running.resolve()])
             self.assertIn("RUNNING", ACTIVE_STATES)
 
+    def test_monitor_stops_polling_immediately_on_outcome_unknown(self):
+        from unittest.mock import patch
+        from scripts.run_autonomous import _monitor_worker_jobs
+
+        job_id = "cli-" + "a" * 32
+        record = {
+            "job_id": job_id, "role": "writer", "model_id": "free-model",
+            "remote_job_state": "running", "session_id": None,
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir = Path(temp)
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: record}), \
+                 patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
+                       return_value={"job_id": job_id, "state": "outcome_unknown"} ) as wait_result, \
+                 patch("scripts.worker_orchestrator.core.CLIENT.job_result") as job_result, \
+                 patch("scripts.run_autonomous.time.sleep") as sleep:
+                results = _monitor_worker_jobs([], run_dir, timeout_seconds=60)
+
+            self.assertEqual(wait_result.call_count, 1)
+            job_result.assert_not_called()
+            sleep.assert_not_called()
+            self.assertEqual(results[0]["remote_job_state"], "outcome_unknown")
+            self.assertTrue((run_dir / "worker_jobs.jsonl").is_file())
+
     def test_collect_worker_jobs_finds_orphaned_cli_job_without_sidecar(self):
         from scripts.run_autonomous import _collect_worker_jobs
 
