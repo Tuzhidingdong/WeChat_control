@@ -53,8 +53,8 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             profile = Path(temp) / "missing-existing-profile"
             ledger = Ledger()
             output = io.StringIO()
-            with patch("scripts.native_collection_assigner.DraftDeliveryLedger", return_value=ledger), \\
-                 patch("scripts.native_collection_assigner._targets_from_record", return_value=[{"slot": 1}]), \\
+            with patch("scripts.native_collection_assigner.DraftDeliveryLedger", return_value=ledger), \
+                 patch("scripts.native_collection_assigner._targets_from_record", return_value=[{"slot": 1}]), \
                  patch("scripts.native_collection_assigner.load_account", return_value={
                      "profile_dir": str(profile), "display_name": "国科低碳视界"
                  }), redirect_stdout(output):
