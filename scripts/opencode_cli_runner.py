@@ -360,7 +360,7 @@ def _final_text(events: list[dict[str, Any]]) -> str:
         return ""
     if last_message_id:
         final_parts = [value for message_id, value in entries if message_id == last_message_id]
-        return "\\n".join(final_parts).strip()
+        return "\n".join(final_parts).strip()
     # Older/custom event producers may omit message IDs. Preserve the legacy
     # fallback rather than concatenating potentially unrelated assistant turns.
     return entries[-1][1].strip()
