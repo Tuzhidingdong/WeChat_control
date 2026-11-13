@@ -98,7 +98,7 @@ class MultiDraftBrowserSessionTests(unittest.TestCase):
             playwright = _FakePlaywright(context)
             config = self._config(temp)
 
-            with self.assertRaisesRegex(RuntimeError, "does not match"):
+            with self.assertRaisesRegex(RuntimeError, "account mismatch"):
                 _open_authenticated_context(
                     playwright, Path(temp) / "profile", "guoke_lowcarbon",
                     "国科低碳视界", browser_config_path=config,
