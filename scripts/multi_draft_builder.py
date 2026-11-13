@@ -42,7 +42,7 @@ def _open_authenticated_context(
         page = context.pages[0] if context.pages else context.new_page()
         page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
         page.wait_for_timeout(3000)
-        match = re.search(r"token=(\\d+)", page.url)
+        match = re.search(r"token=(\d+)", page.url)
         if not match:
             raise RuntimeError(
                 f"Session expired or no authenticated token was found for {account_key}. "
@@ -83,7 +83,8 @@ def _open_authenticated_context(
 
 def build_multi_article_draft(account_name: str, articles: list[dict], update_appmsgid: Optional[str | int] = None) -> dict:
     """Builds and saves a multi-article bundle (up to 8, standard 4) into the specified account."""
-    accounts_file = Path("config/accounts.json")
+    project_root = Path(__file__).resolve().parents[1]
+    accounts_file = project_root / "config" / "accounts.json"
     if not accounts_file.exists():
         raise FileNotFoundError("config/accounts.json not found")
         
@@ -95,7 +96,6 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
         raise ValueError(f"Account {account_name} not found in config/accounts.json")
         
     account = accounts_dict[account_name]
-    project_root = Path(__file__).resolve().parents[1]
     profile_dir = Path(account["profile_dir"])
     if not profile_dir.is_absolute():
         profile_dir = project_root / profile_dir
