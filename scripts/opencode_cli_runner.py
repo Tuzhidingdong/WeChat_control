@@ -760,13 +760,19 @@ class OpenCodeCLIClient:
                 _atomic_json(paths["record"], record)
             return paths, record
 
-        if process is None and _recorded_pid_matches(record):
-            events = _read_events(paths["events"])
-            session_id = _session_id(events)
-            if session_id and session_id != record.get("session_id"):
-                record["session_id"] = session_id
-                _atomic_json(paths["record"], record)
-            return paths, record
+        unverified_live_pid = False
+        if process is None:
+            recorded_pid = int(record.get("pid") or 0)
+            if _recorded_pid_matches(record):
+                events = _read_events(paths["events"])
+                session_id = _session_id(events)
+                if session_id and session_id != record.get("session_id"):
+                    record["session_id"] = session_id
+                    _atomic_json(paths["record"], record)
+                return paths, record
+            # A live PID with a different/unavailable creation token is
+            # ambiguous: it may be a reused PID, not the original Worker.
+            unverified_live_pid = _pid_running(recorded_pid)
 
         events = _read_events(paths["events"])
         session_id = _session_id(events) or record.get("session_id")
@@ -801,6 +807,11 @@ class OpenCodeCLIClient:
         elif event_error:
             state = "failed"
         else:
+            state = "outcome_unknown"
+
+        if unverified_live_pid and record.get("exit_code") is None and state == "failed":
+            # An old event error cannot prove that the original process exited
+            # when its PID is now owned by an unverifiable process.
             state = "outcome_unknown"
 
         if state == "completed":
