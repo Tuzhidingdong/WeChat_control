@@ -101,9 +101,13 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, help_text, "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export import --standalone", "")
-                if args == ["auth", "--standalone", "list", "--format", "json"]:
+                if args == ["auth", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
+                    )
+                if args == ["debug", "config"]:
+                    return subprocess.CompletedProcess(
+                        args, 0, json.dumps(cli._worker_permission_config()), ""
                     )
                 raise AssertionError(f"Unexpected CLI call: {args}")
 
@@ -118,22 +122,64 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertTrue(report["standalone"])
             self.assertEqual([item[0] for item in calls], [
                 ["--version"], ["run", "--help"], ["session", "--help"],
-                ["auth", "--standalone", "list", "--format", "json"]
+                ["auth", "list", "--format", "json"], ["debug", "config"]
             ])
             self.assertEqual(calls[-1][1], root)
 
-    def test_preflight_rejects_session_export_without_standalone_flag(self):
+    def test_preflight_verifies_resolved_read_only_permissions_without_logging_config(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             _write_worker_agent(root)
-            outputs = [
-                subprocess.CompletedProcess([], 0, "2.2.5", ""),
-                subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
-                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
-            ]
+            calls = []
+
+            def capture(_exe, args, timeout=30, cwd=None, extra_env=None):
+                calls.append((args, cwd, extra_env))
+                if args == ["--version"]:
+                    return subprocess.CompletedProcess(args, 0, "2.2.5", "")
+                if args == ["run", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
+                if args == ["session", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "session commands: list export", "")
+                if args == ["auth", "list", "--format", "json"]:
+                    return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
+                if args == ["debug", "config"]:
+                    self.assertEqual(cwd, root)
+                    supplied = json.loads(extra_env["OPENCODE_CONFIG_CONTENT"])
+                    self.assertEqual(supplied, cli._worker_permission_config())
+                    return subprocess.CompletedProcess(args, 0, json.dumps(supplied), "")
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
-                 patch.object(cli, "_run_capture", side_effect=outputs):
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "do not advertise --standalone"):
+                 patch.object(cli, "_run_capture", side_effect=capture):
+                report = cli.preflight(root)
+            self.assertTrue(report["provider_auth_configured"])
+            self.assertEqual([item[0] for item in calls][-2:], [
+                ["auth", "list", "--format", "json"], ["debug", "config"]
+            ])
+
+    def test_preflight_fails_closed_when_resolved_permissions_are_modified(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+
+            def capture(_exe, args, timeout=30, cwd=None, extra_env=None):
+                if args == ["--version"]:
+                    return subprocess.CompletedProcess(args, 0, "2.2.5", "")
+                if args == ["run", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
+                if args == ["session", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "session commands: list export", "")
+                if args == ["auth", "list", "--format", "json"]:
+                    return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
+                if args == ["debug", "config"]:
+                    changed = cli._worker_permission_config()
+                    changed["permissions"].append({"action": "shell", "resource": "*", "effect": "allow"})
+                    return subprocess.CompletedProcess(args, 0, json.dumps(changed), "")
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+                 patch.object(cli, "_run_capture", side_effect=capture):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "resolved permissions"):
                     cli.preflight(root)
 
     def test_preflight_requires_session_export_for_recovery(self):
@@ -470,7 +516,6 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(result["usage"]["input_tokens"], 120)
         self.assertEqual(result["usage"]["cache_read_tokens"], 1000)
         self.assertEqual(result["usage"]["cost_usd"], 0.0012)
-        self.assertEqual(capture.call_args.args[1], ["session", "--standalone", "export", "ses_example"])
         self.assertEqual(capture.call_args.args[1], ["session", "export", "ses_example"])
         self.assertEqual(capture.call_args.kwargs["cwd"], Path("/project"))
 
@@ -698,7 +743,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
         self.assertEqual(
             capture.call_args.args[1],
-            ["session", "--standalone", "export", "ses_example"],
+            ["session", "export", "ses_example"],
         )
         self.assertEqual(result["final_text"], "safe output")
         self.assertNotIn("secret user material", json.dumps(result))
