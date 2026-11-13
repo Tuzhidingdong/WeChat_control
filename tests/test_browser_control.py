@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity, _redact_auth_text
 )
 
 
@@ -125,6 +125,13 @@ class BrowserControlTests(unittest.TestCase):
             _read_configured_account_identity(Page(Locator()), ""),
             (None, "account_name_selector_not_configured"),
         )
+
+    def test_auth_diagnostic_redaction_covers_query_delimiters_and_exceptions(self):
+        value = "https://mp.weixin.qq.com/?token=secret&lang=zh_CN access_token:another-secret"
+        redacted = _redact_auth_text(value, 500)
+        self.assertNotIn("secret", redacted)
+        self.assertNotIn("another-secret", redacted)
+        self.assertIn("[REDACTED]", redacted)
 
     def test_safe_auth_snapshot_removes_url_query_and_token_like_text(self):
         snapshot = {
