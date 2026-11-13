@@ -52,6 +52,9 @@ def _write_cli_job_record(
         "model_id": model_id,
         "input_signature": input_signature,
         "task_sha256": cli._sha256(task.encode("utf-8")),
+        "agent_policy_sha256": cli._validate_worker_agent(
+            root / ".opencode" / "agents" / "wechat-worker.md"
+        ),
         "state": state,
         "pid": 45123,
         "process_start_token": "test:123",
@@ -311,10 +314,33 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/output identity"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Changed article instructions.",
+                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        input_signature="input-sha",
+                    )
+            popen.assert_not_called()
+            self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
+
+    def test_start_worker_blocks_recovery_when_agent_instructions_changed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            agent = _write_worker_agent(root)
+            job_id = "cli-" + "6" * 32
+            _write_cli_job_record(root, job_id=job_id)
+            agent.write_text(
+                agent.read_text(encoding="utf-8") + "\\nAdditional instructions changed after dispatch.\\n",
+                encoding="utf-8",
+            )
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+                 patch.object(cli.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
+                    client.start_worker(
+                        raw_root=str(root), role="writer",
+                        task="Write one complete article.",
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
