@@ -363,7 +363,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     model_id="kimi-k3", worker_slot="writer_slot_1",
                     input_signature="input-sha",
                 )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertEqual(result["job_id"], job_id)
             self.assertTrue(result["recovered_existing"])
             self.assertEqual(result["state"], "running")
@@ -394,7 +394,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     input_signature="input-sha", artifact_path=str(final_path),
                 )
 
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertEqual(result["job_id"], job_id)
             self.assertTrue(result["recovered_existing"])
             self.assertEqual(result["state"], "completed")
@@ -416,7 +416,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
 
     def test_start_worker_blocks_recovery_when_agent_instructions_changed(self):
@@ -439,7 +439,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
 
     def test_start_worker_blocks_multiple_unresolved_jobs_in_same_slot(self):
@@ -458,7 +458,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 2)
 
     def test_process_creation_failure_returns_a_durable_terminal_job(self):
@@ -495,7 +495,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                         session_strategy="reuse",
                     )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
 
     def test_start_worker_rejects_output_paths_outside_project_root(self):
@@ -512,7 +512,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                         artifact_path=str(root.parent / "outside.md"),
                     )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
 
     def test_start_worker_refuses_agent_policy_drift_before_process_launch(self):
@@ -527,7 +527,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                         raw_root=str(root), role="writer", task="Do not run",
                         model_id="kimi-k3", worker_slot="writer_slot_1",
                     )
-            popen.assert_not_called()
+            self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
 
     def test_session_export_extracts_final_response_and_session_usage(self):
