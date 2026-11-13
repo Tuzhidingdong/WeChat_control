@@ -119,11 +119,11 @@ def _command(executable: str, arguments: list[str]) -> list[str]:
 
 
 def _run_capture(
-    executable: str, arguments: list[str], timeout: int = 30
+    executable: str, arguments: list[str], timeout: int = 30, cwd: str | Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         _command(executable, arguments),
-        cwd=None,
+        cwd=str(cwd) if cwd is not None else None,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -166,7 +166,7 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
             "OpenCode run --help failed: " + _redact(help_result.stderr[-1200:])
         )
     help_text = help_result.stdout + "\n" + help_result.stderr
-    required_flags = ("--format", "--model", "--agent", "--file", "--standalone", "--archived")
+    required_flags = ("--format", "--model", "--agent", "--file", "--standalone")
     missing = [flag for flag in required_flags if flag not in help_text]
     if missing:
         raise OpenCodeCLIError(
@@ -311,14 +311,14 @@ def _terminal_reason(events: list[dict[str, Any]]) -> str | None:
 
 
 def _session_export_summary(
-    executable: str, session_id: str | None
+    executable: str, session_id: str | None, project_root: Path | None = None
 ) -> dict[str, Any]:
     """Read authoritative final assistant state and session usage without persisting a transcript."""
     if not session_id or not session_id.startswith("ses_"):
         return {}
     try:
         exported = _run_capture(
-            executable, ["session", "export", session_id], timeout=45
+            executable, ["session", "export", session_id], timeout=45, cwd=project_root
         )
         if exported.returncode != 0:
             return {}
@@ -523,7 +523,6 @@ class OpenCodeCLIClient:
             "run",
             "--standalone",
             "--format", "json",
-            "--archived",
             "--agent", AGENT_ID,
             "--model", selected_model,
             "--file", str(paths["task"].resolve()),
@@ -590,7 +589,7 @@ class OpenCodeCLIClient:
 
         events = _read_events(paths["events"])
         session_id = _session_id(events) or record.get("session_id")
-        exported = _session_export_summary(resolve_cli() or "", session_id)
+        exported = _session_export_summary(resolve_cli() or "", session_id, project_root=root)
         final_text = exported.get("final_text") or _final_text(events)
         usage = exported.get("usage") or _usage(events)
         event_error = _event_error(events) or (
