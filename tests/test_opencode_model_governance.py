@@ -196,7 +196,7 @@ class FakeTranslationWorkerClient:
             from scripts.worker_artifacts import prepare_worker_artifact
 
             source_match = re.search(
-                r"SOURCE CHUNK BEGIN\\n(.*?)\\nSOURCE CHUNK END",
+                r"SOURCE CHUNK BEGIN\n(.*?)\nSOURCE CHUNK END",
                 task,
                 re.DOTALL,
             )
@@ -208,7 +208,7 @@ class FakeTranslationWorkerClient:
             # adapter persists that response using the shared artifact protocol.
             prepare_worker_artifact(
                 artifact_path,
-                content="中文译文：\\n" + source_match.group(1),
+                content="中文译文：\n" + source_match.group(1),
                 role="translator",
                 model_id=model_id,
                 input_signature=input_signature,
