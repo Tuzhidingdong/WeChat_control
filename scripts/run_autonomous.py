@@ -803,9 +803,9 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
             })
 
         try:
-            if receipt and remote_state == "completed":
-                expected_hash = receipt.get("output_sha256")
-                output_value = record.get("output_path") or receipt.get("output_path")
+            if remote_state == "completed":
+                expected_hash = (receipt or {}).get("output_sha256") or record.get("output_sha256")
+                output_value = record.get("output_path") or (receipt or {}).get("output_path")
                 output_file = Path(output_value) if output_value else None
                 if not expected_hash or not output_file or not output_file.is_file():
                     raise RuntimeError(
