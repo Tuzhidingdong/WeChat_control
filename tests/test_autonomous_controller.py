@@ -62,6 +62,106 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(results[0]["remote_job_state"], "outcome_unknown")
             self.assertTrue((run_dir / "worker_jobs.jsonl").is_file())
 
+    def test_monitor_consumes_completed_orphan_cli_artifact_marker(self):
+        import hashlib
+        from unittest.mock import patch
+        from scripts.run_autonomous import _monitor_worker_jobs
+        from scripts.worker_artifacts import prepare_worker_artifact, worker_artifact_paths
+
+        job_id = "cli-" + "b" * 32
+        content = "A complete recovered Writer article."
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            final_path = root / "daily_runs" / "run-a" / "slot1.md"
+            prepare_worker_artifact(
+                final_path, content=content, role="writer",
+                model_id="free-model", input_signature="writer-input",
+            )
+            self.assertFalse(final_path.exists())
+            job_dir = root / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            job_record_path = job_dir / "job.json"
+            job_record_path.write_text(json.dumps({
+                "job_id": job_id, "role": "writer",
+                "worker_slot": "writer_slot_1", "model_id": "free-model",
+                "input_signature": "writer-input",
+                "artifact_path": str(final_path.resolve()),
+                "final_text_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                "state": "running",
+            }), encoding="utf-8")
+            job = {
+                "job_id": job_id, "role": "writer", "model_id": "free-model",
+                "input_signature": "writer-input", "session_id": "orphan-session",
+                "remote_job_state": "running", "record_kind": "cli_job_record",
+                "record_path": str(job_record_path),
+                "output_path": str(final_path),
+                "artifact_path": str(final_path),
+            }
+            run_dir = root / "controller_run"
+            run_dir.mkdir()
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \\
+                 patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
+                       return_value={"job_id": job_id, "state": "completed", "session_id": "orphan-session"}), \\
+                 patch("scripts.worker_orchestrator.core.CLIENT.job_result",
+                       return_value={"job_id": job_id, "state": "completed", "usage": {}}):
+                results = _monitor_worker_jobs([], run_dir, timeout_seconds=5)
+
+            self.assertEqual(results[0]["remote_job_state"], "completed")
+            self.assertEqual(results[0]["artifact_state"], "ARTIFACT_READY_CONFIRMED")
+            self.assertEqual(final_path.read_text(encoding="utf-8"), content)
+            paths = worker_artifact_paths(final_path)
+            self.assertTrue(paths["receipt"].is_file())
+            saved_job = json.loads(job_record_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_job["state"], "completed")
+            self.assertEqual(saved_job["output_sha256"], hashlib.sha256(content.encode("utf-8")).hexdigest())
+
+    def test_monitor_verifies_completed_orphan_reviewer_result_path(self):
+        import hashlib
+        from unittest.mock import patch
+        from scripts.run_autonomous import _monitor_worker_jobs
+
+        job_id = "cli-" + "c" * 32
+        content = "# Translation review\\nTRANSLATION_STATUS: PASS\\n"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            result_path = root / "daily_runs" / "run-a" / "review_report.md"
+            result_path.parent.mkdir(parents=True)
+            result_path.write_text(content, encoding="utf-8")
+            result_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            job_dir = root / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            job_record_path = job_dir / "job.json"
+            job_record_path.write_text(json.dumps({
+                "job_id": job_id, "role": "reviewer",
+                "worker_slot": "lead_reviewer", "model_id": "review-model",
+                "input_signature": "review-input",
+                "result_path": str(result_path.resolve()),
+                "final_text_sha256": result_hash, "state": "running",
+            }), encoding="utf-8")
+            job = {
+                "job_id": job_id, "role": "reviewer", "model_id": "review-model",
+                "input_signature": "review-input", "session_id": "review-session",
+                "remote_job_state": "running", "record_kind": "cli_job_record",
+                "record_path": str(job_record_path), "output_path": str(result_path),
+                "result_path": str(result_path),
+                "final_text_sha256": result_hash,
+            }
+            run_dir = root / "controller_run"
+            run_dir.mkdir()
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \\
+                 patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
+                       return_value={"job_id": job_id, "state": "completed"}), \\
+                 patch("scripts.worker_orchestrator.core.CLIENT.job_result",
+                       return_value={"job_id": job_id, "state": "completed", "usage": {}}):
+                results = _monitor_worker_jobs([], run_dir, timeout_seconds=5)
+
+            self.assertEqual(results[0]["remote_job_state"], "completed")
+            self.assertEqual(results[0]["artifact_state"], "RESULT_PATH_CONFIRMED")
+            saved_job = json.loads(job_record_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_job["state"], "completed")
+            self.assertEqual(saved_job["output_sha256"], result_hash)
+            self.assertEqual(saved_job["artifact_state"], "RESULT_PATH_CONFIRMED")
+
     def test_collect_worker_jobs_finds_orphaned_cli_job_without_sidecar(self):
         from scripts.run_autonomous import _collect_worker_jobs
 
