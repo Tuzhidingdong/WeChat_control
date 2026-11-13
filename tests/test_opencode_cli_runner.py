@@ -68,7 +68,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
     def test_capture_pins_pwd_to_requested_working_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            with patch.dict(cli.os.environ, {"PWD": "Z:\\\\stale\\\\workspace"}), \\
+            with patch.dict(cli.os.environ, {"PWD": "Z:\\\\stale\\\\workspace"}), \
                  patch.object(
                      cli.subprocess,
                      "run",
@@ -170,7 +170,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, json.dumps(supplied), "")
                 raise AssertionError(f"Unexpected CLI call: {args}")
 
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli, "_run_capture", side_effect=capture):
                 report = cli.preflight(root)
             self.assertTrue(report["provider_auth_configured"])
@@ -198,7 +198,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, json.dumps(changed), "")
                 raise AssertionError(f"Unexpected CLI call: {args}")
 
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli, "_run_capture", side_effect=capture):
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "resolved permissions"):
                     cli.preflight(root)
@@ -242,7 +242,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
                 subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
             ]
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli, "_run_capture", side_effect=outputs):
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "unapproved frontmatter field"):
                     cli.preflight(root)
@@ -425,7 +425,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 encoding="utf-8",
             )
             client = cli.OpenCodeCLIClient()
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
                     client.start_worker(
@@ -498,7 +498,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             root = Path(temp)
             _write_worker_agent(root)
             client = cli.OpenCodeCLIClient()
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "must remain inside the project root"):
                     client.start_worker(
