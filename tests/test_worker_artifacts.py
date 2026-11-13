@@ -49,8 +49,8 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
             target = Path(temp) / "slot1.md"
             paths = worker_artifact_paths(target)
             content = "# 标题\n" + "正文" * 800
-            paths["staging"].write_text(content, encoding="utf-8")
             data = content.encode("utf-8")
+            paths["staging"].write_bytes(data)
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
                 "role": "writer", "model_id": "opencode-go/test-free",
