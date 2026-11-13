@@ -645,8 +645,12 @@ def run_full_translation_worker(
     if not source_path.is_file():
         return {"success": False, "error": f"Extracted full text is missing: {source_path}"}
 
-    source_text = source_path.read_text(encoding="utf-8", errors="replace")
-    source_sha = _sha256_bytes(source_text.encode("utf-8"))
+    # Hash the exact source bytes for provenance/cache identity. Text-mode
+    # read_text() normalizes CRLF to LF on Windows and would produce a digest
+    # different from the original extracted file on disk.
+    source_bytes = source_path.read_bytes()
+    source_sha = _sha256_bytes(source_bytes)
+    source_text = source_bytes.decode("utf-8", errors="replace")
     bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
     figures = sorted(
         bundle.get("figures", []),
