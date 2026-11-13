@@ -579,6 +579,8 @@ def _collect_worker_jobs(
             "session_id": record.get("session_id") or existing.get("session_id"),
             "chunk_id": record.get("chunk_id") or existing.get("chunk_id"),
             "input_signature": record.get("input_signature") or existing.get("input_signature"),
+            "output_sha256": record.get("output_sha256") or existing.get("output_sha256"),
+            "artifact_state": record.get("artifact_state") or existing.get("artifact_state"),
             "remote_job_state": record.get("remote_job_state") or existing.get("remote_job_state") or state or "UNKNOWN",
             "record_path": retained_record_path or str(resolved_record),
             "record_kind": retained_record_kind or record_kind,
