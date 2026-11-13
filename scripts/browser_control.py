@@ -82,12 +82,99 @@ def page_probe(page) -> dict:
     })""")
 
 
+def classify_auth_state(
+    snapshot: dict,
+    expected_account: str = "",
+    observed_account: str | None = None,
+) -> tuple[str, str]:
+    """Classify the WeChat page without treating a missing login prompt as proof of authentication.
+
+    Positive authentication requires the configured, visible account identity to match
+    the account configuration exactly. URL tokens and dashboard-looking paths are
+    deliberately not authentication evidence.
+    """
+    url = str(snapshot.get("url") or "")
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/").lower()
+    body = normalize_text(str(snapshot.get("bodyText") or ""))
+    searchable = (body + " " + path).casefold()
+
+    if path.endswith("/cgi-bin/loginpage") or any(
+        marker.casefold() in searchable for marker in AUTH_MARKERS
+    ):
+        return "login_required", "login_or_verification_marker"
+    if "验证码" in body and any(term in body for term in ("登录", "验证", "扫码")):
+        return "login_required", "login_verification_marker"
+
+    try:
+        official_origin = (
+            parts.scheme == "https"
+            and parts.hostname == "mp.weixin.qq.com"
+            and parts.port in (None, 443)
+            and not parts.username
+            and not parts.password
+        )
+    except ValueError:
+        official_origin = False
+    if not official_origin:
+        return "unknown", "not_official_wechat_origin"
+    if not normalize_text(expected_account):
+        return "unknown", "expected_account_name_not_configured"
+    if not normalize_text(observed_account or ""):
+        return "unknown", "account_identity_not_visible"
+    if normalize_text(expected_account).casefold() != normalize_text(observed_account).casefold():
+        return "unknown", "account_identity_mismatch"
+    return "authenticated", "configured_account_identity_match"
+
+
 def needs_human(snapshot: dict) -> bool:
-    url = snapshot.get("url", "")
-    if "token=" in url or "/cgi-bin/home" in url:
-        return False
-    text = (snapshot.get("bodyText", "") + " " + url).lower()
-    return any(marker.lower() in text for marker in AUTH_MARKERS) or "/cgi-bin/loginpage" in url
+    """Return True only for explicit login or human-verification evidence."""
+    state, _reason = classify_auth_state(snapshot)
+    return state == "login_required"
+
+
+def _read_configured_account_identity(page, selector: str) -> tuple[str | None, str | None]:
+    """Read the one configured account-name element; never guess a selector."""
+    if not isinstance(selector, str) or not selector.strip():
+        return None, "account_name_selector_not_configured"
+    try:
+        locator = page.locator(selector)
+        count = locator.count()
+        if count != 1:
+            return None, "account_name_selector_not_unique"
+        if not locator.is_visible():
+            return None, "account_name_selector_not_visible"
+        value = locator.evaluate(
+            "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+        )
+        observed = normalize_text(str(value or ""))
+        if not observed:
+            return None, "account_name_selector_empty"
+        return observed, None
+    except Exception:
+        return None, "account_name_selector_invalid_or_unreadable"
+
+
+def safe_auth_snapshot(snapshot: dict) -> dict:
+    """Keep useful page diagnostics while removing query strings that may carry tokens."""
+    safe = dict(snapshot)
+    safe["url"] = _safe_page_url(str(snapshot.get("url") or ""))
+    body = str(safe.get("bodyText") or "")[:1600]
+    safe["bodyText"] = re.sub(
+        r"(?i)\\b(access_token|refresh_token|token)\\b\\s*[:=]\\s*[^\\s,;]+",
+        r"\\1=[REDACTED]",
+        body,
+    )
+    if isinstance(safe.get("dialogs"), list):
+        safe["dialogs"] = [
+            re.sub(
+                r"(?i)\\b(access_token|refresh_token|token)\\b\\s*[:=]\\s*[^\\s,;]+",
+                r"\\1=[REDACTED]",
+                str(item)[:160],
+            )
+            for item in safe["dialogs"][:4]
+        ]
+    return safe
 
 
 def safe_modal_guard(page) -> list[dict]:
@@ -427,21 +514,45 @@ def _human_fallback(pw, context, page, profile: Path, no_interactive: bool):
     return context, page, needs_human(page_probe(page))
 
 
-def run_status(account_key: str, accounts_config: Path | None, force_headed: bool = False,
-               no_interactive: bool = False) -> int:
+def run_status(
+    account_key: str,
+    accounts_config: Path | None,
+    force_headed: bool = False,
+    no_interactive: bool = False,
+    browser_config: Path | None = None,
+) -> int:
     try:
         account = load_account(account_key, accounts_config)
-    except WeChatError as exc:
-        print(str(exc), file=sys.stderr)
+        browser_cfg = read_json(
+            browser_config or (ROOT / "config" / "browser.json"),
+            default={},
+        )
+        if not isinstance(browser_cfg, dict):
+            raise ValueError("Browser configuration must be a JSON object")
+    except (WeChatError, ValueError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({
+            "status": "configuration_error",
+            "account": account_key,
+            "error_type": type(exc).__name__,
+            "message": str(exc)[:300],
+        }, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
+
     profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
     if not profile.is_absolute():
         profile = ROOT / profile
+    selectors = browser_cfg.get("selectors", {})
+    if not isinstance(selectors, dict):
+        selectors = {}
+    account_selector = selectors.get("account_name", "")
+    expected_account = str(account.get("display_name") or "")
+
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
         return 2
+
     with sync_playwright() as pw:
         context = None
         try:
@@ -450,39 +561,113 @@ def run_status(account_key: str, accounts_config: Path | None, force_headed: boo
             page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
             used_headed_fallback = False
-            if needs_human(page_probe(page)):
+            snapshot = page_probe(page)
+
+            if needs_human(snapshot):
                 if not force_headed:
-                    context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    context, page, blocked = _human_fallback(
+                        pw, context, page, profile, no_interactive
+                    )
                     used_headed_fallback = True
                     if blocked:
-                        print(json.dumps({"status":"human_verification_required","profile":str(profile),
-                                          "action":"rerun interactively or with --headed; verification was not bypassed"},
-                                         ensure_ascii=False, indent=2))
+                        print(json.dumps({
+                            "status": "human_verification_required",
+                            "account": account_key,
+                            "profile": str(profile),
+                            "auth_state": "login_required",
+                            "page": safe_auth_snapshot(snapshot),
+                            "action": "Run --headed interactively and complete the platform verification manually; no verification was bypassed.",
+                        }, ensure_ascii=False, indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
-                    print(json.dumps({"status":"human_verification_required","profile":str(profile),
-                                      "action":"run --headed from an interactive terminal and complete verification"},
-                                     ensure_ascii=False, indent=2))
+                    print(json.dumps({
+                        "status": "human_verification_required",
+                        "account": account_key,
+                        "profile": str(profile),
+                        "auth_state": "login_required",
+                        "page": safe_auth_snapshot(snapshot),
+                        "action": "Run --headed from an interactive terminal and complete the platform verification manually.",
+                    }, ensure_ascii=False, indent=2))
                     return 3
                 else:
                     input("Complete QR/2FA verification in the visible browser, then press Enter...")
                     page.reload(wait_until="domcontentloaded", timeout=45000)
                     page.wait_for_timeout(1000)
-            if needs_human(page_probe(page)):
-                print(json.dumps({"status":"human_verification_required","profile":str(profile)},
-                                 ensure_ascii=False, indent=2))
+
+            snapshot = page_probe(page)
+            if needs_human(snapshot):
+                print(json.dumps({
+                    "status": "human_verification_required",
+                    "account": account_key,
+                    "profile": str(profile),
+                    "auth_state": "login_required",
+                    "page": safe_auth_snapshot(snapshot),
+                }, ensure_ascii=False, indent=2))
                 return 3
+
+            observed_account, identity_problem = _read_configured_account_identity(
+                page, account_selector
+            )
+            auth_state, reason = classify_auth_state(
+                snapshot, expected_account, observed_account
+            )
+            if auth_state != "authenticated":
+                print(json.dumps({
+                    "status": "session_state_unknown",
+                    "account": account_key,
+                    "profile": str(profile),
+                    "auth_state": "unknown",
+                    "reason": identity_problem or reason,
+                    "account_identity_verified": False,
+                    "page": safe_auth_snapshot(snapshot),
+                    "action": "Do not use this session for draft work. Configure selectors.account_name from the actual authenticated WeChat dashboard and rerun the read-only status check.",
+                }, ensure_ascii=False, indent=2))
+                return 3
+
             modals = safe_modal_guard(page)
-            print(json.dumps({"status":"session_ready","account":account_key,"profile":str(profile),
-                              "headless":not (force_headed or used_headed_fallback),
-                              "headed_requested":force_headed,"headed_fallback":used_headed_fallback,
-                              "page":page_probe(page),"modal_guard":modals,
-                              "note":"Session probe only; no article edit or publication was performed."},
-                             ensure_ascii=False, indent=2))
+            verified_snapshot = page_probe(page)
+            # Recheck the configured identity after the only permitted status-page
+            # interaction (closing an allow-listed success notice).
+            verified_name, identity_problem = _read_configured_account_identity(
+                page, account_selector
+            )
+            final_state, final_reason = classify_auth_state(
+                verified_snapshot, expected_account, verified_name
+            )
+            if final_state != "authenticated":
+                print(json.dumps({
+                    "status": "session_state_unknown",
+                    "account": account_key,
+                    "profile": str(profile),
+                    "auth_state": "unknown",
+                    "reason": identity_problem or final_reason,
+                    "account_identity_verified": False,
+                    "page": safe_auth_snapshot(verified_snapshot),
+                    "modal_guard": modals,
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            print(json.dumps({
+                "status": "session_ready",
+                "auth_state": "authenticated",
+                "account_identity_verified": True,
+                "account": account_key,
+                "profile": str(profile),
+                "headless": not (force_headed or used_headed_fallback),
+                "headed_requested": force_headed,
+                "headed_fallback": used_headed_fallback,
+                "page": safe_auth_snapshot(verified_snapshot),
+                "modal_guard": modals,
+                "note": "Session and configured account identity verified; no article edit or publication was performed.",
+            }, ensure_ascii=False, indent=2))
             return 0
         except Exception as exc:
-            print(json.dumps({"status":"browser_error","account":account_key,"profile":str(profile),
-                              "error":str(exc)[:500]},ensure_ascii=False,indent=2),file=sys.stderr)
+            print(json.dumps({
+                "status": "browser_error",
+                "account": account_key,
+                "profile": str(profile),
+                "error": str(exc)[:500],
+            }, ensure_ascii=False, indent=2), file=sys.stderr)
             return 2
         finally:
             if context is not None:
@@ -1014,10 +1199,16 @@ def main() -> int:
     status = sub.add_parser("status")
     status.add_argument("--account", required=True)
     status.add_argument("--accounts-config")
+    status.add_argument("--browser-config", default=str(ROOT / "config" / "browser.json"))
     status.add_argument("--headed", action="store_true")
     status.add_argument("--no-interactive", action="store_true")
-    status.set_defaults(func=lambda a: run_status(a.account, Path(a.accounts_config) if a.accounts_config else None,
-                                                  a.headed, a.no_interactive))
+    status.set_defaults(func=lambda a: run_status(
+        a.account,
+        Path(a.accounts_config) if a.accounts_config else None,
+        a.headed,
+        a.no_interactive,
+        Path(a.browser_config),
+    ))
     inspect = sub.add_parser("inspect-editor")
     inspect.add_argument("--account", required=True)
     inspect.add_argument("--accounts-config")
