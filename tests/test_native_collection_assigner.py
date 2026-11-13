@@ -192,6 +192,100 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             with self.subTest(selectors=selectors), self.assertRaises(NativeCollectionAssignmentError):
                 _open_collection_settings(Page(), selectors, {"slot": 1})
 
+    def test_dropdown_selects_only_the_exact_option_and_confirms_it(self):
+        from scripts.native_collection_assigner import _select_one_collection
+
+        events = []
+
+        class Selected:
+            value = "未添加"
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def is_enabled(self):
+                return True
+            def evaluate(self, _script):
+                return self.value
+
+        selected = Selected()
+
+        class Candidate:
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def is_enabled(self):
+                return True
+            def evaluate(self, _script):
+                return "科研数据"
+            def click(self, **_kwargs):
+                events.append("choose:科研数据")
+                selected.value = "科研数据"
+
+        candidate = Candidate()
+
+        class CandidateSet:
+            first = candidate
+            def filter(self, **_kwargs):
+                return self
+            def all(self):
+                return [candidate]
+
+        class Locator:
+            def __init__(self, name):
+                self.name = name
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def is_enabled(self):
+                return True
+            def evaluate(self, _script):
+                return selected.value
+            def click(self, **_kwargs):
+                events.append("click:" + self.name)
+            def fill(self, value, **_kwargs):
+                events.append("search:" + value)
+            def wait_for(self, **_kwargs):
+                events.append("wait:" + self.name)
+            @property
+            def first(self):
+                return candidate
+            def all(self):
+                return [candidate]
+            def filter(self, **_kwargs):
+                return CandidateSet()
+
+        class Page:
+            def locator(self, selector):
+                if selector == "option":
+                    return CandidateSet()
+                return Locator(selector)
+            def wait_for_function(self, _script, args, **_kwargs):
+                self.expected = args["expected"]
+                self.asserted = selected.value
+
+        page = Page()
+        _select_one_collection(
+            page,
+            {
+                "collection_selected": "selected",
+                "collection_open": "open",
+                "collection_search": "search",
+                "collection_option": "option",
+                "collection_confirm": "confirm",
+            },
+            {"slot": 1, "collection_name": "科研数据"},
+            "未添加",
+        )
+        self.assertEqual(page.expected, "科研数据")
+        self.assertEqual(page.asserted, "科研数据")
+        self.assertEqual(events, [
+            "click:open", "wait:search", "search:科研数据",
+            "choose:科研数据", "click:confirm",
+        ])
+
     def test_already_correct_collection_is_idempotently_skipped(self):
         from scripts.native_collection_assigner import _select_one_collection
 
