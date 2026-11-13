@@ -39,19 +39,19 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_daily.py --prepare-only
    ```
 
-5. For the complete two-account draft workflow, use the autonomous controller after the local configuration, browser profiles and OpenCode CLI/OpenCode Go authentication are ready:
+5. For the complete two-account draft workflow, enable Edge remote debugging (`edge://inspect/#remote-debugging`, default `http://127.0.0.1:9222`) with both accounts logged in on the running Edge, then use the autonomous controller after local configuration and OpenCode CLI/OpenCode Go authentication are ready:
 
    ```powershell
    python scripts/run_autonomous.py
    ```
 
-   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, both authenticated account profiles, all seven collection mappings, profile-card assets and OpenCode CLI without starting Workers or creating drafts:
+   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, Edge CDP connectivity, both authenticated account tabs/identities, all seven collection mappings, profile-card assets and OpenCode CLI without starting Workers or creating drafts:
 
    ```powershell
    python scripts/run_autonomous.py --preflight-only
    ```
 
-   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts. A missing or revoked WeChat session or wrong account identity stops preflight with an explicit `SESSION_EXPIRED`, `ACCOUNT_IDENTITY_MISMATCH`, or `SESSION_AUTH_UNVERIFIED` state. The routine never opens a QR/login window, captures a QR code, or resets a persistent Profile; re-login is a separate operation requiring explicit authorization.
+   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts. CDP/account/tab/identity problems fail closed with explicit errors and required user action. The routine never launches a separate browser/profile, never opens a QR/login window, and never resets user Edge data; re-login is a separate manual operation in the running Edge.
 
    It runs the two configured accounts sequentially, persists a separate resumable pipeline for each, and writes a controller run under data/autonomous_runs/. If exactly one incomplete controller run exists, the next invocation resumes it automatically. If multiple incomplete runs exist, specify --resume-run with the exact controller run directory. This entry point creates and verifies drafts only; it never publishes, schedules publication, or mass-sends.
 
@@ -65,9 +65,9 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 
    The initializer discovers OpenCode CLI on PATH (or accepts `-OpenCodeExe "C:\path\to\opencode.exe"`), validates Python 3.10+ and OpenCode CLI 2.2.5+, and writes the local ignored `config/windows_runtime.json`. It does not register, enable, disable, or modify any Windows scheduled task.
 
-7. Double-click `Preflight_WeChat_Drafts.bat`. It verifies the local runtime, both authenticated Edge profiles and account identities, all seven collection mappings and profile-card assets, plus OpenCode CLI/model routing. It does not start Workers or create drafts. Fix any reported blocker before continuing. The full report is saved to `data/autonomous_runs/preflight_last.json`.
+7. Double-click `Preflight_WeChat_Drafts.bat`. It verifies the local runtime, Edge CDP availability, both authenticated account tabs/identities on the running Edge, all seven collection mappings and profile-card assets, plus OpenCode CLI/model routing. It does not start Workers or create drafts. Fix any reported blocker before continuing. The full report is saved to `data/autonomous_runs/preflight_last.json`.
 
-8. Only after preflight passes, double-click `Run_WeChat_Drafts.bat` to start the complete two-account workflow. It saves and verifies drafts only; it never publishes, schedules publication, or mass-sends. The controller runs the accounts sequentially and records resumable runs under `data/autonomous_runs/`.
+8. Only after preflight passes, double-click `Run_WeChat_Drafts.bat` (`E:\Agent\WeChat\Run_WeChat_Drafts.bat`) to start the complete two-account workflow. In manual mode it runs preflight, shows the execution plan/models/policy summary, and requires explicit confirmation (`YES`) before any real Worker dispatch. It connects to the existing Edge over CDP, saves and verifies drafts only, never publishes/schedules/mass-sends, and disconnects without closing the user's browser or tabs. See [docs/WINDOWS_ONE_CLICK_CDP.md](docs/WINDOWS_ONE_CLICK_CDP.md).
 
    Installing the optional 01:00 daily Windows task is a separate, explicit action. Only run the following command when unattended scheduling is actually wanted:
 
@@ -96,19 +96,20 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 
 ## Browser editor workflow
 
-Install the optional dependency with python -m pip install -e ".[browser]". First inspect the live editor page; do not guess or copy selectors from third-party tutorials:
+Install the optional dependency with `python -m pip install -e ".[browser]"`. Automation connects to the user's already running, logged-in Edge via CDP (`edge://inspect/#remote-debugging`, default `http://127.0.0.1:9222`) and reuses existing tabs; it never launches a separate profile and never opens QR/login windows.
 
 ```powershell
+python scripts/browser_control.py status --account <account-key> --browser-config config/browser.json
 python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 ```
 
-Set the exact observed editor URL and selectors in the local ignored config/browser.json, including the visible account-name selector, and replace the example account display_name with the real name. Configure a save-success marker observed on the real account. Then create a UI draft:
+Set the exact observed editor URL/selectors in local ignored `config/browser.json`, including the unique visible account-name selector matching the real `display_name`. Configure a save-success marker observed on the real account. Then create a UI draft (draft-save only):
 
 ```powershell
 python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
 ```
 
-The browser command uses native HTML clipboard paste, focus and read-back assertions, configured direct file-input upload for local body images, a guarded save click, and a diagnostic screenshot on failure. It does not publish or mass-send. A UI save-success marker is not an API media_id or proof of public delivery. See [BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
+The browser commands use guarded focus/read-back assertions, configured image upload/paste behavior, a single guarded save click, and fail closed on ambiguous identity, missing tabs, or unsaved content. They disconnect from Edge without closing the browser or other tabs. A UI save-success marker is not an API `media_id` or proof of public delivery. See [BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md) and [docs/WINDOWS_ONE_CLICK_CDP.md](docs/WINDOWS_ONE_CLICK_CDP.md).
 
 ## Draft-only operating boundary
 

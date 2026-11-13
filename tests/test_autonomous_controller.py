@@ -481,57 +481,20 @@ class AutonomousControllerTests(unittest.TestCase):
         )
 
     def test_wechat_session_preflight_checks_every_account_profile(self):
-        import sys
-        import types
         from unittest.mock import patch
         from scripts.run_autonomous import _preflight_wechat_sessions
 
         opened = []
 
-        class Locator:
-            def __init__(self, value):
-                self.value = value
-            def count(self):
-                return 1
-            def is_visible(self):
-                return True
-            def evaluate(self, _script):
-                return self.value
+        class FakeSession:
+            def __init__(self, account_key):
+                self.account_key = account_key
+            def disconnect(self):
+                opened.append(("disconnect", self.account_key))
 
-        class Page:
-            def __init__(self, account_name):
-                self.account_name = account_name
-            def goto(self, *_args, **_kwargs):
-                pass
-            def wait_for_timeout(self, *_args):
-                pass
-            def locator(self, _selector):
-                return Locator(self.account_name)
-
-        class Context:
-            def __init__(self, account_name):
-                self.pages = [Page(account_name)]
-            def close(self):
-                pass
-
-        def start_context(_playwright, profile, headless):
-            opened.append((str(profile), headless))
-            account_name = "国科低碳视界" if Path(profile).name == "a" else "成核生长"
-            return Context(account_name)
-
-        fake_browser_control = types.ModuleType("scripts.browser_control")
-        fake_browser_control._start_context = start_context
-        fake_browser_control.page_probe = lambda _page: {
-            "url": "https://mp.weixin.qq.com/cgi-bin/home",
-            "bodyText": "公众号后台",
-        }
-        fake_browser_control._read_configured_account_identity = (
-            lambda page, _selector: (page.account_name, None)
-        )
-        fake_browser_control.classify_auth_state = lambda _snapshot, expected_account, observed_account: (
-            ("authenticated", "configured_account_identity_match")
-            if expected_account == observed_account else ("unknown", "account_identity_mismatch")
-        )
+        def open_account_session(account_key, **kwargs):
+            opened.append(("open", account_key, kwargs.get("require_unique_lock")))
+            return FakeSession(account_key)
 
         with tempfile.TemporaryDirectory() as config_temp:
             config_path = Path(config_temp) / "config"
@@ -539,77 +502,38 @@ class AutonomousControllerTests(unittest.TestCase):
             (config_path / "browser.json").write_text(json.dumps({
                 "selectors": {"account_name": "[data-account-name]"}
             }), encoding="utf-8")
-
-            class Runtime:
-                pass
-
-            class Manager:
-                def __enter__(self):
-                    return Runtime()
-                def __exit__(self, *_args):
-                    return False
-
-            fake_sync = types.ModuleType("playwright.sync_api")
-            fake_sync.sync_playwright = lambda: Manager()
-            fake_package = types.ModuleType("playwright")
-            fake_package.__path__ = []
-
-            with patch("scripts.run_autonomous.ROOT", Path(config_temp)), patch.dict(sys.modules, {
-                "playwright": fake_package,
-                "playwright.sync_api": fake_sync,
-                "scripts.browser_control": fake_browser_control,
-            }):
+            with patch("scripts.run_autonomous.ROOT", Path(config_temp)), \
+                 patch("scripts.edge_cdp.open_account_session", side_effect=open_account_session), \
+                 patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
+                 patch("scripts.edge_cdp.load_browser_config", return_value={"selectors": {"account_name": "[data-account-name]"}}):
                 statuses = _preflight_wechat_sessions({
-                    "account_a": {
-                        "profile_dir": "/profiles/a", "label": "国科低碳视界"
-                    },
-                    "account_b": {
-                        "profile_dir": "/profiles/b", "label": "成核生长"
-                    },
+                    "guoke_lowcarbon": {"label": "??????", "profile_dir": "/profiles/a"},
+                    "research_subscription": {"label": "????", "profile_dir": "/profiles/b"},
                 })
 
         self.assertEqual(statuses, {
-            "account_a": "SESSION_READY_ACCOUNT_VERIFIED",
-            "account_b": "SESSION_READY_ACCOUNT_VERIFIED",
+            "guoke_lowcarbon": "SESSION_READY_ACCOUNT_VERIFIED",
+            "research_subscription": "SESSION_READY_ACCOUNT_VERIFIED",
         })
-        self.assertEqual(len(opened), 2)
-        self.assertTrue(all(headless for _profile, headless in opened))
+        self.assertEqual([x[1] for x in opened if x[0] == "open"], ["guoke_lowcarbon", "research_subscription"])
+        self.assertTrue(all(x[2] is True for x in opened if x[0] == "open"))
 
-    def test_browser_preflight_launches_edge_channel(self):
-        import sys
-        import types
+
+    def test_browser_preflight_checks_edge_cdp_endpoint(self):
         from unittest.mock import patch
         from scripts.run_autonomous import _preflight_browser_runtime
 
-        calls = []
-        class Browser:
-            version = "Edge-Test-Version"
-            def close(self):
-                calls.append("close")
-        class Chromium:
-            def launch(self, **kwargs):
-                calls.append(kwargs)
-                return Browser()
-        class Runtime:
-            chromium = Chromium()
-        class Manager:
-            def __enter__(self):
-                return Runtime()
-            def __exit__(self, *_args):
-                return False
-        fake_sync = types.ModuleType("playwright.sync_api")
-        fake_sync.sync_playwright = lambda: Manager()
-        fake_package = types.ModuleType("playwright")
-        fake_package.__path__ = []
-        with patch.dict(sys.modules, {
-            "playwright": fake_package,
-            "playwright.sync_api": fake_sync,
-        }):
+        with patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
+             patch("scripts.edge_cdp.load_browser_config", return_value={}), \
+             patch("scripts.edge_cdp.check_cdp_endpoint", return_value={
+                 "available": True, "endpoint": "http://127.0.0.1:9222",
+                 "browser": "Edg/Test", "websocket_debugger_url_present": True,
+             }):
             runtime = _preflight_browser_runtime()
-        self.assertEqual(runtime, {"channel": "msedge", "version": "Edge-Test-Version"})
-        self.assertEqual(calls[0]["channel"], "msedge")
-        self.assertTrue(calls[0]["headless"])
-        self.assertEqual(calls[1], "close")
+        self.assertEqual(runtime["endpoint"], "http://127.0.0.1:9222")
+        self.assertTrue(runtime["available"])
+        self.assertEqual(runtime["connection_mode"], "edge_cdp_existing_browser")
+
 
     def test_controller_lease_is_global_and_blocks_a_second_run(self):
         from scripts.run_autonomous import _acquire_lock

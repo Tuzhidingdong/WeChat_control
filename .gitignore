@@ -22,3 +22,6 @@ scratch/
 # Local Windows launcher runtime configuration
 config/windows_runtime.json
 logs/
+
+config/edge_cdp.json
+

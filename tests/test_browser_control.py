@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity, _redact_auth_text, _human_fallback
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity, _redact_auth_text
 )
 
 
@@ -80,30 +80,20 @@ class BrowserControlTests(unittest.TestCase):
             ("unknown", "account_identity_not_visible"),
         )
 
-    def test_human_fallback_never_opens_a_headed_login_window(self):
+    def test_cdp_status_never_launches_persistent_profile_or_login_window(self):
         from unittest.mock import patch
+        from scripts import browser_control
 
-        class Context:
-            closed = False
+        account = {"display_name": "??????", "key": "guoke_lowcarbon"}
+        with patch("scripts.browser_control.load_account", return_value=account), \
+             patch("scripts.browser_control._load_browser_config", return_value={"selectors": {"account_name": ".a"}}), \
+             patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
+             patch("scripts.edge_cdp.check_cdp_endpoint", return_value={"available": False, "error_type": "OSError", "error": "refused", "user_action": "enable cdp"}), \
+             patch("playwright.sync_api.sync_playwright") as sync_pw:
+            code = browser_control.run_status("guoke_lowcarbon", None, False, False, None)
+        self.assertNotEqual(code, 0)
+        sync_pw.assert_not_called()
 
-            def close(self):
-                self.closed = True
-
-        context = Context()
-        snapshot = {
-            "url": "https://mp.weixin.qq.com/cgi-bin/loginpage",
-            "bodyText": "微信扫一扫，使用账号登录",
-        }
-        with patch("scripts.browser_control.page_probe", return_value=snapshot), \
-             patch("scripts.browser_control._start_context") as start_context:
-            new_context, new_page, blocked = _human_fallback(
-                object(), context, object(), Path("profile"), no_interactive=False
-            )
-        self.assertTrue(blocked)
-        self.assertIsNone(new_context)
-        self.assertIsNone(new_page)
-        self.assertTrue(context.closed)
-        start_context.assert_not_called()
 
     def test_account_identity_reader_requires_unique_visible_selector(self):
         class Locator:

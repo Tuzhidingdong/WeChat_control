@@ -1,0 +1,8 @@
+{
+  "cdp_endpoint": "http://127.0.0.1:9222",
+  "_instructions": [
+    "Copy to config/edge_cdp.json (gitignored) to override the Edge remote debugging endpoint for this machine.",
+    "Default is http://127.0.0.1:9222. Do not hardcode another user's port.",
+    "Before running, enable Remote debugging in Edge at edge://inspect/#remote-debugging and confirm the server is running."
+  ]
+}

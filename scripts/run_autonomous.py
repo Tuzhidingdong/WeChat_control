@@ -165,30 +165,26 @@ def _acquire_lock(run_dir: Path):
     raise RuntimeError("Unable to acquire the controller process lease.")
 
 
-def _preflight_browser_runtime() -> dict[str, str | None]:
-    """Verify Playwright can launch the configured Microsoft Edge channel before any Worker work."""
+def _preflight_browser_runtime() -> dict[str, Any]:
+    """Verify the existing Edge CDP endpoint is reachable before any Worker work.
+
+    This project reuses the user's already running, logged-in Edge instance.
+    Preflight must not launch a separate browser or profile.
+    """
     try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:
+        from scripts.edge_cdp import check_cdp_endpoint, resolve_cdp_endpoint, load_browser_config
+    except ImportError:
+        from edge_cdp import check_cdp_endpoint, resolve_cdp_endpoint, load_browser_config
+    endpoint = resolve_cdp_endpoint(load_browser_config())
+    result = check_cdp_endpoint(endpoint)
+    if not result.get("available"):
         raise RuntimeError(
-            "Playwright is not installed. Install the browser extra with: "
-            "python -m pip install -e \".[browser]\""
-        ) from exc
-    try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(
-                channel="msedge",
-                headless=True,
-                args=["--no-first-run", "--disable-background-networking"],
-            )
-            browser_version = str(getattr(browser, "version", "") or "")
-            browser.close()
-            return {"channel": "msedge", "version": browser_version or None}
-    except Exception as exc:
-        raise RuntimeError(
-            f"Microsoft Edge/Playwright preflight failed before Worker dispatch: "
-            f"{type(exc).__name__}: {exc}"
-        ) from exc
+            f"Edge CDP endpoint is not available at {endpoint}: "
+            f"{result.get('error_type')}: {result.get('error')}. "
+            f"{result.get('user_action')}"
+        )
+    result["connection_mode"] = "edge_cdp_existing_browser"
+    return result
 
 
 def _session_preflight_failure_state(auth_state: str, auth_reason: str) -> str:
@@ -200,63 +196,64 @@ def _session_preflight_failure_state(auth_state: str, auth_reason: str) -> str:
 
 
 def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]:
-    """Verify both persistent Edge profiles are already authenticated before expensive work."""
+    """Verify both WeChat accounts are positively identified on the running Edge (CDP).
+
+    Connects to the existing Edge instance and finds a unique authenticated tab per
+    account. Never launches browsers/profiles and never opens QR/login windows.
+    """
     try:
-        from playwright.sync_api import sync_playwright
-        from scripts.browser_control import _start_context, page_probe, classify_auth_state, _read_configured_account_identity
-    except ImportError as exc:
-        raise RuntimeError(
-            "Playwright/browser-control runtime is unavailable; cannot verify both WeChat sessions."
-        ) from exc
+        from scripts.edge_cdp import open_account_session, resolve_cdp_endpoint, load_browser_config
+        from scripts.edge_cdp import (
+            EdgeCDPEndpointUnavailable, EdgeCDPAccountTabNotFound,
+            EdgeCDPAccountIdentityUnverified, EdgeCDPConcurrentOperation,
+        )
+    except ImportError:
+        from edge_cdp import open_account_session, resolve_cdp_endpoint, load_browser_config
+        from edge_cdp import (
+            EdgeCDPEndpointUnavailable, EdgeCDPAccountTabNotFound,
+            EdgeCDPAccountIdentityUnverified, EdgeCDPConcurrentOperation,
+        )
 
     browser_config_path = ROOT / "config" / "browser.json"
     if not browser_config_path.is_file():
         raise RuntimeError(f"Required local browser config is missing: {browser_config_path}")
-    browser_config = read_json(browser_config_path)
-    account_selector = browser_config.get("selectors", {}).get("account_name", "")
+    browser_cfg = load_browser_config(browser_config_path)
+    selectors = browser_cfg.get("selectors", {}) if isinstance(browser_cfg, dict) else {}
+    account_selector = selectors.get("account_name", "") if isinstance(selectors, dict) else ""
     if not isinstance(account_selector, str) or not account_selector.strip():
         raise RuntimeError("config/browser.json must define selectors.account_name for account preflight.")
+    endpoint = resolve_cdp_endpoint(browser_cfg)
 
     statuses: dict[str, str] = {}
     failures: list[str] = []
-    with sync_playwright() as playwright:
-        for account_key, details in account_report.items():
-            context = None
-            try:
-                profile = Path(details["profile_dir"])
-                context = _start_context(playwright, profile, headless=True)
-                page = context.pages[0] if context.pages else context.new_page()
-                page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_timeout(1200)
-                snapshot = page_probe(page)
-                observed_name, identity_error = _read_configured_account_identity(
-                    page, account_selector
-                )
-                auth_state, auth_reason = classify_auth_state(
-                    snapshot,
-                    expected_account=str(details.get("label") or ""),
-                    observed_account=observed_name,
-                )
-                if auth_state != "authenticated":
-                    detail = identity_error or auth_reason
-                    failure_state = _session_preflight_failure_state(auth_state, auth_reason)
-                    statuses[account_key] = failure_state
-                    raise RuntimeError(
-                        f"{failure_state}: WeChat session cannot be used for the configured account "
-                        f"(reason={detail}). No QR code was captured, no headed login window was opened, "
-                        "and the controller did not clear, recreate, or replace the persistent Profile or deliberately alter its authentication data."
-                    )
-                statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
-            except Exception as exc:
-                error = f"{type(exc).__name__}: {exc}"
-                statuses.setdefault(account_key, "SESSION_PREFLIGHT_FAILED")
-                failures.append(f"{account_key} [{statuses[account_key]}]: {error}")
-            finally:
-                if context is not None:
-                    try:
-                        context.close()
-                    except Exception:
-                        pass
+    for account_key, details in account_report.items():
+        session = None
+        try:
+            session = open_account_session(
+                account_key,
+                browser_config_path=browser_config_path,
+                endpoint=endpoint,
+                require_unique_lock=True,
+            )
+            statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
+        except EdgeCDPEndpointUnavailable as exc:
+            statuses[account_key] = "EDGE_CDP_UNAVAILABLE"
+            failures.append(f"{account_key} [EDGE_CDP_UNAVAILABLE]: {exc}")
+        except EdgeCDPAccountTabNotFound as exc:
+            statuses[account_key] = "WECHAT_TAB_NOT_FOUND"
+            failures.append(f"{account_key} [WECHAT_TAB_NOT_FOUND]: {exc}")
+        except (EdgeCDPAccountIdentityUnverified, EdgeCDPConcurrentOperation) as exc:
+            statuses[account_key] = "SESSION_AUTH_UNVERIFIED"
+            failures.append(f"{account_key} [SESSION_AUTH_UNVERIFIED]: {exc}")
+        except Exception as exc:
+            statuses[account_key] = "SESSION_PREFLIGHT_FAILED"
+            failures.append(f"{account_key} [SESSION_PREFLIGHT_FAILED]: {type(exc).__name__}: {exc}")
+        finally:
+            if session is not None:
+                try:
+                    session.disconnect()
+                except Exception:
+                    pass
     if failures:
         raise RuntimeError("WeChat session preflight failed: " + " | ".join(failures))
     return statuses
@@ -353,20 +350,15 @@ def _preflight() -> dict[str, Any]:
                 f"Account {key} must keep publish, scheduled-publish and mass-send permissions disabled."
             )
         profile_value = str(account.get("profile_dir", "")).strip()
-        if not profile_value:
-            raise RuntimeError(f"Browser profile_dir is empty for {key}.")
-        profile = Path(profile_value)
+        # profile_dir is retained for compatibility with legacy local data, but
+        # live browser automation now attaches to the user's running Edge over CDP.
+        profile = Path(profile_value) if profile_value else Path(f"data/browser-profiles/{key}")
         if not profile.is_absolute():
             profile = ROOT / profile
-        if not profile.is_dir():
-            raise RuntimeError(f"Browser profile directory is missing for {key}: {profile}")
-        # The proven delivery transport is the authenticated Edge session and
-        # in-page /cgi-bin/operate_appmsg request, not the official AppID/AppSecret API.
-        # Do not block a valid browser session on unrelated API credentials.
         account_report[key] = {
             "label": label,
             "profile_dir": str(profile),
-            "draft_transport": "authenticated_edge_session",
+            "draft_transport": "authenticated_edge_cdp_session",
         }
 
     collection_assets = _validate_local_collection_assets()

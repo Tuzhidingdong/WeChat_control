@@ -168,39 +168,47 @@ def stage_and_upload_account_assets(
         acc_cfg = json.load(f)
     acc = acc_cfg.get("accounts", acc_cfg)[account_name]
 
-    print(f"\n[AssetUploader] Uploading {len(all_to_upload)} standardized assets to 【{acc['display_name']}】...")
+    print(f"\n[AssetUploader] Uploading {len(all_to_upload)} standardized assets for {account_name}...")
     uploaded_by_name: Dict[str, Dict[str, Any]] = {}
-
-    prof_dir = Path(acc["profile_dir"])
-    for lock_name in ["SingletonLock", "SingletonCookie", "SingletonSocket"]:
-        lp = prof_dir / lock_name
-        if lp.exists():
-            try:
-                lp.unlink()
-            except OSError:
-                pass
 
     if sync_playwright is None:
         raise RuntimeError("Playwright is required for WeChat CDN uploads; install the browser extra.")
-    with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            acc["profile_dir"],
-            channel="msedge",
-            headless=True,
-            args=["--no-first-run", "--disable-background-networking"]
-        )
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded")
-        page.wait_for_timeout(2200)
-        m = re.search(r"token=(\d+)", page.url)
+    try:
+        from scripts.edge_cdp import open_account_session, load_browser_config, resolve_cdp_endpoint, ensure_page_safe_for_navigation
+    except ImportError:
+        from edge_cdp import open_account_session, load_browser_config, resolve_cdp_endpoint, ensure_page_safe_for_navigation
+    browser_cfg = load_browser_config()
+    endpoint = resolve_cdp_endpoint(browser_cfg)
+    session = open_account_session(
+        account_name,
+        browser_config_path=Path(__file__).resolve().parents[1] / "config" / "browser.json",
+        endpoint=endpoint,
+        require_unique_lock=True,
+    )
+    try:
+        page = session.page
+        selectors = browser_cfg.get("selectors", {}) if isinstance(browser_cfg, dict) else {}
+        page.wait_for_timeout(1200)
+        m = re.search(r"token=(\d+)", str(getattr(page, "url", "") or ""))
         if not m:
-            ctx.close()
-            raise RuntimeError(f"WeChat session expired for {account_name}")
-        token = m.group(1)
+            token = page.evaluate("""() => {
+              const current = new URL(location.href).searchParams.get("token");
+              if (current && /^\\d+$/.test(current)) return current;
+              for (const link of document.querySelectorAll('a[href*="token="]')) {
+                try { const v = new URL(link.href, location.href).searchParams.get("token"); if (v && /^\\d+$/.test(v)) return v; } catch (_) {}
+              }
+              return "";
+            }""")
+            if not token:
+                raise RuntimeError(f"No authenticated WeChat token found for {account_name} on the running Edge.")
+        else:
+            token = m.group(1)
 
         filepage_url = f"https://mp.weixin.qq.com/cgi-bin/filepage?token={token}&lang=zh_CN&type=2"
-        page.goto(filepage_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(2200)
+        if filepage_url not in str(getattr(page, "url", "") or ""):
+            ensure_page_safe_for_navigation(page, selectors if isinstance(selectors, dict) else {})
+            page.goto(filepage_url, wait_until="domcontentloaded")
+            page.wait_for_timeout(2200)
 
         res = page.evaluate("""async (t) => {
             const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=100');
@@ -230,11 +238,12 @@ def stage_and_upload_account_assets(
                         break
                     except Exception:
                         page.wait_for_timeout(2000)
+                        if filepage_url not in str(getattr(page, "url", "") or ""):
+                            ensure_page_safe_for_navigation(page, selectors if isinstance(selectors, dict) else {})
                         page.goto(filepage_url, wait_until="domcontentloaded")
                         page.wait_for_timeout(2000)
                 latest = (res_up or {}).get("page_info", {}).get("file_item", [])
                 if not latest or not latest[0].get("cdn_url"):
-                    ctx.close()
                     raise RuntimeError(f"Failed to upload {abs_p.name}")
                 fid = latest[0]["file_id"]
                 cdn_url = latest[0]["cdn_url"]
@@ -242,8 +251,8 @@ def stage_and_upload_account_assets(
                 items.insert(0, latest[0])
                 print(f"  [Uploaded] {abs_p.name} -> fid={fid}")
                 page.wait_for_timeout(800)
-
-        ctx.close()
+    finally:
+        session.disconnect()
 
     fig_cdn_map: Dict[int, str] = {}
     for fid_num, dst_p in staged_figs:
