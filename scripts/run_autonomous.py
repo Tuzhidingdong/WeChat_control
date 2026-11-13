@@ -814,6 +814,8 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                             or remote_state
                         )
                         break
+                    if remote_state == "outcome_unknown":
+                        break
                     retry_delay = 1.0
                     time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
                 except Exception as exc:
