@@ -140,9 +140,15 @@ def _command(executable: str, arguments: list[str]) -> list[str]:
 def _run_capture(
     executable: str, arguments: list[str], timeout: int = 30, cwd: str | Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    if cwd is not None:
+        # OpenCode v2 resolves the run location from PWD before process.cwd().
+        # PowerShell may preserve a stale inherited PWD, so pin it to this job.
+        environment["PWD"] = str(Path(cwd).resolve())
     return subprocess.run(
         _command(executable, arguments),
         cwd=str(cwd) if cwd is not None else None,
+        env=environment,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -865,6 +871,23 @@ class OpenCodeCLIClient:
         command = _command(executable, arguments)
         environment = os.environ.copy()
         environment["NO_COLOR"] = "1"
+        # Pin OpenCode's workspace explicitly. On Windows, inherited PWD can
+        # differ from the actual process cwd and redirect the session elsewhere.
+        environment["PWD"] = str(root)
+        # Enforce the read-only boundary through the highest-priority inline
+        # config, not only Markdown Agent frontmatter. This protects against
+        # v2 builds that parse Agent permissions but fail to apply them.
+        environment["OPENCODE_CONFIG_CONTENT"] = json.dumps(
+            {
+                "$schema": "https://opencode.ai/config.json",
+                "permissions": [
+                    {"action": action, "resource": resource, "effect": effect}
+                    for action, resource, effect in _EXPECTED_AGENT_RULES
+                ],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
         try:
             with paths["events"].open("wb") as stdout_file, paths["stderr"].open("wb") as stderr_file:
                 process = subprocess.Popen(
