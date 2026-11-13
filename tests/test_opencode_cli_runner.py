@@ -338,6 +338,21 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             record = json.loads(paths["record"].read_text(encoding="utf-8"))
             self.assertEqual(record["state"], "outcome_unknown")
 
+    def test_final_text_joins_all_parts_of_the_last_assistant_message(self):
+        events = [
+            {"type": "text", "part": {"messageID": "assistant-old", "text": "older turn"}},
+            {"type": "text", "part": {"messageID": "assistant-final", "text": "first paragraph"}},
+            {"type": "text", "part": {"messageID": "assistant-final", "text": "second paragraph"}},
+        ]
+        self.assertEqual(cli._final_text(events), "first paragraph\\nsecond paragraph")
+
+    def test_final_text_uses_legacy_last_part_when_message_id_is_absent(self):
+        events = [
+            {"type": "text", "part": {"text": "first"}},
+            {"type": "text", "part": {"text": "last"}},
+        ]
+        self.assertEqual(cli._final_text(events), "last")
+
     def test_usage_prefers_step_finish_to_aggregate_result(self):
         events = [
             {"type": "step_finish", "part": {
