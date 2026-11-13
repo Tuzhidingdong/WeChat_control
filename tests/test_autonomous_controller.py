@@ -463,6 +463,34 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(saved["status"], "PREFLIGHT_PASSED")
             self.assertFalse(saved["worker_dispatch_performed"])
 
+    def test_preflight_only_persists_failure_without_worker_or_draft_side_effects(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from scripts.run_autonomous import _run_preflight_only
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = io.StringIO()
+            with patch("scripts.run_autonomous._controller_root", return_value=Path(temp)), \
+                 patch(
+                     "scripts.run_autonomous._preflight",
+                     side_effect=RuntimeError(
+                         "SESSION_EXPIRED: no QR code was captured and no headed login was opened."
+                     ),
+                 ), \
+                 redirect_stdout(output):
+                status = _run_preflight_only()
+
+            self.assertEqual(status, 2)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["status"], "PREFLIGHT_FAILED")
+            self.assertIn("SESSION_EXPIRED", report["error"])
+            self.assertFalse(report["worker_dispatch_performed"])
+            self.assertFalse(report["draft_creation_performed"])
+            saved = json.loads((Path(temp) / "preflight_last.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "PREFLIGHT_FAILED")
+            self.assertFalse((Path(temp) / ".controller-lease.json").exists())
+
     def test_local_collection_preflight_validates_all_seven_mappings_per_account(self):
         from unittest.mock import patch
         from scripts.run_autonomous import _validate_local_collection_assets, COLLECTION_PILLAR_IDS
