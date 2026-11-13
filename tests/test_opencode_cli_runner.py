@@ -41,6 +41,8 @@ def _write_cli_job_record(
     task: str = "Write one complete article.",
     input_signature: str = "input-sha",
     state: str = "running",
+    artifact_path: str | None = None,
+    result_path: str | None = None,
 ) -> Path:
     client = cli.OpenCodeCLIClient()
     paths = client._job_paths(root, job_id)
@@ -52,6 +54,9 @@ def _write_cli_job_record(
         "model_id": model_id,
         "input_signature": input_signature,
         "task_sha256": cli._sha256(task.encode("utf-8")),
+        "artifact_path": str(Path(artifact_path).resolve()) if artifact_path else None,
+        "result_path": str(Path(result_path).resolve()) if result_path else None,
+        "state": state,
         "agent_policy_sha256": cli._validate_worker_agent(
             root / ".opencode" / "agents" / "wechat-worker.md"
         ),
@@ -76,7 +81,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                  ) as run:
                 cli._run_capture("/fake/opencode.exe", ["session", "export", "ses_test"], cwd=root)
             self.assertEqual(run.call_args.kwargs["cwd"], str(root))
-            self.assertEqual(run.call_args.kwargs["env"]["PWD"], str(root))
+            self.assertEqual(run.call_args.kwargs["env"]["PWD"], str(root.resolve()))
 
     def test_policy_preflight_ignores_inherited_permission_override(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -97,7 +102,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 )
             environment = run.call_args.kwargs["env"]
             self.assertNotIn("OPENCODE_PERMISSION", environment)
-            self.assertEqual(environment["PWD"], str(root))
+            self.assertEqual(environment["PWD"], str(root.resolve()))
 
     def test_model_ids_are_provider_qualified(self):
         self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
@@ -310,7 +315,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
 
             self.assertEqual(started["state"], "running")
             self.assertTrue(started["job_id"].startswith("cli-"))
-            self.assertEqual(captured["kwargs"]["cwd"], str(root))
+            self.assertEqual(captured["kwargs"]["cwd"], str(root.resolve()))
             environment = captured["kwargs"]["env"]
             self.assertEqual(environment["PWD"], str(root))
             enforced_config = json.loads(environment["OPENCODE_CONFIG_CONTENT"])
@@ -374,7 +379,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             staging = worker_artifact_paths(final_path)["staging"]
             staging.parent.mkdir(parents=True, exist_ok=True)
             staging.write_text("previously completed full article", encoding="utf-8")
-            record_path = _write_cli_job_record(root, job_id=job_id, state="completed")
+            record_path = _write_cli_job_record(root, job_id=job_id, state="completed", artifact_path=str(final_path))
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record["artifact_path"] = str(final_path.resolve())
             record_path.write_text(json.dumps(record), encoding="utf-8")
@@ -654,9 +659,10 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             with patch.object(cli, "resolve_cli", return_value=None), \
                  patch.object(cli, "_pid_running", return_value=True), \
                  patch.object(cli, "_process_start_token", return_value="test:old"), \
-                 patch.object(cli.os, "kill") as kill:
+                 patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as taskkill:
                 result = client.cancel_worker(job_id=job_id, raw_root=str(root))
-            kill.assert_called_once_with(45123, 15)
+            taskkill.assert_called_once()
+            self.assertIn("taskkill", taskkill.call_args.args[0][0].casefold())
             self.assertEqual(result["state"], "interrupted")
             self.assertTrue(result["terminated"])
             record = json.loads(paths["record"].read_text(encoding="utf-8"))
