@@ -15,6 +15,7 @@ from scripts.native_collection_assigner import (
     assign_native_collections_on_page,
     build_collection_targets,
     build_editor_url,
+    _read_session_token,
 )
 
 
@@ -35,6 +36,26 @@ class NativeCollectionAssignerTests(unittest.TestCase):
         ):
             with self.subTest(value=value), self.assertRaises(NativeCollectionAssignmentError):
                 album_id_from_url(value)
+
+    def test_session_token_reader_checks_url_and_link_targets(self):
+        class Page:
+            def __init__(self):
+                self.script = ""
+            def evaluate(self, script):
+                self.script = script
+                return "123456"
+
+        page = Page()
+        self.assertEqual(_read_session_token(page), "123456")
+        self.assertIn('searchParams.get("token")', page.script)
+        self.assertIn('a[href*="token="]', page.script)
+
+    def test_session_token_reader_returns_empty_when_no_current_token_is_exposed(self):
+        class Page:
+            def evaluate(self, _script):
+                return ""
+
+        self.assertEqual(_read_session_token(Page()), "")
 
     def test_editor_url_is_bound_to_saved_draft_and_current_token(self):
         url = build_editor_url("998877", "123456")
