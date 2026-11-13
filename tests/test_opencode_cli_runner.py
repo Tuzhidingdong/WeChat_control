@@ -78,6 +78,27 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["cwd"], str(root))
             self.assertEqual(run.call_args.kwargs["env"]["PWD"], str(root))
 
+    def test_policy_preflight_ignores_inherited_permission_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.dict(cli.os.environ, {
+                "OPENCODE_PERMISSION": '{"shell":"allow"}',
+                "PWD": "Z:\\\\stale\\\\workspace",
+            }), patch.object(
+                cli.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, "{}", ""),
+            ) as run:
+                cli._run_capture(
+                    "/fake/opencode.exe",
+                    ["debug", "config"],
+                    cwd=root,
+                    extra_env={"OPENCODE_CONFIG_CONTENT": json.dumps(cli._worker_permission_config())},
+                )
+            environment = run.call_args.kwargs["env"]
+            self.assertNotIn("OPENCODE_PERMISSION", environment)
+            self.assertEqual(environment["PWD"], str(root))
+
     def test_model_ids_are_provider_qualified(self):
         self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
         self.assertEqual(cli.cli_model_id("opencode-go/kimi-k3"), "opencode-go/kimi-k3")
