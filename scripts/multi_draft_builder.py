@@ -275,13 +275,20 @@ def build_multi_article_draft(account_name: str, articles: list[dict], update_ap
                     "reused_delivery_record": True,
                     "screenshot": record.get("screenshot"),
                 }
+            # Unknown or rejected create outcomes are not collection failures.
+            # Never retry a non-idempotent create until the draft box has been reconciled.
+            unknown_outcome = state in {"SUBMITTING", "OUTCOME_UNKNOWN"}
             return {
-                "success": bool(appmsgid),
+                "success": False,
                 "account": account["display_name"],
                 "appmsgid": appmsgid,
                 "articles_count": len(prepared_articles),
-                "delivery_state": state or "UNKNOWN",
-                "collection_state": record.get("collection_state", "NATIVE_ASSIGNMENT_PENDING"),
+                "delivery_state": "OUTCOME_UNKNOWN" if unknown_outcome else (state or "UNKNOWN"),
+                "collection_state": (
+                    "BLOCKED_UNKNOWN_DRAFT_OUTCOME" if unknown_outcome
+                    else "BLOCKED_NO_CONFIRMED_DRAFT"
+                ),
+                "recovery_required": True,
                 "reused_delivery_record": True,
                 "screenshot": record.get("screenshot"),
             }
