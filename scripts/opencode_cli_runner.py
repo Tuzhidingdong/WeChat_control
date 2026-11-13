@@ -750,8 +750,15 @@ class OpenCodeCLIClient:
             saved_code = record.get("exit_code")
             exit_code = int(saved_code) if isinstance(saved_code, int) else None
 
-        if exit_code == 0 and final_text and terminal_reason != "error":
-            state = "completed"
+        if exit_code == 0:
+            if final_text and terminal_reason != "error":
+                state = "completed"
+            elif event_error or terminal_reason == "error":
+                state = "failed"
+            else:
+                # A clean CLI exit without a recoverable final response does not
+                # prove the Worker task failed; do not trigger a blind retry.
+                state = "outcome_unknown"
         elif exit_code is not None:
             state = "failed"
         elif recovered_without_exit_code and final_text and terminal_reason in {"stop", "complete", "completed"}:
