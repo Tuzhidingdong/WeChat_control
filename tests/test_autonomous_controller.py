@@ -99,9 +99,9 @@ class AutonomousControllerTests(unittest.TestCase):
             }
             run_dir = root / "controller_run"
             run_dir.mkdir()
-            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \\
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \
                  patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
-                       return_value={"job_id": job_id, "state": "completed", "session_id": "orphan-session"}), \\
+                       return_value={"job_id": job_id, "state": "completed", "session_id": "orphan-session"}), \
                  patch("scripts.worker_orchestrator.core.CLIENT.job_result",
                        return_value={"job_id": job_id, "state": "completed", "usage": {}}):
                 results = _monitor_worker_jobs([], run_dir, timeout_seconds=5)
@@ -148,9 +148,9 @@ class AutonomousControllerTests(unittest.TestCase):
             }
             run_dir = root / "controller_run"
             run_dir.mkdir()
-            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \\
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \
                  patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
-                       return_value={"job_id": job_id, "state": "completed"}), \\
+                       return_value={"job_id": job_id, "state": "completed"}), \
                  patch("scripts.worker_orchestrator.core.CLIENT.job_result",
                        return_value={"job_id": job_id, "state": "completed", "usage": {}}):
                 results = _monitor_worker_jobs([], run_dir, timeout_seconds=5)
