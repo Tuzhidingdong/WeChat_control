@@ -679,6 +679,45 @@ def _collect_worker_jobs(
             output_path=Path(receipt.get("output_path", "")) if receipt.get("output_path") else None,
             receipt_path=receipt_file,
         )
+
+    # A crash can occur after Popen succeeds but before the role-specific
+    # Translator/Writer/Reviewer sidecar records the returned Job ID. Include
+    # such unresolved CLI jobs in final reconciliation, even without a receipt.
+    cli_jobs_root = root / "data" / "runtime" / "opencode" / "cli_jobs"
+    if cli_jobs_root.is_dir():
+        for job_record_path in cli_jobs_root.glob("*/job.json"):
+            try:
+                cli_record = json.loads(job_record_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(cli_record, dict):
+                continue
+            if cli_record.get("state") not in {
+                "starting", "running", "outcome_unknown"
+            }:
+                continue
+            job_id = str(cli_record.get("job_id") or job_record_path.parent.name)
+            if job_id in jobs:
+                continue
+            artifact_value = cli_record.get("artifact_path")
+            result_value = cli_record.get("result_path")
+            output_value = artifact_value or result_value
+            output_path = Path(output_value) if output_value else None
+            receipt_path = None
+            if artifact_value:
+                try:
+                    from scripts.worker_artifacts import worker_artifact_paths
+                    receipt_path = worker_artifact_paths(artifact_value)["receipt"]
+                except (OSError, ValueError):
+                    receipt_path = None
+            add_record(
+                cli_record,
+                role=str(cli_record.get("role") or "worker"),
+                record_path=job_record_path,
+                record_kind="cli_job_record",
+                output_path=output_path,
+                receipt_path=receipt_path,
+            )
     return jobs
 
 
