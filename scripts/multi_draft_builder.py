@@ -26,7 +26,10 @@ from scripts.native_collection_assigner import (
     build_collection_targets,
 )
 
-def _open_authenticated_context(pw, profile_dir: Path, account_key: str, expected_display_name: str):
+def _open_authenticated_context(
+    pw, profile_dir: Path, account_key: str, expected_display_name: str,
+    browser_config_path: str | Path | None = None,
+):
     """Open the configured Edge profile and positively verify its account before any draft write."""
     context = pw.chromium.launch_persistent_context(
         str(profile_dir),
@@ -46,10 +49,15 @@ def _open_authenticated_context(pw, profile_dir: Path, account_key: str, expecte
                 "Re-authenticate the configured Edge profile before retrying."
             )
 
-        browser_config_path = Path(__file__).resolve().parents[1] / "config" / "browser.json"
-        if not browser_config_path.is_file():
-            raise FileNotFoundError(f"Required local browser config is missing: {browser_config_path}")
-        browser_config = json.loads(browser_config_path.read_text(encoding="utf-8"))
+        config_path = (
+            Path(browser_config_path) if browser_config_path
+            else Path(__file__).resolve().parents[1] / "config" / "browser.json"
+        )
+        if not config_path.is_absolute():
+            config_path = Path(__file__).resolve().parents[1] / config_path
+        if not config_path.is_file():
+            raise FileNotFoundError(f"Required local browser config is missing: {config_path}")
+        browser_config = json.loads(config_path.read_text(encoding="utf-8"))
         selector = browser_config.get("selectors", {}).get("account_name", "")
         if not isinstance(selector, str) or not selector.strip():
             raise RuntimeError("config/browser.json must define selectors.account_name before draft creation.")
