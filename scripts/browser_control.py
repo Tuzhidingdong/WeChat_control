@@ -103,7 +103,7 @@ def classify_auth_state(
         marker.casefold() in searchable for marker in AUTH_MARKERS
     ):
         return "login_required", "login_or_verification_marker"
-    if "验证码" in body and any(term in body for term in ("登录", "验证", "扫码")):
+    if "验证码" in body and any(term in body for term in ("登录", "扫码")):
         return "login_required", "login_verification_marker"
 
     try:
