@@ -633,12 +633,12 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             "info": {"tokens": {}},
             "messages": [
                 {
-                    "info": {"role": "assistant", "finish": "stop"},
-                    "parts": [{"type": "text", "text": "stale earlier response"}],
+                    "type": "assistant", "finish": "stop",
+                    "content": [{"type": "text", "text": "stale earlier response"}],
                 },
                 {
-                    "info": {"role": "assistant", "finish": "error", "error": {"message": "provider failure"}},
-                    "parts": [],
+                    "type": "assistant", "finish": "error", "error": {"message": "provider failure"},
+                    "content": [],
                 },
             ],
         }
@@ -656,15 +656,14 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             "info": {"tokens": {}, "cost": 0.006},
             "messages": [
                 {
-                    "info": {
-                        "role": "assistant", "finish": "stop",
-                        "tokens": {
+                    "type": "assistant", "finish": "stop",
+                    "tokens": {
                             "input": 11, "output": 7, "reasoning": 3,
                             "cache": {"read": 5, "write": 2},
                         },
                         "cost": 0.004,
                     },
-                    "parts": [{"type": "text", "text": "final response"}],
+                    "content": [{"type": "text", "text": "final response"}],
                 },
             ],
         }
@@ -686,8 +685,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         payload = {
             "info": {"tokens": {}},
             "messages": [
-                {"info": {"role": "user"}, "parts": [{"type": "text", "text": "secret user material"}]},
-                {"info": {"role": "assistant", "finish": "stop"}, "parts": [{"type": "text", "text": "safe output"}]},
+                {"type": "user", "text": "secret user material"},
+                {"type": "assistant", "finish": "stop", "content": [{"type": "text", "text": "safe output"}]},
             ],
         }
         with patch.object(
@@ -697,7 +696,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
         self.assertEqual(
             capture.call_args.args[1],
-            ["session", "export", "ses_example"],
+            ["session", "--standalone", "export", "ses_example"],
         )
         self.assertEqual(result["final_text"], "safe output")
         self.assertNotIn("secret user material", json.dumps(result))
