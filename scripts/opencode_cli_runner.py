@@ -471,26 +471,24 @@ def _session_export_summary(
     usage = {}
     session_tokens = session_info.get("tokens")
     session_cache = session_tokens.get("cache") if isinstance(session_tokens, dict) else {}
-    session_usage_values = [
+    session_token_values = [
         session_tokens.get("input") if isinstance(session_tokens, dict) else None,
         session_tokens.get("output") if isinstance(session_tokens, dict) else None,
         session_tokens.get("reasoning") if isinstance(session_tokens, dict) else None,
         session_cache.get("read") if isinstance(session_cache, dict) else None,
         session_cache.get("write") if isinstance(session_cache, dict) else None,
-        session_info.get("cost"),
     ]
-    has_session_usage = any(
+    has_session_tokens = any(
         isinstance(value, (int, float)) and not isinstance(value, bool)
-        for value in session_usage_values
+        for value in session_token_values
     )
-    if isinstance(session_tokens, dict) and has_session_usage:
+    if isinstance(session_tokens, dict) and has_session_tokens:
         usage = {
             "input_tokens": session_tokens.get("input", 0),
             "output_tokens": session_tokens.get("output", 0),
             "reasoning_tokens": session_tokens.get("reasoning", 0),
             "cache_read_tokens": session_cache.get("read", 0) if isinstance(session_cache, dict) else 0,
             "cache_write_tokens": session_cache.get("write", 0) if isinstance(session_cache, dict) else 0,
-            "cost_usd": session_info.get("cost", 0.0),
             "usage_source": "session_export",
         }
     elif assistant_messages:
@@ -521,6 +519,12 @@ def _session_export_summary(
                 found = True
         if found:
             usage = {**totals, "usage_source": "assistant_message_export"}
+
+    session_cost = session_info.get("cost")
+    if isinstance(session_cost, (int, float)) and not isinstance(session_cost, bool):
+        usage = dict(usage)
+        usage["cost_usd"] = float(session_cost)
+        usage["cost_source"] = "session_export"
 
     return {
         "session_id": session_id,
