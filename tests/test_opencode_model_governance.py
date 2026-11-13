@@ -170,6 +170,89 @@ class ModelRouterTests(unittest.TestCase):
         candidate = make_model("unknown-cache", 0, 0, cache_read=None, cache_write=0)
         self.assertEqual(rank_models([candidate], "writer", {"roles": {}}), [])
 
+    def test_dynamic_model_names_and_availability_are_taken_from_live_catalogue(self):
+        listed = make_model("model-current-id", 0, 0)
+        listed["name"] = "Name supplied by today's catalogue"
+        listed["status"] = "active"
+        retired = make_model("model-retired", 0, 0)
+        retired["name"] = "Old name"
+        retired["status"] = "deprecated"
+        disabled = make_model("model-disabled", 0, 0)
+        disabled["enabled"] = False
+
+        candidates = rank_models(
+            [listed, retired, disabled],
+            "classification",
+            {"roles": {}},
+        )
+
+        self.assertEqual([item["model_id"] for item in candidates], ["model-current-id"])
+        self.assertEqual(candidates[0]["name"], "Name supplied by today's catalogue")
+        self.assertEqual(candidates[0]["model_status"], "active")
+        self.assertEqual(candidates[0]["availability"], "available")
+
+    def test_runtime_dispatch_routes_reject_stale_catalogue_fallback(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts import worker_orchestrator
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config_dir = root / "config"
+            config_dir.mkdir()
+            (config_dir / "opencode_models_policy.example.json").write_text(
+                json.dumps({"roles": {}}),
+                encoding="utf-8",
+            )
+            cache_key = str(root.resolve())
+            worker_orchestrator._MODEL_ROUTE_CACHE.pop(cache_key, None)
+            snapshot = SimpleNamespace(
+                source="stale_cache",
+                fetched_at="2026-11-01T00:00:00+00:00",
+                snapshot_sha256="old-snapshot",
+                models=[make_model("old-free-model", 0, 0)],
+            )
+            try:
+                with patch.object(worker_orchestrator, "load_model_catalog", return_value=snapshot):
+                    with self.assertRaisesRegex(ModelCatalogError, "stale cached catalogue"):
+                        worker_orchestrator._load_runtime_model_routes(str(root))
+            finally:
+                worker_orchestrator._MODEL_ROUTE_CACHE.pop(cache_key, None)
+
+    def test_model_attempt_ledger_records_name_status_and_catalogue_provenance(self):
+        from unittest.mock import patch
+        from scripts import worker_orchestrator
+
+        candidate = {
+            "model_id": "live-model-id",
+            "name": "Current display name",
+            "model_status": "active",
+            "pricing_class": "free",
+            "prices_per_million_tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0},
+            "estimated_cost_usd": 0.0,
+            "catalog_source": "live",
+            "catalog_fetched_at": "2026-11-13T12:00:00+00:00",
+            "catalog_snapshot_sha256": "fresh-snapshot-sha",
+        }
+        with patch.object(worker_orchestrator, "append_usage_record") as append:
+            worker_orchestrator._record_model_attempt(
+                project_root="project",
+                role="classification",
+                model_id="live-model-id",
+                job_id="job-1",
+                state="completed",
+                started_at=0.0,
+                catalog_source="live",
+                candidate=candidate,
+                usage={"input_tokens": 12, "output_tokens": 3},
+            )
+        payload = append.call_args.args[1]
+        self.assertEqual(payload["model_name"], "Current display name")
+        self.assertEqual(payload["model_status"], "active")
+        self.assertEqual(payload["catalog_source"], "live")
+        self.assertEqual(payload["catalog_fetched_at"], "2026-11-13T12:00:00+00:00")
+        self.assertEqual(payload["catalog_snapshot_sha256"], "fresh-snapshot-sha")
+
 
 class FakeTranslationWorkerClient:
     def __init__(self, translation_status="PASS"):
