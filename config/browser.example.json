@@ -29,7 +29,7 @@
   "_instructions": [
     "Run inspect-editor first and identify selectors from the live account UI.",
     "Do not guess selectors. Each configured selector must match exactly one visible/enabled target when used.",
-    "Configure selectors.account_name and set the matching real display_name in config/accounts.json; browser draft creation stops on an account-name mismatch.",
+    "Configure selectors.account_name as a unique visible account-name element on both the WeChat home/dashboard and saved editor, and set the matching real display_name in config/accounts.json; preflight verifies the account before Worker dispatch and the editor verifies it again before collection changes.",
     "Set editor_url to the exact new-draft editor URL observed in your authenticated account.",
     "image_file_input is required only when the article contains local data-local-path images.",
     "Set save_success_markers only to a visible UI message observed after a successful draft save.",
