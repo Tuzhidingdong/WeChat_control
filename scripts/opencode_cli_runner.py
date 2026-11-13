@@ -484,7 +484,10 @@ def _process_start_token(pid: int) -> str | None:
                 ticks = (int(created.dwHighDateTime) << 32) | int(created.dwLowDateTime)
                 return f"windows:{ticks}"
             finally:
-                kernel32.CloseHandle(handle)
+                close_handle = kernel32.CloseHandle
+                close_handle.argtypes = [wintypes.HANDLE]
+                close_handle.restype = wintypes.BOOL
+                close_handle(handle)
         except Exception:
             return None
     if sys.platform.startswith("linux"):
