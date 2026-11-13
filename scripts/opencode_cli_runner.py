@@ -147,6 +147,9 @@ def _run_capture(
     environment = os.environ.copy()
     if extra_env:
         environment.update(extra_env)
+        if "OPENCODE_CONFIG_CONTENT" in extra_env:
+            # Do not let an inherited permission override weaken the verified policy.
+            environment.pop("OPENCODE_PERMISSION", None)
     if cwd is not None:
         # OpenCode v2 resolves the run location from PWD before process.cwd().
         # PowerShell may preserve a stale inherited PWD, so pin it to this job.
@@ -955,6 +958,9 @@ class OpenCodeCLIClient:
         command = _command(executable, arguments)
         environment = os.environ.copy()
         environment["NO_COLOR"] = "1"
+        # The inline policy is authoritative for this Worker; ignore any
+        # inherited permission override that could change its effective rules.
+        environment.pop("OPENCODE_PERMISSION", None)
         # Pin OpenCode's workspace explicitly. On Windows, inherited PWD can
         # differ from the actual process cwd and redirect the session elsewhere.
         environment["PWD"] = str(root)
