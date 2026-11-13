@@ -181,7 +181,9 @@ def _preflight_browser_runtime() -> None:
                 headless=True,
                 args=["--no-first-run", "--disable-background-networking"],
             )
+            browser_version = str(getattr(browser, "version", "") or "")
             browser.close()
+            return {"channel": "msedge", "version": browser_version or None}
     except Exception as exc:
         raise RuntimeError(
             f"Microsoft Edge/Playwright preflight failed before Worker dispatch: "
@@ -310,7 +312,7 @@ def _preflight() -> dict[str, Any]:
             "credentials_present": True,
         }
 
-    _preflight_browser_runtime()
+    edge_runtime = _preflight_browser_runtime()
     session_statuses = _preflight_wechat_sessions(account_report)
 
     try:
@@ -332,8 +334,26 @@ def _preflight() -> dict[str, Any]:
         if not routes.get(role):
             raise RuntimeError(f"No authorized {role} model is available under the current policy.")
 
+    import importlib.metadata
+    import platform
+
+    try:
+        playwright_version = importlib.metadata.version("playwright")
+    except importlib.metadata.PackageNotFoundError:
+        playwright_version = None
+
+    bridge_module = getattr(worker_orchestrator.core, "__file__", None)
     return {
         "project_root": str(ROOT),
+        "runtime": {
+            "python_executable": str(Path(sys.executable).resolve()),
+            "python_version": platform.python_version(),
+            "platform": platform.platform(),
+            "playwright_version": playwright_version,
+            "edge": edge_runtime,
+            "opencode_bridge_dir_env": os.environ.get("OPENCODE_GO_BRIDGE_DIR"),
+            "opencode_bridge_module": str(Path(bridge_module).resolve()) if bridge_module else None,
+        },
         "accounts": account_report,
         "wechat_sessions": session_statuses,
         "bridge_available": True,
