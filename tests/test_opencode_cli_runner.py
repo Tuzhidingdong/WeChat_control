@@ -205,6 +205,31 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(capture.call_args.args[1], ["session", "export", "ses_example"])
         self.assertEqual(capture.call_args.kwargs["cwd"], Path("/project"))
 
+    def test_clean_exit_without_recoverable_final_text_is_outcome_unknown(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = cli.OpenCodeCLIClient()
+            job_id = "cli-" + "d" * 32
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            paths["events"].write_text("", encoding="utf-8")
+            paths["record"].write_text(json.dumps({
+                "job_id": job_id, "pid": 45123, "state": "running",
+                "exit_code": None, "session_id": None,
+            }), encoding="utf-8")
+
+            class FinishedProcess:
+                def poll(self):
+                    return 0
+
+            client._processes[job_id] = FinishedProcess()
+            with patch.object(cli, "_session_export_summary", return_value={}):
+                result = client.wait_result(job_id=job_id, raw_root=str(root))
+            self.assertEqual(result["state"], "outcome_unknown")
+            record = json.loads(paths["record"].read_text(encoding="utf-8"))
+            self.assertEqual(record["state"], "outcome_unknown")
+            self.assertEqual(record["exit_code"], 0)
+
     def test_usage_prefers_step_finish_to_aggregate_result(self):
         events = [
             {"type": "step_finish", "part": {
