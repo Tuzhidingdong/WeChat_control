@@ -463,25 +463,33 @@ def _session_export_summary(
             "error": info.get("error"),
         })
 
-    final_message = next(
+    last_assistant = assistant_messages[-1] if assistant_messages else {}
+    last_text_message = next(
         (message for message in reversed(assistant_messages) if message.get("text")),
-        assistant_messages[-1] if assistant_messages else {},
+        {},
     )
     usage = {}
     session_tokens = session_info.get("tokens")
-    if isinstance(session_tokens, dict):
+    session_cache = session_tokens.get("cache") if isinstance(session_tokens, dict) else {}
+    session_usage_values = [
+        session_tokens.get("input") if isinstance(session_tokens, dict) else None,
+        session_tokens.get("output") if isinstance(session_tokens, dict) else None,
+        session_tokens.get("reasoning") if isinstance(session_tokens, dict) else None,
+        session_cache.get("read") if isinstance(session_cache, dict) else None,
+        session_cache.get("write") if isinstance(session_cache, dict) else None,
+        session_info.get("cost"),
+    ]
+    has_session_usage = any(
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        for value in session_usage_values
+    )
+    if isinstance(session_tokens, dict) and has_session_usage:
         usage = {
             "input_tokens": session_tokens.get("input", 0),
             "output_tokens": session_tokens.get("output", 0),
             "reasoning_tokens": session_tokens.get("reasoning", 0),
-            "cache_read_tokens": (
-                session_tokens.get("cache", {}).get("read", 0)
-                if isinstance(session_tokens.get("cache"), dict) else 0
-            ),
-            "cache_write_tokens": (
-                session_tokens.get("cache", {}).get("write", 0)
-                if isinstance(session_tokens.get("cache"), dict) else 0
-            ),
+            "cache_read_tokens": session_cache.get("read", 0) if isinstance(session_cache, dict) else 0,
+            "cache_write_tokens": session_cache.get("write", 0) if isinstance(session_cache, dict) else 0,
             "cost_usd": session_info.get("cost", 0.0),
             "usage_source": "session_export",
         }
@@ -516,10 +524,10 @@ def _session_export_summary(
 
     return {
         "session_id": session_id,
-        "final_text": final_message.get("text") or "",
-        "finish": final_message.get("finish"),
+        "final_text": last_text_message.get("text") or "",
+        "finish": last_assistant.get("finish") or last_text_message.get("finish"),
         "usage": usage,
-        "error": final_message.get("error"),
+        "error": last_assistant.get("error") or last_text_message.get("error"),
     }
 
 
