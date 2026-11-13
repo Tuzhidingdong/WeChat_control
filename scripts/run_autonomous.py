@@ -303,13 +303,13 @@ def _preflight() -> dict[str, Any]:
             profile = ROOT / profile
         if not profile.is_dir():
             raise RuntimeError(f"Browser profile directory is missing for {key}: {profile}")
-        app_id_env = account.get("app_id_env", "WECHAT_DEFAULT_APP_ID")
-        secret_env = account.get("app_secret_env", "WECHAT_DEFAULT_APP_SECRET")
-        if not os.environ.get(app_id_env) or not os.environ.get(secret_env):
-            raise RuntimeError(f"Required WeChat API environment variables are not set for {key}.")
+        # The proven delivery transport is the authenticated Edge session and
+        # in-page /cgi-bin/operate_appmsg request, not the official AppID/AppSecret API.
+        # Do not block a valid browser session on unrelated API credentials.
         account_report[key] = {
-            "label": label, "profile_dir": str(profile),
-            "credentials_present": True,
+            "label": label,
+            "profile_dir": str(profile),
+            "draft_transport": "authenticated_edge_session",
         }
 
     edge_runtime = _preflight_browser_runtime()
