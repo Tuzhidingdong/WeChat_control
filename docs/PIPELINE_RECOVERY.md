@@ -2,7 +2,7 @@
 
 ## Runtime and account preflight evidence
 
-Before any Worker dispatch, the controller writes `preflight.json` under the autonomous run directory. Its `runtime` section records the actual Python executable/version, platform, installed Playwright version, Microsoft Edge channel/version, configured `OPENCODE_GO_BRIDGE_DIR`, and the imported Bridge module path. The account section records each configured persistent Profile path, while `wechat_sessions` is marked ready only after both authentication and the configured account-display-name selector have been verified. The `collection_assets` section validates all seven account-scoped album mappings, their album IDs, and each account's native profile-card template before any Worker work. The `--preflight-only` mode runs these checks without dispatching Workers, creating drafts, or creating a controller run.
+Before any Worker dispatch, the controller writes `preflight.json` under the autonomous run directory. Its `runtime` section records the actual Python executable/version, platform, installed Playwright version, Microsoft Edge channel/version, configured OpenCode CLI executable, CLI version and restricted Worker Agent path. The account section records each configured persistent Profile path, while `wechat_sessions` is marked ready only after both authentication and the configured account-display-name selector have been verified. The `collection_assets` section validates all seven account-scoped album mappings, their album IDs, and each account's native profile-card template before any Worker work. The `--preflight-only` mode runs these checks without dispatching Workers, creating drafts, or creating a controller run.
 
 This report is the source of truth for the environment used by a particular run. Do not infer the Python or Playwright version from another project or install a second Python environment merely because a different machine path appears in an old note.
 
@@ -80,7 +80,7 @@ The rules apply to translation chunks, the translation Reviewer, individual Writ
 |---|---|
 | `completed` + valid output hash | Reuse the output; do not call the model again. |
 | `running` / `outcome_unknown` + job ID | Reattach to that exact job and wait for its terminal state. |
-| `starting` without job ID | Stop for bridge reconciliation. The request may have been accepted before the process lost its response. |
+| `starting` without job ID | Stop for local CLI Job reconciliation. The process may have started before the controller lost its response. |
 | `failed` / `interrupted` | Record the terminal result, then use the authorized fallback route or retry policy. |
 | Input signature or authorized model route changed while a job is active | Stop; do not redirect the active task to a different input/model. |
 
@@ -140,7 +140,7 @@ Do not use `--accounts all` with `--resume-run`: one run belongs to one account.
 ## Remaining qualification limits
 
 - Unit tests and live Windows/Edge/OpenCode/WeChat qualification must run in the deployed local environment; a repository commit alone does not qualify real account behavior.
-- OpenCode bridge APIs must retain job history and allow `wait_result` / `job_result` for the saved job ID after process restart. If the bridge has purged that job, stop and reconcile instead of silently starting a replacement.
+- Local OpenCode CLI Job records must retain the exact PID, Session ID, input signature and process state. On restart, the controller reattaches to the recorded process/session; if completion cannot be proved, keep `outcome_unknown` and never dispatch a duplicate.
 - The source harvester is resumed from a persisted plan and completed source context. If the process stops before the harvester has returned and the source context was written, source acquisition must run again; deterministic DOI pinning across an interruption inside the harvester is a future enhancement.
 - Unknown WeChat draft creation outcomes still require operator reconciliation as described above.
 - Public album membership is not proven until publication and subsequent public-list verification.
@@ -190,7 +190,7 @@ Translator and Writer file handoff uses `scripts/worker_artifacts.py`:
 1. The Worker writes the complete content to a separate staging path.
 2. Only after the staging write completes, it writes a ready JSON marker bound to protocol version, role, model ID and exact input signature.
 3. Python validates the marker and UTF-8 content, copies the bytes to the final output through a temporary file plus atomic replace, and writes a SHA-256 receipt.
-4. If the Bridge Job has not reached a terminal state, the receipt is labelled `ARTIFACT_READY_UNCONFIRMED`. The immutable snapshot can be used downstream, while the exact remote Job ID and Session ID remain under reconciliation.
+4. Python creates the staging file and ready marker after receiving the CLI final response. It snapshots the exact bytes, stores the SHA-256 receipt and tracks the local CLI Job ID, PID and Session ID separately.
 5. The global `data/runtime/opencode/pending_worker_jobs.jsonl` index allows the Controller to locate receipts even when translation artifacts live beside the paper package outside `data/daily_runs/`.
 
 Never treat a file's mere existence, a PASS message, or a local artifact-ready state as proof that the remote Job completed. The final Reviewer still requires an actual completed remote job and a valid report.
