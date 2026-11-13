@@ -233,12 +233,12 @@ def _validate_worker_agent(agent_path: Path) -> str:
     """Fail closed unless the project Agent has the exact approved read-only policy."""
     try:
         raw = agent_path.read_bytes()
-        content = raw.decode("utf-8").replace("\\r\\n", "\\n")
+        content = raw.decode("utf-8").replace(chr(13) + chr(10), chr(10))
     except (OSError, UnicodeDecodeError) as exc:
         raise OpenCodeCLIError(f"Restricted Worker Agent is unreadable: {agent_path}") from exc
-    if not content.startswith("---\\n"):
+    if not content.startswith("---" + chr(10)):
         raise OpenCodeCLIError("Restricted Worker Agent has no valid YAML frontmatter.")
-    end = content.find("\\n---\\n", 4)
+    end = content.find(chr(10) + "---" + chr(10), 4)
     if end < 0:
         raise OpenCodeCLIError("Restricted Worker Agent has no closing YAML frontmatter marker.")
     frontmatter = content[4:end]
