@@ -60,10 +60,10 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 6. Initialize the Windows manual launcher without installing or modifying any scheduled task:
 
    ```powershell
-   .\scripts\Initialize_WeChat_Drafts.ps1 -PythonExe "D:\\Anaconda\\python.exe"
+   .\scripts\Initialize_WeChat_Drafts.ps1 -PythonExe "D:\Anaconda\\python.exe"
    ```
 
-   The initializer discovers OpenCode CLI on PATH (or accepts `-OpenCodeExe "C:\\path\\to\\opencode.exe"`), validates Python 3.10+ and OpenCode CLI 2.2.5+, and writes the local ignored `config/windows_runtime.json`. It does not register, enable, disable, or modify any Windows scheduled task.
+   The initializer discovers OpenCode CLI on PATH (or accepts `-OpenCodeExe "C:\path\\to\\opencode.exe"`), validates Python 3.10+ and OpenCode CLI 2.2.5+, and writes the local ignored `config/windows_runtime.json`. It does not register, enable, disable, or modify any Windows scheduled task.
 
 7. Double-click `Preflight_WeChat_Drafts.bat`. It verifies the local runtime, both authenticated Edge profiles and account identities, all seven collection mappings and profile-card assets, plus OpenCode CLI/model routing. It does not start Workers or create drafts. Fix any reported blocker before continuing. The full report is saved to `data/autonomous_runs/preflight_last.json`.
 
@@ -72,7 +72,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    Installing the optional 01:00 daily Windows task is a separate, explicit action. Only run the following command when unattended scheduling is actually wanted:
 
    ```powershell
-   .\scripts\Install_WeChat_Drafts_Task.ps1 -PythonExe "D:\\Anaconda\\python.exe"
+   .\scripts\Install_WeChat_Drafts_Task.ps1 -PythonExe "D:\Anaconda\\python.exe"
    ```
 
    The installer registers only `WeChat_Drafts_Autonomous_0100` and disables only the old duplicate task `WeChat_Daily_Draft_Automation`, if present. It does not touch the unrelated weekly Analytics task. The scheduled task runs in the current user's interactive session; the screen may be locked, but the user must remain signed in. Use `scripts/Uninstall_WeChat_Drafts_Task.ps1` to remove only the new task.
