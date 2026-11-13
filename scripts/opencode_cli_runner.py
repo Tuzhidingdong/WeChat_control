@@ -138,9 +138,15 @@ def _command(executable: str, arguments: list[str]) -> list[str]:
 
 
 def _run_capture(
-    executable: str, arguments: list[str], timeout: int = 30, cwd: str | Path | None = None
+    executable: str,
+    arguments: list[str],
+    timeout: int = 30,
+    cwd: str | Path | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
+    if extra_env:
+        environment.update(extra_env)
     if cwd is not None:
         # OpenCode v2 resolves the run location from PWD before process.cwd().
         # PowerShell may preserve a stale inherited PWD, so pin it to this job.
@@ -159,6 +165,57 @@ def _run_capture(
         check=False,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
     )
+
+
+def _worker_permission_config() -> dict[str, Any]:
+    return {
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": [
+            {"action": action, "resource": resource, "effect": effect}
+            for action, resource, effect in _EXPECTED_AGENT_RULES
+        ],
+    }
+
+
+def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
+    """Verify the CLI's resolved config contains the exact deny-by-default policy.
+
+    The resolved config can contain unrelated local settings or secrets. Never
+    include its raw output in logs or exception messages.
+    """
+    try:
+        result = _run_capture(
+            executable,
+            ["debug", "config"],
+            timeout=30,
+            cwd=root,
+            extra_env={
+                "OPENCODE_CONFIG_CONTENT": json.dumps(
+                    _worker_permission_config(),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+            },
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise OpenCodeCLIError(
+            "Could not verify OpenCode's resolved read-only permission policy; Worker dispatch is blocked."
+        ) from exc
+    if result.returncode != 0:
+        raise OpenCodeCLIError(
+            "OpenCode could not resolve its effective permission configuration; Worker dispatch is blocked."
+        )
+    try:
+        resolved = json.loads(result.stdout or "")
+    except json.JSONDecodeError as exc:
+        raise OpenCodeCLIError(
+            "OpenCode debug config did not return parseable JSON; effective permissions cannot be verified."
+        ) from exc
+    expected = _worker_permission_config()["permissions"]
+    if not isinstance(resolved, dict) or resolved.get("permissions") != expected:
+        raise OpenCodeCLIError(
+            "OpenCode's resolved permissions do not match the approved read/glob-only policy; Worker dispatch is blocked."
+        )
 
 
 def preflight(project_root: str | Path) -> dict[str, Any]:
@@ -214,7 +271,7 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
     # --standalone to them: that flag belongs to `run` and selected
     # server-backed commands, not the documented `session export`/`auth list`
     # command forms.
-    auth_result = _run_capture(executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root)
+    auth_result = _run_capture(executable, ["auth", "list", "--format", "json"], cwd=root)
     if auth_result.returncode != 0:
         raise OpenCodeCLIError(
             "Could not read OpenCode authentication status: "
@@ -237,6 +294,7 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
     if not agent_path.is_file():
         raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
     agent_policy_sha256 = _validate_worker_agent(agent_path)
+    _verify_effective_worker_permissions(executable, root)
 
     return {
         "engine": "opencode_cli",
@@ -435,7 +493,7 @@ def _session_export_summary(
         return {}
     try:
         exported = _run_capture(
-            executable, ["session", "--standalone", "export", session_id], timeout=45, cwd=project_root
+            executable, ["session", "export", session_id], timeout=45, cwd=project_root
         )
         if exported.returncode != 0:
             return {}
@@ -887,13 +945,7 @@ class OpenCodeCLIClient:
         # layer is applied after project config; machine-managed policy remains
         # the administrator-controlled final authority.
         environment["OPENCODE_CONFIG_CONTENT"] = json.dumps(
-            {
-                "$schema": "https://opencode.ai/config.json",
-                "permissions": [
-                    {"action": action, "resource": resource, "effect": effect}
-                    for action, resource, effect in _EXPECTED_AGENT_RULES
-                ],
-            },
+            _worker_permission_config(),
             ensure_ascii=False,
             separators=(",", ":"),
         )
