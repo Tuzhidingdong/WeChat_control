@@ -277,6 +277,22 @@ class AutonomousControllerTests(unittest.TestCase):
                     receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
                 )
 
+    def test_session_preflight_distinguishes_expired_mismatched_and_unverified(self):
+        from scripts.run_autonomous import _session_preflight_failure_state
+
+        self.assertEqual(
+            _session_preflight_failure_state("login_required", "login_or_verification_marker"),
+            "SESSION_EXPIRED",
+        )
+        self.assertEqual(
+            _session_preflight_failure_state("unknown", "account_identity_mismatch"),
+            "ACCOUNT_IDENTITY_MISMATCH",
+        )
+        self.assertEqual(
+            _session_preflight_failure_state("unknown", "account_identity_not_visible"),
+            "SESSION_AUTH_UNVERIFIED",
+        )
+
     def test_wechat_session_preflight_checks_every_account_profile(self):
         import sys
         import types
