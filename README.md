@@ -15,7 +15,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 - **No wholesale republication:** explain verified facts in original prose, preserve attribution, and separate reported facts from analysis.
 - **Draft is not publish:** draft creation, public publication, and fan mass-send are separate operations with different permissions and safety gates.
 - **Per-account policy:** each account has its own intended delivery mode and permissions.
-- **Headless first, headed for human verification:** use an isolated persistent profile; never bypass QR/2FA/CAPTCHA.
+- **Headless persistent profiles by default:** daily tasks never auto-open a QR/login window. A visible headed browser is allowed only for a separately and explicitly invoked manual-maintenance operation; never bypass QR/2FA/CAPTCHA.
 - **Auditable artifacts:** preserve sources, selection rationale, article Markdown, rendered HTML, preflight results, and draft-delivery state.
 
 ## Quick start
