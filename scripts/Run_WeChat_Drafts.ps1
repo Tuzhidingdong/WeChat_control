@@ -11,10 +11,6 @@ New-Item -ItemType Directory -Force -Path $LogRoot | Out-Null
 
 try {
     $Runtime = $null
-    if (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf) {
-        $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
-    }
-
     if ($Mode -eq "collect") {
         # Collection must still work when the runtime config itself is the failure.
         $Python = if ($Runtime -and $Runtime.python_executable) {
@@ -29,6 +25,9 @@ try {
         }
         & $Python -X utf8 (Join-Path $PSScriptRoot "collect_failure_bundle.py")
     } else {
+        if (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf) {
+            $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+        }
         if (-not $Runtime) {
             throw "Windows runtime is not configured. Run scripts\Install_WeChat_Drafts_Task.ps1 once."
         }
