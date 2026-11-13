@@ -674,6 +674,7 @@ class OpenCodeCLIClient:
         model_id: str,
         input_signature: str | None,
         task_sha256: str,
+        agent_policy_sha256: str,
         artifact_path: str | None,
         result_path: str | None,
     ) -> dict[str, Any] | None:
@@ -703,6 +704,7 @@ class OpenCodeCLIClient:
                     record.get("model_id") == model_id
                     and record.get("input_signature") == input_signature
                     and record.get("task_sha256") == task_sha256
+                    and record.get("agent_policy_sha256") == agent_policy_sha256
                     and record.get("artifact_path") == expected_artifact
                     and record.get("result_path") == expected_result
                 )
@@ -722,6 +724,7 @@ class OpenCodeCLIClient:
                 record.get("model_id") == model_id
                 and record.get("input_signature") == input_signature
                 and record.get("task_sha256") == task_sha256
+                and record.get("agent_policy_sha256") == agent_policy_sha256
                 and record.get("artifact_path") == expected_artifact
                 and record.get("result_path") == expected_result
             )
@@ -810,6 +813,7 @@ class OpenCodeCLIClient:
             model_id=str(model_id),
             input_signature=input_signature,
             task_sha256=task_sha256,
+            agent_policy_sha256=agent_policy_sha256,
             artifact_path=artifact_path,
             result_path=result_path,
         )
