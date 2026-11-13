@@ -6,10 +6,12 @@ as an ordinary OpenCode CLI subprocess.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
 import re
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -200,7 +202,8 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         "executable": str(Path(executable).resolve()) if Path(executable).exists() else executable,
         "version": version_match.group(0),
         "provider": "opencode-go",
-        "provider_authenticated": True,
+        "provider_auth_configured": True,
+        "provider_auth_live_verified": False,
         "agent_id": AGENT_ID,
         "agent_path": str(agent_path),
         "standalone": True,
@@ -351,7 +354,10 @@ def _session_export_summary(
             "error": info.get("error"),
         })
 
-    final_message = assistant_messages[-1] if assistant_messages else {}
+    final_message = next(
+        (message for message in reversed(assistant_messages) if message.get("text")),
+        assistant_messages[-1] if assistant_messages else {},
+    )
     usage = {}
     session_tokens = session_info.get("tokens")
     if isinstance(session_tokens, dict):
@@ -433,6 +439,82 @@ def _pid_running(pid: int) -> bool:
         return True
     except (OSError, ProcessLookupError):
         return False
+
+
+def _process_start_token(pid: int) -> str | None:
+    """Return a stable OS process-creation token for safe PID reattachment."""
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        try:
+            from ctypes import wintypes
+
+            class FILETIME(ctypes.Structure):
+                _fields_ = [
+                    ("dwLowDateTime", wintypes.DWORD),
+                    ("dwHighDateTime", wintypes.DWORD),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            open_process = kernel32.OpenProcess
+            open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            open_process.restype = wintypes.HANDLE
+            handle = open_process(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return None
+            try:
+                created, exited, kernel, user = FILETIME(), FILETIME(), FILETIME(), FILETIME()
+                get_times = kernel32.GetProcessTimes
+                get_times.argtypes = [
+                    wintypes.HANDLE,
+                    ctypes.POINTER(FILETIME),
+                    ctypes.POINTER(FILETIME),
+                    ctypes.POINTER(FILETIME),
+                    ctypes.POINTER(FILETIME),
+                ]
+                get_times.restype = wintypes.BOOL
+                if not get_times(
+                    handle,
+                    ctypes.byref(created),
+                    ctypes.byref(exited),
+                    ctypes.byref(kernel),
+                    ctypes.byref(user),
+                ):
+                    return None
+                ticks = (int(created.dwHighDateTime) << 32) | int(created.dwLowDateTime)
+                return f"windows:{ticks}"
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return None
+    if sys.platform.startswith("linux"):
+        try:
+            # /proc/<pid>/stat field 22 is the process start time in clock ticks.
+            remainder = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1]
+            fields = remainder.split()
+            return f"linux:{fields[19]}" if len(fields) > 19 else None
+        except (OSError, IndexError):
+            return None
+    try:
+        import psutil  # Optional; Windows uses the native API above.
+        return f"psutil:{psutil.Process(pid).create_time():.6f}"
+    except Exception:
+        return None
+
+
+def _recorded_pid_matches(record: dict[str, Any]) -> bool:
+    """A PID is trusted only when its persisted creation token still matches."""
+    try:
+        pid = int(record.get("pid") or 0)
+    except (TypeError, ValueError):
+        return False
+    expected = record.get("process_start_token")
+    return bool(
+        isinstance(expected, str)
+        and expected
+        and _pid_running(pid)
+        and _process_start_token(pid) == expected
+    )
 
 
 class OpenCodeCLIClient:
@@ -548,8 +630,10 @@ class OpenCodeCLIClient:
             _atomic_json(paths["record"], record)
             return {"state": "failed", "error": record["error"]}
 
+        process_token = _process_start_token(int(process.pid))
         self._processes[job_id] = process
         record["pid"] = int(process.pid)
+        record["process_start_token"] = process_token
         record["state"] = "running"
         record["started_at"] = _now()
         record["command"] = command
@@ -578,7 +662,7 @@ class OpenCodeCLIClient:
                 _atomic_json(paths["record"], record)
             return paths, record
 
-        if process is None and _pid_running(int(record.get("pid") or 0)):
+        if process is None and _recorded_pid_matches(record):
             events = _read_events(paths["events"])
             session_id = _session_id(events)
             if session_id and session_id != record.get("session_id"):
@@ -644,6 +728,7 @@ class OpenCodeCLIClient:
             "error": error,
             "terminal_reason": terminal_reason,
             "finished_at": _now() if state in TERMINAL_STATES else None,
+            "final_text_sha256": _sha256(final_text.encode("utf-8")) if final_text else None,
         })
         _atomic_json(paths["record"], record)
         if process is not None:
@@ -688,6 +773,20 @@ class OpenCodeCLIClient:
         state = str(record.get("state") or "outcome_unknown")
         events = _read_events(paths["events"])
         result = _final_text(events)
+        if not result and state == "completed":
+            result_path = record.get("result_path")
+            if result_path:
+                try:
+                    result = Path(result_path).read_text(encoding="utf-8")
+                except OSError:
+                    result = ""
+            if not result and record.get("artifact_path"):
+                try:
+                    from scripts.worker_artifacts import worker_artifact_paths
+                    staging = worker_artifact_paths(record["artifact_path"])["staging"]
+                    result = staging.read_text(encoding="utf-8") if staging.is_file() else ""
+                except (OSError, ValueError):
+                    result = ""
         usage = record.get("usage") if isinstance(record.get("usage"), dict) else _usage(events)
         return {
             "job_id": job_id,
@@ -704,37 +803,69 @@ class OpenCodeCLIClient:
         }
 
     def cancel_worker(self, *, job_id: str, raw_root: str, **_ignored: Any) -> dict[str, Any]:
-        paths, record = self._load_record(Path(raw_root).resolve(), job_id)
+        root = Path(raw_root).resolve()
+        paths, record = self._load_record(root, job_id)
         process = self._processes.get(job_id)
         pid = int(record.get("pid") or 0)
-        process_running = process is not None and process.poll() is None
-        recorded_pid_running = process is None and _pid_running(pid)
-        if process_running or recorded_pid_running:
-            try:
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/PID", str(pid), "/T", "/F"],
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        timeout=10,
-                        check=False,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+
+        # An in-memory Popen handle is authoritative. After a controller restart,
+        # a PID may be touched only when its OS creation token still matches.
+        if process is None or process.poll() is not None:
+            paths, record = self._refresh(root, job_id)
+            state = str(record.get("state") or "outcome_unknown")
+            if state in TERMINAL_STATES or state == "outcome_unknown":
+                return {"job_id": job_id, "state": state, "terminated": False}
+            if _pid_running(pid) and not _recorded_pid_matches(record):
+                record["state"] = "outcome_unknown"
+                record["finished_at"] = None
+                record["error"] = (
+                    "A process still owns the recorded PID, but its creation identity "
+                    "cannot be verified. It was left untouched to avoid terminating "
+                    "an unrelated process."
+                )
+                _atomic_json(paths["record"], record)
+                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False}
+            if not _recorded_pid_matches(record):
+                record["state"] = "outcome_unknown"
+                record["finished_at"] = None
+                record["error"] = (
+                    "Worker process identity is unavailable after controller restart; "
+                    "no process was terminated."
+                )
+                _atomic_json(paths["record"], record)
+                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False}
+
+        try:
+            if os.name == "nt":
+                killed = subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if killed.returncode != 0 and _pid_running(pid):
+                    raise OpenCodeCLIError(
+                        "Windows could not confirm termination of the OpenCode Worker process tree."
                     )
-                else:
-                    os.kill(pid, 15)
-                if process is not None:
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-            finally:
-                self._processes.pop(job_id, None)
+            else:
+                os.kill(pid, 15)
+            if process is not None:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        finally:
+            self._processes.pop(job_id, None)
+
         record["state"] = "interrupted"
         record["finished_at"] = _now()
         record["error"] = "Worker was cancelled by the local controller."
         _atomic_json(paths["record"], record)
-        return {"job_id": job_id, "state": "interrupted"}
+        return {"job_id": job_id, "state": "interrupted", "terminated": True}
 
 
 CLIENT = OpenCodeCLIClient()
