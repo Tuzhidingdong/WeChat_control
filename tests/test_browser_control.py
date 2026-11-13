@@ -72,7 +72,7 @@ class BrowserControlTests(unittest.TestCase):
     def test_generic_verification_word_alone_does_not_mean_login_required(self):
         snapshot = {
             "url": "https://mp.weixin.qq.com/cgi-bin/home",
-            "bodyText": "公众号首页\\n素材说明中包含验证码一词",
+            "bodyText": "公众号首页\n素材说明中包含验证码一词",
         }
         self.assertFalse(needs_human(snapshot))
         self.assertEqual(
