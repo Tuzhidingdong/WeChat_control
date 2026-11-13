@@ -271,6 +271,37 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(result["state"], "running")
             self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
 
+    def test_start_worker_recovers_completed_orphan_job_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            job_id = "cli-" + "5" * 32
+            final_path = root / "slot1.md"
+            from scripts.worker_artifacts import worker_artifact_paths
+            staging = worker_artifact_paths(final_path)["staging"]
+            staging.parent.mkdir(parents=True, exist_ok=True)
+            staging.write_text("previously completed full article", encoding="utf-8")
+            record_path = _write_cli_job_record(root, job_id=job_id, state="completed")
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            record["artifact_path"] = str(final_path.resolve())
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            client = cli.OpenCodeCLIClient()
+
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli.subprocess, "Popen") as popen:
+                result = client.start_worker(
+                    raw_root=str(root), role="writer",
+                    task="Write one complete article.",
+                    model_id="kimi-k3", worker_slot="writer_slot_1",
+                    input_signature="input-sha", artifact_path=str(final_path),
+                )
+
+            popen.assert_not_called()
+            self.assertEqual(result["job_id"], job_id)
+            self.assertTrue(result["recovered_existing"])
+            self.assertEqual(result["state"], "completed")
+            self.assertEqual(len(list((root / "data/runtime/opencode/cli_jobs").glob("*/job.json"))), 1)
+
     def test_start_worker_blocks_changed_input_when_slot_has_unresolved_job(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -280,7 +311,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task identity"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/output identity"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Changed article instructions.",
