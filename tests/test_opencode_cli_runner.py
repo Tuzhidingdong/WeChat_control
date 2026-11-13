@@ -103,8 +103,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             agent = _write_worker_agent(root)
             content = agent.read_text(encoding="utf-8")
             content = content.replace(
-                "mode: primary\\n",
-                "mode: primary\\ntools:\\n  grep: true\\n",
+                "mode: primary\n",
+                "mode: primary\ntools:\n  grep: true\n",
                 1,
             )
             agent.write_text(content, encoding="utf-8")
