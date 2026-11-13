@@ -435,7 +435,7 @@ def _session_export_summary(
         return {}
     try:
         exported = _run_capture(
-            executable, ["session", "export", session_id], timeout=45, cwd=project_root
+            executable, ["session", "--standalone", "export", session_id], timeout=45, cwd=project_root
         )
         if exported.returncode != 0:
             return {}
@@ -451,14 +451,22 @@ def _session_export_summary(
     for message in messages:
         if not isinstance(message, dict):
             continue
+        # OpenCode v2.2.5 SessionTransfer.Data contains SessionMessage.Info
+        # records directly: {type: "assistant", content: [...], tokens, ...}.
+        # Keep compatibility with the older {info: {role}, parts: [...]} form.
         info = message.get("info") if isinstance(message.get("info"), dict) else message
-        if info.get("role") != "assistant":
+        message_type = info.get("role") or info.get("type") or message.get("type")
+        if message_type != "assistant":
             continue
-        parts = message.get("parts") if isinstance(message.get("parts"), list) else []
+        content = message.get("content")
+        parts = content if isinstance(content, list) else message.get("parts")
+        if not isinstance(parts, list):
+            parts = []
         text_parts = [
             part.get("text")
             for part in parts
-            if isinstance(part, dict) and part.get("type") == "text"
+            if isinstance(part, dict)
+            and part.get("type") == "text"
             and isinstance(part.get("text"), str)
         ]
         assistant_messages.append({
