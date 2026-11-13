@@ -731,7 +731,7 @@ class OpenCodeCLIClient:
             if not same_input:
                 raise OpenCodeCLIError(
                     f"Unresolved CLI Job {record.get('job_id') or record_path.parent.name} already "
-                    f"occupies worker slot {worker_slot!r} with different model/input/task/output identity. "
+                    f"occupies worker slot {worker_slot!r} with different model/input/task/Agent-policy/output identity. "
                     "Reconcile that exact Job before dispatching changed input."
                 )
             job_id = str(record.get("job_id") or record_path.parent.name)
