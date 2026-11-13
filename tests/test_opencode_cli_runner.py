@@ -451,13 +451,10 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 "cost": 0.0012,
             },
             "messages": [
+                {"type": "user", "text": "private prompt"},
                 {
-                    "info": {"role": "user"},
-                    "parts": [{"type": "text", "text": "private prompt"}],
-                },
-                {
-                    "info": {"role": "assistant", "finish": "stop"},
-                    "parts": [{"type": "text", "text": "COMPLETE OUTPUT"}],
+                    "type": "assistant", "finish": "stop",
+                    "content": [{"type": "text", "text": "COMPLETE OUTPUT"}],
                 },
             ],
         }
@@ -473,6 +470,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(result["usage"]["input_tokens"], 120)
         self.assertEqual(result["usage"]["cache_read_tokens"], 1000)
         self.assertEqual(result["usage"]["cost_usd"], 0.0012)
+        self.assertEqual(capture.call_args.args[1], ["session", "--standalone", "export", "ses_example"])
         self.assertEqual(capture.call_args.args[1], ["session", "export", "ses_example"])
         self.assertEqual(capture.call_args.kwargs["cwd"], Path("/project"))
 
