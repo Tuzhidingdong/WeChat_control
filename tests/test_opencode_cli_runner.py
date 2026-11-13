@@ -100,7 +100,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     help_text = "--format --model --agent --file --standalone"
                     return subprocess.CompletedProcess(args, 0, help_text, "")
                 if args == ["session", "--help"]:
-                    return subprocess.CompletedProcess(args, 0, "session commands: list export import --standalone", "")
+                    return subprocess.CompletedProcess(args, 0, "session commands: list export import", "")
                 if args == ["auth", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
@@ -172,7 +172,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             outputs = [
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
-                subprocess.CompletedProcess([], 0, "session commands: list export import --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
                 subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \\
@@ -187,7 +187,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             outputs = [
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
-                subprocess.CompletedProcess([], 0, "session commands: list export import --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
                 subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
@@ -202,7 +202,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             outputs = [
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
-                subprocess.CompletedProcess([], 0, "session commands: list export import --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
                 subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "anthropic"}]), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
