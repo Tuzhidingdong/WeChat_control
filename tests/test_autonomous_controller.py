@@ -121,7 +121,7 @@ class AutonomousControllerTests(unittest.TestCase):
         from scripts.run_autonomous import _monitor_worker_jobs
 
         job_id = "cli-" + "c" * 32
-        content = "# Translation review\\nTRANSLATION_STATUS: PASS\\n"
+        content = "# Translation review\nTRANSLATION_STATUS: PASS\n"
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             result_path = root / "daily_runs" / "run-a" / "review_report.md"
