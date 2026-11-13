@@ -214,7 +214,7 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
     # --standalone to them: that flag belongs to `run` and selected
     # server-backed commands, not the documented `session export`/`auth list`
     # command forms.
-    auth_result = _run_capture(executable, ["auth", "list", "--format", "json"])
+    auth_result = _run_capture(executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root)
     if auth_result.returncode != 0:
         raise OpenCodeCLIError(
             "Could not read OpenCode authentication status: "
