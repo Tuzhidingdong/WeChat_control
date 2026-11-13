@@ -309,6 +309,106 @@ def _terminal_reason(events: list[dict[str, Any]]) -> str | None:
     return reasons[-1] if reasons else None
 
 
+
+def _session_export_summary(
+    executable: str, session_id: str | None
+) -> dict[str, Any]:
+    """Read authoritative final assistant state and session usage without persisting a transcript."""
+    if not session_id or not session_id.startswith("ses_"):
+        return {}
+    try:
+        exported = _run_capture(
+            executable, ["session", "export", session_id], timeout=45
+        )
+        if exported.returncode != 0:
+            return {}
+        payload = json.loads(exported.stdout or "{}")
+    except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+
+    session_info = payload.get("info") if isinstance(payload.get("info"), dict) else {}
+    messages = payload.get("messages") if isinstance(payload.get("messages"), list) else []
+    assistant_messages = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        info = message.get("info") if isinstance(message.get("info"), dict) else message
+        if info.get("role") != "assistant":
+            continue
+        parts = message.get("parts") if isinstance(message.get("parts"), list) else []
+        text_parts = [
+            part.get("text")
+            for part in parts
+            if isinstance(part, dict) and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+        ]
+        assistant_messages.append({
+            "text": "\n".join(text_parts).strip(),
+            "finish": info.get("finish"),
+            "tokens": info.get("tokens") if isinstance(info.get("tokens"), dict) else {},
+            "cost": info.get("cost"),
+            "error": info.get("error"),
+        })
+
+    final_message = assistant_messages[-1] if assistant_messages else {}
+    usage = {}
+    session_tokens = session_info.get("tokens")
+    if isinstance(session_tokens, dict):
+        usage = {
+            "input_tokens": session_tokens.get("input", 0),
+            "output_tokens": session_tokens.get("output", 0),
+            "reasoning_tokens": session_tokens.get("reasoning", 0),
+            "cache_read_tokens": (
+                session_tokens.get("cache", {}).get("read", 0)
+                if isinstance(session_tokens.get("cache"), dict) else 0
+            ),
+            "cache_write_tokens": (
+                session_tokens.get("cache", {}).get("write", 0)
+                if isinstance(session_tokens.get("cache"), dict) else 0
+            ),
+            "cost_usd": session_info.get("cost", 0.0),
+            "usage_source": "session_export",
+        }
+    elif assistant_messages:
+        totals = {
+            "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
+            "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0,
+        }
+        found = False
+        for item in assistant_messages:
+            tokens = item.get("tokens", {})
+            cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+            for source, target in (
+                ("input", "input_tokens"), ("output", "output_tokens"),
+                ("reasoning", "reasoning_tokens"),
+            ):
+                value = tokens.get(source)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    totals[target] += int(value)
+                    found = True
+            for source, target in (("read", "cache_read_tokens"), ("write", "cache_write_tokens")):
+                value = cache.get(source)
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    totals[target] += int(value)
+                    found = True
+            cost = item.get("cost")
+            if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                totals["cost_usd"] += float(cost)
+                found = True
+        if found:
+            usage = {**totals, "usage_source": "assistant_message_export"}
+
+    return {
+        "session_id": session_id,
+        "final_text": final_message.get("text") or "",
+        "finish": final_message.get("finish"),
+        "usage": usage,
+        "error": final_message.get("error"),
+    }
+
+
 def _event_error(events: list[dict[str, Any]]) -> str | None:
     for event in reversed(events):
         if event.get("type") != "error":
@@ -490,10 +590,13 @@ class OpenCodeCLIClient:
 
         events = _read_events(paths["events"])
         session_id = _session_id(events) or record.get("session_id")
-        final_text = _final_text(events)
-        usage = _usage(events)
-        event_error = _event_error(events)
-        terminal_reason = _terminal_reason(events)
+        exported = _session_export_summary(resolve_cli() or "", session_id)
+        final_text = exported.get("final_text") or _final_text(events)
+        usage = exported.get("usage") or _usage(events)
+        event_error = _event_error(events) or (
+            _redact(str(exported.get("error")))[:1200] if exported.get("error") else None
+        )
+        terminal_reason = exported.get("finish") or _terminal_reason(events)
         recovered_without_exit_code = process is None and record.get("exit_code") is None
 
         if process is not None:
@@ -502,7 +605,7 @@ class OpenCodeCLIClient:
             saved_code = record.get("exit_code")
             exit_code = int(saved_code) if isinstance(saved_code, int) else None
 
-        if exit_code == 0 and final_text:
+        if exit_code == 0 and final_text and terminal_reason not in {"error", "tool-calls"}:
             state = "completed"
         elif exit_code is not None:
             state = "failed"
