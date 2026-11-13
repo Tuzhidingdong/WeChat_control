@@ -133,6 +133,8 @@ def consume_worker_artifact(
         data.decode("utf-8")
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
+    if not isinstance(marker, dict):
+        return None
     expected = {
         "protocol": PROTOCOL,
         "schema_version": 1,
@@ -141,7 +143,12 @@ def consume_worker_artifact(
         "model_id": model_id,
         "input_signature": input_signature,
     }
-    if any(marker.get(key) != value for key, value in expected.items()) or not data.strip():
+    if (
+        any(marker.get(key) != value for key, value in expected.items())
+        or marker.get("content_sha256") != _sha256(data)
+        or marker.get("size_bytes") != len(data)
+        or not data.strip()
+    ):
         return None
 
     final.parent.mkdir(parents=True, exist_ok=True)
