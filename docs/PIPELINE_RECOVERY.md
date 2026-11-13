@@ -2,7 +2,7 @@
 
 ## Runtime and account preflight evidence
 
-Before any Worker dispatch, the controller writes `preflight.json` under the autonomous run directory. Its `runtime` section records the actual Python executable/version, platform, installed Playwright version, Microsoft Edge channel/version, configured `OPENCODE_GO_BRIDGE_DIR`, and the imported Bridge module path. The account section records each configured persistent Profile path, while `wechat_sessions` is marked ready only after both authentication and the configured account-display-name selector have been verified.
+Before any Worker dispatch, the controller writes `preflight.json` under the autonomous run directory. Its `runtime` section records the actual Python executable/version, platform, installed Playwright version, Microsoft Edge channel/version, configured `OPENCODE_GO_BRIDGE_DIR`, and the imported Bridge module path. The account section records each configured persistent Profile path, while `wechat_sessions` is marked ready only after both authentication and the configured account-display-name selector have been verified. The `collection_assets` section validates all seven account-scoped album mappings, their album IDs, and each account's native profile-card template before any Worker work. The `--preflight-only` mode runs these checks without dispatching Workers, creating drafts, or creating a controller run.
 
 This report is the source of truth for the environment used by a particular run. Do not infer the Python or Playwright version from another project or install a second Python environment merely because a different machine path appears in an old note.
 
