@@ -125,7 +125,7 @@ class AutonomousControllerTests(unittest.TestCase):
                 "slot": 1, "input_signature": "input-sha",
             }), encoding="utf-8")
             paths = worker_artifact_paths(output)
-            paths["staging"].write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            paths["staging"].write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
                 "role": "writer", "model_id": "writer-model",
@@ -211,7 +211,7 @@ class AutonomousControllerTests(unittest.TestCase):
             ledger.write_text(json.dumps({
                 "job_id": "external-job",
                 "receipt_path": str(receipt_path),
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
             found = _collect_worker_receipts(
                 [], pending_ledger_path=ledger, project_root=root
             )
@@ -223,7 +223,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "slot1.md"
-            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            output.write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             digest = hashlib.sha256(output.read_bytes()).hexdigest()
             saved = {
                 "state": "artifact_ready_unconfirmed",
@@ -244,7 +244,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "slot1.md"
-            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            output.write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
             with self.assertRaisesRegex(RuntimeError, "missing its output hash or file"):
                 _merge_reconciled_job_record(
@@ -269,7 +269,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "slot1.md"
-            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            output.write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
             with self.assertRaisesRegex(RuntimeError, "artifact hash mismatch"):
                 _merge_reconciled_job_record(
