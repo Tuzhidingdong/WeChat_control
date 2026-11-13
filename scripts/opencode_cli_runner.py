@@ -189,7 +189,7 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
     try:
         result = _run_capture(
             executable,
-            ["debug", "config"],
+            ["debug", "--standalone", "config"],
             timeout=30,
             cwd=root,
             extra_env={
@@ -280,9 +280,12 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         raise OpenCodeCLIError(
             "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
         )
-    # `session export` and `auth list` are local CLI commands; the
-    # `--standalone` flag belongs to `opencode run`, not these subcommands.
-    auth_result = _run_capture(executable, ["auth", "list", "--format", "json"], cwd=root)
+    # `auth list` and `debug config` are server-backed in v2.2.5. Run them
+    # against a private server so they inherit this process environment and
+    # inspect the same isolated config context as `opencode run --standalone`.
+    auth_result = _run_capture(
+        executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root
+    )
     if auth_result.returncode != 0:
         raise OpenCodeCLIError(
             "Could not read OpenCode authentication status: "
