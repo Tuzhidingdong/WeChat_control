@@ -605,7 +605,7 @@ class OpenCodeCLIClient:
             saved_code = record.get("exit_code")
             exit_code = int(saved_code) if isinstance(saved_code, int) else None
 
-        if exit_code == 0 and final_text and terminal_reason not in {"error", "tool-calls"}:
+        if exit_code == 0 and final_text and terminal_reason != "error":
             state = "completed"
         elif exit_code is not None:
             state = "failed"
