@@ -297,6 +297,7 @@ class AutonomousControllerTests(unittest.TestCase):
             opened.append((str(profile), headless))
             return Context()
         fake_browser_control = types.ModuleType("scripts.browser_control")
+        fake_browser_control.AUTH_MARKERS = ("请重新登录", "扫码登录")
         fake_browser_control._start_context = start_context
         fake_browser_control.needs_human = lambda _snapshot: False
         fake_browser_control.page_probe = lambda _page: {"url": "https://mp.weixin.qq.com/cgi-bin/home"}
