@@ -127,7 +127,7 @@ class AutonomousControllerTests(unittest.TestCase):
             result_path = root / "daily_runs" / "run-a" / "review_report.md"
             result_path.parent.mkdir(parents=True)
             result_path.write_text(content, encoding="utf-8")
-            result_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            result_hash = hashlib.sha256(result_path.read_bytes()).hexdigest()
             job_dir = root / "cli_jobs" / job_id
             job_dir.mkdir(parents=True)
             job_record_path = job_dir / "job.json"
@@ -308,11 +308,14 @@ class AutonomousControllerTests(unittest.TestCase):
                 "slot": 1, "input_signature": "input-sha",
             }), encoding="utf-8")
             paths = worker_artifact_paths(output)
-            paths["staging"].write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
+            staged_content = ("# 标题\n" + "正文" * 800).encode("utf-8")
+            paths["staging"].write_bytes(staged_content)
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
                 "role": "writer", "model_id": "writer-model",
                 "input_signature": "input-sha",
+                "content_sha256": hashlib.sha256(staged_content).hexdigest(),
+                "size_bytes": len(staged_content),
             }), encoding="utf-8")
             from scripts.worker_artifacts import consume_worker_artifact
             consume_worker_artifact(
