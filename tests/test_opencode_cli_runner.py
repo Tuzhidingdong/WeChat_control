@@ -53,6 +53,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 if args == ["run", "--help"]:
                     help_text = "--format --model --agent --file --standalone"
                     return subprocess.CompletedProcess(args, 0, help_text, "")
+                if args == ["session", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "session commands: list export import", "")
                 if args == ["auth", "list", "--format", "json"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
@@ -69,8 +71,31 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertFalse(report["provider_auth_live_verified"])
             self.assertTrue(report["standalone"])
             self.assertEqual([item[0] for item in calls], [
-                ["--version"], ["run", "--help"], ["auth", "list", "--format", "json"]
+                ["--version"], ["run", "--help"], ["session", "--help"],
+                ["auth", "list", "--format", "json"]
             ])
+
+    def test_preflight_requires_session_export_for_recovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root)
+            calls = []
+
+            def capture(_exe, args, timeout=30, cwd=None):
+                calls.append(args)
+                if args == ["--version"]:
+                    return subprocess.CompletedProcess(args, 0, "2.2.5", "")
+                if args == ["run", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
+                if args == ["session", "--help"]:
+                    return subprocess.CompletedProcess(args, 0, "session commands: list", "")
+                raise AssertionError(f"Unexpected CLI call: {args}")
+
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_run_capture", side_effect=capture):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "does not advertise session export"):
+                    cli.preflight(root)
+            self.assertEqual(calls, [["--version"], ["run", "--help"], ["session", "--help"]])
 
     def test_preflight_rejects_unbounded_grep_permission(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -79,6 +104,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             outputs = [
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
                 subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
@@ -93,6 +119,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             outputs = [
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
+                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
                 subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "anthropic"}]), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
