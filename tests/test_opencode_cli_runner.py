@@ -10,6 +10,27 @@ from unittest.mock import patch
 from scripts import opencode_cli_runner as cli
 
 
+def _write_worker_agent(root: Path, rules=None) -> Path:
+    selected = cli._EXPECTED_AGENT_RULES if rules is None else tuple(rules)
+    agent = root / ".opencode" / "agents" / "wechat-worker.md"
+    agent.parent.mkdir(parents=True, exist_ok=True)
+    frontmatter = [
+        "---",
+        "description: test fixture",
+        "mode: primary",
+        "permissions:",
+    ]
+    for action, resource, effect in selected:
+        frontmatter.extend([
+            f'  - action: "{action}"',
+            f'    resource: "{resource}"',
+            f"    effect: {effect}",
+        ])
+    frontmatter.extend(["---", "Read-only test worker."])
+    agent.write_text("\n".join(frontmatter) + "\n", encoding="utf-8")
+    return agent
+
+
 class OpenCodeCliAdapterTests(unittest.TestCase):
     def test_model_ids_are_provider_qualified(self):
         self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
@@ -22,9 +43,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
     def test_preflight_uses_existing_cli_and_go_auth_without_starting_worker(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            agent = root / ".opencode" / "agents" / "wechat-worker.md"
-            agent.parent.mkdir(parents=True)
-            agent.write_text("read-only agent", encoding="utf-8")
+            _write_worker_agent(root)
             calls = []
 
             def capture(_exe, args, timeout=30, cwd=None):
@@ -52,6 +71,20 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual([item[0] for item in calls], [
                 ["--version"], ["run", "--help"], ["auth", "list", "--format", "json"]
             ])
+
+    def test_preflight_rejects_unbounded_grep_permission(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root, cli._EXPECTED_AGENT_RULES + (("grep", "*", "allow"),))
+            outputs = [
+                subprocess.CompletedProcess([], 0, "2.2.5", ""),
+                subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
+                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
+            ]
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli, "_run_capture", side_effect=outputs):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "approved read/glob-only policy"):
+                    cli.preflight(root)
 
     def test_preflight_rejects_missing_go_auth(self):
         with tempfile.TemporaryDirectory() as temp:
