@@ -231,15 +231,23 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                 )
                 if auth_state != "authenticated":
                     detail = identity_error or auth_reason
+                    if auth_state == "login_required":
+                        failure_state = "SESSION_EXPIRED"
+                    elif auth_reason == "account_identity_mismatch":
+                        failure_state = "ACCOUNT_IDENTITY_MISMATCH"
+                    else:
+                        failure_state = "SESSION_AUTH_UNVERIFIED"
+                    statuses[account_key] = failure_state
                     raise RuntimeError(
-                        f"WeChat session is not authenticated for the configured account "
-                        f"(state={auth_state}, reason={detail})."
+                        f"{failure_state}: WeChat session cannot be used for the configured account "
+                        f"(reason={detail}). No QR code was captured, no headed login window was opened, "
+                        "and the persistent Profile was not modified."
                     )
                 statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
-                statuses[account_key] = "SESSION_PREFLIGHT_FAILED"
-                failures.append(f"{account_key}: {error}")
+                statuses.setdefault(account_key, "SESSION_PREFLIGHT_FAILED")
+                failures.append(f"{account_key} [{statuses[account_key]}]: {error}")
             finally:
                 if context is not None:
                     try:
