@@ -33,7 +33,7 @@ Accounts are registered in `config/accounts.json` with dedicated persistent brow
 1. **Reuse Existing Profile Only**: Launch Edge headlessly with the account's existing persistent context (`msedge`, `channel='msedge'`). Verify the configured account identity before any draft operation. Never clear, recreate, clone, or silently replace a Profile.
 2. **Expired Session Means Stop**: If authentication is missing/revoked, a QR/2FA challenge appears, or the configured account identity cannot be verified, mark that account as `SESSION_EXPIRED` or `ACCOUNT_IDENTITY_MISMATCH` and stop before creating or modifying drafts. Do not extract/crop QR codes, save QR images, open a headed browser, trigger a login flow, or ask the user to scan automatically.
 3. **One-Time Manual Reinitialization Only With Authorization**: Initial Profile setup or re-login after a genuine server-side revocation is a separate, user-authorized operation. Preserve the same Profile directory and existing browser data; proceed with a manual login only after explicit authorization. Daily scheduled runs must never enter this path.
-4. **Session Preservation**: Cookies and local storage remain in `data/browser-profiles/<account_key>`. A failed preflight must not modify the Profile or silently switch account identity.
+4. **Session Preservation**: Cookies and local storage remain in `data/browser-profiles/<account_key>`. A failed preflight must not clear, recreate, replace, or deliberately alter Profile authentication data, and must never silently switch account identity.
 
 ---
 
