@@ -14,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from datetime import datetime
 
-from scripts.opencode_model_catalog import load_model_catalog
+from scripts.opencode_model_catalog import ModelCatalogError, load_model_catalog
 from scripts.opencode_model_router import load_model_policy, rank_models
 from scripts.opencode_usage import append_usage_record
 from scripts.worker_artifacts import (
@@ -36,15 +36,19 @@ HAS_OPENCODE = core.available()
 
 
 
-_MODEL_ROUTE_CACHE: dict[str, tuple] = {}
+_MODEL_ROUTE_CACHE: dict[str, tuple[float, tuple]] = {}
+_MODEL_ROUTE_CACHE_TTL_SECONDS = 300
 
 
-def _load_runtime_model_routes(project_root: str):
-    """Refresh once per process/project and share the same role-specific routes."""
+def _load_runtime_model_routes(project_root: str, *, force_refresh: bool = False):
+    """Load one fresh Go catalogue per project and reuse it briefly within the same run."""
     root = Path(project_root).resolve()
     cache_key = str(root)
-    if cache_key in _MODEL_ROUTE_CACHE:
-        return _MODEL_ROUTE_CACHE[cache_key]
+    cached = _MODEL_ROUTE_CACHE.get(cache_key)
+    if cached and not force_refresh:
+        loaded_at, cached_result = cached
+        if time.monotonic() - loaded_at < _MODEL_ROUTE_CACHE_TTL_SECONDS:
+            return cached_result
     active_policy = root / "config" / "opencode_models_policy.json"
     example_policy = root / "config" / "opencode_models_policy.example.json"
     policy = load_model_policy(active_policy if active_policy.is_file() else example_policy)
@@ -62,10 +66,23 @@ def _load_runtime_model_routes(project_root: str):
         api_url=catalog.get("api_url", "https://opencode.ai/inference/go/v1/models"),
         timeout_seconds=int(catalog.get("timeout_seconds", 30)),
     )
+    if snapshot.source != "live" or not snapshot.fetched_at:
+        # A cache is useful for diagnostics, but cannot authorize a model whose
+        # current availability or free/paid status has not just been verified.
+        raise ModelCatalogError(
+            "The live OpenCode Go model catalogue could not be refreshed. "
+            "A stale cached catalogue is retained for inspection only; Worker dispatch is blocked."
+        )
+
     roles = ("translator", "writer", "reviewer", "recovery", "classification")
     routes = {role: rank_models(snapshot.models, role, policy) for role in roles}
+    for candidates in routes.values():
+        for candidate in candidates:
+            candidate["catalog_source"] = snapshot.source
+            candidate["catalog_fetched_at"] = snapshot.fetched_at
+            candidate["catalog_snapshot_sha256"] = snapshot.snapshot_sha256
     result = (snapshot, policy, routes)
-    _MODEL_ROUTE_CACHE[cache_key] = result
+    _MODEL_ROUTE_CACHE[cache_key] = (time.monotonic(), result)
     return result
 
 
@@ -85,11 +102,16 @@ def _record_model_attempt(
         {
             "role": role,
             "model_id": model_id,
+            "model_name": candidate.get("name") or model_id,
+            "model_status": candidate.get("model_status", "listed"),
             "job_id": job_id,
             "state": state,
             "duration_seconds": round(max(0.0, time.monotonic() - started_at), 3),
-            "catalog_source": catalog_source,
+            "catalog_source": candidate.get("catalog_source", catalog_source),
+            "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+            "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
             "pricing_class": candidate.get("pricing_class"),
+            "prices_per_million_tokens": candidate.get("prices_per_million_tokens"),
             "estimated_cost_usd": candidate.get("estimated_cost_usd"),
             "usage": usage if isinstance(usage, dict) else {},
         },
