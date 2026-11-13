@@ -26,7 +26,7 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
             )
             self.assertTrue(marker["ready"])
             self.assertEqual(marker["content_sha256"], hashlib.sha256(content.encode("utf-8")).hexdigest())
-            self.assertEqual(marker["size_bytes"], len(content.encode("utf-8")) )
+            self.assertEqual(marker["size_bytes"], len(content.encode("utf-8"))
             receipt = consume_worker_artifact(
                 target, role="writer", model_id="opencode-go/test-free",
                 input_signature="input-sha", job_id="cli-123",
