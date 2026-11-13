@@ -317,14 +317,17 @@ class AutonomousControllerTests(unittest.TestCase):
             return Context(account_name)
 
         fake_browser_control = types.ModuleType("scripts.browser_control")
-        fake_browser_control.AUTH_MARKERS = ("请重新登录", "扫码登录")
         fake_browser_control._start_context = start_context
-        fake_browser_control.needs_human = lambda _snapshot: False
         fake_browser_control.page_probe = lambda _page: {
-            "url": "https://mp.weixin.qq.com/cgi-bin/home"
+            "url": "https://mp.weixin.qq.com/cgi-bin/home",
+            "bodyText": "公众号后台",
         }
-        fake_browser_control.verify_account_identity = lambda expected, observed: (
-            None if expected == observed else (_ for _ in ()).throw(RuntimeError("account mismatch"))
+        fake_browser_control._read_configured_account_identity = (
+            lambda page, _selector: (page.account_name, None)
+        )
+        fake_browser_control.classify_auth_state = lambda _snapshot, expected_account, observed_account: (
+            ("authenticated", "configured_account_identity_match")
+            if expected_account == observed_account else ("unknown", "account_identity_mismatch")
         )
 
         with tempfile.TemporaryDirectory() as config_temp:
@@ -428,7 +431,7 @@ class AutonomousControllerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = io.StringIO()
             with patch("scripts.run_autonomous._controller_root", return_value=Path(temp)), \
-                 patch("scripts.run_autonomous._preflight", return_value={"bridge_available": True}), \
+                 patch("scripts.run_autonomous._preflight", return_value={"opencode_cli_available": True}), \
                  redirect_stdout(output):
                 status = _run_preflight_only()
 
