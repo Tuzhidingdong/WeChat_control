@@ -618,7 +618,14 @@ class OpenCodeCLIClient:
         result_path: str | None = None,
         **_ignored: Any,
     ) -> dict[str, Any]:
-        del session_strategy, allow_over_limit
+        # The current WeChat workflow deliberately starts fresh role-specific
+        # sessions. Never silently pretend a requested reuse/fork strategy worked.
+        if str(session_strategy or "new").casefold() != "new":
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter currently supports session_strategy='new' only; "
+                f"received {session_strategy!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
         executable = resolve_cli()
         if not executable:
             raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
