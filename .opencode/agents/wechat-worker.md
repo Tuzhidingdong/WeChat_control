@@ -21,7 +21,16 @@ permissions:
     resource: "config/browser.json"
     effect: deny
   - action: "read"
-    resource: "data/runtime/opencode/**"
+    resource: "config/windows_runtime.json"
+    effect: deny
+  - action: "read"
+    resource: "**/accounts.json"
+    effect: deny
+  - action: "read"
+    resource: "**/browser.json"
+    effect: deny
+  - action: "read"
+    resource: "data/runtime/**"
     effect: deny
   - action: "read"
     resource: ".git/**"
