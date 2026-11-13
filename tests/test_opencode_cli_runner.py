@@ -656,13 +656,15 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             "info": {"tokens": {}, "cost": 0.006},
             "messages": [
                 {
-                    "type": "assistant", "finish": "stop",
+                    "type": "assistant",
+                    "finish": "stop",
                     "tokens": {
-                            "input": 11, "output": 7, "reasoning": 3,
-                            "cache": {"read": 5, "write": 2},
-                        },
-                        "cost": 0.004,
+                        "input": 11,
+                        "output": 7,
+                        "reasoning": 3,
+                        "cache": {"read": 5, "write": 2},
                     },
+                    "cost": 0.004,
                     "content": [{"type": "text", "text": "final response"}],
                 },
             ],
@@ -672,6 +674,8 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
         ):
             result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
+        self.assertEqual(result["final_text"], "final response")
+        self.assertEqual(result["finish"], "stop")
         self.assertEqual(result["usage"]["input_tokens"], 11)
         self.assertEqual(result["usage"]["output_tokens"], 7)
         self.assertEqual(result["usage"]["reasoning_tokens"], 3)
