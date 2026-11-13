@@ -69,15 +69,15 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 
    On failure, inspect `logs/launcher/latest_error.txt` and double-click `Collect_Last_Error.bat` to create a sanitized diagnostic ZIP. Raw Worker prompts/events, credentials, cookies and browser profiles are excluded. The old daily task `WeChat_Daily_Draft_Automation`, when present, is disabled by the installer to prevent duplicate 01:00 runs; the unrelated weekly analytics task is untouched.
 
-5. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
+7. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
 
    ```powershell
    python scripts/render_wechat.py work/YYYY-MM-DD/article.md
    python scripts/preflight.py work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
    ```
 
-6. The two-account album mapping is committed in config/collections.json. The article metadata must include account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
-7. Create a draft with the WeChat API adapter when the account has the relevant API permission:
+8. The two-account album mapping is committed in config/collections.json. The article metadata must include account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
+9. Create a draft with the WeChat API adapter when the account has the relevant API permission:
 
    ```powershell
    python scripts/wechat_api.py doctor --account <account-key>
