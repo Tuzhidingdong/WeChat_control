@@ -56,7 +56,7 @@ $Runtime = [ordered]@{
 $Runtime | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $RuntimeConfig -Encoding UTF8
 
 $PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-$Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $Runner + '" -Mode scheduled'
+$Arguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $Runner + '" -Mode scheduled'
 $Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $Arguments -WorkingDirectory $RepoRoot
 $Trigger = New-ScheduledTaskTrigger -Daily -At "01:00"
 $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 8)
@@ -65,6 +65,15 @@ $Principal = New-ScheduledTaskPrincipal -UserId $UserId -LogonType Interactive -
 $Task = New-ScheduledTask -Action $Action -Trigger $Trigger -Settings $Settings -Principal $Principal -Description "Runs the WeChat dual-account draft-only workflow daily at 01:00 local time. Never publishes or mass-sends."
 
 Register-ScheduledTask -TaskName $TaskName -InputObject $Task -Force | Out-Null
+
+# Disable only the legacy daily draft task, if it exists. Keep the unrelated
+# weekly analytics task and all other Windows tasks untouched.
+$LegacyDailyTaskName = "WeChat_Daily_Draft_Automation"
+$LegacyDailyTask = Get-ScheduledTask -TaskName $LegacyDailyTaskName -ErrorAction SilentlyContinue
+if ($LegacyDailyTask) {
+    Disable-ScheduledTask -TaskName $LegacyDailyTaskName | Out-Null
+    Write-Host "Disabled legacy duplicate task: $LegacyDailyTaskName" -ForegroundColor Yellow
+}
 Write-Host "Configured Python: $PythonExe" -ForegroundColor Green
 Write-Host "Configured OpenCode CLI: $OpenCodeExe" -ForegroundColor Green
 Write-Host "Registered task: $TaskName (daily 01:00, current user interactive session)." -ForegroundColor Green
