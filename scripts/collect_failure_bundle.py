@@ -76,13 +76,21 @@ def _add_text(archive: zipfile.ZipFile, path: Path, arcname: str) -> bool:
 
 def main() -> int:
     latest_path = LOG_ROOT / "latest_run.json"
-    if not latest_path.is_file():
-        print(f"No launcher run record found: {latest_path}")
-        return 2
-    try:
-        latest = json.loads(latest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        print(f"Cannot read latest launcher record: {exc}")
+    latest: dict[str, Any] = {}
+    if latest_path.is_file():
+        try:
+            payload = json.loads(latest_path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("latest launcher record must be a JSON object")
+            latest = payload
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"Cannot read latest launcher record: {exc}")
+            return 2
+    elif not (LOG_ROOT / "bootstrap-error.txt").is_file():
+        print(
+            "No launcher run record or bootstrap error was found. "
+            f"Expected one of: {latest_path}, {LOG_ROOT / 'bootstrap-error.txt'}"
+        )
         return 2
 
     run_dir_value = latest.get("controller_run_dir")
