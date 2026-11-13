@@ -292,6 +292,30 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["state"], "outcome_unknown")
             self.assertEqual(record["exit_code"], 0)
 
+    def test_unverified_live_pid_with_error_event_stays_outcome_unknown(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = cli.OpenCodeCLIClient()
+            job_id = "cli-" + "e" * 32
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            paths["events"].write_text(
+                json.dumps({"type": "error", "error": {"message": "provider timeout"}}) + "\\n",
+                encoding="utf-8",
+            )
+            paths["record"].write_text(json.dumps({
+                "job_id": job_id, "pid": 45123, "process_start_token": "test:old",
+                "state": "running", "exit_code": None,
+            }), encoding="utf-8")
+            with patch.object(cli, "resolve_cli", return_value=None), \
+                 patch.object(cli, "_pid_running", return_value=True), \
+                 patch.object(cli, "_process_start_token", return_value="test:new"), \
+                 patch.object(cli, "_session_export_summary", return_value={}):
+                result = client.wait_result(job_id=job_id, raw_root=str(root))
+            self.assertEqual(result["state"], "outcome_unknown")
+            record = json.loads(paths["record"].read_text(encoding="utf-8"))
+            self.assertEqual(record["state"], "outcome_unknown")
+
     def test_usage_prefers_step_finish_to_aggregate_result(self):
         events = [
             {"type": "step_finish", "part": {
