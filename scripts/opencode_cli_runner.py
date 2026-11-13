@@ -942,6 +942,19 @@ class OpenCodeCLIClient:
             # ambiguous: it may be a reused PID, not the original Worker.
             unverified_live_pid = _pid_running(recorded_pid)
 
+        if unverified_live_pid and record.get("exit_code") is None:
+            # A live but unverifiable PID may be the original Worker or a reused
+            # PID. Do not start session-export servers, reconcile, terminate, or
+            # dispatch a duplicate until process ownership can be established.
+            record["state"] = "outcome_unknown"
+            record["finished_at"] = None
+            record["error"] = (
+                "A process still owns the recorded PID, but its creation identity "
+                "cannot be verified. No process was touched; reconcile this exact Job."
+            )
+            _atomic_json(paths["record"], record)
+            return paths, record
+
         events = _read_events(paths["events"])
         session_id = _session_id(events) or record.get("session_id")
         exported = _session_export_summary(resolve_cli() or "", session_id, project_root=root)
@@ -975,12 +988,6 @@ class OpenCodeCLIClient:
         elif event_error:
             state = "failed"
         else:
-            state = "outcome_unknown"
-
-        if unverified_live_pid and record.get("exit_code") is None:
-            # Neither an old error nor a seemingly successful session export proves
-            # that the original process is gone when this PID cannot be identified.
-            # Do not reconcile, complete, retry, or terminate while ownership is ambiguous.
             state = "outcome_unknown"
 
         if state == "completed":
