@@ -105,6 +105,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
     def test_start_worker_launches_standalone_cli_and_persists_job_intent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            _write_worker_agent(root)
             captured = {}
 
             class FakeProcess:
@@ -153,6 +154,21 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["process_start_token"], "test:123")
             self.assertEqual(record["input_signature"], "input-sha")
             self.assertEqual(record["state"], "running")
+
+    def test_start_worker_refuses_agent_policy_drift_before_process_launch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _write_worker_agent(root, cli._EXPECTED_AGENT_RULES + (("shell", "*", "allow"),))
+            client = cli.OpenCodeCLIClient()
+            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
+                 patch.object(cli.subprocess, "Popen") as popen:
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "approved read/glob-only policy"):
+                    client.start_worker(
+                        raw_root=str(root), role="writer", task="Do not run",
+                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                    )
+            popen.assert_not_called()
+            self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())
 
     def test_session_export_extracts_final_response_and_session_usage(self):
         payload = {
