@@ -185,6 +185,8 @@ class FakeTranslationWorkerClient:
         worker_slot,
         session_strategy,
         allow_over_limit,
+        artifact_path=None,
+        input_signature=None,
     ):
         self.calls.append(
             {"role": role, "model_id": model_id, "worker_slot": worker_slot}
