@@ -598,7 +598,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             return_value=subprocess.CompletedProcess([], 0, json.dumps(payload), ""),
         ):
             result = cli._session_export_summary("/fake/opencode.exe", "ses_example")
-        self.assertEqual(result["final_text"], "stale earlier response")
+        self.assertEqual(result["final_text"], "")
         self.assertEqual(result["finish"], "error")
         self.assertEqual(result["error"], {"message": "provider failure"})
 
