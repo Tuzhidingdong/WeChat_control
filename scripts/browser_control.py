@@ -155,23 +155,23 @@ def _read_configured_account_identity(page, selector: str) -> tuple[str | None, 
         return None, "account_name_selector_invalid_or_unreadable"
 
 
+def _redact_auth_text(value: str, limit: int = 1600) -> str:
+    """Redact token-like values before diagnostic text is emitted."""
+    return re.sub(
+        r"(?i)\b(access_token|refresh_token|token)\b\s*[:=]\s*[^\s,;&]+",
+        r"\1=[REDACTED]",
+        str(value or "")[:limit],
+    )
+
+
 def safe_auth_snapshot(snapshot: dict) -> dict:
     """Keep useful page diagnostics while removing query strings and token-like body values."""
     safe = dict(snapshot)
     safe["url"] = _safe_page_url(str(snapshot.get("url") or ""))
-    body = str(safe.get("bodyText") or "")[:1600]
-    safe["bodyText"] = re.sub(
-        r"(?i)\b(access_token|refresh_token|token)\b\s*[:=]\s*[^\s,;]+",
-        r"\1=[REDACTED]",
-        body,
-    )
+    safe["bodyText"] = _redact_auth_text(snapshot.get("bodyText") or "", 1600)
     if isinstance(safe.get("dialogs"), list):
         safe["dialogs"] = [
-            re.sub(
-                r"(?i)\b(access_token|refresh_token|token)\b\s*[:=]\s*[^\s,;]+",
-                r"\1=[REDACTED]",
-                str(item)[:160],
-            )
+            _redact_auth_text(item, 160)
             for item in safe["dialogs"][:4]
         ]
     return safe
@@ -642,7 +642,7 @@ def run_status(
                     "reason": identity_problem or final_reason,
                     "account_identity_verified": False,
                     "page": safe_auth_snapshot(verified_snapshot),
-                    "modal_guard": modals,
+                    "modal_guard": [{"action": item.get("action"), "text": _redact_auth_text(item.get("text", ""), 160)} for item in modals],
                 }, ensure_ascii=False, indent=2))
                 return 3
 
@@ -665,7 +665,7 @@ def run_status(
                 "status": "browser_error",
                 "account": account_key,
                 "profile": str(profile),
-                "error": str(exc)[:500],
+                "error": _redact_auth_text(str(exc), 500),
             }, ensure_ascii=False, indent=2), file=sys.stderr)
             return 2
         finally:
