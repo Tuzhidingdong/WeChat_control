@@ -152,6 +152,42 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
         self.assertEqual(result["usage"]["cost_usd"], 0.0012)
         self.assertEqual(capture.call_args.kwargs["cwd"], Path("/project"))
 
+    def test_usage_prefers_step_finish_to_aggregate_result(self):
+        events = [
+            {"type": "step_finish", "part": {
+                "tokens": {"input": 100, "output": 20, "reasoning": 5,
+                           "cache": {"read": 50, "write": 0}},
+                "cost": 0.01,
+            }},
+            {"type": "result", "tokens": {
+                "input": 100, "output": 20, "reasoning": 5,
+                "cache": {"read": 50, "write": 0},
+            }, "cost": 0.01},
+        ]
+        usage = cli._usage(events)
+        self.assertEqual(usage["input_tokens"], 100)
+        self.assertEqual(usage["output_tokens"], 20)
+        self.assertEqual(usage["cache_read_tokens"], 50)
+        self.assertEqual(usage["cost_usd"], 0.01)
+
+    def test_cancel_can_kill_a_recorded_worker_after_controller_restart(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = cli.OpenCodeCLIClient()
+            job_id = "cli-" + "a" * 32
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            paths["record"].write_text(json.dumps({
+                "job_id": job_id, "pid": 45123, "state": "running",
+            }), encoding="utf-8")
+            with patch.object(cli, "_pid_running", return_value=True), \
+                 patch.object(cli.os, "kill") as kill:
+                result = client.cancel_worker(job_id=job_id, raw_root=str(root))
+            kill.assert_called_once_with(45123, 15)
+            self.assertEqual(result["state"], "interrupted")
+            record = json.loads(paths["record"].read_text(encoding="utf-8"))
+            self.assertEqual(record["state"], "interrupted")
+
     def test_session_export_does_not_store_user_prompt_in_result(self):
         payload = {
             "info": {"tokens": {}},
