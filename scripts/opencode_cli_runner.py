@@ -189,6 +189,18 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
             "OpenCode CLI is missing required automation flags: " + ", ".join(missing)
         )
 
+    session_help = _run_capture(executable, ["session", "--help"])
+    if session_help.returncode != 0:
+        raise OpenCodeCLIError(
+            "OpenCode session --help failed; session export is required for safe recovery: "
+            + _redact(session_help.stderr[-1200:])
+        )
+    session_help_text = session_help.stdout + "\\n" + session_help.stderr
+    if not re.search(r"(?i)\\bexport\\b", session_help_text):
+        raise OpenCodeCLIError(
+            "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
+        )
+
     auth_result = _run_capture(executable, ["auth", "list", "--format", "json"])
     if auth_result.returncode != 0:
         raise OpenCodeCLIError(
