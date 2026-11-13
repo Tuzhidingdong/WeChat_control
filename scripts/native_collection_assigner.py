@@ -47,6 +47,22 @@ def album_id_from_url(value: str) -> str:
     return album_ids[0].strip()
 
 
+def _read_session_token(page) -> str:
+    """Read a current session token from the official page URL or its links."""
+    value = page.evaluate("""() => {
+      const current = new URL(location.href).searchParams.get("token");
+      if (current && /^\\d+$/.test(current)) return current;
+      for (const link of document.querySelectorAll('a[href*="token="]')) {
+        try {
+          const token = new URL(link.href, location.href).searchParams.get("token");
+          if (token && /^\\d+$/.test(token)) return token;
+        } catch (_) {}
+      }
+      return "";
+    }""")
+    return str(value or "").strip()
+
+
 def build_editor_url(appmsgid: str, token: str) -> str:
     if not str(appmsgid).isdigit() or not str(token).isdigit():
         raise NativeCollectionAssignmentError("A numeric saved appmsgid and current numeric session token are required.")
@@ -434,7 +450,29 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
         profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
         if not profile.is_absolute():
             profile = ROOT / profile
+        if not profile.is_dir():
+            raise NativeCollectionAssignmentError(
+                f"Persistent Edge profile does not exist: {profile}. "
+                "Inspection will not create or replace a browser profile."
+            )
         from playwright.sync_api import sync_playwright
+        from scripts.browser_control import (
+            page_probe, classify_auth_state, _read_configured_account_identity,
+        )
+
+        browser_config_path = ROOT / "config" / "browser.json"
+        if not browser_config_path.is_file():
+            raise NativeCollectionAssignmentError(
+                f"Browser config is missing: {browser_config_path}"
+            )
+        browser_config = read_json(browser_config_path)
+        selectors = browser_config.get("selectors", {})
+        account_selector = selectors.get("account_name", "")
+        expected_account = str(account.get("display_name") or "").strip()
+        if not expected_account or not account_selector:
+            raise NativeCollectionAssignmentError(
+                "Cannot positively verify the configured account identity; inspection is blocked."
+            )
 
         with sync_playwright() as pw:
             context = pw.chromium.launch_persistent_context(
@@ -445,17 +483,33 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
             page = context.pages[0] if context.pages else context.new_page()
             page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
-            token_match = re.search(r"token=(\d+)", page.url)
-            if not token_match:
+            observed_account, identity_error = _read_configured_account_identity(
+                page, account_selector
+            )
+            auth_state, auth_reason = classify_auth_state(
+                page_probe(page),
+                expected_account=expected_account,
+                observed_account=observed_account,
+            )
+            if auth_state != "authenticated":
                 raise NativeCollectionAssignmentError(
-                    "No authenticated WeChat token found. Run browser_control.py status --headed and complete QR/2FA manually."
+                    f"Existing Edge profile is not positively authenticated for {account_key} "
+                    f"(reason={identity_error or auth_reason}). No QR/login window was opened, "
+                    "and the profile was not cleared or recreated."
                 )
-            editor_url = build_editor_url(appmsgid, token_match.group(1))
+            token = _read_session_token(page)
+            if not token:
+                raise NativeCollectionAssignmentError(
+                    "The authenticated homepage did not expose a session token in its URL or links. "
+                    "This does not prove the session expired; inspection stopped without opening QR/login."
+                )
+            editor_url = build_editor_url(appmsgid, token)
             page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
             opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
             if opened != str(appmsgid):
                 raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
+            _verify_account(page, selectors, expected_account)
             report = page.evaluate(r"""() => {
               const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
               const describe = e => {
