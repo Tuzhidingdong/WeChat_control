@@ -49,6 +49,7 @@ class NativeCollectionAssignerTests(unittest.TestCase):
         self.assertEqual(_read_session_token(page), "123456")
         self.assertIn('searchParams.get("token")', page.script)
         self.assertIn('a[href*="token="]', page.script)
+        self.assertIn("target.origin === location.origin", page.script)
 
     def test_session_token_reader_returns_empty_when_no_current_token_is_exposed(self):
         class Page:
