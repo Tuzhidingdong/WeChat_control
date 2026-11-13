@@ -260,36 +260,48 @@ def stage_and_upload_account_assets(
     }
 
 def _extract_caption_subpanels(zh_caption: str) -> List[str]:
-    """Extracts all subpanel letters referenced in a Chinese figure caption (e.g. a, b-d, f, g, （a）)."""
+    """Extract only leading panel labels, including grouped clauses joined by Chinese connectors."""
     found: List[str] = []
-    # Strip leading '图 X ｜ 标题。'
     body = re.sub(r"^图\s*\d+\s*[｜|：:][^。；;]*[。；;]?\s*", "", zh_caption.strip())
-    body_lower = body.lower()
-    clauses = [c.strip() for c in re.split(r"[；;。]|\s*(?:以及|及|与|和)\s*(?=[（(][a-z][）)])", body_lower) if c.strip()]
-    for clause in clauses:
-        # Match leading subpanel expression at the start of a clause:
-        # e.g., "（a）...", "(a) ...", "a，...", "a–c，...", "g-k, ...", "f, g，...", "（e，f）..."
-        m_lead = re.match(
-            r"^(?:[（(]([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]|[（(]?([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]?(?:\s*[，,、：:]|\s+))",
-            clause,
-            re.IGNORECASE,
-        )
-        if not m_lead:
+    leading_panel = re.compile(
+        r"^(?:[（(]([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]|[（(]?([a-z](?:\s*[-–—~至,，、]\s*[a-z])*)[）)]?(?:\s*[，,、：:]|\s+))",
+        re.IGNORECASE,
+    )
+
+    clauses: List[str] = []
+    for base_clause in re.split(r"[；;。]", body):
+        base_clause = base_clause.strip()
+        if not base_clause:
             continue
-        expr = (m_lead.group(1) or m_lead.group(2) or "").lower()
-        # Expand any ranges inside the leading expression (e.g. a-c, g-k)
-        for rm in re.finditer(r"([a-z])\s*[-–—~至]\s*([a-z])", expr):
-            s_c, e_c = ord(rm.group(1)), ord(rm.group(2))
-            if s_c <= e_c and (e_c - s_c) <= 12:
-                for c in range(s_c, e_c + 1):
-                    ch = chr(c)
-                    if ch not in found:
-                        found.append(ch)
-        # Extract individual letters in the leading expression
-        for lm in re.finditer(r"([a-z])", expr):
-            ch = lm.group(1)
-            if ch not in found:
-                found.append(ch)
+        # Split "以及（c）..." only when the preceding text itself starts
+        # with a recognized panel label. Do not turn prose like "结果与（a）不同"
+        # into a false panel clause.
+        connected = re.split(
+            r"\s*(?:以及|及|与|和)\s*(?=[（(][a-z][）)])",
+            base_clause,
+            flags=re.IGNORECASE,
+        )
+        if len(connected) > 1 and leading_panel.match(connected[0].strip()):
+            clauses.extend(part.strip() for part in connected if part.strip())
+        else:
+            clauses.append(base_clause)
+
+    for clause in clauses:
+        match = leading_panel.match(clause)
+        if not match:
+            continue
+        expression = (match.group(1) or match.group(2) or "").lower()
+        for range_match in re.finditer(r"([a-z])\s*[-–—~至]\s*([a-z])", expression):
+            start_code, end_code = ord(range_match.group(1)), ord(range_match.group(2))
+            if start_code <= end_code and (end_code - start_code) <= 12:
+                for code in range(start_code, end_code + 1):
+                    letter = chr(code)
+                    if letter not in found:
+                        found.append(letter)
+        for letter_match in re.finditer(r"[a-z]", expression):
+            letter = letter_match.group(0)
+            if letter not in found:
+                found.append(letter)
     return sorted(found)
 
 def verify_grounding_assertions(bundle: dict, md_text: str) -> None:

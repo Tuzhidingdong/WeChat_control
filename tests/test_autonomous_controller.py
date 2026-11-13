@@ -313,7 +313,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         def start_context(_playwright, profile, headless):
             opened.append((str(profile), headless))
-            account_name = "国科低碳视界" if str(profile).endswith("/a") else "成核生长"
+            account_name = "国科低碳视界" if Path(profile).name == "a" else "成核生长"
             return Context(account_name)
 
         fake_browser_control = types.ModuleType("scripts.browser_control")

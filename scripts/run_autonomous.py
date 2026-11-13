@@ -577,6 +577,7 @@ def _collect_worker_jobs(
             "role": record.get("role") or existing.get("role") or role,
             "model_id": record.get("model_id") or existing.get("model_id"),
             "session_id": record.get("session_id") or existing.get("session_id"),
+            "chunk_id": record.get("chunk_id") or existing.get("chunk_id"),
             "input_signature": record.get("input_signature") or existing.get("input_signature"),
             "remote_job_state": record.get("remote_job_state") or existing.get("remote_job_state") or state or "UNKNOWN",
             "record_path": retained_record_path or str(resolved_record),
@@ -691,8 +692,11 @@ def _merge_reconciled_job_record(
     saved["reconciled_at"] = _now()
     if usage:
         saved["usage"] = usage
-    if receipt and remote_state == "completed":
-        expected_hash = receipt.get("output_sha256")
+    if remote_state == "completed":
+        # A terminal remote state alone is not proof of a usable file artifact.
+        # Require a protocol receipt (or a previously persisted sidecar hash) and
+        # verify the exact output bytes before marking this job reusable.
+        expected_hash = (receipt or {}).get("output_sha256") or saved.get("output_sha256")
         candidate_path = Path(output_path) if output_path else None
         if not expected_hash or not candidate_path or not candidate_path.is_file():
             raise RuntimeError(

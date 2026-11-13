@@ -124,7 +124,7 @@ def _current_article(page, selectors: dict, target: dict) -> None:
     page.locator(title_selector).wait_for(state="visible", timeout=10000)
     _one_visible(page, title_selector, "title")
     page.wait_for_function(
-        """({selector, expected}) => {
+        r"""({selector, expected}) => {
           const nodes = [...document.querySelectorAll(selector)];
           if (nodes.length !== 1) return false;
           const el = nodes[0];
@@ -208,8 +208,15 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
 
 def _open_collection_settings(page, selectors: dict, target: dict) -> None:
     """Follow the confirmed UI path: Next -> More Settings -> Collection."""
-    next_selector = selectors.get("collection_next_step") or ':text-is("下一步")'
-    more_selector = selectors.get("more_settings") or ':text-is("更多设置")'
+    configured_next = str(selectors.get("collection_next_step") or "").strip()
+    configured_more = str(selectors.get("more_settings") or "").strip()
+    if bool(configured_next) != bool(configured_more):
+        raise NativeCollectionAssignmentError(
+            "Configure both collection_next_step and more_settings selectors, or leave both blank "
+            "to use the confirmed WeChat labels."
+        )
+    next_selector = configured_next or ':text-is("下一步")'
+    more_selector = configured_more or ':text-is("更多设置")'
     page.locator(next_selector).wait_for(state="visible", timeout=10000)
     next_step = _one_visible(page, next_selector, "collection_next_step")
     next_step.click(timeout=8000)
@@ -449,7 +456,7 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
             opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
             if opened != str(appmsgid):
                 raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
-            report = page.evaluate("""() => {
+            report = page.evaluate(r"""() => {
               const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
               const describe = e => {
                 const attrs = {};

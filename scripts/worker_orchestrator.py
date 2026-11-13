@@ -195,13 +195,12 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
     def flush() -> None:
         nonlocal buffer, buffer_len
         if buffer:
-            chunks.append("\n\n".join(buffer).strip())
+            chunks.append("\n\n".join(buffer))
             buffer = []
             buffer_len = 0
 
     for paragraph in paragraphs:
-        paragraph = paragraph.strip()
-        if not paragraph:
+        if not paragraph.strip():
             continue
         if len(paragraph) > max_chars:
             flush()
@@ -225,7 +224,7 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
                         if whitespace_cut >= lower_bound:
                             end = whitespace_cut + 1
                 piece = paragraph[start:end]
-                if piece.strip():
+                if piece:
                     chunks.append(piece)
                 start = end
             continue

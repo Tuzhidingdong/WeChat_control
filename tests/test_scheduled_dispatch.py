@@ -160,6 +160,8 @@ class ScheduledDispatchTests(unittest.TestCase):
     def test_scheduled_action_requires_mode_and_both_permissions(self):
         account = {
             "display_name": "Research Account",
+            "app_id": "test-app-id",
+            "app_secret": "test-app-secret",
             "publish_mode": "mass_send",
             "allow_api_mass_send": True,
             "allow_scheduled_mass_send": True,
