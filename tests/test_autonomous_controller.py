@@ -377,6 +377,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         calls = []
         class Browser:
+            version = "Edge-Test-Version"
             def close(self):
                 calls.append("close")
         class Chromium:
@@ -398,7 +399,8 @@ class AutonomousControllerTests(unittest.TestCase):
             "playwright": fake_package,
             "playwright.sync_api": fake_sync,
         }):
-            _preflight_browser_runtime()
+            runtime = _preflight_browser_runtime()
+        self.assertEqual(runtime, {"channel": "msedge", "version": "Edge-Test-Version"})
         self.assertEqual(calls[0]["channel"], "msedge")
         self.assertTrue(calls[0]["headless"])
         self.assertEqual(calls[1], "close")
