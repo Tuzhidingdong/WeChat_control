@@ -55,6 +55,9 @@ def _write_cli_job_record(
         "agent_policy_sha256": cli._validate_worker_agent(
             root / ".opencode" / "agents" / "wechat-worker.md"
         ),
+        "agent_policy_sha256": cli._validate_worker_agent(
+            root / ".opencode" / "agents" / "wechat-worker.md"
+        ),
         "state": state,
         "pid": 45123,
         "process_start_token": "test:123",
@@ -331,7 +334,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             job_id = "cli-" + "6" * 32
             _write_cli_job_record(root, job_id=job_id)
             agent.write_text(
-                agent.read_text(encoding="utf-8") + "\\nAdditional instructions changed after dispatch.\\n",
+                agent.read_text(encoding="utf-8") + "\nAdditional instructions changed after dispatch.\n",
                 encoding="utf-8",
             )
             client = cli.OpenCodeCLIClient()
