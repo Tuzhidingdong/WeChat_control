@@ -919,6 +919,30 @@ def _execute_translation_attempt(
     job_id = active_resume.get("job_id") if resuming_job else None
     terminal: dict = {}
     artifact_paths = worker_artifact_paths(output_path)
+    base_draft_path_str = None
+    base_draft_sha256 = None
+    if base_draft_for_patch and not resuming_job:
+        base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+        _atomic_write_text(base_snap, base_draft_for_patch)
+        base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+        base_draft_path_str = str(base_snap)
+    elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+        snap_p = (active_resume or {}).get("base_draft_path")
+        snap_sha = (active_resume or {}).get("base_draft_sha256")
+        if snap_p and Path(snap_p).is_file():
+            snap_bytes = Path(snap_p).read_bytes()
+            if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                raise RuntimeError(
+                    f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                )
+            base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+            base_draft_path_str = snap_p
+            base_draft_sha256 = snap_sha
+        else:
+            raise RuntimeError(
+                f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+            )
+
     if not resuming_job:
         output_path.unlink(missing_ok=True)
         for artifact_path in artifact_paths.values():
@@ -936,6 +960,9 @@ def _execute_translation_attempt(
         "worker_slot": worker_slot,
         "state": "starting",
     }
+    if base_draft_path_str:
+        starting_record["base_draft_path"] = base_draft_path_str
+        starting_record["base_draft_sha256"] = base_draft_sha256
 
     try:
         if not resuming_job:
