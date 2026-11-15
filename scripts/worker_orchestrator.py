@@ -1332,7 +1332,91 @@ def _translate_text_asset(
         }
         repair_count = 0
         total_attempts = 0
+        def _try_recover_from_diagnostics(
+            *,
+            diagnostics_root: Path,
+            chunk_id: str,
+            source_chunk: str,
+            input_sha: str,
+            output_path: Path,
+            old_record: dict | None,
+            attempt_history: list[dict],
+        ) -> dict | None:
+            """Safely reuse a verified historical attempt from diagnostics/<chunk_id>/
+            only when source_chunk hash matches, output is non-empty, and current
+            validate_translation_chunk() passes. Prefers earliest valid initial attempt."""
+            chunk_diag_dir = diagnostics_root / chunk_id
+            if not chunk_diag_dir.is_dir():
+                return None
+
+            src_diag_path = chunk_diag_dir / "source_chunk.txt"
+            source_verified = bool(old_record and old_record.get("input_sha256") == input_sha)
+            if src_diag_path.is_file():
+                diag_src_sha = _sha256_bytes(src_diag_path.read_text(encoding="utf-8", errors="replace").encode("utf-8"))
+                if diag_src_sha != input_sha:
+                    return None
+                source_verified = True
+            if not source_verified:
+                return None
+
+            candidates: list[tuple[int, int, str, Path]] = []
+            for p in chunk_diag_dir.glob("attempt_*.zh.md"):
+                m = re.match(r"^attempt_(\d+)_(initial|repair)_(.+)\.zh\.md$", p.name)
+                if not m:
+                    continue
+                seq = int(m.group(1))
+                kind_rank = 0 if m.group(2) == "initial" else 1
+                candidates.append((kind_rank, seq, p.name, p))
+            candidates.sort(key=lambda x: (x[0], x[1], x[2]))
+
+            for _, _, _, cand_path in candidates:
+                text = cand_path.read_text(encoding="utf-8", errors="replace").strip()
+                if not text:
+                    continue
+                recheck = validate_translation_chunk(source_chunk, text)
+                if not recheck.is_valid:
+                    continue
+                _atomic_write_text(output_path, text + "\n")
+                out_sha = _sha256_bytes((text + "\n").encode("utf-8"))
+                model_id = None
+                val_json_path = cand_path.with_suffix("").with_suffix(".validation.json")
+                if val_json_path.is_file():
+                    try:
+                        model_id = json.loads(val_json_path.read_text(encoding="utf-8")).get("model_id")
+                    except Exception:
+                        model_id = None
+                return {
+                    "chunk_id": chunk_id,
+                    "state": "completed",
+                    "input_sha256": input_sha,
+                    "output_path": str(output_path),
+                    "output_sha256": out_sha,
+                    "model_id": model_id or "diagnostics-recovered",
+                    "reused_from_diagnostics": True,
+                    "reused_candidate": str(cand_path),
+                    "recovery_count": len(attempt_history),
+                    "repair_count": 0,
+                    "attempts_history": attempt_history,
+                }
+            return None
+
+
         success_record = None
+        if active_resume is None and not force_this_chunk:
+            success_record = _try_recover_from_diagnostics(
+                diagnostics_root=diagnostics_root,
+                chunk_id=chunk_id,
+                source_chunk=source_chunk,
+                input_sha=input_sha,
+                output_path=output_path,
+                old_record=old,
+                attempt_history=attempt_history,
+            )
+            if success_record is not None:
+                print(
+                    f"  [Translator] Reused verified historical diagnostics for {chunk_id} "
+                    f"({index}/{total_chunks}) from {Path(success_record['reused_candidate']).name}"
+                )
         last_validation_hint = (reviewer_feedback or {}).get(chunk_id, "")
         best_candidate_draft = existing_valid_draft
         best_validation: TranslationValidationResult | None = (
