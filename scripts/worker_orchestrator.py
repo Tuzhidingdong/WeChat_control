@@ -1597,6 +1597,12 @@ def _translate_text_asset(
                         break
 
                     r_val = repair_outcome["validation"]
+                    if (
+                        r_val.reason_code == best_validation.reason_code
+                        and r_val.missing_numbers == best_validation.missing_numbers
+                        and r_val.extra_numbers == best_validation.extra_numbers
+                    ):
+                        break
                     r_text = repair_outcome["candidate_text"]
                     r_err = repair_outcome.get("error_info") or _classify_worker_error(
                         repair_outcome.get("remote_state"), repair_outcome.get("remote_error"), r_val.reason_code

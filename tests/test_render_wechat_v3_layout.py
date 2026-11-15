@@ -6,8 +6,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import render_wechat
 
 
-def test_renderer_version_is_v3():
-    assert render_wechat.RENDERER_VERSION == "render_wechat-v3"
+def test_renderer_version_is_v4():
+    assert render_wechat.RENDERER_VERSION == "render_wechat-v4"
 
 
 def test_figure_caption_dedup_and_no_decimal_split():

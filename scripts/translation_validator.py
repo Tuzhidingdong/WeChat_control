@@ -13,7 +13,7 @@ TRANSLATION_NUMBER_RE = re.compile(
 SCAFFOLDING_LINE_RE = re.compile(
     r"(?im)^(?:"
     r">\s*\*\*(?:Total Pages|总页数)\*\*[:：].*"
-    r"|##\s*---\s*(?:Page|第)\s*\d+\s*(?:页\s*)?---"
+    r"|(?:##\s*)?---\s*(?:Page|第)\s*\d+\s*(?:页\s*)?---"
     r"|\[\s*---\s*(?:Page|第)\s*\d+\s*(?:页\s*)?---\s*\]"
     r"|1234567890\(\):,;"
     r")\s*$"

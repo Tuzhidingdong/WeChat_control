@@ -367,9 +367,9 @@ def format_scientific_symbols(text: str) -> str:
         protected.append(m.group(0))
         return f"__SCI_PROT_{len(protected) - 1}__"
 
-    # Protect code blocks, existing sub/sup, HTML tags, and math tokens.
+    # Protect code blocks, existing sub/sup, HTML tags, DOIs, and math tokens.
     s = re.sub(
-        r'<code\b[^>]*>.*?</code>|<sub\b[^>]*>.*?</sub>|<sup\b[^>]*>.*?</sup>|<[^>]+>|__MATH_TOKEN_\d+__',
+        r'<code\b[^>]*>.*?</code>|<sub\b[^>]*>.*?</sub>|<sup\b[^>]*>.*?</sup>|<[^>]+>|10\.\d{4,9}/[^\s<>"\'()]+|__MATH_TOKEN_\d+__',
         _protect,
         text,
         flags=re.DOTALL | re.IGNORECASE,
@@ -412,7 +412,7 @@ def format_scientific_symbols(text: str) -> str:
     return s
 
 
-RENDERER_VERSION = "render_wechat-v3"
+RENDERER_VERSION = "render_wechat-v4"
 
 
 _CHINESE_CHAR = r'[\u4e00-\u9fff]'
@@ -444,12 +444,13 @@ def _clean_inline_typography(text: str) -> str:
 
 
 def _normalize_figure_caption(cap: str) -> tuple[str | None, str]:
-    """Extract a single canonical '图 N' label and strip duplicate leading
-    '图 N' / 'Figure N' / 'Fig. N' prefixes without splitting on decimal points."""
-    m = re.match(r'^图\s*(\d+)\s*[｜|：:]\s*(.*)$', cap.strip(), re.DOTALL)
+    """Extract a single canonical figure label ('图 N', 'Figure N', or 'Fig. N')
+    and strip duplicate leading prefixes without splitting on decimal points."""
+    text = cap.strip()
+    m = re.match(r'^(图\s*\d+|Figure\s*\d+|Fig\.?\s*\d+)\s*(?:[｜|：:]\s*|(?:\.\s+|\s+))(.*)$', text, re.DOTALL | re.IGNORECASE)
     if not m:
-        return None, cap.strip()
-    fig_num = m.group(1)
+        return None, text
+    raw_label = re.sub(r'\s+', ' ', m.group(1).strip())
     rest = m.group(2).strip()
     dup_prefix_re = re.compile(
         r'^(?:图\s*\d+|(?:Figure|Fig\.?)\s*\d+)\s*(?:[｜|：:.、]\s*|\s+)',
@@ -460,7 +461,7 @@ def _normalize_figure_caption(cap: str) -> tuple[str | None, str]:
         if not m_dup:
             break
         rest = rest[m_dup.end():].strip()
-    return f"图 {fig_num}", rest
+    return raw_label, rest
 
 
 def inline(text: str) -> str:
@@ -703,11 +704,10 @@ def render(md: str, metadata: dict | None = None, collections_config: str | Path
                 if cap:
                     fig_label, fig_body = _normalize_figure_caption(cap)
                     if fig_label is not None:
-                        cap_inner = f'<div style="font-size:14px;font-weight:700;color:#1e293b;line-height:1.55;margin-bottom:6px;">{inline(fig_label)}</div>'
-                        if fig_body:
-                            cap_inner += f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(fig_body)}</div>'
+                        body_html_part = f' {inline(fig_body)}' if fig_body else ''
+                        cap_inner = f'<p style="margin:0;font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;"><strong style="color:#1e293b;">{inline(fig_label)}</strong>{body_html_part}</p>'
                     else:
-                        cap_inner = f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(cap)}</div>'
+                        cap_inner = f'<p style="margin:0;font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(cap)}</p>'
                     cap_p = f'<div style="max-width:100%;margin:0 auto 22px auto;padding:10px 14px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;box-sizing:border-box;">{cap_inner}</div>'
                     out.append(img_p + cap_p)
                 else:
