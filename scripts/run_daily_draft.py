@@ -1186,7 +1186,7 @@ def _run_stage6_dedup_cycle(
             "slot_hashes": [file_sha256(run_dir / f"slot{i}.md") for i in range(1, 5)],
             "asset_manifest_sha256": file_sha256(assets_manifest_path),
             "collections_config_sha256": collections_sha,
-            "renderer": "render_wechat-v2",
+            "renderer": "render_wechat-v3",
         })
         if run_store.can_reuse_stage("ARTICLE_ASSEMBLY", assembly_signature):
             articles_data = json.loads(prepared_path.read_text(encoding="utf-8"))

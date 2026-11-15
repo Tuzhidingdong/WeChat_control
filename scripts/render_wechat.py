@@ -412,7 +412,55 @@ def format_scientific_symbols(text: str) -> str:
     return s
 
 
-RENDERER_VERSION = "render_wechat-v2"
+RENDERER_VERSION = "render_wechat-v3"
+
+
+_CHINESE_CHAR = r'[\u4e00-\u9fff]'
+_CHINESE_PUNCT = r'[，。；：！？、（）《》【】“”‘’]'
+
+
+def _clean_inline_typography(text: str) -> str:
+    """Remove accidental ASCII spaces between Chinese chars/punctuation and
+    residual LaTeX spacing backslashes (e.g. '4.75\\ pm' -> '4.75 pm'),
+    while preserving HTML tags, <code>/<pre>, URLs, and math tokens."""
+    protected_re = re.compile(
+        r'(<(?:code|pre)\b[^>]*>.*?</(?:code|pre)>|<[^>]+>|__MATH_TOKEN_\d+__|https?://[^\s<>"\']+)',
+        re.DOTALL | re.IGNORECASE,
+    )
+    parts = protected_re.split(text)
+    for idx in range(0, len(parts), 2):
+        seg = parts[idx]
+        if not seg:
+            continue
+        # Clean residual LaTeX spacing escapes like "4.75\ pm" or "1\ ppm"
+        seg = re.sub(r'(?<![\\A-Za-z])\\[ \t]+', ' ', seg)
+        # Remove accidental ASCII spaces/tabs between Chinese characters
+        seg = re.sub(rf'(?<={_CHINESE_CHAR})[ \t]+(?={_CHINESE_CHAR})', '', seg)
+        # Remove accidental ASCII spaces/tabs between Chinese char and Chinese punctuation
+        seg = re.sub(rf'(?<={_CHINESE_CHAR})[ \t]+(?={_CHINESE_PUNCT})', '', seg)
+        seg = re.sub(rf'(?<={_CHINESE_PUNCT})[ \t]+(?={_CHINESE_CHAR})', '', seg)
+        parts[idx] = seg
+    return ''.join(parts)
+
+
+def _normalize_figure_caption(cap: str) -> tuple[str | None, str]:
+    """Extract a single canonical '图 N' label and strip duplicate leading
+    '图 N' / 'Figure N' / 'Fig. N' prefixes without splitting on decimal points."""
+    m = re.match(r'^图\s*(\d+)\s*[｜|：:]\s*(.*)$', cap.strip(), re.DOTALL)
+    if not m:
+        return None, cap.strip()
+    fig_num = m.group(1)
+    rest = m.group(2).strip()
+    dup_prefix_re = re.compile(
+        r'^(?:图\s*\d+|(?:Figure|Fig\.?)\s*\d+)\s*(?:[｜|：:.、]\s*|\s+)',
+        re.IGNORECASE,
+    )
+    while rest:
+        m_dup = dup_prefix_re.match(rest)
+        if not m_dup:
+            break
+        rest = rest[m_dup.end():].strip()
+    return f"图 {fig_num}", rest
 
 
 def inline(text: str) -> str:
@@ -469,6 +517,7 @@ def inline(text: str) -> str:
 
     s = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', render_img_match, s)
 
+    s = _clean_inline_typography(s)
     s = format_scientific_symbols(s)
 
     # Restore protected formula HTML after Markdown emphasis parsing.
@@ -652,14 +701,11 @@ def render(md: str, metadata: dict | None = None, collections_config: str | Path
                 img_src = u if u.startswith(('http://', 'https://', '//')) else ''
                 img_p = f'<p style="text-align:center;margin:22px 0 6px 0;"><img data-src="{img_src}" src="{img_src}" style="max-width:100%;height:auto;display:block;margin:0 auto;border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,0.06);"/></p>'
                 if cap:
-                    m_title = re.match(r'^(图\s*\d+\s*[｜|]\s*[^。.]+?[。.]\s*)(.*)$', cap, re.DOTALL)
-                    if m_title:
-                        title_part = m_title.group(1).strip()
-                        desc_part = m_title.group(2).strip()
-                        cap_inner = (
-                            f'<div style="font-size:14px;font-weight:700;color:#1e293b;line-height:1.55;margin-bottom:6px;">{inline(title_part)}</div>'
-                            f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(desc_part)}</div>'
-                        )
+                    fig_label, fig_body = _normalize_figure_caption(cap)
+                    if fig_label is not None:
+                        cap_inner = f'<div style="font-size:14px;font-weight:700;color:#1e293b;line-height:1.55;margin-bottom:6px;">{inline(fig_label)}</div>'
+                        if fig_body:
+                            cap_inner += f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(fig_body)}</div>'
                     else:
                         cap_inner = f'<div style="font-size:13px;line-height:1.7;color:#475569;text-align:justify;text-justify:inter-ideograph;">{inline(cap)}</div>'
                     cap_p = f'<div style="max-width:100%;margin:0 auto 22px auto;padding:10px 14px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;box-sizing:border-box;">{cap_inner}</div>'
