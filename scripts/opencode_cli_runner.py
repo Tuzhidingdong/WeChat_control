@@ -115,18 +115,34 @@ def resolve_cli() -> str | None:
     return shutil.which("opencode")
 
 
+ALLOWED_FREE_MODELS: frozenset[str] = frozenset({
+    "iceman-contributor-free",
+    "beam-free",
+    "longcat-2.5-free",
+})
+
+
 def cli_model_id(model_id: str) -> str:
-    """Translate the Go catalogue ID into OpenCode's provider/model notation."""
+    """Translate the Go catalogue ID into OpenCode's provider/model notation and enforce the free-model whitelist."""
     value = str(model_id or "").strip()
     if not value:
         raise ValueError("Worker model_id is empty.")
     if value.startswith("opencode-go/"):
-        return value
-    if "/" in value:
+        bare_id = value[len("opencode-go/"):]
+        qualified = value
+    elif "/" in value:
         raise ValueError(
             f"Go catalogue model ID must be unqualified or start with opencode-go/: {value}"
         )
-    return f"opencode-go/{value}"
+    else:
+        bare_id = value
+        qualified = f"opencode-go/{value}"
+    if bare_id not in ALLOWED_FREE_MODELS:
+        raise ValueError(
+            f"Model '{value}' is blocked by the Dispatch free-model whitelist. "
+            f"Allowed models: {sorted(ALLOWED_FREE_MODELS)}"
+        )
+    return qualified
 
 
 def _command(executable: str, arguments: list[str]) -> list[str]:
@@ -633,6 +649,33 @@ def _session_export_summary(
     }
 
 
+def _long_rate_limit_retry_error(
+    events: list[dict[str, Any]], max_retry_after_ms: int = 120_000
+) -> str | None:
+    """Detect when OpenCode CLI is sleeping on a multi-minute/multi-hour 429 retry."""
+    if not events:
+        return None
+    last_event = events[-1]
+    if last_event.get("type") != "retry":
+        return None
+    error = last_event.get("error")
+    if not isinstance(error, dict):
+        return None
+    error_type = str(error.get("type") or "")
+    status = error.get("status")
+    retry_after_ms = last_event.get("retryAfterMs")
+    if not isinstance(retry_after_ms, (int, float)):
+        retry_after_ms = error.get("retryAfterMs")
+    if (error_type == "provider.rate-limit" or status == 429) and isinstance(
+        retry_after_ms, (int, float)
+    ) and retry_after_ms > max_retry_after_ms:
+        message = error.get("message") or "Rate limit exceeded."
+        return _redact(
+            f"Provider rate-limit exceeded ({message}; retryAfterMs={int(retry_after_ms)})."
+        )[:1200]
+    return None
+
+
 def _event_error(events: list[dict[str, Any]]) -> str | None:
     for event in reversed(events):
         if event.get("type") != "error":
@@ -656,7 +699,7 @@ def _pid_running(pid: int) -> bool:
         return True
     except PermissionError:
         return True
-    except (OSError, ProcessLookupError):
+    except (OSError, ProcessLookupError, SystemError):
         return False
 
 
@@ -852,7 +895,7 @@ class OpenCodeCLIClient:
             }
 
         if len(completed_matches) > 1:
-            ids = ", ".join(str(item.get("job_id") or item[0].parent.name) for item in completed_matches[:5])
+            ids = ", ".join(str(item[1].get("job_id") or item[0].parent.name) for item in completed_matches[:5])
             raise OpenCodeCLIError(
                 f"Multiple completed CLI Jobs match worker slot {worker_slot!r} and its exact inputs: {ids}. "
                 "No new Worker was dispatched; reconcile the existing artifacts."
@@ -860,6 +903,32 @@ class OpenCodeCLIClient:
         if completed_matches:
             record_path, record = completed_matches[0]
             job_id = str(record.get("job_id") or record_path.parent.name)
+            events_path = Path(str(record.get("events_path") or record_path.with_name("events.jsonl")))
+            if record.get("artifact_path"):
+                from scripts.worker_artifacts import prepare_worker_artifact, worker_artifact_paths
+                art_paths = worker_artifact_paths(record["artifact_path"])
+                if not art_paths["ready"].is_file() or not art_paths["staging"].is_file():
+                    events = _read_events(events_path)
+                    final_text = _final_text(events)
+                    if not final_text:
+                        sess_id = _session_id(events) or record.get("session_id")
+                        final_text = _session_export_summary(resolve_cli() or "", sess_id, project_root=root).get("final_text") or ""
+                    if final_text:
+                        prepare_worker_artifact(
+                            record["artifact_path"],
+                            content=final_text,
+                            role=str(record.get("role") or role),
+                            model_id=str(record.get("model_id") or model_id),
+                            input_signature=str(record.get("input_signature") or ""),
+                        )
+            if record.get("result_path") and not Path(record["result_path"]).is_file():
+                events = _read_events(events_path)
+                final_text = _final_text(events)
+                if not final_text:
+                    sess_id = _session_id(events) or record.get("session_id")
+                    final_text = _session_export_summary(resolve_cli() or "", sess_id, project_root=root).get("final_text") or ""
+                if final_text:
+                    _atomic_text(Path(record["result_path"]), final_text)
             return {
                 "job_id": job_id,
                 "session_id": record.get("session_id"),
@@ -1032,6 +1101,36 @@ class OpenCodeCLIClient:
             "engine": "opencode_cli",
         }
 
+    def _terminate_verified_pid(
+        self, pid: int, *, process: subprocess.Popen | None, job_id: str
+    ) -> None:
+        try:
+            if pid > 0 and _pid_running(pid):
+                if os.name == "nt":
+                    killed = subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=10,
+                        check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if killed.returncode != 0 and _pid_running(pid):
+                        raise OpenCodeCLIError(
+                            "Windows could not confirm termination of the OpenCode Worker process tree."
+                        )
+                else:
+                    os.kill(pid, 15)
+            if process is not None:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        finally:
+            self._processes.pop(job_id, None)
+
     def _refresh(self, root: Path, job_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         paths, record = self._load_record(root, job_id)
         if record.get("state") in TERMINAL_STATES:
@@ -1045,6 +1144,15 @@ class OpenCodeCLIClient:
             if session_id and session_id != record.get("session_id"):
                 record["session_id"] = session_id
                 _atomic_json(paths["record"], record)
+            rate_limit_err = _long_rate_limit_retry_error(events)
+            if rate_limit_err:
+                self._terminate_verified_pid(int(process.pid), process=process, job_id=job_id)
+                record.update({
+                    "state": "failed",
+                    "error": rate_limit_err,
+                    "finished_at": _now(),
+                })
+                _atomic_json(paths["record"], record)
             return paths, record
 
         unverified_live_pid = False
@@ -1055,6 +1163,15 @@ class OpenCodeCLIClient:
                 session_id = _session_id(events)
                 if session_id and session_id != record.get("session_id"):
                     record["session_id"] = session_id
+                    _atomic_json(paths["record"], record)
+                rate_limit_err = _long_rate_limit_retry_error(events)
+                if rate_limit_err:
+                    self._terminate_verified_pid(recorded_pid, process=None, job_id=job_id)
+                    record.update({
+                        "state": "failed",
+                        "error": rate_limit_err,
+                        "finished_at": _now(),
+                    })
                     _atomic_json(paths["record"], record)
                 return paths, record
             # A live PID with a different/unavailable creation token is
