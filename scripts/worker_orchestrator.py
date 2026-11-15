@@ -1557,7 +1557,8 @@ def _translate_text_asset(
                         next_action = (
                             "targeted_repair"
                             if (
-                                len(candidate_text.strip()) >= 80
+                                pass_num > 1
+                                and len(candidate_text.strip()) >= 80
                                 and outcome.get("remote_state") == "completed"
                                 and repair_count < max_repairs_per_chunk
                                 and total_attempts < max_total_attempts_per_chunk
@@ -1781,8 +1782,22 @@ def _translate_text_asset(
                 f"({item.get('remote_error') or item.get('summary')})"
                 for item in attempt_history
             ) or "No authorized model attempt executed."
+            attempted_models = []
+            for item in attempt_history:
+                mid = item.get("model_id")
+                if mid and mid not in attempted_models:
+                    attempted_models.append(mid)
+            unattempted_models = [
+                c.get("model_id") for c in model_candidates
+                if c.get("model_id") and c.get("model_id") not in attempted_models
+            ]
+            scope_label = (
+                "across all authorized models"
+                if not unattempted_models
+                else f"after attempting {attempted_models} (unattempted={unattempted_models})"
+            )
             raise RuntimeError(
-                f"Translation chunk {chunk_id} failed across all authorized models "
+                f"Translation chunk {chunk_id} failed {scope_label} "
                 f"(recovery_attempts={len(attempt_history)}, repairs_attempted={repair_count}, diagnostics={chunk_diag_dir}): {attempt_summaries}"
             )
         new_records.append(success_record)
