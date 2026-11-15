@@ -481,20 +481,61 @@ class AutonomousControllerTests(unittest.TestCase):
         )
 
     def test_wechat_session_preflight_checks_every_account_profile(self):
+        import sys
+        import types
         from unittest.mock import patch
         from scripts.run_autonomous import _preflight_wechat_sessions
 
         opened = []
 
-        class FakeSession:
-            def __init__(self, account_key):
-                self.account_key = account_key
-            def disconnect(self):
-                opened.append(("disconnect", self.account_key))
+        class Locator:
+            def __init__(self, value):
+                self.value = value
+            def count(self):
+                return 1
+            def is_visible(self):
+                return True
+            def evaluate(self, _script):
+                return self.value
 
-        def open_account_session(account_key, **kwargs):
-            opened.append(("open", account_key, kwargs.get("require_unique_lock")))
-            return FakeSession(account_key)
+        class Page:
+            def __init__(self, account_name):
+                self.account_name = account_name
+                self.url = "https://mp.weixin.qq.com/cgi-bin/home?token=123456"
+            def goto(self, *_args, **_kwargs):
+                pass
+            def wait_for_timeout(self, *_args):
+                pass
+            def locator(self, _selector):
+                return Locator(self.account_name)
+
+        class Context:
+            def __init__(self, account_name):
+                self.pages = [Page(account_name)]
+            def close(self):
+                pass
+
+        def start_context(_playwright, profile, headless):
+            opened.append((str(profile), headless))
+            account_name = "国科低碳视界" if Path(profile).name == "a" else "成核生长"
+            return Context(account_name)
+
+        fake_browser_control = types.ModuleType("scripts.browser_control")
+        fake_browser_control._start_context = start_context
+        fake_browser_control.page_probe = lambda _page: {
+            "url": "https://mp.weixin.qq.com/cgi-bin/home?token=123456",
+            "bodyText": "公众号后台",
+        }
+        fake_browser_control._read_configured_account_identity = (
+            lambda page, _selector: (page.account_name, None)
+        )
+        fake_browser_control.read_account_identity_with_fallback = (
+            lambda page, _selector: (page.account_name, None, "[data-account-name]")
+        )
+        fake_browser_control.classify_auth_state = lambda _snapshot, expected_account, observed_account: (
+            ("authenticated", "configured_account_identity_match")
+            if expected_account == observed_account else ("unknown", "account_identity_mismatch")
+        )
 
         with tempfile.TemporaryDirectory() as config_temp:
             config_path = Path(config_temp) / "config"
@@ -502,37 +543,101 @@ class AutonomousControllerTests(unittest.TestCase):
             (config_path / "browser.json").write_text(json.dumps({
                 "selectors": {"account_name": "[data-account-name]"}
             }), encoding="utf-8")
+
+            class Runtime:
+                pass
+
+            class Manager:
+                def __enter__(self):
+                    return Runtime()
+                def __exit__(self, *_args):
+                    return False
+
+            fake_sync = types.ModuleType("playwright.sync_api")
+            fake_sync.sync_playwright = lambda: Manager()
+            fake_package = types.ModuleType("playwright")
+            fake_package.__path__ = []
+
             with patch("scripts.run_autonomous.ROOT", Path(config_temp)), \
-                 patch("scripts.edge_cdp.open_account_session", side_effect=open_account_session), \
-                 patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
-                 patch("scripts.edge_cdp.load_browser_config", return_value={"selectors": {"account_name": "[data-account-name]"}}):
+                 patch.dict(sys.modules, {
+                     "playwright": fake_package,
+                     "playwright.sync_api": fake_sync,
+                     "scripts.browser_control": fake_browser_control,
+                 }):
                 statuses = _preflight_wechat_sessions({
-                    "guoke_lowcarbon": {"label": "??????", "profile_dir": "/profiles/a"},
-                    "research_subscription": {"label": "????", "profile_dir": "/profiles/b"},
+                    "guoke_lowcarbon": {"label": "国科低碳视界", "profile_dir": str(Path(config_temp) / "a")},
+                    "research_subscription": {"label": "成核生长", "profile_dir": str(Path(config_temp) / "b")},
                 })
 
         self.assertEqual(statuses, {
             "guoke_lowcarbon": "SESSION_READY_ACCOUNT_VERIFIED",
             "research_subscription": "SESSION_READY_ACCOUNT_VERIFIED",
         })
-        self.assertEqual([x[1] for x in opened if x[0] == "open"], ["guoke_lowcarbon", "research_subscription"])
-        self.assertTrue(all(x[2] is True for x in opened if x[0] == "open"))
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(all(headless is True for _, headless in opened))
 
-
-    def test_browser_preflight_checks_edge_cdp_endpoint(self):
+    def test_browser_preflight_checks_headless_msedge_without_cdp(self):
+        import sys
+        import types
         from unittest.mock import patch
         from scripts.run_autonomous import _preflight_browser_runtime
 
-        with patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
-             patch("scripts.edge_cdp.load_browser_config", return_value={}), \
-             patch("scripts.edge_cdp.check_cdp_endpoint", return_value={
-                 "available": True, "endpoint": "http://127.0.0.1:9222",
-                 "browser": "Edg/Test", "websocket_debugger_url_present": True,
-             }):
+        launched = []
+
+        class FakeBrowser:
+            version = "130.0.0.0"
+            def close(self):
+                launched.append("closed")
+
+        class FakeChromium:
+            def launch(self, **kwargs):
+                launched.append(kwargs)
+                return FakeBrowser()
+
+        class Manager:
+            def __enter__(self):
+                obj = types.SimpleNamespace(chromium=FakeChromium())
+                return obj
+            def __exit__(self, *_args):
+                return False
+
+        fake_sync = types.ModuleType("playwright.sync_api")
+        fake_sync.sync_playwright = lambda: Manager()
+        fake_package = types.ModuleType("playwright")
+        fake_package.__path__ = []
+
+        with patch.dict(sys.modules, {
+            "playwright": fake_package,
+            "playwright.sync_api": fake_sync,
+        }):
             runtime = _preflight_browser_runtime()
-        self.assertEqual(runtime["endpoint"], "http://127.0.0.1:9222")
+
         self.assertTrue(runtime["available"])
-        self.assertEqual(runtime["connection_mode"], "edge_cdp_existing_browser")
+        self.assertTrue(runtime["headless"])
+        self.assertEqual(runtime["channel"], "msedge")
+        self.assertEqual(runtime["connection_mode"], "headless_persistent_profile")
+        self.assertEqual(launched[0]["channel"], "msedge")
+        self.assertEqual(launched[0]["headless"], True)
+
+    def test_skip_collections_does_not_force_api_draft_mode(self):
+        import sys
+        from unittest.mock import patch
+        from scripts import run_autonomous
+
+        captured = {}
+
+        def fake_preflight_only(*, skip_collections: bool = False, use_api_draft: bool = False):
+            captured["skip_collections"] = skip_collections
+            captured["use_api_draft"] = use_api_draft
+            return 0
+
+        with patch.object(sys, "argv", ["run_autonomous.py", "--preflight-only", "--skip-collections"]), \
+             patch("scripts.run_autonomous._run_preflight_only", side_effect=fake_preflight_only):
+            code = run_autonomous.main()
+
+        self.assertEqual(code, 0)
+        self.assertTrue(captured["skip_collections"])
+        self.assertFalse(captured["use_api_draft"])
 
 
     def test_controller_lease_is_global_and_blocks_a_second_run(self):
@@ -660,6 +765,152 @@ class AutonomousControllerTests(unittest.TestCase):
         self.assertNotIn("abc123", safe["url"])
         self.assertEqual(safe["usage"]["input_tokens"], 123)
         self.assertEqual(safe["usage"]["output_tokens"], 45)
+
+    def test_summarize_worker_usage_and_recovery_aggregates_run_scoped_data(self):
+        from scripts.run_autonomous import _summarize_worker_usage_and_recovery
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline_dir = root / "data" / "daily_runs" / "2026-11-14" / "guoke_lowcarbon" / "run-1"
+            paper_dir = root / "data" / "literature_cache" / "paper-1"
+            sections_dir = paper_dir / "translation" / "sections"
+            sections_dir.mkdir(parents=True)
+            pipeline_dir.mkdir(parents=True)
+
+            (pipeline_dir / "source_context.json").write_text(
+                json.dumps({"paper_dir": str(paper_dir)}), encoding="utf-8"
+            )
+            (sections_dir / "chunks_manifest.json").write_text(json.dumps({
+                "asset_name": "body",
+                "chunks": [{
+                    "chunk_id": "body_0001_abc",
+                    "state": "complete",
+                    "model_id": "beam-free",
+                    "job_id": "job-t-2",
+                    "recovery_count": 1,
+                    "repair_count": 1,
+                    "attempts_history": [{
+                        "model_id": "iceman-free",
+                        "job_id": "job-t-1",
+                        "attempt_kind": "initial",
+                        "remote_state": "completed",
+                        "reason_code": "NUMERIC_MISMATCH",
+                        "next_action": "targeted_repair",
+                    }],
+                }],
+            }), encoding="utf-8")
+            (pipeline_dir / "worker_summary.json").write_text(json.dumps({
+                "translation": {"job_id": "job-tr-rev", "recovery_count": 1},
+                "slots": [{"job_id": "job-w-1", "recovery_count": 1}],
+                "reviewer": {"job_id": "job-rev-1", "recovery_count": 0},
+            }), encoding="utf-8")
+
+            usage_dir = root / "data" / "runtime" / "opencode"
+            usage_dir.mkdir(parents=True)
+            (usage_dir / "model_usage.jsonl").write_text("\n".join([
+                json.dumps({
+                    "role": "translator", "model_id": "iceman-free", "job_id": "job-t-1",
+                    "state": "completed_numeric_mismatch", "duration_seconds": 12.0,
+                    "usage": {"input_tokens": 500, "output_tokens": 100},
+                    "timestamp": "2026-11-14T10:00:05+08:00",
+                }),
+                json.dumps({
+                    "role": "translator", "model_id": "beam-free", "job_id": "job-t-2",
+                    "state": "completed", "duration_seconds": 15.0,
+                    "usage": {"input_tokens": 600, "output_tokens": 150},
+                    "timestamp": "2026-11-14T10:00:25+08:00",
+                }),
+                json.dumps({
+                    "role": "writer", "model_id": "beam-free", "job_id": "job-w-1",
+                    "state": "completed", "duration_seconds": 30.0,
+                    "usage": {"input_tokens": 1000, "output_tokens": 400},
+                    "timestamp": "2026-11-14T10:01:00+08:00",
+                }),
+                # Unrelated job from another run must be excluded
+                json.dumps({
+                    "role": "translator", "model_id": "other-free", "job_id": "job-unrelated",
+                    "state": "completed", "duration_seconds": 99.0,
+                    "usage": {"input_tokens": 99999, "output_tokens": 99999},
+                    "timestamp": "2026-11-14T10:00:30+08:00",
+                }),
+            ]) + "\n", encoding="utf-8")
+
+            usage_sum, rec_sum = _summarize_worker_usage_and_recovery(
+                [pipeline_dir],
+                [],
+                created_at="2026-11-14T10:00:00+08:00",
+                finished_at="2026-11-14T10:02:00+08:00",
+                project_root=root,
+            )
+            self.assertEqual(usage_sum["total_calls"], 3)
+            self.assertEqual(usage_sum["completed_calls"], 2)
+            self.assertEqual(usage_sum["failed_or_recovered_calls"], 1)
+            self.assertEqual(usage_sum["total_input_tokens"], 2100)
+            self.assertEqual(usage_sum["total_output_tokens"], 650)
+            self.assertEqual(rec_sum["translation_recoveries"], 1)
+            self.assertEqual(rec_sum["writer_recoveries"], 1)
+            self.assertEqual(rec_sum["total_recoveries"], 2)
+            self.assertEqual(len(rec_sum["chunk_events"]), 1)
+            self.assertEqual(rec_sum["chunk_events"][0]["chunk_id"], "body_0001_abc")
+
+    def test_safe_payload_preserves_worker_authorization(self):
+        payload = {
+            "worker_authorization": {
+                "catalog_source": "live",
+                "authorized_models": {"translator": ["iceman-contributor-free"], "writer": ["beam-free"]},
+            },
+            "access_token": "secret-token",
+        }
+        safe = _safe_payload(payload)
+        self.assertNotIn("access_token", safe)
+        self.assertIn("worker_authorization", safe)
+        self.assertEqual(
+            safe["worker_authorization"]["authorized_models"]["translator"],
+            ["iceman-contributor-free"],
+        )
+
+    def test_two_account_isolation_allows_second_account_when_first_fails(self):
+        import os
+        from unittest.mock import patch
+        from scripts import run_autonomous
+
+        called_accounts = []
+
+        def fake_run_daily_pipeline(**kwargs):
+            acc = kwargs["account_name"]
+            called_accounts.append(acc)
+            if acc == "guoke_lowcarbon":
+                raise RuntimeError("Simulated translation failure for account 1")
+            return {
+                "success": True,
+                "appmsgid": "100000999",
+                "articles_count": 4,
+                "titles": ["t1", "t2", "t3", "t4"],
+                "delivery_state": "DRAFT_CREATED_COLLECTION_SKIPPED",
+                "collection_state": "COLLECTION_SKIPPED",
+                "draft_readback_verification": {"verified": True, "matched_title_count": 4},
+            }
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            daily_root = root / "daily_runs"
+            controller_root = root / "autonomous_runs"
+            with patch.dict(os.environ, {"WECHAT_ACCOUNT_PACE_SECONDS": "0"}), \
+                 patch("scripts.run_autonomous._controller_root", return_value=controller_root), \
+                 patch("scripts.run_autonomous._pipeline_run_dir", side_effect=lambda acc, pid: daily_root / acc / pid), \
+                 patch("scripts.run_autonomous._preflight", return_value={"wechat_sessions": {}, "model_order": {"translator": ["m1"], "writer": ["m1"], "reviewer": ["m1"]}}), \
+                 patch("scripts.run_autonomous._monitor_worker_jobs", return_value=[]), \
+                 patch("scripts.run_autonomous._summarize_worker_usage_and_recovery", return_value=({}, {})), \
+                 patch("scripts.run_daily_draft.run_daily_pipeline", side_effect=fake_run_daily_pipeline):
+                exit_code = run_autonomous.run_controller(reconcile_seconds=0, skip_collections=True)
+
+            self.assertEqual(exit_code, 2)
+            self.assertEqual(called_accounts, ["guoke_lowcarbon", "research_subscription"])
+            manifests = list(controller_root.rglob("controller_manifest.json"))
+            self.assertEqual(len(manifests), 1)
+            manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+            self.assertEqual(manifest["accounts"]["guoke_lowcarbon"]["status"], "RECOVERY_REQUIRED")
+            self.assertEqual(manifest["accounts"]["research_subscription"]["status"], "COMPLETED")
 
 
 if __name__ == "__main__":

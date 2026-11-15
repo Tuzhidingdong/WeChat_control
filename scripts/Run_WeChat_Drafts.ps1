@@ -1,9 +1,13 @@
 param(
     [ValidateSet("manual", "scheduled", "preflight", "collect")]
-    [string]$Mode = "manual"
+    [string]$Mode = "manual",
+    [switch]$SkipCollections
 )
 
 $ErrorActionPreference = "Stop"
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $LogRoot = Join-Path $RepoRoot "logs\launcher"
 $RuntimeConfig = Join-Path $RepoRoot "config\windows_runtime.json"
@@ -48,10 +52,30 @@ try {
             $env:OPENCODE_CLI_PATH = $OpenCode
         }
 
+        $ErrorActionPreference = "Continue"
         if ($Mode -eq "preflight") {
-            & $Python -X utf8 (Join-Path $PSScriptRoot "run_autonomous.py") --preflight-only
+            $StartTime = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss zzz")
+            $ColText = if ($SkipCollections) { "是 (--skip-collections)" } else { "否 (含原生合集检查)" }
+            Write-Host "============================================================"
+            Write-Host "任务名称: WeChat 双账号正式运行前置检查 (Preflight)"
+            Write-Host "启动时间: $StartTime"
+            Write-Host "运行模式: preflight (Headless Edge 会话检查 | 跳过合集: $ColText)"
+            Write-Host "============================================================"
+            Write-Host "[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：开始执行..."
+            $pfArgs = @("--preflight-only")
+            if ($SkipCollections) { $pfArgs += "--skip-collections" }
+            & $Python -X utf8 (Join-Path $PSScriptRoot "run_autonomous.py") @pfArgs
+            $Code = $LASTEXITCODE
+            if ($null -eq $Code) { $Code = 2 }
+            $LauncherPath = Join-Path $PSScriptRoot "windows_launcher.py"
+            if (Test-Path -LiteralPath $LauncherPath -PathType Leaf) {
+                & $Python -X utf8 $LauncherPath --print-preflight-summary
+            }
+            exit [int]$Code
         } else {
-            & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") --mode $Mode
+            $launchArgs = @("--mode", $Mode)
+            if ($SkipCollections) { $launchArgs += "--skip-collections" }
+            & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") @launchArgs
         }
     }
     $Code = $LASTEXITCODE
@@ -60,8 +84,21 @@ try {
 }
 catch {
     $Message = "[Bootstrap] " + $_.Exception.Message
+    $Timestamp = Get-Date -Format o
     $Path = Join-Path $LogRoot "bootstrap-error.txt"
-    Add-Content -LiteralPath $Path -Value ("[{0}] {1}" -f (Get-Date -Format o), $Message) -Encoding UTF8
+    $LatestErr = Join-Path $LogRoot "latest_error.txt"
+    Add-Content -LiteralPath $Path -Value ("[{0}] {1}" -f $Timestamp, $Message) -Encoding UTF8
+    Set-Content -LiteralPath $LatestErr -Value (
+        @(
+            "WECHAT DRAFT AUTOMATION FAILED",
+            "Mode: $Mode",
+            "Started: $Timestamp",
+            "Exit code: 2",
+            "Failed stage: 阶段 1/8：环境检查 (Bootstrap)",
+            "Error: $Message",
+            "Bootstrap log: $Path"
+        ) -join "`r`n"
+    ) -Encoding UTF8
     Write-Host $Message -ForegroundColor Red
     exit 2
 }

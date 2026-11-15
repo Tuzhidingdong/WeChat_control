@@ -27,7 +27,11 @@ except ImportError:
     from wechat_api import WeChatError, load_account
     from profile_card import extract_native_profile_card
 
-AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "安全验证", "登录后继续")
+AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "安全验证", "登录后继续")
+# A bare "微信扫码" also appears on the authenticated dashboard
+# ("微信扫码查看你的创作回顾"), so it is not login evidence by itself.
+AUTH_MARKERS_WEAK = ("微信扫码",)
+LOGIN_PAGE_PATH_SUFFIXES = ("/cgi-bin/loginpage", "/cgi-bin/login")
 KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱", "我知道了", "插入话题卡片")
 DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
 LOCAL_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
@@ -99,7 +103,7 @@ def classify_auth_state(
     body = normalize_text(str(snapshot.get("bodyText") or ""))
     searchable = (body + " " + path).casefold()
 
-    if path.endswith("/cgi-bin/loginpage") or any(
+    if path.endswith(LOGIN_PAGE_PATH_SUFFIXES) or any(
         marker.casefold() in searchable for marker in AUTH_MARKERS
     ):
         return "login_required", "login_or_verification_marker"
@@ -155,6 +159,42 @@ def _read_configured_account_identity(page, selector: str) -> tuple[str | None, 
         return None, "account_name_selector_invalid_or_unreadable"
 
 
+DEFAULT_ACCOUNT_IDENTITY_SELECTORS = (
+    ".weui-desktop-account__info",
+    ".weui-desktop-account__nickname",
+    ".acount_box-nickname",
+    ".appmsg_account_name",
+)
+
+
+def read_account_identity_with_fallback(
+    page,
+    configured_selector: str,
+    fallback_selectors: tuple[str, ...] = DEFAULT_ACCOUNT_IDENTITY_SELECTORS,
+) -> tuple[str | None, str | None, str | None]:
+    """Read the account identity from the configured selector, then known WeChat fallbacks.
+
+    Returns (observed_name, error, matched_selector). WeChat has renamed the
+    home-page account element over time; a stale configured selector must not
+    block a valid session, but an identity read still has to come from exactly
+    one visible element.
+    """
+    candidates: list[str] = []
+    if isinstance(configured_selector, str) and configured_selector.strip():
+        candidates.append(configured_selector)
+    for selector in fallback_selectors:
+        if selector and selector not in candidates:
+            candidates.append(selector)
+    last_error = "account_name_selector_not_configured"
+    for selector in candidates:
+        observed, error = _read_configured_account_identity(page, selector)
+        if observed:
+            return observed, None, selector
+        if error:
+            last_error = error
+    return None, last_error, None
+
+
 def _redact_auth_text(value: str, limit: int = 1600) -> str:
     """Redact token-like values before diagnostic text is emitted."""
     return re.sub(
@@ -202,6 +242,15 @@ def safe_modal_guard(page) -> list[dict]:
         except Exception:
             results.append({"action": "known_notice_click_failed", "text": text})
     return results
+
+
+def _start_context(playwright, profile: Path, headless: bool):
+    profile.mkdir(parents=True, exist_ok=True)
+    return playwright.chromium.launch_persistent_context(
+        str(profile), channel='msedge', headless=headless,
+        args=["--no-first-run", "--disable-background-networking"],
+        viewport={"width": 1440, "height": 1000},
+    )
 
 
 def _load_browser_config(browser_config_path: Path | None) -> dict:
@@ -496,64 +545,17 @@ def _guard_navigation(page, selectors: dict) -> None:
     assert_editor_empty(state)
 
 
-def _edge_session_error_result(exc: Exception, account_key: str, endpoint: str | None = None) -> tuple[int, dict]:
-    """Map CDP/selection failures to explicit, user-actionable status results."""
+def _human_fallback(pw, context, page, profile: Path, no_interactive: bool):
+    """Never convert an ordinary headless task into an implicit login window."""
+    del pw, profile, no_interactive
+    snapshot = page_probe(page)
+    if not needs_human(snapshot):
+        return context, page, False
     try:
-        from .edge_cdp import (
-            EdgeCDPAccountIdentityUnverified,
-            EdgeCDPAccountTabNotFound,
-            EdgeCDPConcurrentOperation,
-            EdgeCDPEndpointUnavailable,
-            EdgeCDPUnsavedContent,
-        )
-    except ImportError:
-        from edge_cdp import (
-            EdgeCDPAccountIdentityUnverified,
-            EdgeCDPAccountTabNotFound,
-            EdgeCDPConcurrentOperation,
-            EdgeCDPEndpointUnavailable,
-            EdgeCDPUnsavedContent,
-        )
-    if isinstance(exc, EdgeCDPEndpointUnavailable):
-        return 3, {
-            "status": "edge_cdp_unavailable",
-            "account": account_key,
-            "endpoint": endpoint,
-            "error": str(exc)[:500],
-            "action": str(exc)[:500],
-        }
-    if isinstance(exc, EdgeCDPAccountTabNotFound):
-        return 3, {
-            "status": "wechat_tab_not_found",
-            "account": account_key,
-            "error": str(exc)[:500],
-            "action": str(exc)[:500],
-        }
-    if isinstance(exc, EdgeCDPAccountIdentityUnverified):
-        return 3, {
-            "status": "session_state_unknown",
-            "auth_state": "unknown",
-            "account": account_key,
-            "error": str(exc)[:500],
-            "action": str(exc)[:500],
-        }
-    if isinstance(exc, EdgeCDPConcurrentOperation):
-        return 3, {
-            "status": "concurrent_operation_blocked",
-            "account": account_key,
-            "error": str(exc)[:500],
-        }
-    if isinstance(exc, EdgeCDPUnsavedContent):
-        return 3, {
-            "status": "unsaved_content_blocked",
-            "account": account_key,
-            "error": str(exc)[:500],
-        }
-    return 2, {
-        "status": "browser_error",
-        "account": account_key,
-        "error": _redact_auth_text(str(exc), 500),
-    }
+        context.close()
+    except Exception:
+        pass
+    return None, None, True
 
 
 def run_status(
@@ -563,22 +565,9 @@ def run_status(
     no_interactive: bool = False,
     browser_config: Path | None = None,
 ) -> int:
-    """Read-only status check against the user's already-running Edge (CDP).
-
-    This command never launches a browser/profile, never opens QR/login windows,
-    and only disconnects from Edge on exit.
-    """
-    del force_headed, no_interactive  # No headed fallback or interactive login in CDP mode.
-    try:
-        from .edge_cdp import load_browser_config, open_account_session, resolve_cdp_endpoint
-    except ImportError:
-        from edge_cdp import load_browser_config, open_account_session, resolve_cdp_endpoint
-
-    endpoint = None
     try:
         account = load_account(account_key, accounts_config)
-        browser_cfg = load_browser_config(browser_config)
-        endpoint = resolve_cdp_endpoint(browser_cfg)
+        browser_cfg = _load_browser_config(browser_config)
     except (WeChatError, ValueError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({
             "status": "configuration_error",
@@ -588,89 +577,197 @@ def run_status(
         }, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
 
-    session = None
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    selectors = browser_cfg.get("selectors", {})
+    if not isinstance(selectors, dict):
+        selectors = {}
+    account_selector = selectors.get("account_name", "")
+    expected_account = str(account.get("display_name") or "")
+
     try:
-        # Do not take a long-lived lock for a read-only status probe; concurrent
-        # status checks are harmless, while draft/assignment operations lock.
-        session = open_account_session(
-            account_key,
-            accounts_config=accounts_config,
-            browser_config_path=browser_config,
-            endpoint=endpoint,
-            require_unique_lock=False,
-        )
-        page = session.page
-        snapshot = page_probe(page)
-        print(json.dumps({
-            "status": "session_ready",
-            "auth_state": "authenticated",
-            "account_identity_verified": True,
-            "account": account_key,
-            "connection_mode": "edge_cdp_existing_browser",
-            "endpoint": session.endpoint,
-            "page": safe_auth_snapshot(snapshot),
-            "note": "Connected to the running Edge instance and verified the configured WeChat account on an existing tab. No browser/profile was launched and no page was closed.",
-        }, ensure_ascii=False, indent=2))
-        return 0
-    except Exception as exc:
-        code, payload = _edge_session_error_result(exc, account_key, endpoint)
-        stream = sys.stderr if code != 0 and payload.get("status") != "session_ready" else sys.stdout
-        print(json.dumps(payload, ensure_ascii=False, indent=2), file=stream)
-        return code
-    finally:
-        if session is not None:
-            session.disconnect()
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
+
+    with sync_playwright() as pw:
+        context = None
+        try:
+            context = _start_context(pw, profile, headless=not force_headed)
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            used_headed_fallback = False
+            snapshot = page_probe(page)
+
+            if needs_human(snapshot):
+                if not force_headed:
+                    context, page, blocked = _human_fallback(
+                        pw, context, page, profile, no_interactive
+                    )
+                    used_headed_fallback = True
+                    if blocked:
+                        print(json.dumps({
+                            "status": "human_verification_required",
+                            "account": account_key,
+                            "profile": str(profile),
+                            "auth_state": "login_required",
+                            "page": safe_auth_snapshot(snapshot),
+                            "action": "SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization.",
+                        }, ensure_ascii=False, indent=2))
+                        return 3
+                elif no_interactive or not sys.stdin.isatty():
+                    print(json.dumps({
+                        "status": "human_verification_required",
+                        "account": account_key,
+                        "profile": str(profile),
+                        "auth_state": "login_required",
+                        "page": safe_auth_snapshot(snapshot),
+                        "action": "SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization.",
+                    }, ensure_ascii=False, indent=2))
+                    return 3
+                else:
+                    input("Complete QR/2FA verification in the visible browser, then press Enter...")
+                    page.reload(wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(1000)
+
+            snapshot = page_probe(page)
+            if needs_human(snapshot):
+                print(json.dumps({
+                    "status": "human_verification_required",
+                    "account": account_key,
+                    "profile": str(profile),
+                    "auth_state": "login_required",
+                    "page": safe_auth_snapshot(snapshot),
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            observed_account, identity_problem, _matched = read_account_identity_with_fallback(
+                page, account_selector
+            )
+            auth_state, reason = classify_auth_state(
+                snapshot, expected_account, observed_account
+            )
+            if auth_state != "authenticated":
+                print(json.dumps({
+                    "status": "session_state_unknown",
+                    "account": account_key,
+                    "profile": str(profile),
+                    "auth_state": "unknown",
+                    "reason": identity_problem or reason,
+                    "account_identity_verified": False,
+                    "page": safe_auth_snapshot(snapshot),
+                    "action": "Do not use this session for draft work. Configure selectors.account_name from the actual authenticated WeChat dashboard and rerun the read-only status check.",
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            modals = safe_modal_guard(page)
+            verified_snapshot = page_probe(page)
+            verified_name, identity_problem, _matched = read_account_identity_with_fallback(
+                page, account_selector
+            )
+            final_state, final_reason = classify_auth_state(
+                verified_snapshot, expected_account, verified_name
+            )
+            if final_state != "authenticated":
+                print(json.dumps({
+                    "status": "session_state_unknown",
+                    "account": account_key,
+                    "profile": str(profile),
+                    "auth_state": "unknown",
+                    "reason": identity_problem or final_reason,
+                    "account_identity_verified": False,
+                    "page": safe_auth_snapshot(verified_snapshot),
+                    "modal_guard": [{"action": item.get("action"), "text": _redact_auth_text(item.get("text", ""), 160)} for item in modals],
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            print(json.dumps({
+                "status": "session_ready",
+                "auth_state": "authenticated",
+                "account_identity_verified": True,
+                "account": account_key,
+                "profile": str(profile),
+                "headless": not (force_headed or used_headed_fallback),
+                "headed_requested": force_headed,
+                "headed_fallback": used_headed_fallback,
+                "page": safe_auth_snapshot(verified_snapshot),
+                "modal_guard": modals,
+                "note": "Session and configured account identity verified; no article edit or publication was performed.",
+            }, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            print(json.dumps({
+                "status": "browser_error",
+                "account": account_key,
+                "profile": str(profile),
+                "error": _redact_auth_text(str(exc), 500),
+            }, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    pass
 
 
 def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_config: Path,
                        headed: bool = False, no_interactive: bool = False) -> int:
-    """Read-only editor inspection on the user's running Edge via CDP."""
-    del headed, no_interactive
+    cfg = read_json(browser_config, default={})
     try:
-        from .edge_cdp import ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint
+        account = load_account(account_key, accounts_config)
+    except WeChatError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    try:
+        from playwright.sync_api import sync_playwright
     except ImportError:
-        from edge_cdp import ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint
-
-    endpoint = None
-    session = None
-    try:
-        cfg = load_browser_config(browser_config)
-        selectors = cfg.get("selectors", {}) if isinstance(cfg, dict) else {}
-        endpoint = resolve_cdp_endpoint(cfg)
-        session = open_account_session(
-            account_key,
-            accounts_config=accounts_config,
-            browser_config_path=browser_config,
-            endpoint=endpoint,
-            require_unique_lock=False,
-        )
-        page = session.page
-        inspection_target = validate_editor_url(cfg["editor_url"]) if cfg.get("editor_url") else "https://mp.weixin.qq.com/"
-        current_url = str(getattr(page, "url", "") or "")
-        if inspection_target not in current_url:
-            ensure_page_safe_for_navigation(page, selectors if isinstance(selectors, dict) else {})
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
+    with sync_playwright() as pw:
+        context = None
+        try:
+            context = _start_context(pw, profile, headless=not headed)
+            page = context.pages[0] if context.pages else context.new_page()
+            inspection_target = validate_editor_url(cfg["editor_url"]) if cfg.get("editor_url") else "https://mp.weixin.qq.com/"
             page.goto(inspection_target, wait_until="domcontentloaded", timeout=45000)
-            page.wait_for_timeout(1200)
-        report = inspect_editor_page(page)
-        report["status"] = "editor_inspection_only"
-        report["connection_mode"] = "edge_cdp_existing_browser"
-        report["endpoint"] = session.endpoint
-        report["instruction"] = (
-            "Connected to the running Edge instance and inspected the existing verified tab. "
-            "Select exact selectors from candidates and save them in the local browser config; "
-            "no content was changed and no browser/tab was closed."
-        )
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0
-    except Exception as exc:
-        code, payload = _edge_session_error_result(exc, account_key, endpoint)
-        if payload.get("status") == "browser_error":
-            payload = {"status": "inspect_failed", "error": str(exc)[:400], "account": account_key}
-        print(json.dumps(payload, ensure_ascii=False, indent=2), file=sys.stderr)
-        return code
-    finally:
-        if session is not None:
-            session.disconnect()
+            page.wait_for_timeout(1500)
+            if needs_human(page_probe(page)):
+                if not headed:
+                    context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    if blocked:
+                        print(json.dumps({"status":"human_verification_required","profile":str(profile),"action":"SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization."},ensure_ascii=False,indent=2))
+                        return 3
+                elif no_interactive or not sys.stdin.isatty():
+                    print(json.dumps({"status":"human_verification_required","profile":str(profile),
+                                      "action":"complete verification in a headed interactive session"},ensure_ascii=False,indent=2))
+                    return 3
+                else:
+                    input("Complete QR/2FA verification in the visible browser, then press Enter...")
+                    page.reload(wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(1000)
+            target = validate_editor_url(cfg["editor_url"]) if cfg.get("editor_url") else None
+            if target and target not in page.url:
+                page.goto(target, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(800)
+            report = inspect_editor_page(page)
+            report["status"] = "editor_inspection_only"
+            report["instruction"] = "Select exact selectors from candidates and save them in the local browser config; no content was changed."
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            print(json.dumps({"status":"inspect_failed","error":str(exc)[:400]},ensure_ascii=False,indent=2),file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try: context.close()
+                except Exception: pass
 
 
 def browser_draft_attempt_path(account_key: str, title: str, article_html: str) -> Path:
@@ -704,20 +801,8 @@ def write_browser_draft_attempt(path: Path, status: str, account_key: str,
 
 def run_draft(account_key: str, accounts_config: Path | None, browser_config: Path,
               article_path: Path, metadata_path: Path, no_interactive: bool = False) -> int:
-    """Create a draft in the user's running Edge via CDP. Draft-save only, never publish."""
-    del no_interactive
-    try:
-        from .edge_cdp import (
-            ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint,
-        )
-    except ImportError:
-        from edge_cdp import (
-            ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint,
-        )
-
-    endpoint = None
-    cfg = load_browser_config(browser_config)
-    selectors = cfg.get("selectors", {}) if isinstance(cfg, dict) else {}
+    cfg = read_json(browser_config, default={})
+    selectors = cfg.get("selectors", {})
     required = ("account_name", "title", "body", "save_draft")
     missing = [key for key in required if not selectors.get(key)]
     save_markers = cfg.get("save_success_markers")
@@ -729,7 +814,6 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                          ensure_ascii=False,indent=2),file=sys.stderr)
         return 2
     try:
-        endpoint = resolve_cdp_endpoint(cfg)
         account = load_account(account_key, accounts_config)
         metadata = read_json(metadata_path)
         article_html = article_path.read_text(encoding="utf-8")
@@ -765,185 +849,184 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
     except (OSError, ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-
-    session = None
-    page = None
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
+    context = None
+    used_headed_fallback = False
     editing_started = False
     save_attempt_started = False
-    stage = "connect_existing_edge"
+    stage = "launch"
     try:
-        session = open_account_session(
-            account_key,
-            accounts_config=accounts_config,
-            browser_config_path=browser_config,
-            endpoint=endpoint,
-            require_unique_lock=True,
-        )
-        page = session.page
-        context = session.context
-        stage = "open_editor"
-        target_editor_url = cfg["editor_url"]
-        if target_editor_url not in str(getattr(page, "url", "") or ""):
-            ensure_page_safe_for_navigation(page, selectors)
-            page.goto(target_editor_url, wait_until="domcontentloaded", timeout=45000)
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
+    with sync_playwright() as pw:
+        try:
+            context = _start_context(pw, profile, headless=True)
+            page = context.pages[0] if context.pages else context.new_page()
+            stage = "open_editor"
+            _guard_navigation(page, selectors)
+            page.goto(cfg["editor_url"], wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1200)
-        if needs_human(page_probe(page)):
-            raise RuntimeError(
-                "The selected WeChat tab requires login or verification. "
-                "No QR/login window was opened; complete login manually in the running Edge and retry."
-            )
-        stage = "modal_guard"
-        modal_result = safe_modal_guard(page)
-        if any(item["action"] != "dismissed_known_notice" for item in modal_result):
-            raise RuntimeError(f"Modal state is not safely cleared; no editor action is allowed: {modal_result}")
-        state = _query_summary(page, selectors)
-        if ((state.get("account_name") or {}).get("count") != 1 or
-                (state.get("account_name") or {}).get("visible") != 1):
-            raise RuntimeError("Configured account_name selector must match exactly one visible account identity")
-        verify_account_identity(str(account.get("display_name", "")),
-                                str((state.get("account_name") or {}).get("value") or ""))
-        if (state.get("form_title") or {}).get("count") != 1 or (state.get("body") or {}).get("count") != 1:
-            raise RuntimeError("Configured title/body selectors are not unique on the editor page")
-        assert_editor_empty(state)
-        write_browser_draft_attempt(ledger_path, "editing_started", account_key, title, article_html,
-                                    "The existing Edge editor passed identity and empty-state checks; content entry is beginning")
-        editing_started = True
-        breaker = CircuitBreaker()
-        stage = "fill_title"
-        title_locator = _is_selector_unique_visible(page, selectors["title"], "title")
-        breaker.run(stage, selectors["title"], lambda: title_locator.click(timeout=5000))
-        assert_focus(page, selectors["title"])
-        breaker.run(stage, selectors["title"], lambda: title_locator.fill(title, timeout=10000))
-        current = _query_summary(page, selectors)
-        assert_exact_readback(title, str((current.get("form_title") or {}).get("value") or ""), "title")
-        stage = "fill_author"
-        if metadata.get("author") and selectors.get("author"):
-            author = _is_selector_unique_visible(page, selectors["author"], "author")
-            breaker.run(stage, selectors["author"], lambda: author.click(timeout=5000))
-            assert_focus(page, selectors["author"])
-            breaker.run(stage, selectors["author"], lambda: author.fill(str(metadata["author"]), timeout=8000))
+            if needs_human(page_probe(page)):
+                context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                used_headed_fallback = True
+                if blocked:
+                    print(json.dumps({"status":"human_verification_required","profile":str(profile),
+                                      "action":"SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization."},
+                                     ensure_ascii=False,indent=2))
+                    return 3
+                stage = "reopen_editor_after_verification"
+                if cfg["editor_url"] not in page.url:
+                    _guard_navigation(page, selectors)
+                    page.goto(cfg["editor_url"], wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(800)
+            if needs_human(page_probe(page)):
+                raise RuntimeError("Human verification remains active")
+            stage = "modal_guard"
+            modal_result = safe_modal_guard(page)
+            if any(item["action"] != "dismissed_known_notice" for item in modal_result):
+                raise RuntimeError(f"Modal state is not safely cleared; no editor action is allowed: {modal_result}")
+            state = _query_summary(page, selectors)
+            if ((state.get("account_name") or {}).get("count") != 1 or
+                    (state.get("account_name") or {}).get("visible") != 1):
+                raise RuntimeError("Configured account_name selector must match exactly one visible account identity")
+            verify_account_identity(str(account.get("display_name", "")),
+                                    str((state.get("account_name") or {}).get("value") or ""))
+            if (state.get("form_title") or {}).get("count") != 1 or (state.get("body") or {}).get("count") != 1:
+                raise RuntimeError("Configured title/body selectors are not unique on the editor page")
+            assert_editor_empty(state)
+            write_browser_draft_attempt(ledger_path, "editing_started", account_key, title, article_html,
+                                        "The new editor passed identity and empty-state checks; content entry is beginning")
+            editing_started = True
+            breaker = CircuitBreaker()
+            stage = "fill_title"
+            title_locator = _is_selector_unique_visible(page, selectors["title"], "title")
+            breaker.run(stage, selectors["title"], lambda: title_locator.click(timeout=5000))
+            assert_focus(page, selectors["title"])
+            breaker.run(stage, selectors["title"], lambda: title_locator.fill(title, timeout=10000))
             current = _query_summary(page, selectors)
-            assert_exact_readback(str(metadata["author"]), str((current.get("form_author") or {}).get("value") or ""), "author")
-        stage = "fill_digest"
-        if metadata.get("digest") and selectors.get("digest"):
-            digest = _is_selector_unique_visible(page, selectors["digest"], "digest")
-            breaker.run(stage, selectors["digest"], lambda: digest.click(timeout=5000))
-            assert_focus(page, selectors["digest"])
-            breaker.run(stage, selectors["digest"], lambda: digest.fill(str(metadata["digest"]), timeout=8000))
-            current = _query_summary(page, selectors)
-            assert_exact_readback(str(metadata["digest"]), str((current.get("form_digest") or {}).get("value") or ""), "digest")
-        stage = "focus_body"
-        body = _is_selector_unique_visible(page, selectors["body"], "body")
-        breaker.run(stage, selectors["body"], lambda: body.click(timeout=5000))
-        assert_focus(page, selectors["body"])
-        stage = "paste_body_and_upload_images"
-        fragments = LOCAL_IMAGE_RE.split(body_html)
-        for fragment in fragments:
-            if not fragment:
-                continue
-            if LOCAL_IMAGE_RE.fullmatch(fragment):
-                raw_path = _img_attribute(fragment, "data-local-path")
-                if raw_path:
-                    path = Path(raw_path).expanduser()
-                    if not path.is_absolute():
-                        path = article_path.parent / path
-                    image_path = path.resolve()
-                    assert_focus(page, selectors["body"])
-                    try:
-                        _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
-                    except Exception as exc:
-                        raise BrowserStageError("upload_image", selectors["image_file_input"], 1, str(exc)[:300]) from exc
+            assert_exact_readback(title, str((current.get("form_title") or {}).get("value") or ""), "title")
+            stage = "fill_author"
+            if metadata.get("author") and selectors.get("author"):
+                author = _is_selector_unique_visible(page, selectors["author"], "author")
+                breaker.run(stage, selectors["author"], lambda: author.click(timeout=5000))
+                assert_focus(page, selectors["author"])
+                breaker.run(stage, selectors["author"], lambda: author.fill(str(metadata["author"]), timeout=8000))
+                current = _query_summary(page, selectors)
+                assert_exact_readback(str(metadata["author"]), str((current.get("form_author") or {}).get("value") or ""), "author")
+            stage = "fill_digest"
+            if metadata.get("digest") and selectors.get("digest"):
+                digest = _is_selector_unique_visible(page, selectors["digest"], "digest")
+                breaker.run(stage, selectors["digest"], lambda: digest.click(timeout=5000))
+                assert_focus(page, selectors["digest"])
+                breaker.run(stage, selectors["digest"], lambda: digest.fill(str(metadata["digest"]), timeout=8000))
+                current = _query_summary(page, selectors)
+                assert_exact_readback(str(metadata["digest"]), str((current.get("form_digest") or {}).get("value") or ""), "digest")
+            stage = "focus_body"
+            body = _is_selector_unique_visible(page, selectors["body"], "body")
+            breaker.run(stage, selectors["body"], lambda: body.click(timeout=5000))
+            assert_focus(page, selectors["body"])
+            stage = "paste_body_and_upload_images"
+            fragments = LOCAL_IMAGE_RE.split(body_html)
+            for fragment in fragments:
+                if not fragment:
+                    continue
+                if LOCAL_IMAGE_RE.fullmatch(fragment):
+                    raw_path = _img_attribute(fragment, "data-local-path")
+                    if raw_path:
+                        path = Path(raw_path).expanduser()
+                        if not path.is_absolute():
+                            path = article_path.parent / path
+                        image_path = path.resolve()
+                        assert_focus(page, selectors["body"])
+                        try:
+                            _upload_image_at_caret(page, selectors["body"], selectors["image_file_input"], image_path, hosts)
+                        except Exception as exc:
+                            raise BrowserStageError("upload_image", selectors["image_file_input"], 1, str(exc)[:300]) from exc
+                    else:
+                        assert_focus(page, selectors["body"])
+                        try:
+                            _write_clipboard_html(page, context, fragment)
+                        except Exception as exc:
+                            raise BrowserStageError("paste_remote_image", selectors["body"], 1, str(exc)[:300]) from exc
                 else:
                     assert_focus(page, selectors["body"])
                     try:
                         _write_clipboard_html(page, context, fragment)
                     except Exception as exc:
-                        raise BrowserStageError("paste_remote_image", selectors["body"], 1, str(exc)[:300]) from exc
-            else:
-                assert_focus(page, selectors["body"])
+                        raise BrowserStageError("paste_body", selectors["body"], 1, str(exc)[:300]) from exc
+            expected = expected_body_text
+            current = _query_summary(page, selectors)
+            actual = normalize_text((current.get("body") or {}).get("text") or "")
+            assert_text_readback(expected, actual, "body")
+            stage = "save_draft"
+            markers = list(cfg["save_success_markers"])
+            body_text_before_save = page.evaluate("() => document.body?.innerText || ''")
+            already_visible = present_save_markers(body_text_before_save, markers)
+            if already_visible:
+                raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
+            save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
+            write_browser_draft_attempt(ledger_path, "submitting", account_key, title, article_html,
+                                        "Save button click is about to be attempted")
+            save_attempt_started = True
+            try:
+                save_button.click(timeout=8000)
+            except Exception as exc:
+                raise BrowserStageError("save_draft", selectors["save_draft"], 1, str(exc)[:300]) from exc
+            try:
+                page.wait_for_function(
+                    "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
+                    markers, timeout=int(cfg.get("save_timeout_ms", 20000))
+                )
+            except Exception as exc:
+                raise BrowserStageError("save_draft_confirmation", selectors["save_draft"], 1,
+                                        "Save may have been accepted but confirmation is unknown; do not retry blindly. " + str(exc)[:240]) from exc
+            current = _query_summary(page, selectors)
+            assert_text_readback(expected, str((current.get("body") or {}).get("text") or ""), "saved body")
+            write_browser_draft_attempt(ledger_path, "draft_saved_ui_confirmed", account_key, title, article_html,
+                                        "Configured WeChat UI save marker observed; API media_id not independently verified")
+            print(json.dumps({
+                "status":"draft_saved_ui_confirmed","account":account_key,"title":title,
+                "profile":str(profile),"headless":not used_headed_fallback,
+                "headed_fallback":used_headed_fallback,"body_text_chars":len(actual),
+                "images_uploaded":len(image_paths),"image_urls":current.get("body_image_urls",[]),
+                "modal_guard":modal_result,
+                "note":"The UI displayed a configured save-success marker. This is a browser-side confirmation, not an independently verified API media_id."
+            },ensure_ascii=False,indent=2))
+            return 0
+        except Exception as exc:
+            if save_attempt_started:
                 try:
-                    _write_clipboard_html(page, context, fragment)
-                except Exception as exc:
-                    raise BrowserStageError("paste_body", selectors["body"], 1, str(exc)[:300]) from exc
-        expected = expected_body_text
-        current = _query_summary(page, selectors)
-        actual = normalize_text((current.get("body") or {}).get("text") or "")
-        assert_text_readback(expected, actual, "body")
-        stage = "save_draft"
-        markers = list(cfg["save_success_markers"])
-        body_text_before_save = page.evaluate("() => document.body?.innerText || ''")
-        already_visible = present_save_markers(body_text_before_save, markers)
-        if already_visible:
-            raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
-        save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
-        write_browser_draft_attempt(ledger_path, "submitting", account_key, title, article_html,
-                                    "Save button click is about to be attempted")
-        save_attempt_started = True
-        try:
-            save_button.click(timeout=8000)
-        except Exception as exc:
-            raise BrowserStageError("save_draft", selectors["save_draft"], 1, str(exc)[:300]) from exc
-        try:
-            page.wait_for_function(
-                "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
-                markers, timeout=int(cfg.get("save_timeout_ms", 20000))
-            )
-        except Exception as exc:
-            raise BrowserStageError("save_draft_confirmation", selectors["save_draft"], 1,
-                                    "Save may have been accepted but confirmation is unknown; do not retry blindly. " + str(exc)[:240]) from exc
-        current = _query_summary(page, selectors)
-        assert_text_readback(expected, str((current.get("body") or {}).get("text") or ""), "saved body")
-        write_browser_draft_attempt(ledger_path, "draft_saved_ui_confirmed", account_key, title, article_html,
-                                    "Configured WeChat UI save marker observed; API media_id not independently verified")
-        print(json.dumps({
-            "status":"draft_saved_ui_confirmed","account":account_key,"title":title,
-            "connection_mode":"edge_cdp_existing_browser","endpoint":session.endpoint,
-            "body_text_chars":len(actual),
-            "images_uploaded":len(image_paths),"image_urls":current.get("body_image_urls",[]),
-            "modal_guard":modal_result,
-            "note":"Connected to running Edge and saved draft in existing tab. The UI displayed a configured save-success marker. No browser/tab was closed."
-        },ensure_ascii=False,indent=2))
-        return 0
-    except Exception as exc:
-        if save_attempt_started:
-            try:
-                write_browser_draft_attempt(ledger_path, "outcome_unknown", account_key, title, article_html,
-                                            f"Save attempt did not reach a fully verified success state: {exc}")
-            except Exception:
-                pass
-        elif editing_started:
-            try:
-                write_browser_draft_attempt(ledger_path, "editing_interrupted", account_key, title, article_html,
-                                            f"Editor content entry stopped before confirmed save: {exc}")
-            except Exception:
-                pass
-        diagnostics = _save_diagnostics(page, account_key, stage, "edge_cdp_existing_browser", selectors) if page else {}
-        code, payload = _edge_session_error_result(exc, account_key, endpoint)
-        if code == 2:
-            payload = {"status":"draft_failed","stage":stage,"error":str(exc)[:600],
-                       "diagnostics":diagnostics,
-                       "note":"No publish or mass-send action was attempted. The running Edge browser was not closed."}
-        print(json.dumps(payload,ensure_ascii=False,indent=2),file=sys.stderr)
-        return code
-    finally:
-        if session is not None:
-            session.disconnect()
-
-
+                    write_browser_draft_attempt(ledger_path, "outcome_unknown", account_key, title, article_html,
+                                                f"Save attempt did not reach a fully verified success state: {exc}")
+                except Exception:
+                    pass
+            elif editing_started:
+                try:
+                    write_browser_draft_attempt(ledger_path, "editing_interrupted", account_key, title, article_html,
+                                                f"Editor content entry stopped before confirmed save: {exc}")
+                except Exception:
+                    pass
+            diagnostics = _save_diagnostics(page, account_key, stage, profile, selectors) if page else {}
+            print(json.dumps({"status":"draft_failed","stage":stage,"error":str(exc)[:600],
+                              "diagnostics":diagnostics,"profile":str(profile),
+                              "note":"No publish or mass-send action was attempted. Inspect the preserved screenshot/profile before retrying."},
+                             ensure_ascii=False,indent=2),file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try: context.close()
+                except Exception: pass
 
 
 def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                              collections_config: Path, browser_config: Path,
                              headed: bool = False, no_interactive: bool = False,
                              overwrite: bool = False) -> int:
-    """Read-only extraction of one native profile card from the configured test draft (CDP)."""
-    del headed, no_interactive
-    try:
-        from .edge_cdp import ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint
-    except ImportError:
-        from edge_cdp import ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint
-    endpoint = None
-    session = None
+    """Read-only extraction of one native profile card from the configured test draft."""
     try:
         account = load_account(account_key, accounts_config)
         collection_cfg = read_json(collections_config)
@@ -968,8 +1051,7 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                 "action": "Inspect the existing local template; pass --overwrite only to replace it intentionally."
             }, ensure_ascii=False, indent=2))
             return 4
-        browser_cfg = load_browser_config(browser_config)
-        endpoint = resolve_cdp_endpoint(browser_cfg)
+        browser_cfg = read_json(browser_config, default={})
     except Exception as exc:
         print(json.dumps({
             "status": "configuration_error",
@@ -979,137 +1061,166 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
         }, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
 
+    profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+    if not profile.is_absolute():
+        profile = ROOT / profile
     try:
-        selectors = browser_cfg.get("selectors", {}) if isinstance(browser_cfg, dict) else {}
-        session = open_account_session(
-            account_key,
-            accounts_config=accounts_config,
-            browser_config_path=browser_config,
-            endpoint=endpoint,
-            require_unique_lock=True,
-        )
-        page = session.page
-        token = page.evaluate("""() => {
-          const current = new URL(location.href).searchParams.get("token");
-          if (current) return current;
-          for (const link of document.querySelectorAll('a[href*="token="]')) {
-            try {
-              const value = new URL(link.href, location.href).searchParams.get("token");
-              if (value) return value;
-            } catch (_) {}
-          }
-          return "";
-        }""")
-        if not token:
-            print(json.dumps({
-                "status": "session_token_unavailable",
-                "account": account_key,
-                "action": "Open an authenticated WeChat tab in the running Edge and retry."
-            }, ensure_ascii=False, indent=2))
-            return 3
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print('Playwright is not installed. Install: python -m pip install -e ".[browser]"', file=sys.stderr)
+        return 2
 
-        editor_query = urlencode({
-            "t": "media/appmsg_edit",
-            "action": "edit",
-            "type": "77",
-            "appmsgid": appmsgid,
-            "isMul": "1",
-            "replaceScene": "0",
-            "isSend": "0",
-            "isFreePublish": "0",
-            "token": token,
-            "lang": "zh_CN",
-        })
-        editor_url = "https://mp.weixin.qq.com/cgi-bin/appmsg?" + editor_query
-        if editor_url not in str(getattr(page, "url", "") or ""):
-            ensure_page_safe_for_navigation(page, selectors if isinstance(selectors, dict) else {})
+    context = None
+    with sync_playwright() as pw:
+        try:
+            context = _start_context(pw, profile, headless=not headed)
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1200)
+            used_headed_fallback = False
+            if needs_human(page_probe(page)):
+                if not headed:
+                    context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
+                    used_headed_fallback = True
+                    if blocked:
+                        print(json.dumps({
+                            "status": "human_verification_required",
+                            "account": account_key,
+                            "action": "The explicitly requested headed maintenance session did not complete verification. No draft was changed; stop and request explicit reinitialization authorization before retrying."
+                        }, ensure_ascii=False, indent=2))
+                        return 3
+                elif no_interactive or not sys.stdin.isatty():
+                    print(json.dumps({
+                        "status": "human_verification_required",
+                        "account": account_key,
+                        "action": "No QR/login window was opened. Reinitialization requires separate explicit user authorization."
+                    }, ensure_ascii=False, indent=2))
+                    return 3
+                else:
+                    input("Complete QR/2FA verification in the visible browser, then press Enter...")
+                    page.reload(wait_until="domcontentloaded", timeout=45000)
+                    page.wait_for_timeout(1000)
+
+            token = page.evaluate("""() => {
+              const current = new URL(location.href).searchParams.get("token");
+              if (current) return current;
+              for (const link of document.querySelectorAll('a[href*="token="]')) {
+                try {
+                  const value = new URL(link.href, location.href).searchParams.get("token");
+                  if (value) return value;
+                } catch (_) {}
+              }
+              return "";
+            }""")
+            if not token:
+                print(json.dumps({
+                    "status": "session_token_unavailable",
+                    "account": account_key,
+                    "action": "Run browser_control.py status for this account and confirm the official-account session is ready."
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            editor_query = urlencode({
+                "t": "media/appmsg_edit",
+                "action": "edit",
+                "type": "77",
+                "appmsgid": appmsgid,
+                "isMul": "1",
+                "replaceScene": "0",
+                "isSend": "0",
+                "isFreePublish": "0",
+                "token": token,
+                "lang": "zh_CN",
+            })
+            editor_url = "https://mp.weixin.qq.com/cgi-bin/appmsg?" + editor_query
             page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1400)
-        opened_appmsgid = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
-        if opened_appmsgid != appmsgid:
+            opened_appmsgid = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
+            if opened_appmsgid != appmsgid:
+                print(json.dumps({
+                    "status": "source_draft_not_opened",
+                    "account": account_key,
+                    "source_appmsgid": appmsgid,
+                    "action": "The configured test draft did not open in the authenticated account; verify the draft exists and the correct profile is selected."
+                }, ensure_ascii=False, indent=2))
+                return 3
+            if needs_human(page_probe(page)):
+                print(json.dumps({
+                    "status": "human_verification_required",
+                    "account": account_key,
+                    "action": "The editor requested human verification; no page content was changed."
+                }, ensure_ascii=False, indent=2))
+                return 3
+
+            selectors = browser_cfg.get("selectors", {})
+            account_selector = selectors.get("account_name", "")
+            body_selector = selectors.get("profile_card_body") or selectors.get("body", "")
+            if not account_selector or not body_selector:
+                report = inspect_editor_page(page)
+                print(json.dumps({
+                    "status": "selectors_required",
+                    "account": account_key,
+                    "source_appmsgid": appmsgid,
+                    "candidates": report.get("candidates", []),
+                    "frames": report.get("frames", []),
+                    "required_local_browser_selectors": ["account_name", "profile_card_body (or body)"],
+                    "instruction": "Set these two selectors in config/browser.json from this authenticated editor page, then rerun. No draft content was changed."
+                }, ensure_ascii=False, indent=2))
+                return 4
+
+            account_locator = page.locator(account_selector)
+            if account_locator.count() != 1 or not account_locator.is_visible():
+                raise ValueError("Configured account_name selector is not unique and visible")
+            observed_account = normalize_text(account_locator.evaluate(
+                "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+            ))
+            verify_account_identity(str(account.get("display_name") or ""), observed_account)
+
+            body_locator = page.locator(body_selector)
+            if body_locator.count() != 1 or not body_locator.is_visible():
+                raise ValueError("Configured body selector is not unique and visible; iframe editors need a frame-aware adapter")
+            body_html = body_locator.evaluate("(el) => el.innerHTML")
+            card_html = extract_native_profile_card(body_html)
+
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            target_path.write_text(card_html + "\n", encoding="utf-8")
+            import hashlib
+            digest = hashlib.sha256(card_html.encode("utf-8")).hexdigest()
+            manifest = {
+                "account_key": account_key,
+                "account_display_name": account.get("display_name"),
+                "source_appmsgid": appmsgid,
+                "captured_at": datetime.now(timezone.utc).isoformat(),
+                "sha256": digest,
+                "template_path": str(target_path.relative_to(ROOT)),
+                "status": "captured_from_authenticated_test_draft",
+                "secrets_stored": False,
+            }
+            write_json(target_path.with_suffix(".json"), manifest)
             print(json.dumps({
-                "status": "source_draft_not_opened",
+                "status": "profile_card_captured",
                 "account": account_key,
                 "source_appmsgid": appmsgid,
-                "action": "The configured test draft did not open in the authenticated running Edge; verify the draft exists and the correct account tab is open."
+                "profile_card_path": str(target_path),
+                "sha256": digest,
+                "headless_fallback_used": used_headed_fallback,
+                "page_modified": False
             }, ensure_ascii=False, indent=2))
-            return 3
-        if needs_human(page_probe(page)):
+            return 0
+        except Exception as exc:
             print(json.dumps({
-                "status": "human_verification_required",
-                "account": account_key,
-                "action": "The editor requires verification; no QR/login window was opened and no page content was changed."
-            }, ensure_ascii=False, indent=2))
-            return 3
-
-        account_selector = selectors.get("account_name", "") if isinstance(selectors, dict) else ""
-        body_selector = (selectors.get("profile_card_body") or selectors.get("body", "")) if isinstance(selectors, dict) else ""
-        if not account_selector or not body_selector:
-            report = inspect_editor_page(page)
-            print(json.dumps({
-                "status": "selectors_required",
-                "account": account_key,
-                "source_appmsgid": appmsgid,
-                "candidates": report.get("candidates", []),
-                "frames": report.get("frames", []),
-                "required_local_browser_selectors": ["account_name", "profile_card_body (or body)"],
-                "instruction": "Set these selectors in config/browser.json from this authenticated editor page, then rerun. No draft content was changed."
-            }, ensure_ascii=False, indent=2))
-            return 4
-
-        account_locator = page.locator(account_selector)
-        if account_locator.count() != 1 or not account_locator.is_visible():
-            raise ValueError("Configured account_name selector is not unique and visible")
-        observed_account = normalize_text(account_locator.evaluate(
-            "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
-        ))
-        verify_account_identity(str(account.get("display_name") or ""), observed_account)
-
-        body_locator = page.locator(body_selector)
-        if body_locator.count() != 1 or not body_locator.is_visible():
-            raise ValueError("Configured body selector is not unique and visible; iframe editors need a frame-aware adapter")
-        body_html = body_locator.evaluate("(el) => el.innerHTML")
-        card_html = extract_native_profile_card(body_html)
-
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_text(card_html + "\n", encoding="utf-8")
-        import hashlib
-        digest = hashlib.sha256(card_html.encode("utf-8")).hexdigest()
-        manifest = {
-            "account_key": account_key,
-            "account_display_name": account.get("display_name"),
-            "source_appmsgid": appmsgid,
-            "captured_at": datetime.now(timezone.utc).isoformat(),
-            "sha256": digest,
-            "template_path": str(target_path.relative_to(ROOT)),
-            "status": "captured_from_authenticated_test_draft",
-            "secrets_stored": False,
-        }
-        write_json(target_path.with_suffix(".json"), manifest)
-        print(json.dumps({
-            "status": "profile_card_captured",
-            "account": account_key,
-            "source_appmsgid": appmsgid,
-            "profile_card_path": str(target_path),
-            "sha256": digest,
-            "connection_mode": "edge_cdp_existing_browser",
-            "page_modified": False
-        }, ensure_ascii=False, indent=2))
-        return 0
-    except Exception as exc:
-        code, payload = _edge_session_error_result(exc, account_key, endpoint)
-        if code == 2:
-            payload = {
                 "status": "profile_card_capture_failed",
                 "account": account_key,
                 "error_type": type(exc).__name__,
                 "message": "Inspect the account session, browser selectors, and editor frame layout. No publication or save action was issued."
-            }
-        print(json.dumps(payload, ensure_ascii=False, indent=2), file=sys.stderr)
-        return code
-    finally:
-        if session is not None:
-            session.disconnect()
+            }, ensure_ascii=False, indent=2), file=sys.stderr)
+            return 2
+        finally:
+            if context is not None:
+                try:
+                    context.close()
+                except Exception:
+                    pass
 
 
 

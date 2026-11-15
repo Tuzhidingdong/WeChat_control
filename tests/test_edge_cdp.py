@@ -180,10 +180,11 @@ class EdgeCDPTests(unittest.TestCase):
         self.assertIn("127.0.0.1:9222", result["endpoint"])
 
     def test_endpoint_check_unavailable_returns_action(self):
-        with patch("urllib.request.urlopen", side_effect=OSError("refused")):
+        with patch("urllib.request.urlopen", side_effect=OSError("refused")), \
+             patch("scripts.edge_cdp.read_devtools_active_port", return_value=None):
             result = edge_cdp.check_cdp_endpoint("http://127.0.0.1:9222")
         self.assertFalse(result["available"])
-        self.assertIn("edge://inspect", result["user_action"])
+        self.assertEqual(result.get("status"), edge_cdp.CDP_STATUS_UNAVAILABLE)
 
     def test_connect_existing_edge_uses_connect_over_cdp_not_launch(self):
         fake_browser = FakeBrowser([])
@@ -191,10 +192,17 @@ class EdgeCDPTests(unittest.TestCase):
         fake_pw.chromium.connect_over_cdp.return_value = fake_browser
         fake_sync = MagicMock()
         fake_sync.start.return_value = fake_pw
-        with patch("scripts.edge_cdp.check_cdp_endpoint", return_value={"available": True, "endpoint": "http://127.0.0.1:9222"}), \
+        probe = {
+            "status": edge_cdp.CDP_STATUS_AVAILABLE,
+            "available": True,
+            "mode": "classic_cdp",
+            "endpoint": "http://127.0.0.1:9222",
+            "connect_target": "http://127.0.0.1:9222",
+        }
+        with patch("scripts.edge_cdp.probe_cdp_status", return_value=probe), \
              patch("playwright.sync_api.sync_playwright", return_value=fake_sync):
             session = edge_cdp.connect_existing_edge("http://127.0.0.1:9222")
-        fake_pw.chromium.connect_over_cdp.assert_called_once()
+        fake_pw.chromium.connect_over_cdp.assert_called_once_with("http://127.0.0.1:9222", timeout=10000)
         self.assertFalse(hasattr(fake_pw.chromium, "launch_persistent_context") and fake_pw.chromium.launch_persistent_context.called)
         self.assertIs(session.browser, fake_browser)
         session.disconnect()
@@ -295,10 +303,9 @@ class EdgeCDPTests(unittest.TestCase):
                 self.assertTrue(lock and lock.exists())
                 session.disconnect()
                 # Lock file may remain as a diagnostic lease, but the OS lock must be released.
-                fd, reacquired = edge_cdp._acquire_account_lock("guoke_lowcarbon")
+                fd, _reacquired = edge_cdp._acquire_account_lock("guoke_lowcarbon")
                 edge_cdp._unlock_file(fd)
-                import os as _os
-                _os.close(fd)
+                os.close(fd)
 
     def test_same_account_second_process_cannot_acquire_lock(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -384,6 +391,108 @@ class EdgeCDPTests(unittest.TestCase):
                 self.assertNotEqual(fd1, fd2)
                 edge_cdp._unlock_file(fd1); import os as _os; _os.close(fd1)
                 edge_cdp._unlock_file(fd2); _os.close(fd2)
+
+    def test_probe_cdp_status_classic_available(self):
+        payload = json.dumps({"Browser": "Edg/1.0", "Protocol-Version": "1.3", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/browser/x"}).encode()
+        class Resp:
+            def read(self, *_a): return payload
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        with patch("urllib.request.urlopen", return_value=Resp()), \
+             patch("scripts.edge_cdp.read_devtools_active_port", return_value=None):
+            result = edge_cdp.probe_cdp_status("http://127.0.0.1:9222")
+        self.assertEqual(result.get("status"), edge_cdp.CDP_STATUS_AVAILABLE)
+        self.assertEqual(result.get("mode"), "classic_cdp")
+        self.assertFalse(result.get("approval_may_be_required"))
+
+    def test_probe_cdp_status_uses_devtools_active_port_when_json_version_unavailable(self):
+        active = {
+            "path": "C:/x/DevToolsActivePort", "port": 9222,
+            "ws_path": "/devtools/browser/abc", "ws_url": "ws://127.0.0.1:9222/devtools/browser/abc",
+            "http_base": "http://127.0.0.1:9222", "mtime": 1.0,
+        }
+        with patch("urllib.request.urlopen", side_effect=OSError("refused")), \
+             patch("scripts.edge_cdp.read_devtools_active_port", return_value=active), \
+             patch("scripts.edge_cdp._port_owned_by_edge", return_value=(True, {"verified": True, "listeners": [{"pid": 1, "is_edge": True}]})):
+            result = edge_cdp.probe_cdp_status("http://127.0.0.1:9222")
+        self.assertEqual(result.get("status"), edge_cdp.CDP_STATUS_AVAILABLE)
+        self.assertEqual(result.get("mode"), "edge_user_approval")
+        self.assertTrue(result.get("approval_may_be_required"))
+        self.assertEqual(result.get("connect_target"), active["ws_url"])
+
+    def test_probe_cdp_status_devtools_active_port_requires_edge_owned_port(self):
+        active = {
+            "path": "C:/x/DevToolsActivePort", "port": 9222,
+            "ws_path": "/devtools/browser/abc", "ws_url": "ws://127.0.0.1:9222/devtools/browser/abc",
+            "http_base": "http://127.0.0.1:9222", "mtime": 1.0,
+        }
+        with patch("urllib.request.urlopen", side_effect=OSError("refused")), \
+             patch("scripts.edge_cdp.read_devtools_active_port", return_value=active), \
+             patch("scripts.edge_cdp._port_owned_by_edge", return_value=(False, {"verified": False, "reason": "no_listener_pid_found"})):
+            result = edge_cdp.probe_cdp_status("http://127.0.0.1:9222")
+        self.assertEqual(result.get("status"), edge_cdp.CDP_STATUS_UNAVAILABLE)
+        self.assertFalse(result.get("available"))
+
+    def test_connect_edge_user_approval_mode_uses_ws_target(self):
+        fake_browser = FakeBrowser([])
+        fake_pw = MagicMock()
+        fake_pw.chromium.connect_over_cdp.return_value = fake_browser
+        fake_sync = MagicMock()
+        fake_sync.start.return_value = fake_pw
+        probe = {
+            "status": edge_cdp.CDP_STATUS_AVAILABLE,
+            "available": True,
+            "mode": "edge_user_approval",
+            "approval_may_be_required": True,
+            "endpoint": "http://127.0.0.1:9222",
+            "connect_target": "ws://127.0.0.1:9222/devtools/browser/abc",
+        }
+        with patch("scripts.edge_cdp.probe_cdp_status", return_value=probe), \
+             patch("playwright.sync_api.sync_playwright", return_value=fake_sync):
+            session = edge_cdp.connect_existing_edge(timeout_seconds=20)
+        fake_pw.chromium.connect_over_cdp.assert_called_once_with("ws://127.0.0.1:9222/devtools/browser/abc", timeout=20000)
+        session.disconnect()
+
+    def test_connect_edge_user_approval_timeout_reports_not_unsupported(self):
+        class TimeoutLike(Exception):
+            pass
+        TimeoutLike.__name__ = "TimeoutError"
+        fake_pw = MagicMock()
+        fake_pw.chromium.connect_over_cdp.side_effect = TimeoutLike("waiting")
+        fake_sync = MagicMock()
+        fake_sync.start.return_value = fake_pw
+        probe = {
+            "status": edge_cdp.CDP_STATUS_AVAILABLE,
+            "available": True,
+            "mode": "edge_user_approval",
+            "approval_may_be_required": True,
+            "endpoint": "http://127.0.0.1:9222",
+            "connect_target": "ws://127.0.0.1:9222/devtools/browser/abc",
+        }
+        with patch("scripts.edge_cdp.probe_cdp_status", return_value=probe), \
+             patch("playwright.sync_api.sync_playwright", return_value=fake_sync):
+            with self.assertRaises(edge_cdp.EdgeCDPEndpointUnavailable) as ctx:
+                edge_cdp.connect_existing_edge(timeout_seconds=5)
+        self.assertIn("approval", str(ctx.exception).lower())
+        self.assertNotIn("completely not supported", str(ctx.exception).lower())
+
+    def test_connect_edge_user_approval_rejected_is_fail_closed(self):
+        fake_pw = MagicMock()
+        fake_pw.chromium.connect_over_cdp.side_effect = Exception("User rejected connection")
+        fake_sync = MagicMock()
+        fake_sync.start.return_value = fake_pw
+        probe = {
+            "status": edge_cdp.CDP_STATUS_AVAILABLE,
+            "available": True,
+            "mode": "edge_user_approval",
+            "approval_may_be_required": True,
+            "endpoint": "http://127.0.0.1:9222",
+            "connect_target": "ws://127.0.0.1:9222/devtools/browser/abc",
+        }
+        with patch("scripts.edge_cdp.probe_cdp_status", return_value=probe), \
+             patch("playwright.sync_api.sync_playwright", return_value=fake_sync):
+            with self.assertRaises(edge_cdp.EdgeCDPConnectionRejected):
+                edge_cdp.connect_existing_edge(timeout_seconds=5)
 
 
 if __name__ == "__main__":

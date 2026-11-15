@@ -269,6 +269,7 @@ class FakeTranslationWorkerClient:
         session_strategy,
         allow_over_limit,
         artifact_path=None,
+        result_path=None,
         input_signature=None,
     ):
         self.calls.append(
@@ -299,13 +300,15 @@ class FakeTranslationWorkerClient:
         elif role == "reviewer":
             import re
 
-            target_match = re.search(
-                r"(?m)^Write the report directly to:\n(.+)$",
-                task,
-            )
-            if not target_match:
-                raise AssertionError("Translation Reviewer prompt is missing its report path.")
-            target = Path(target_match.group(1))
+            target = Path(result_path) if result_path else None
+            if target is None:
+                target_match = re.search(
+                    r"(?m)^(?:Write the report directly to|The Python Controller will save your final response to):\n(.+)$",
+                    task,
+                )
+                if not target_match:
+                    raise AssertionError("Translation Reviewer prompt is missing its report path.")
+                target = Path(target_match.group(1))
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(
                 f"TRANSLATION_STATUS: {self.translation_status}\n\nMocked translation review.\n",
@@ -495,6 +498,203 @@ class TranslationWorkerTests(unittest.TestCase):
             )
             self.assertFalse(manifest["complete"])
             self.assertEqual(manifest["review_status"], "FAIL")
+
+    def test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts import worker_orchestrator
+        from scripts.worker_artifacts import prepare_worker_artifact
+
+        class ClosedLoopTranslationClient:
+            def __init__(self):
+                self.calls = []
+                self._jobs = {}
+                self._seq = 0
+                self.review_round = 0
+
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+                self._seq += 1
+                job_id = f"job-loop-{self._seq}"
+                self.calls.append({"role": role, "worker_slot": worker_slot, "task": task})
+                if role == "translator":
+                    p = Path(artifact_path)
+                    if "245" in task:
+                        if "TARGETED TRANSLATION REPAIR" in task:
+                            body = "第一块修正版：电池容量为 245 mAh g-1。\n"
+                        else:
+                            body = "第一块初版：容量为 245 mAh g-1。\n"
+                    else:
+                        body = "第二块：循环寿命为 500 次。\n"
+                    prepare_worker_artifact(
+                        p,
+                        content=body,
+                        role=role,
+                        model_id=model_id,
+                        input_signature=input_signature or "",
+                    )
+                elif role == "reviewer":
+                    self.review_round += 1
+                    rp = Path(result_path)
+                    if self.review_round == 1:
+                        rp.write_text(
+                            "TRANSLATION_STATUS: FAIL\n"
+                            "- Page 1 issue: mistranslated term in '245 mAh g-1' passage; please refine to '电池容量'.\n",
+                            encoding="utf-8",
+                        )
+                    else:
+                        rp.write_text(
+                            "TRANSLATION_STATUS: PASS\nAll shards read completely and verified accurate.\n",
+                            encoding="utf-8",
+                        )
+                self._jobs[job_id] = {"state": "completed"}
+                return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
+
+            def wait_result(self, job_id, raw_root, timeout_seconds=45, poll_interval=5.0):
+                return self._jobs[job_id]
+
+            def job_result(self, job_id, raw_root):
+                return {**self._jobs[job_id], "usage": {"input_tokens": 200, "output_tokens": 100}}
+
+            def cancel_worker(self, job_id, raw_root):
+                return True
+
+        client = ClosedLoopTranslationClient()
+        candidate = {"model_id": "test-model", "pricing_class": "free", "estimated_cost_usd": 0.0}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paper_dir = root / "run" / "paper"
+            paper_dir.mkdir(parents=True)
+            source_path = paper_dir / "full_text_extracted.md"
+            source_path.write_text("## --- Page 1 ---\nThe capacity was 245 mAh g-1.\n", encoding="utf-8")
+            bundle_path = paper_dir / "full_paper_bundle.json"
+            bundle_path.write_text(json.dumps({"meta": {}, "figures": []}), encoding="utf-8")
+
+            worker_orchestrator._reset_worker_throttle_state()
+            with (
+                patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+                patch.object(
+                    worker_orchestrator,
+                    "_split_translation_chunks",
+                    return_value=[
+                        "## --- Page 1 ---\nThe capacity was 245 mAh g-1.",
+                        "## --- Page 2 ---\nCycle life was 500 cycles.",
+                    ],
+                ),
+            ):
+                result = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test",
+                )
+            self.assertTrue(result["success"], result)
+            manifest = json.loads(Path(result["manifest_path"]).read_text(encoding="utf-8"))
+            self.assertTrue(manifest["complete"])
+            self.assertEqual(manifest["review_status"], "PASS")
+            self.assertIn("第一块修正版", Path(result["full_translation_path"]).read_text(encoding="utf-8"))
+            # Initial translation: 2 chunks + round-1 fail + targeted repair of ONLY chunk 1 + round-2 pass = 5 calls
+            translator_calls = [c for c in client.calls if c["role"] == "translator"]
+            self.assertEqual(len(translator_calls), 3, translator_calls)
+            shard_dir = paper_dir.parent / "translation" / "review_shards"
+            self.assertTrue((shard_dir / "src_body_01.md").is_file())
+            self.assertTrue((shard_dir / "zh_body_01.md").is_file())
+
+    def test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts import worker_orchestrator
+        from scripts.worker_artifacts import prepare_worker_artifact
+
+        class ClosedLoopArticleClient:
+            def __init__(self):
+                self.calls = []
+                self._jobs = {}
+                self._seq = 0
+                self.review_round = 0
+
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+                self._seq += 1
+                job_id = f"job-art-{self._seq}"
+                self.calls.append({"role": role, "worker_slot": worker_slot, "task": task})
+                if role == "writer":
+                    p = Path(artifact_path)
+                    is_slot1 = "writer_slot_1_" in worker_slot
+                    min_body = "研究机制与原位表征分析详情如下，数值保持精确无误。" * (80 if is_slot1 else 60)
+                    title = "# 学者团队最新Nature：电催化机制解析与定量验证"
+                    prepare_worker_artifact(
+                        p,
+                        content=f"<!-- COLLECTION_PILLAR_ID: scientific_agents -->\n{title}\n\n> 导语摘要\n\n## 1. 主体分析\n\n{min_body}\n",
+                        role=role,
+                        model_id=model_id,
+                        input_signature=input_signature or "",
+                    )
+                elif role == "reviewer":
+                    self.review_round += 1
+                    rp = Path(result_path)
+                    if self.review_round == 1:
+                        rp.write_text(
+                            "AUDIT_STATUS: FAIL\n"
+                            "[Slot 2] 第 2 篇缺少行业对照数据，请定向补充。\n",
+                            encoding="utf-8",
+                        )
+                    else:
+                        rp.write_text(
+                            "AUDIT_STATUS: PASS\nAll 4 slots audited and verified.\n",
+                            encoding="utf-8",
+                        )
+                self._jobs[job_id] = {"state": "completed"}
+                return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
+
+            def wait_result(self, job_id, raw_root, timeout_seconds=45, poll_interval=5.0):
+                return self._jobs[job_id]
+
+            def job_result(self, job_id, raw_root):
+                return {**self._jobs[job_id], "usage": {"input_tokens": 300, "output_tokens": 150}}
+
+            def cancel_worker(self, job_id, raw_root):
+                return True
+
+        client = ClosedLoopArticleClient()
+        bundle_plan = [
+            {"slot": 1, "slot_type": "header", "topic_name": "T1", "collection_pillar_id": "scientific_agents"},
+            {"slot": 2, "slot_type": "sub", "topic_name": "T2", "collection_pillar_id": "scientific_agents"},
+            {"slot": 3, "slot_type": "sub", "topic_name": "T3", "collection_pillar_id": "scientific_agents"},
+            {"slot": 4, "slot_type": "sub", "topic_name": "T4", "collection_pillar_id": "scientific_agents"},
+        ]
+        routes = {
+            "translator": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "writer": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "reviewer": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "recovery": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "classification": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+        }
+        snapshot = SimpleNamespace(source="test", fetched_at="2026-11-14T00:00:00Z", snapshot_sha256="abc", warning=None)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target_dir = root / "articles"
+            worker_orchestrator._reset_worker_throttle_state()
+            with (
+                patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_load_runtime_model_routes", return_value=(snapshot, {"allow_over_limit": False}, routes)),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+            ):
+                res = worker_orchestrator.orchestrate_daily_bundle(
+                    project_root=str(root),
+                    bundle_plan=bundle_plan,
+                    target_dir=target_dir,
+                )
+            self.assertTrue(res["reviewer"]["success"])
+            self.assertEqual(res["reviewer"]["review_recovery_rounds"], 1)
+            self.assertTrue((target_dir / "review_report.round1.fail.md").is_file())
+            self.assertIn("AUDIT_STATUS: PASS", (target_dir / "review_report.md").read_text(encoding="utf-8"))
+            # 4 initial writers + 1 targeted writer repair for Slot 2 ONLY = 5 writer calls
+            writer_calls = [c for c in client.calls if c["role"] == "writer"]
+            self.assertEqual(len(writer_calls), 5, [c["worker_slot"] for c in writer_calls])
+            self.assertTrue(writer_calls[-1]["worker_slot"].startswith("writer_slot_2_"))
 
 
 if __name__ == "__main__":

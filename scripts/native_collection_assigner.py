@@ -445,22 +445,22 @@ def _targets_from_record(record: dict) -> list[dict]:
 def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False,
                        hold_open: bool = False,
                        accounts_config: Path | None = None) -> int:
-    """Read-only inspection of the actual saved multi-article editor on the running Edge (CDP)."""
-    session = None
+    """Read-only inspection of the actual saved multi-article editor and its visible controls."""
+    context = None
     try:
         account = load_account(account_key, accounts_config)
-        try:
-            from scripts.edge_cdp import (
-                ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint,
-                EdgeCDPError, EdgeCDPEndpointUnavailable, EdgeCDPAccountTabNotFound,
-                EdgeCDPAccountIdentityUnverified, EdgeCDPConcurrentOperation, EdgeCDPUnsavedContent,
+        profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+        if not profile.is_absolute():
+            profile = ROOT / profile
+        if not profile.is_dir():
+            raise NativeCollectionAssignmentError(
+                f"Persistent Edge profile does not exist: {profile}. "
+                "Inspection will not create or replace a browser profile."
             )
-        except ImportError:
-            from edge_cdp import (
-                ensure_page_safe_for_navigation, load_browser_config, open_account_session, resolve_cdp_endpoint,
-                EdgeCDPError, EdgeCDPEndpointUnavailable, EdgeCDPAccountTabNotFound,
-                EdgeCDPAccountIdentityUnverified, EdgeCDPConcurrentOperation, EdgeCDPUnsavedContent,
-            )
+        from playwright.sync_api import sync_playwright
+        from scripts.browser_control import (
+            page_probe, classify_auth_state, _read_configured_account_identity,
+        )
 
         browser_config_path = ROOT / "config" / "browser.json"
         if not browser_config_path.is_file():
@@ -476,185 +476,139 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
                 "Cannot positively verify the configured account identity; inspection is blocked."
             )
 
-        endpoint = resolve_cdp_endpoint(browser_config)
-        # Try to find a tab already on this draft for the account; otherwise find any verified account tab.
-        try:
-            session = open_account_session(
-                account_key,
-                accounts_config=accounts_config,
-                browser_config_path=browser_config_path,
-                endpoint=endpoint,
-                require_unique_lock=True,
-                required_appmsgid=str(appmsgid),
+        with sync_playwright() as pw:
+            context = pw.chromium.launch_persistent_context(
+                str(profile), channel="msedge", headless=not headed,
+                viewport={"width": 1440, "height": 1000},
+                args=["--no-first-run", "--disable-background-networking"],
             )
-        except EdgeCDPAccountTabNotFound:
-            session = open_account_session(
-                account_key,
-                accounts_config=accounts_config,
-                browser_config_path=browser_config_path,
-                endpoint=endpoint,
-                require_unique_lock=True,
+            page = context.pages[0] if context.pages else context.new_page()
+            page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(1500)
+            observed_account, identity_error = _read_configured_account_identity(
+                page, account_selector
             )
-        page = session.page
-        token = _read_session_token(page)
-        if not token:
-            raise NativeCollectionAssignmentError(
-                "The authenticated page did not expose a session token in its URL or links. "
-                "This does not prove the session expired; inspection stopped without opening QR/login."
+            auth_state, auth_reason = classify_auth_state(
+                page_probe(page),
+                expected_account=expected_account,
+                observed_account=observed_account,
             )
-        editor_url = build_editor_url(appmsgid, token)
-        if str(appmsgid) != parse_qs(urlsplit(str(page.url)).query).get("appmsgid", [""])[0]:
-            ensure_page_safe_for_navigation(page, selectors)
+            if auth_state != "authenticated":
+                raise NativeCollectionAssignmentError(
+                    f"Existing Edge profile is not positively authenticated for {account_key} "
+                    f"(reason={identity_error or auth_reason}). No QR/login window was opened, "
+                    "and the profile was not cleared or recreated."
+                )
+            token = _read_session_token(page)
+            if not token:
+                raise NativeCollectionAssignmentError(
+                    "The authenticated homepage did not expose a session token in its URL or links. "
+                    "This does not prove the session expired; inspection stopped without opening QR/login."
+                )
+            editor_url = build_editor_url(appmsgid, token)
             page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
-        opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
-        if opened != str(appmsgid):
-            raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
-        _verify_account(page, selectors, expected_account)
+            opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
+            if opened != str(appmsgid):
+                raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
+            _verify_account(page, selectors, expected_account)
 
-        def capture_visible_controls() -> dict:
-            return page.evaluate(r"""() => {
-              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
-              const describe = e => {
-                const attrs = {};
-                for (const name of ['id','role','type','name','placeholder','aria-label','title',
-                                    'data-testid','data-role','contenteditable','aria-selected',
-                                    'aria-checked']) {
-                  const value = e.getAttribute(name);
-                  if (value) attrs[name] = value.slice(0,120);
-                }
-                const classes = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0,5) : [];
-                const selector = e.id ? '#' + CSS.escape(e.id)
-                  : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
-                  : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
-                  : e.tagName.toLowerCase();
-                let count = 0;
-                try { count = document.querySelectorAll(selector).length; } catch (_) {}
-                return {
-                  tag:e.tagName.toLowerCase(), selector, selector_match_count:count,
-                  text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,100),
-                  attributes:attrs
-                };
-              };
-              const nodes = [...document.querySelectorAll(
-                'button,[role=button],input,textarea,[role=tab],[role=option],[contenteditable=true],li,[aria-selected],[aria-checked]'
-              )].filter(visible);
-              const sanitizedUrl = location.origin + location.pathname
-                + (new URL(location.href).searchParams.has('appmsgid')
-                    ? '?appmsgid=' + encodeURIComponent(new URL(location.href).searchParams.get('appmsgid'))
-                    : '');
-              return {
-                url:sanitizedUrl,
-                title:document.title,
-                candidates:nodes.slice(0,220).map(describe),
-                frames:[...document.querySelectorAll('iframe')].map(e => ({
-                  id:e.id||null,title:e.title||null,name:e.name||null
-                }))
-              };
-            }""")
+            def capture_visible_controls() -> dict:
+                return page.evaluate(r"""() => {
+                  const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+                  const describe = e => {
+                    const attrs = {};
+                    for (const name of ['id','role','type','name','placeholder','aria-label','title',
+                                        'data-testid','data-role','contenteditable','aria-selected',
+                                        'aria-checked']) {
+                      const value = e.getAttribute(name);
+                      if (value) attrs[name] = value.slice(0,120);
+                    }
+                    const classes = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0,5) : [];
+                    const selector = e.id ? '#' + CSS.escape(e.id)
+                      : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
+                      : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
+                      : e.tagName.toLowerCase();
+                    let count = 0;
+                    try { count = document.querySelectorAll(selector).length; } catch (_) {}
+                    return {
+                      tag:e.tagName.toLowerCase(), selector, selector_match_count:count,
+                      text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,100),
+                      attributes:attrs
+                    };
+                  };
+                  const nodes = [...document.querySelectorAll(
+                    'button,[role=button],input,textarea,[role=tab],[role=option],[contenteditable=true],li,[aria-selected],[aria-checked]'
+                  )].filter(visible);
+                  const sanitizedUrl = location.origin + location.pathname
+                    + (new URL(location.href).searchParams.has('appmsgid')
+                        ? '?appmsgid=' + encodeURIComponent(new URL(location.href).searchParams.get('appmsgid'))
+                        : '');
+                  return {
+                    url:sanitizedUrl,
+                    title:document.title,
+                    candidates:nodes.slice(0,220).map(describe),
+                    frames:[...document.querySelectorAll('iframe')].map(e => ({
+                      id:e.id||null,title:e.title||null,name:e.name||null
+                    }))
+                  };
+                }""")
 
-        def summarize_collection_selectors(snapshot: dict) -> list[dict]:
-            keywords = ("合集", "添加到合", "collection", "album", "添加", "选择", "搜索", "确认")
-            out = []
-            for item in snapshot.get("candidates", []):
-                text = str(item.get("text") or "")
-                hay = (text + " " + json.dumps(item.get("attributes", {}), ensure_ascii=False)).lower()
-                if any(k.lower() in hay for k in keywords):
-                    out.append({
-                        "selector": item.get("selector"),
-                        "selector_match_count": item.get("selector_match_count"),
-                        "tag": item.get("tag"),
-                        "text": text[:100],
-                        "attributes": item.get("attributes", {}),
-                        "unique": item.get("selector_match_count") == 1,
-                    })
-            # Ensure at least 6 reported candidates when possible by adding nearby visible controls.
-            if len(out) < 6:
-                for item in snapshot.get("candidates", []):
-                    if item in out:
-                        continue
-                    out.append({
-                        "selector": item.get("selector"),
-                        "selector_match_count": item.get("selector_match_count"),
-                        "tag": item.get("tag"),
-                        "text": str(item.get("text") or "")[:100],
-                        "attributes": item.get("attributes", {}),
-                        "unique": item.get("selector_match_count") == 1,
-                    })
-                    if len(out) >= 6:
-                        break
-            return out[:max(6, len(out))]
-
-        before_picker = capture_visible_controls()
-        after_picker = None
-        collection_selector_candidates = None
-        if hold_open:
-            # The running Edge window is already user-visible; --headed is accepted for CLI compatibility.
-            if not sys.stdin.isatty():
-                raise NativeCollectionAssignmentError(
-                    "--hold-open requires an interactive terminal."
+            before_picker = capture_visible_controls()
+            after_picker = None
+            if hold_open:
+                if not headed:
+                    raise NativeCollectionAssignmentError("--hold-open requires --headed.")
+                if not sys.stdin.isatty():
+                    raise NativeCollectionAssignmentError(
+                        "--hold-open requires an interactive PowerShell terminal."
+                    )
+                print(
+                    "READ-ONLY INSPECTION: the existing saved draft is open in Edge. "
+                    "In that window, open the collection picker for an existing article. "
+                    "Do NOT select a collection, click Confirm, or click Save. "
+                    "Return here and press Enter to capture the visible controls.",
+                    flush=True,
                 )
-            print(
-                "READ-ONLY INSPECTION: the existing saved draft is open in the running Edge. "
-                "In that window, open the collection picker for an existing article. "
-                "Do NOT select a collection, click Confirm, or click Save. "
-                "Return here and press Enter to capture the visible controls.",
-                flush=True,
-            )
-            input()
-            page.wait_for_timeout(500)
-            after_picker = capture_visible_controls()
-            collection_selector_candidates = summarize_collection_selectors(after_picker)
+                input()
+                page.wait_for_timeout(500)
+                after_picker = capture_visible_controls()
 
-        print(json.dumps({
-            "status": "saved_draft_editor_inspection_only",
-            "account": account_key,
-            "appmsgid": str(appmsgid),
-            "connection_mode": "edge_cdp_existing_browser",
-            "endpoint": session.endpoint,
-            "before_picker": before_picker,
-            "after_picker": after_picker,
-            "collection_selector_candidates": collection_selector_candidates,
-            "instruction": (
-                "Use only candidates with selector_match_count==1 and verify each against the live page. "
-                "The inspector did not select a collection, confirm a choice, change article content, "
-                "save the draft, publish, or mass-send. The automation disconnected without closing the browser or other tabs."
-            ),
-        }, ensure_ascii=False, indent=2))
-        return 0
+            print(json.dumps({
+                "status": "saved_draft_editor_inspection_only",
+                "account": account_key,
+                "appmsgid": str(appmsgid),
+                "before_picker": before_picker,
+                "after_picker": after_picker,
+                "instruction": (
+                    "Use only candidates with selector_match_count=1 and verify each against the live page. "
+                    "The inspector did not select a collection, confirm a choice, change article content, "
+                    "save the draft, publish, or mass-send."
+                ),
+            }, ensure_ascii=False, indent=2))
+            return 0
     except Exception as exc:
-        try:
-            from scripts.edge_cdp import EdgeCDPEndpointUnavailable, EdgeCDPAccountTabNotFound, EdgeCDPAccountIdentityUnverified, EdgeCDPUnsavedContent, EdgeCDPConcurrentOperation
-        except Exception:
-            EdgeCDPEndpointUnavailable = EdgeCDPAccountTabNotFound = EdgeCDPAccountIdentityUnverified = EdgeCDPUnsavedContent = EdgeCDPConcurrentOperation = tuple()
-        message = str(exc)[:600]
-        if isinstance(exc, (EdgeCDPEndpointUnavailable, EdgeCDPAccountTabNotFound, EdgeCDPAccountIdentityUnverified, EdgeCDPUnsavedContent, EdgeCDPConcurrentOperation)):
-            status = "saved_draft_inspection_blocked"
-        else:
-            status = "saved_draft_inspection_failed"
         print(json.dumps({
-            "status": status,
+            "status": "saved_draft_inspection_failed",
             "account": account_key,
             "appmsgid": str(appmsgid),
             "error_type": type(exc).__name__,
-            "message": message,
-            "note": "Inspection is read-only; no draft save, publication or mass-send was attempted. The running Edge browser was not closed.",
+            "message": str(exc)[:600],
+            "note": "Inspection is read-only; no draft save, publication or mass-send was attempted.",
         }, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
     finally:
-        if session is not None:
+        if context is not None:
             try:
-                session.disconnect()
+                context.close()
             except Exception:
                 pass
-
 
 
 def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
                accounts_config: Path | None = None, browser_config: Path | None = None,
                ledger_path: Path | None = None) -> int:
     ledger = DraftDeliveryLedger(ledger_path or ROOT / "data/runtime/draft_delivery_ledger.json")
-    session = None
     try:
         found = ledger.find_by_appmsgid(account_key, appmsgid)
         if not found:
@@ -668,64 +622,72 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
             )
         targets = _targets_from_record(record)
         account = load_account(account_key, accounts_config)
+        profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
+        if not profile.is_absolute():
+            profile = ROOT / profile
+        if not profile.is_dir():
+            raise NativeCollectionAssignmentError(
+                f"Persistent Edge profile does not exist: {profile}. "
+                "Collection repair will not create or replace a browser profile."
+            )
+        from playwright.sync_api import sync_playwright
+        from scripts.browser_control import (
+            page_probe, classify_auth_state, _read_configured_account_identity,
+        )
+
         browser_config_path = Path(browser_config) if browser_config else ROOT / "config/browser.json"
         if not browser_config_path.is_absolute():
             browser_config_path = ROOT / browser_config_path
         if not browser_config_path.is_file():
-            raise NativeCollectionAssignmentError(f"Browser config is missing: {browser_config_path}")
+            raise NativeCollectionAssignmentError(
+                f"Browser config is missing: {browser_config_path}"
+            )
         browser_cfg = read_json(browser_config_path)
         selectors = browser_cfg.get("selectors", {})
+        account_selector = selectors.get("account_name", "")
         expected_account = str(account.get("display_name") or "").strip()
-        if not expected_account or not selectors.get("account_name"):
+        if not expected_account or not account_selector:
             raise NativeCollectionAssignmentError(
                 "Cannot positively verify the configured account identity; collection repair is blocked."
             )
 
-        try:
-            from scripts.edge_cdp import (
-                EdgeCDPAccountTabNotFound,
-                ensure_page_safe_for_navigation,
-                open_account_session,
-                resolve_cdp_endpoint,
+        with sync_playwright() as pw:
+            context = pw.chromium.launch_persistent_context(
+                str(profile), channel="msedge", headless=not headed,
+                viewport={"width": 1440, "height": 1000},
+                args=["--no-first-run", "--disable-background-networking"],
             )
-        except ImportError:
-            from edge_cdp import (
-                EdgeCDPAccountTabNotFound,
-                ensure_page_safe_for_navigation,
-                open_account_session,
-                resolve_cdp_endpoint,
-            )
-        endpoint = resolve_cdp_endpoint(browser_cfg)
-        try:
-            session = open_account_session(
-                account_key, accounts_config=accounts_config, browser_config_path=browser_config_path,
-                endpoint=endpoint, require_unique_lock=True, required_appmsgid=str(appmsgid),
-            )
-        except EdgeCDPAccountTabNotFound:
-            # Only when the specific saved-draft tab is not found: fall back to the
-            # unique verified account tab. All other failures (identity, endpoint,
-            # lock, unsaved state, etc.) must stop immediately.
-            session = open_account_session(
-                account_key, accounts_config=accounts_config, browser_config_path=browser_config_path,
-                endpoint=endpoint, require_unique_lock=True,
-            )
-        page = session.page
-        token = _read_session_token(page)
-        if not token:
-            raise NativeCollectionAssignmentError(
-                "The authenticated page did not expose a session token in its URL or same-origin links. "
-                "Collection repair stopped without opening QR/login."
-            )
-        # assign_native_collections_on_page navigates to editor; ensure target is safe if different.
-        # It will goto editor_url; if current page differs and has unsaved content, block.
-        editor_url = build_editor_url(appmsgid, token)
-        if str(appmsgid) != parse_qs(urlsplit(str(page.url)).query).get("appmsgid", [""])[0]:
-            ensure_page_safe_for_navigation(page, selectors)
-        result = assign_native_collections_on_page(
-            page, account_key=account_key, account_display_name=expected_account,
-            appmsgid=appmsgid, token=token, targets=targets,
-            browser_config_path=browser_config_path,
-        )
+            try:
+                page = context.pages[0] if context.pages else context.new_page()
+                page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(1500)
+                observed_account, identity_error = _read_configured_account_identity(
+                    page, account_selector
+                )
+                auth_state, auth_reason = classify_auth_state(
+                    page_probe(page),
+                    expected_account=expected_account,
+                    observed_account=observed_account,
+                )
+                if auth_state != "authenticated":
+                    raise NativeCollectionAssignmentError(
+                        f"Existing Edge profile is not positively authenticated for {account_key} "
+                        f"(reason={identity_error or auth_reason}). No QR/login window was opened, "
+                        "and the profile was not cleared or recreated."
+                    )
+                token = _read_session_token(page)
+                if not token:
+                    raise NativeCollectionAssignmentError(
+                        "The authenticated homepage did not expose a session token in its URL or same-origin links. "
+                        "This does not prove the session expired; collection repair stopped without opening QR/login."
+                    )
+                result = assign_native_collections_on_page(
+                    page, account_key=account_key, account_display_name=expected_account,
+                    appmsgid=appmsgid, token=token, targets=targets,
+                    browser_config_path=browser_config_path,
+                )
+            finally:
+                context.close()
         ledger.transition(
             key, "COLLECTION_CONFIGURED", **result,
             collection_targets=result["targets"],
@@ -735,12 +697,10 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
             "status": "DRAFT_SELECTION_VERIFIED",
             "account": account_key,
             "appmsgid": str(appmsgid),
-            "connection_mode": "edge_cdp_existing_browser",
-            "endpoint": session.endpoint,
             "verification_scope": result["verification_scope"],
             "native_album_membership": result["native_album_membership"],
             "targets": result["targets"],
-            "note": result["note"] + " Automation disconnected without closing the browser or other tabs.",
+            "note": result["note"],
         }, ensure_ascii=False, indent=2))
         return 0
     except Exception as exc:
@@ -760,15 +720,9 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
             "appmsgid": str(appmsgid),
             "error_type": type(exc).__name__,
             "message": str(exc)[:600],
-            "note": "The saved draft is preserved. No duplicate draft, publication or mass-send was attempted. The running Edge browser was not closed.",
+            "note": "The saved draft is preserved. No duplicate draft, publication or mass-send was attempted.",
         }, ensure_ascii=False, indent=2), file=sys.stderr)
         return 2
-    finally:
-        if session is not None:
-            try:
-                session.disconnect()
-            except Exception:
-                pass
 
 
 

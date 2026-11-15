@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import unicodedata
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -243,3 +244,83 @@ def initialize_seed_records():
 
 if __name__ == "__main__":
     initialize_seed_records()
+
+
+_TOPIC_SYNONYM_MAP = (
+    ("nørskov", "诺斯科夫"),
+    ("norskov", "诺斯科夫"),
+)
+
+
+def normalize_topic_text(text: str) -> str:
+    """Normalize accents/diacritics, punctuation, and known transliterations for topic comparison."""
+    s = unicodedata.normalize("NFKD", text or "")
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = s.replace("ø", "o").replace("Ø", "o").lower()
+    for src, dst in _TOPIC_SYNONYM_MAP:
+        s = s.replace(src, dst)
+    return _normalize_text(s)
+
+
+def check_upstream_candidate_duplicate(
+    candidate: dict,
+    account_name: str,
+    batch_candidates: Optional[list[dict]] = None,
+    ignore_appmsgid: Optional[str | int] = None,
+) -> tuple[bool, str, dict]:
+    """Upstream topic-level duplicate & cross-slot check before Writer dispatch.
+
+    Returns (is_duplicate, reason, details).
+    """
+    title = str(candidate.get("topic_name") or candidate.get("title") or "").strip()
+    doi = str(candidate.get("doi") or candidate.get("source_url") or "").strip()
+    summary_parts = [
+        title,
+        str(candidate.get("canonical_topic") or ""),
+        str(candidate.get("core_subject") or ""),
+        str(candidate.get("research_question") or ""),
+        str(candidate.get("key_method_or_tool") or ""),
+        str(candidate.get("expected_content_scope") or ""),
+    ]
+    combined_text = " ".join(p for p in summary_parts if p).strip()
+
+    # 1. Cross-slot check within the same bundle
+    norm_cand = normalize_topic_text(title)
+    for other in (batch_candidates or []):
+        other_title = str(other.get("topic_name") or other.get("title") or "").strip()
+        other_doi = str(other.get("doi") or other.get("source_url") or "").strip()
+        if doi and other_doi and doi.lower() == other_doi.lower():
+            return True, f"Cross-slot DOI collision with '{other_title}'", {"match_type": "CROSS_SLOT_DOI", "matched_title": other_title}
+        if title and other_title:
+            sim = _title_similarity(normalize_topic_text(title), normalize_topic_text(other_title))
+            if sim >= 0.60 or (norm_cand and norm_cand == normalize_topic_text(other_title)):
+                return True, f"Cross-slot topic similarity {sim:.1%} with '{other_title}'", {"match_type": "CROSS_SLOT_TOPIC", "matched_title": other_title, "similarity": round(sim, 4)}
+
+    # 2. Standard 3-layer ledger check (DOI/URL, title similarity, content 3-gram)
+    art_proxy = {
+        "title": title,
+        "doi": doi,
+        "source_url": str(candidate.get("source_url") or ""),
+        "content": combined_text,
+    }
+    is_dup, reason = check_duplicate(art_proxy, account_name, ignore_appmsgid=ignore_appmsgid)
+    if is_dup:
+        return True, reason, {"match_type": "HISTORY_LEDGER", "matched_title": title}
+
+    # 3. Normalized topic comparison (handles diacritics like Nørskov vs 诺斯科夫)
+    ledger = load_ledger()
+    for entry in ledger.get("articles", []):
+        if ignore_appmsgid is not None and str(entry.get("appmsgid", "")) == str(ignore_appmsgid):
+            continue
+        hist_title = str(entry.get("title") or "").strip()
+        if not hist_title or not title:
+            continue
+        sim_norm = _title_similarity(normalize_topic_text(title), normalize_topic_text(hist_title))
+        if sim_norm >= 0.60:
+            return (
+                True,
+                f"Normalized topic similarity {sim_norm:.1%} (>= 60%) with historical '{hist_title}'",
+                {"match_type": "NORMALIZED_TOPIC", "matched_title": hist_title, "similarity": round(sim_norm, 4)},
+            )
+
+    return False, "PASS", {"match_type": "NONE"}

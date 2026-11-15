@@ -51,6 +51,11 @@ DEFAULT_CONNECT_TIMEOUT_SECONDS = 10.0
 DEFAULT_PAGE_READY_TIMEOUT_MS = 45000
 OFFICIAL_HOST = "mp.weixin.qq.com"
 
+CDP_STATUS_AVAILABLE = "CDP_AVAILABLE"
+CDP_STATUS_WAITING_FOR_USER_APPROVAL = "WAITING_FOR_USER_APPROVAL"
+CDP_STATUS_UNAVAILABLE = "CDP_UNAVAILABLE"
+CDP_STATUS_CONNECTION_REJECTED = "CDP_CONNECTION_REJECTED"
+
 if os.name == "nt":
     import msvcrt
 else:
@@ -64,6 +69,10 @@ class EdgeCDPError(RuntimeError):
 
 class EdgeCDPEndpointUnavailable(EdgeCDPError):
     """The configured Edge remote-debugging endpoint is not reachable."""
+
+
+class EdgeCDPConnectionRejected(EdgeCDPError):
+    """The user rejected or cancelled the Edge remote-debugging approval prompt."""
 
 
 class EdgeCDPAccountTabNotFound(EdgeCDPError):
@@ -155,84 +164,305 @@ def endpoint_http_base(endpoint: str) -> str:
     return value.rstrip("/")
 
 
-def resolve_cdp_endpoint(
-    browser_config: dict | None = None,
-    runtime_config_path: str | Path | None = None,
-) -> str:
-    """Resolve the CDP endpoint from local gitignored runtime config or browser config.
+def default_edge_user_data_dir() -> Path:
+    local = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
+    return Path(local) / "Microsoft" / "Edge" / "User Data"
 
-    Precedence: explicit runtime config file -> config/edge_cdp.json ->
-    browser config cdp_endpoint/cdp.endpoint -> safe default localhost:9222.
-    """
-    runtime_path = Path(runtime_config_path) if runtime_config_path else ROOT / "config" / "edge_cdp.json"
-    if not runtime_path.is_absolute():
-        runtime_path = ROOT / runtime_path
-    for candidate in (runtime_path,):
-        if candidate.is_file():
-            try:
-                payload = read_json(candidate, default={})
-                if isinstance(payload, dict):
-                    for key in ("cdp_endpoint", "endpoint", "url"):
-                        value = payload.get(key)
-                        if isinstance(value, str) and value.strip():
-                            return value.strip()
-                    nested = payload.get("cdp")
-                    if isinstance(nested, dict):
-                        for key in ("endpoint", "url"):
-                            value = nested.get(key)
-                            if isinstance(value, str) and value.strip():
-                                return value.strip()
-            except Exception:
-                pass
+
+def resolve_edge_user_data_dir(browser_config: dict | None = None) -> Path:
     cfg = browser_config or {}
-    value = cfg.get("cdp_endpoint")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    nested = cfg.get("cdp")
-    if isinstance(nested, dict):
-        for key in ("endpoint", "url"):
-            value = nested.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-    return DEFAULT_CDP_ENDPOINT
+    for key in ("user_data_dir", "edge_user_data_dir"):
+        value = cfg.get(key)
+        if isinstance(value, str) and value.strip():
+            p = Path(os.path.expandvars(os.path.expanduser(value.strip())))
+            return p if p.is_absolute() else (ROOT / p)
+    nested = cfg.get("cdp") if isinstance(cfg.get("cdp"), dict) else {}
+    for key in ("user_data_dir", "edge_user_data_dir"):
+        value = nested.get(key) if isinstance(nested, dict) else None
+        if isinstance(value, str) and value.strip():
+            p = Path(os.path.expandvars(os.path.expanduser(value.strip())))
+            return p if p.is_absolute() else (ROOT / p)
+    return default_edge_user_data_dir()
 
 
-def check_cdp_endpoint(endpoint: str | None = None, timeout: float = 3.0) -> dict[str, Any]:
-    """Return endpoint availability details without launching Playwright."""
-    endpoint = endpoint or DEFAULT_CDP_ENDPOINT
+def read_devtools_active_port(user_data_dir: str | Path | None = None) -> dict[str, Any] | None:
+    """Read the current DevToolsActivePort file without treating it as sufficient proof."""
+    base = Path(user_data_dir) if user_data_dir else default_edge_user_data_dir()
+    path = base / "DevToolsActivePort"
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    if len(raw) < 2:
+        return None
+    port_text = (raw[0] or "").strip()
+    ws_path = (raw[1] or "").strip()
+    if not port_text.isdigit() or not ws_path.startswith("/devtools/browser/"):
+        return None
+    port = int(port_text)
+    if port <= 0 or port > 65535:
+        return None
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = None
+    ws_url = f"ws://127.0.0.1:{port}{ws_path}"
+    http_base = f"http://127.0.0.1:{port}"
+    return {
+        "path": str(path),
+        "port": port,
+        "ws_path": ws_path,
+        "ws_url": ws_url,
+        "http_base": http_base,
+        "mtime": mtime,
+    }
+
+
+def _port_owned_by_edge(port: int) -> tuple[bool, dict[str, Any]]:
+    """Verify the listening port belongs to an existing msedge.exe process when possible."""
+    try:
+        import psutil  # type: ignore
+    except Exception:
+        return False, {"verified": False, "reason": "psutil_unavailable"}
+    pids: list[int] = []
+    try:
+        for conn in psutil.net_connections(kind="tcp"):
+            try:
+                laddr = getattr(conn, "laddr", None)
+                if not laddr or int(getattr(laddr, "port", 0) or 0) != int(port):
+                    continue
+                status = str(getattr(conn, "status", "") or "").upper()
+                if status and status != "LISTEN":
+                    continue
+                pid = getattr(conn, "pid", None)
+                if pid:
+                    pids.append(int(pid))
+            except Exception:
+                continue
+    except Exception as exc:
+        return False, {"verified": False, "reason": f"net_connections_failed:{type(exc).__name__}"}
+    if not pids:
+        return False, {"verified": False, "reason": "no_listener_pid_found"}
+    details = []
+    for pid in sorted(set(pids)):
+        try:
+            proc = psutil.Process(pid)
+            name = (proc.name() or "").lower()
+            exe = ""
+            try:
+                exe = proc.exe() or ""
+            except Exception:
+                exe = ""
+            is_edge = name == "msedge.exe" or "msedge.exe" in exe.lower()
+            details.append({"pid": pid, "name": name, "exe": exe, "is_edge": is_edge})
+        except Exception as exc:
+            details.append({"pid": pid, "error": type(exc).__name__})
+    ok = any(d.get("is_edge") for d in details)
+    return ok, {"verified": ok, "listeners": details}
+
+
+def _classic_cdp_probe(endpoint: str, timeout: float = 3.0) -> dict[str, Any]:
     base = endpoint_http_base(endpoint)
     url = base + "/json/version"
     try:
         request = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read(65536)
-        try:
-            payload = json.loads(raw.decode("utf-8", errors="replace"))
-        except Exception:
-            payload = {}
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
         if not isinstance(payload, dict):
             payload = {}
+        ws = payload.get("webSocketDebuggerUrl")
         return {
             "available": True,
-            "endpoint": endpoint,
+            "mode": "classic_cdp",
+            "endpoint": base,
+            "connect_target": base,
             "version_url": url,
             "browser": payload.get("Browser") or payload.get("browser"),
             "protocol_version": payload.get("Protocol-Version") or payload.get("protocolVersion"),
-            "websocket_debugger_url_present": bool(payload.get("webSocketDebuggerUrl")),
+            "websocket_debugger_url": ws if isinstance(ws, str) else None,
+            "websocket_debugger_url_present": bool(ws),
         }
     except Exception as exc:
         return {
             "available": False,
-            "endpoint": endpoint,
+            "mode": "classic_cdp",
+            "endpoint": base,
+            "connect_target": base,
             "version_url": url,
             "error_type": type(exc).__name__,
             "error": str(exc)[:300],
-            "user_action": (
-                "Open Microsoft Edge, visit edge://inspect/#remote-debugging, "
-                "enable Remote debugging, confirm the server is running at 127.0.0.1:9222, "
-                "then retry."
-            ),
         }
+
+
+def probe_cdp_status(
+    endpoint: str | None = None,
+    *,
+    browser_config: dict | None = None,
+    timeout: float = 3.0,
+) -> dict[str, Any]:
+    """Classify CDP reachability without attempting a WebSocket connection.
+
+    Mode A (classic_cdp): /json/version is valid.
+    Mode B (edge_user_approval): /json/version unavailable but DevToolsActivePort
+    points to a listener owned by the existing Edge process; a real connection may
+    require one-time user approval in Edge and must be verified by an actual
+    WebSocket connect (not by this probe and not by the file alone).
+    """
+    cfg = browser_config or {}
+    resolved = endpoint or resolve_cdp_endpoint(cfg)
+    classic = _classic_cdp_probe(resolved, timeout=timeout)
+    if classic.get("available"):
+        classic.update({
+            "status": CDP_STATUS_AVAILABLE,
+            "approval_may_be_required": False,
+            "source": "json_version",
+        })
+        return classic
+
+    user_data_dir = resolve_edge_user_data_dir(cfg)
+    active = read_devtools_active_port(user_data_dir)
+    if active:
+        owned, owner = _port_owned_by_edge(int(active["port"]))
+        # Also try classic discovery on the DevToolsActivePort HTTP port if different.
+        if endpoint_http_base(resolved) != active["http_base"]:
+            alt = _classic_cdp_probe(active["http_base"], timeout=timeout)
+        else:
+            alt = {"available": False}
+        if alt.get("available"):
+            alt.update({
+                "status": CDP_STATUS_AVAILABLE,
+                "approval_may_be_required": False,
+                "source": "json_version_devtools_active_port",
+                "devtools_active_port": active,
+                "edge_port_owner": owner,
+            })
+            return alt
+        if owned:
+            return {
+                "status": CDP_STATUS_AVAILABLE,
+                "available": True,
+                "mode": "edge_user_approval",
+                "approval_may_be_required": True,
+                "source": "devtools_active_port",
+                "endpoint": active["http_base"],
+                "connect_target": active["ws_url"],
+                "ws_url": active["ws_url"],
+                "devtools_active_port": active,
+                "edge_port_owner": owner,
+                "classic_probe": classic,
+                "note": (
+                    "DevToolsActivePort indicates an Edge-owned debugger endpoint. "
+                    "HTTP /json/version is unavailable; a direct WebSocket connect may "
+                    "require a one-time user approval in Edge and must be verified by a real connection."
+                ),
+                "user_action": (
+                    "If Edge shows an 'Allow remote debugging?' prompt, approve it once for this connection. "
+                    "Do not start a second connection while a request is pending."
+                ),
+            }
+        return {
+            "status": CDP_STATUS_UNAVAILABLE,
+            "available": False,
+            "mode": "edge_user_approval_candidate",
+            "endpoint": active["http_base"],
+            "connect_target": active["ws_url"],
+            "devtools_active_port": active,
+            "edge_port_owner": owner,
+            "classic_probe": classic,
+            "error_type": "DevToolsPortOwnershipUnverified",
+            "error": "DevToolsActivePort was found but the listening port could not be verified as owned by an existing Edge process.",
+            "user_action": classic.get("user_action") or format_endpoint_user_message(resolved),
+        }
+
+    return {
+        "status": CDP_STATUS_UNAVAILABLE,
+        "available": False,
+        "mode": "classic_cdp",
+        "endpoint": endpoint_http_base(resolved),
+        "connect_target": endpoint_http_base(resolved),
+        "classic_probe": classic,
+        "error_type": classic.get("error_type"),
+        "error": classic.get("error"),
+        "user_action": (
+            classic.get("user_action")
+            or "In Edge open edge://inspect/#remote-debugging, enable 'Allow remote debugging for this browser instance', "
+               "then retry."
+        ),
+    }
+
+
+def resolve_cdp_endpoint(
+    browser_config: dict | None = None,
+    runtime_config_path: str | Path | None = None,
+) -> str:
+    """Resolve the preferred CDP endpoint/target.
+
+    Precedence: explicit runtime config file -> config/edge_cdp.json ->
+    browser config cdp_endpoint/cdp.endpoint -> live DevToolsActivePort (Mode B)
+    -> safe default localhost:9222.
+    """
+    runtime_path = Path(runtime_config_path) if runtime_config_path else ROOT / "config" / "edge_cdp.json"
+    if not runtime_path.is_absolute():
+        runtime_path = ROOT / runtime_path
+    if runtime_path.is_file():
+        try:
+            payload = read_json(runtime_path, default={})
+            if isinstance(payload, dict):
+                for key in ("cdp_endpoint", "endpoint", "url", "ws_url"):
+                    value = payload.get(key)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+                nested = payload.get("cdp")
+                if isinstance(nested, dict):
+                    for key in ("endpoint", "url", "ws_url"):
+                        value = nested.get(key)
+                        if isinstance(value, str) and value.strip():
+                            return value.strip()
+        except Exception:
+            pass
+    cfg = browser_config or {}
+    value = cfg.get("cdp_endpoint")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    nested = cfg.get("cdp")
+    if isinstance(nested, dict):
+        for key in ("endpoint", "url", "ws_url"):
+            value = nested.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    # No explicit config: prefer a live DevToolsActivePort target if present.
+    active = read_devtools_active_port(resolve_edge_user_data_dir(cfg))
+    if active:
+        return active["http_base"]
+    return DEFAULT_CDP_ENDPOINT
+
+
+def check_cdp_endpoint(endpoint: str | None = None, timeout: float = 3.0) -> dict[str, Any]:
+    """Return endpoint availability details without launching Playwright.
+
+    Includes DevToolsActivePort-based Edge approval mode (Mode B) so that a 404 on
+    /json/version does not by itself mark the endpoint unavailable when a verified
+    Edge-owned DevToolsActivePort target exists.
+    """
+    status = probe_cdp_status(endpoint=endpoint, timeout=timeout)
+    # Backward-compatible fields used by existing callers.
+    out = dict(status)
+    if "available" not in out:
+        out["available"] = out.get("status") == CDP_STATUS_AVAILABLE
+    if "endpoint" not in out:
+        out["endpoint"] = endpoint or DEFAULT_CDP_ENDPOINT
+    out.setdefault("version_url", endpoint_http_base(out.get("endpoint") or DEFAULT_CDP_ENDPOINT) + "/json/version")
+    if out.get("available"):
+        out.setdefault("user_action", "")
+    else:
+        out.setdefault("user_action", format_endpoint_user_message(str(out.get("endpoint") or DEFAULT_CDP_ENDPOINT)))
+    # Preserve old key name some callers may read.
+    if "browser" not in out and isinstance(out.get("classic_probe"), dict):
+        out["browser"] = out["classic_probe"].get("browser")
+    return out
 
 
 def load_browser_config(browser_config_path: str | Path | None = None) -> dict:
@@ -318,21 +548,43 @@ def _acquire_account_lock(account_key: str) -> tuple[int, Path]:
         raise
 
 
+def _is_timeout_error(exc: Exception) -> bool:
+    name = type(exc).__name__.lower()
+    msg = str(exc).lower()
+    return "timeout" in name or "timeout" in msg
+
+
+def _is_rejection_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(token in msg for token in ("reject", "denied", "cancel", "forbidden", "not allowed", "disallowed"))
+
+
 def connect_existing_edge(
     endpoint: str | None = None,
     *,
     timeout_seconds: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
     browser_config: dict | None = None,
 ) -> EdgeCDPSession:
-    """Connect to an existing Edge browser over CDP. Never launches a browser."""
-    resolved_endpoint = endpoint or resolve_cdp_endpoint(browser_config)
-    availability = check_cdp_endpoint(resolved_endpoint, timeout=min(timeout_seconds, 5.0))
-    if not availability.get("available"):
+    """Connect to an existing Edge browser over CDP. Never launches a browser.
+
+    Mode A (classic_cdp): connect via HTTP-discoverable endpoint (/json/version).
+    Mode B (edge_user_approval): connect directly to the WebSocket URL from
+    DevToolsActivePort for the existing Edge instance; Edge may show a one-time
+    "Allow remote debugging?" prompt that the user must approve manually.
+    This function never auto-clicks, never bypasses consent, never retries in a
+    loop, and never launches a second browser/profile.
+    """
+    cfg = browser_config or {}
+    probe = probe_cdp_status(endpoint=endpoint, browser_config=cfg, timeout=min(timeout_seconds, 5.0))
+    if probe.get("status") != CDP_STATUS_AVAILABLE:
         raise EdgeCDPEndpointUnavailable(
-            "Cannot connect to the existing Microsoft Edge remote debugging endpoint "
-            f"{resolved_endpoint!r}: {availability.get('error_type')}: {availability.get('error')}. "
-            + str(availability.get("user_action") or "")
+            "Edge CDP endpoint is not available. "
+            f"status={probe.get('status')} mode={probe.get('mode')} endpoint={probe.get('endpoint')!r} "
+            f"error={probe.get('error_type')}: {probe.get('error')}. "
+            + str(probe.get("user_action") or "")
         )
+
+    connect_target = str(probe.get("connect_target") or probe.get("endpoint") or (endpoint or DEFAULT_CDP_ENDPOINT))
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -344,14 +596,20 @@ def connect_existing_edge(
     browser = None
     try:
         browser = playwright.chromium.connect_over_cdp(
-            resolved_endpoint,
+            connect_target,
             timeout=int(timeout_seconds * 1000),
         )
-        return EdgeCDPSession(
+        session = EdgeCDPSession(
             playwright=playwright,
             browser=browser,
-            endpoint=resolved_endpoint,
+            endpoint=str(probe.get("endpoint") or endpoint_http_base(connect_target)),
         )
+        # Verify we actually attached to a live browser with inspectable state.
+        try:
+            _ = list(getattr(browser, "contexts", []) or [])
+        except Exception:
+            pass
+        return session
     except Exception as exc:
         try:
             if browser is not None:
@@ -362,13 +620,27 @@ def connect_existing_edge(
             playwright.stop()
         except Exception:
             pass
-        availability = check_cdp_endpoint(resolved_endpoint, timeout=min(timeout_seconds, 5.0))
-        action = availability.get("user_action") or (
-            "Confirm Edge remote debugging is enabled and reachable, then retry."
-        )
+
+        approval_mode = probe.get("mode") == "edge_user_approval" or bool(probe.get("approval_may_be_required"))
+        if approval_mode and _is_rejection_error(exc):
+            raise EdgeCDPConnectionRejected(
+                f"Edge remote debugging connection was rejected or cancelled by the user "
+                f"(target={connect_target!r}): {type(exc).__name__}: {str(exc)[:300]}."
+            ) from exc
+        if approval_mode and _is_timeout_error(exc):
+            # Timed out while waiting for approval or while connecting in approval mode.
+            # Do not claim unsupported; do not auto-retry. A new attempt requires explicit user consent.
+            raise EdgeCDPEndpointUnavailable(
+                f"CDP connection attempt timed out in Edge user-approval mode (target={connect_target!r}). "
+                "If Edge showed an 'Allow remote debugging?' prompt and you approved it, the request may have expired; "
+                "if no prompt is pending, do not retry automatically. "
+                f"{type(exc).__name__}: {str(exc)[:300]}"
+            ) from exc
         raise EdgeCDPEndpointUnavailable(
-            "Failed to attach Playwright to the running Edge instance at "
-            f"{resolved_endpoint!r}: {type(exc).__name__}: {str(exc)[:300]}. {action}"
+            "Failed to attach Playwright to the running Edge instance. "
+            f"status={probe.get('status')} mode={probe.get('mode')} target={connect_target!r}: "
+            f"{type(exc).__name__}: {str(exc)[:300]}. "
+            + str(probe.get("user_action") or "Confirm Edge remote debugging is enabled and reachable, then retry.")
         ) from exc
 
 

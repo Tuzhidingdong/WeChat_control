@@ -40,7 +40,7 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(NativeCollectionAssignmentError):
                 album_id_from_url(value)
 
-    def test_collection_repair_never_launches_persistent_profile(self):
+    def test_collection_repair_never_creates_a_missing_persistent_profile(self):
         class Ledger:
             def __init__(self):
                 self.transitions = []
@@ -56,17 +56,12 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             with patch("scripts.native_collection_assigner.DraftDeliveryLedger", return_value=ledger), \
                  patch("scripts.native_collection_assigner._targets_from_record", return_value=[{"slot": 1}]), \
                  patch("scripts.native_collection_assigner.load_account", return_value={
-                     "profile_dir": str(profile), "display_name": "??????"
-                 }), \
-                 patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
-                 patch("scripts.edge_cdp.check_cdp_endpoint", return_value={"available": False, "error_type": "OSError", "error": "refused", "user_action": "enable cdp"}), \
-                 patch("playwright.sync_api.sync_playwright") as sync_pw, \
-                 redirect_stderr(output):
+                     "profile_dir": str(profile), "display_name": "国科低碳视界"
+                 }), redirect_stderr(output):
                 result = run_repair("guoke_lowcarbon", "998877", ledger_path=Path(temp) / "ledger.json")
             self.assertEqual(result, 2)
             self.assertFalse(profile.exists())
-            self.assertIn("running Edge browser was not closed", output.getvalue())
-            sync_pw.assert_not_called()
+            self.assertIn("will not create or replace a browser profile", output.getvalue())
             self.assertTrue(ledger.transitions)
 
     def test_collection_settings_follow_next_then_more_settings_then_picker(self):
@@ -329,16 +324,13 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             self.assertEqual(found["key"], started["key"])
             self.assertEqual(found["record"]["appmsgid"], "12345")
 
-    def _run_repair_with_open_side_effect(self, side_effect, expected_calls=1):
-        from scripts.edge_cdp import (
-            EdgeCDPAccountIdentityUnverified,
-            EdgeCDPAccountTabNotFound,
-            EdgeCDPConcurrentOperation,
-            EdgeCDPEndpointUnavailable,
-            EdgeCDPUnsavedContent,
-        )
+    def test_repair_blocks_unauthenticated_profile_without_modifying_it(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            profile = root / "profile"
+            profile.mkdir()
+            marker = profile / "keep.txt"
+            marker.write_text("existing-profile-data", encoding="utf-8")
             browser_config = root / "browser.json"
             browser_config.write_text(json.dumps({
                 "selectors": {
@@ -354,69 +346,50 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             started = ledger.begin("guoke_lowcarbon", "fp", details={"titles": ["t"], "pillar_ids": ["research_data"]})
             ledger.transition(started["key"], "COLLECTION_PENDING", appmsgid="100000433")
             output = io.StringIO()
-            calls = []
 
-            def fake_open(*args, **kwargs):
-                calls.append(kwargs)
-                effect = side_effect[len(calls) - 1]
-                if isinstance(effect, Exception):
-                    raise effect
-                return effect
+            class FakePage:
+                url = "https://mp.weixin.qq.com/"
+                def goto(self, *_a, **_kw): pass
+                def wait_for_timeout(self, *_a): pass
+
+            class FakeContext:
+                pages = [FakePage()]
+                closed = False
+                def close(self): self.closed = True
+
+            fake_ctx = FakeContext()
+
+            class FakeChromium:
+                def launch_persistent_context(self, *_a, **_kw):
+                    return fake_ctx
+
+            class FakeManager:
+                def __enter__(self):
+                    return type("PW", (), {"chromium": FakeChromium()})()
+                def __exit__(self, *_a):
+                    return False
 
             with patch("scripts.native_collection_assigner._targets_from_record", return_value=[{
                 "slot": 1, "title": "t", "pillar_id": "research_data",
                 "collection_name": "科研数据", "collection_url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=b&action=getalbum&album_id=1",
                 "album_id": "1",
             }]), \
-                 patch("scripts.native_collection_assigner.load_account", return_value={"display_name": "国科低碳视界"}), \
-                 patch("scripts.edge_cdp.resolve_cdp_endpoint", return_value="http://127.0.0.1:9222"), \
-                 patch("scripts.edge_cdp.open_account_session", side_effect=fake_open), \
+                 patch("scripts.native_collection_assigner.load_account", return_value={
+                     "profile_dir": str(profile), "display_name": "国科低碳视界"
+                 }), \
+                 patch("playwright.sync_api.sync_playwright", return_value=FakeManager()), \
+                 patch("scripts.browser_control.page_probe", return_value={"url": "https://mp.weixin.qq.com/", "bodyText": "微信扫一扫"}), \
+                 patch("scripts.browser_control._read_configured_account_identity", return_value=(None, "account_name_selector_not_unique")), \
+                 patch("scripts.browser_control.classify_auth_state", return_value=("login_required", "login_or_verification_marker")), \
                  redirect_stderr(output):
                 result = run_repair(
                     "guoke_lowcarbon", "100000433",
                     browser_config=browser_config, ledger_path=ledger_path,
                 )
-            return result, calls, output.getvalue()
-
-    def test_repair_falls_back_only_on_tab_not_found(self):
-        from scripts.edge_cdp import EdgeCDPAccountTabNotFound
-        class Session:
-            endpoint = "http://127.0.0.1:9222"
-            page = object()
-            def disconnect(self): pass
-        # first: specific appmsgid tab missing -> fallback allowed; second returns session but assign will fail later
-        result, calls, _ = self._run_repair_with_open_side_effect(
-            [EdgeCDPAccountTabNotFound("no draft tab"), Session()],
-            expected_calls=2,
-        )
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0].get("required_appmsgid"), "100000433")
-        self.assertIsNone(calls[1].get("required_appmsgid"))
-
-    def test_repair_does_not_fallback_on_identity_unverified(self):
-        from scripts.edge_cdp import EdgeCDPAccountIdentityUnverified
-        result, calls, out = self._run_repair_with_open_side_effect([EdgeCDPAccountIdentityUnverified("bad id")])
-        self.assertEqual(result, 2)
-        self.assertEqual(len(calls), 1)
-        self.assertIn("SESSION_AUTH_UNVERIFIED", out) if False else None
-
-    def test_repair_does_not_fallback_on_endpoint_unavailable(self):
-        from scripts.edge_cdp import EdgeCDPEndpointUnavailable
-        result, calls, _ = self._run_repair_with_open_side_effect([EdgeCDPEndpointUnavailable("no cdp")])
-        self.assertEqual(result, 2)
-        self.assertEqual(len(calls), 1)
-
-    def test_repair_does_not_fallback_on_concurrent_operation(self):
-        from scripts.edge_cdp import EdgeCDPConcurrentOperation
-        result, calls, _ = self._run_repair_with_open_side_effect([EdgeCDPConcurrentOperation("locked")])
-        self.assertEqual(result, 2)
-        self.assertEqual(len(calls), 1)
-
-    def test_repair_does_not_fallback_on_unsaved_content(self):
-        from scripts.edge_cdp import EdgeCDPUnsavedContent
-        result, calls, _ = self._run_repair_with_open_side_effect([EdgeCDPUnsavedContent("dirty")])
-        self.assertEqual(result, 2)
-        self.assertEqual(len(calls), 1)
+            self.assertEqual(result, 2)
+            self.assertTrue(fake_ctx.closed)
+            self.assertEqual(marker.read_text(encoding="utf-8"), "existing-profile-data")
+            self.assertIn("not positively authenticated", output.getvalue())
 
 
 if __name__ == "__main__":
