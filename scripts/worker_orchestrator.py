@@ -1330,7 +1330,10 @@ def _translate_text_asset(
             for item in attempt_history
             if isinstance(item, dict) and item.get("attempt_kind") == "initial"
         }
-        repair_count = 0
+        repair_count = sum(
+            1 for item in attempt_history
+            if isinstance(item, dict) and item.get("attempt_kind") == "repair"
+        )
         total_attempts = 0
         def _try_recover_from_diagnostics(
             *,
@@ -1476,10 +1479,12 @@ def _translate_text_asset(
                         saved_draft_path = Path(str(prev_failed["candidate_draft_path"]))
                         saved_draft = saved_draft_path.read_text(encoding="utf-8", errors="replace")
                         recheck = validate_translation_chunk(source_chunk, saved_draft)
-                        if not recheck.is_valid:
+                        if not recheck.is_valid and not best_candidate_draft:
                             best_candidate_draft = saved_draft
                             best_validation = recheck
                             last_validation_hint = recheck.format_repair_instructions()
+                        # Phase 1: skip already-attempted initial model; do not run repair until all authorized models have initial attempts.
+                        continue
                     else:
                         total_attempts += 1
                         remaining_budget = max(30, int(chunk_deadline - time.monotonic()))
@@ -1613,9 +1618,11 @@ def _translate_text_asset(
                             best_validation = validation
                             last_validation_hint = validation.format_repair_instructions()
 
-                # Bounded targeted repair if we have a substantive candidate draft that failed validation or Reviewer audit
+                # Bounded targeted repair if we have a substantive candidate draft that failed validation or Reviewer audit.
+                # In Phase 1 (pass_num == 1, non-forced), defer repair until all authorized models have had their initial attempt.
                 if (
-                    best_candidate_draft
+                    (pass_num > 1 or force_this_chunk)
+                    and best_candidate_draft
                     and best_validation is not None
                     and not best_validation.is_valid
                     and repair_count < max_repairs_per_chunk
@@ -1738,6 +1745,18 @@ def _translate_text_asset(
                         last_validation_hint = r_val.format_repair_instructions()
 
         _run_candidate_pass(ordered_candidates, pass_num=1)
+
+        # Phase 2: Bounded repair only after all authorized models have completed initial exploration
+        if (
+            success_record is None
+            and best_candidate_draft
+            and best_validation is not None
+            and not best_validation.is_valid
+            and repair_count < max_repairs_per_chunk
+            and total_attempts < max_total_attempts_per_chunk
+            and time.monotonic() < chunk_deadline
+        ):
+            _run_candidate_pass(ordered_candidates, pass_num=2)
 
         if (
             success_record is None
