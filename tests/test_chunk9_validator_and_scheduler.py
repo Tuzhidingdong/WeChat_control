@@ -36,7 +36,17 @@ def test_chunk9_three_historical_outputs_still_caught_for_real_errors():
     assert "1" in r3.missing_numbers
 
 
-def test_real_scientific_numeric_omission_blocked():
+def test_year_and_superscript_ref_separated_without_relaxing_science():
+    src = "BIOVIA Materials Studio 202338. Tested at 25 ± 1 °C from 100 kHz to 1 Hz."
+    ok_zh = "使用 BIOVIA Materials Studio 2023 [38]。在 25 ± 1 °C 下从 100 kHz 至 1 Hz 测试。"
+    r_ok = translation_validator.validate_translation_chunk(src, ok_zh)
+    assert r_ok.is_valid
+
+    missing_ref_zh = "使用 BIOVIA Materials Studio 2023。在 25 ± 1 °C 下从 100 kHz 至 1 Hz 测试。"
+    r_miss = translation_validator.validate_translation_chunk(src, missing_ref_zh)
+    assert not r_miss.is_valid
+    assert "38" in r_miss.missing_numbers
+    assert "2023" not in r_miss.missing_numbers
     src = "The cell was tested at 25 ± 1 °C from 100 kHz to 1 Hz using Zview 2."
     bad_zh = "电池在 25 ± 1 °C 下从 100 kHz 测试至 Hz，使用 ZView。"
     res = translation_validator.validate_translation_chunk(src, bad_zh)

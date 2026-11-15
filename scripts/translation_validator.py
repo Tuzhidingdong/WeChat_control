@@ -222,6 +222,7 @@ def normalize_for_numeric_check(text: str) -> str:
     cleaned = _ISOTOPE_OR_LONG_HYPHEN_RE.sub(_replace_word_hyphen, cleaned)
     cleaned = SCAFFOLDING_LINE_RE.sub("", cleaned)
     cleaned = re.sub(r"https?://(?:dx\.)?doi\.org/", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?<![0-9.])((?:19\d{2}|20[0-2]\d))(\d{1,2})(?=[.,;:\s]|$)", r"\1 \2", cleaned)
     return cleaned
 
 
