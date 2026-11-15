@@ -306,6 +306,9 @@ def _detect_untranslated_spans(source_text: str, translated_text: str) -> list[s
 
 def _detect_unit_scale_mismatches(norm_source: str, norm_translated: str) -> list[str]:
     """Flag conflicting SI scale prefixes (e.g. mV -> V or nm -> μm) when counts shift."""
+    # PyMuPDF PDF font-encoding occasionally emits ETX (\x03) for Greek mu (μ) before SI units.
+    norm_source = re.sub(r"\x03([AmgLsM])", r"μ\1", norm_source)
+    norm_translated = re.sub(r"\x03([AmgLsM])", r"μ\1", norm_translated)
     mismatches: list[str] = []
     for family, units in _UNIT_SCALE_FAMILIES.items():
         # Match standalone units preceded by digit/space (avoid matching letters inside English words).
