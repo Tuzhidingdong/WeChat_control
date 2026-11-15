@@ -566,7 +566,8 @@ def render(md: str, metadata: dict | None = None, collections_config: str | Path
 
         # Byline box (撰文 / 审核 / 编辑)
         if (line.startswith('撰文：') or line.startswith('文 /') or line.startswith('整理：') or line.startswith('编译：')) and ('审核' in line or '编辑' in line or '校订' in line):
-            out.append(f'<section style="{STYLE["byline_box"]}">{inline(line)}</section>')
+            byline_text = re.sub(r'(?<!^)\s*(?=(?:审核|编辑|校订)[：:])', '\u3000', line)
+            out.append(f'<section style="{STYLE["byline_box"]}">{inline(byline_text)}</section>')
             i += 1
             continue
 
