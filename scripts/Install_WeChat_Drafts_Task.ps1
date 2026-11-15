@@ -8,10 +8,13 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $RuntimeConfig = Join-Path $RepoRoot "config\windows_runtime.json"
 $Initializer = Join-Path $PSScriptRoot "Initialize_WeChat_Drafts.ps1"
 $TaskName = "WeChat_Drafts_Autonomous_0100"
-$Runner = Join-Path $PSScriptRoot "Run_WeChat_Drafts.ps1"
+$BatRunner = Join-Path $RepoRoot "Run_WeChat_Drafts.bat"
 
 if (-not (Test-Path -LiteralPath $Initializer -PathType Leaf)) {
     throw "Runtime initializer is missing: $Initializer"
+}
+if (-not (Test-Path -LiteralPath $BatRunner -PathType Leaf)) {
+    throw "Batch runner is missing: $BatRunner"
 }
 # Reuse the same runtime validation as manual launch, then install the task only
 # because this installer was explicitly invoked by the operator.
@@ -21,9 +24,9 @@ if (-not (Test-Path -LiteralPath $RuntimeConfig -PathType Leaf)) {
 }
 $Runtime = Get-Content -LiteralPath $RuntimeConfig -Raw -Encoding UTF8 | ConvertFrom-Json
 
-$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-$Arguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $Runner + '" -Mode scheduled'
-$Action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $Arguments -WorkingDirectory $RepoRoot
+$CmdExe = Join-Path $env:SystemRoot "System32\cmd.exe"
+$Arguments = '/c ""' + $BatRunner + '" --scheduled"'
+$Action = New-ScheduledTaskAction -Execute $CmdExe -Argument $Arguments -WorkingDirectory $RepoRoot
 $Trigger = New-ScheduledTaskTrigger -Daily -At "01:00"
 $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 8)
 $UserId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name

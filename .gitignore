@@ -24,4 +24,5 @@ config/windows_runtime.json
 logs/
 
 config/edge_cdp.json
+config/vpn_heartbeat.json
 
