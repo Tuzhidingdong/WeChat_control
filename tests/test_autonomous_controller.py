@@ -38,6 +38,189 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(_find_incomplete_runs(root), [running.resolve()])
             self.assertIn("RUNNING", ACTIVE_STATES)
 
+    def test_monitor_stops_polling_immediately_on_outcome_unknown(self):
+        from unittest.mock import patch
+        from scripts.run_autonomous import _monitor_worker_jobs
+
+        job_id = "cli-" + "a" * 32
+        record = {
+            "job_id": job_id, "role": "writer", "model_id": "free-model",
+            "remote_job_state": "running", "session_id": None,
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir = Path(temp)
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: record}), \
+                 patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
+                       return_value={"job_id": job_id, "state": "outcome_unknown"} ) as wait_result, \
+                 patch("scripts.worker_orchestrator.core.CLIENT.job_result") as job_result, \
+                 patch("scripts.run_autonomous.time.sleep") as sleep:
+                results = _monitor_worker_jobs([], run_dir, timeout_seconds=60)
+
+            self.assertEqual(wait_result.call_count, 1)
+            job_result.assert_not_called()
+            sleep.assert_not_called()
+            self.assertEqual(results[0]["remote_job_state"], "outcome_unknown")
+            self.assertTrue((run_dir / "worker_jobs.jsonl").is_file())
+
+    def test_monitor_consumes_completed_orphan_cli_artifact_marker(self):
+        import hashlib
+        from unittest.mock import patch
+        from scripts.run_autonomous import _monitor_worker_jobs
+        from scripts.worker_artifacts import prepare_worker_artifact, worker_artifact_paths
+
+        job_id = "cli-" + "b" * 32
+        content = "A complete recovered Writer article."
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            final_path = root / "daily_runs" / "run-a" / "slot1.md"
+            prepare_worker_artifact(
+                final_path, content=content, role="writer",
+                model_id="free-model", input_signature="writer-input",
+            )
+            self.assertFalse(final_path.exists())
+            job_dir = root / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            job_record_path = job_dir / "job.json"
+            job_record_path.write_text(json.dumps({
+                "job_id": job_id, "role": "writer",
+                "worker_slot": "writer_slot_1", "model_id": "free-model",
+                "input_signature": "writer-input",
+                "artifact_path": str(final_path.resolve()),
+                "final_text_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                "state": "running",
+            }), encoding="utf-8")
+            job = {
+                "job_id": job_id, "role": "writer", "model_id": "free-model",
+                "input_signature": "writer-input", "session_id": "orphan-session",
+                "remote_job_state": "running", "record_kind": "cli_job_record",
+                "record_path": str(job_record_path),
+                "output_path": str(final_path),
+                "artifact_path": str(final_path),
+            }
+            run_dir = root / "controller_run"
+            run_dir.mkdir()
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \
+                 patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
+                       return_value={"job_id": job_id, "state": "completed", "session_id": "orphan-session"}), \
+                 patch("scripts.worker_orchestrator.core.CLIENT.job_result",
+                       return_value={"job_id": job_id, "state": "completed", "usage": {}}):
+                results = _monitor_worker_jobs([], run_dir, timeout_seconds=5)
+
+            self.assertEqual(results[0]["remote_job_state"], "completed")
+            self.assertEqual(results[0]["artifact_state"], "ARTIFACT_READY_CONFIRMED")
+            self.assertEqual(final_path.read_text(encoding="utf-8"), content)
+            paths = worker_artifact_paths(final_path)
+            self.assertTrue(paths["receipt"].is_file())
+            saved_job = json.loads(job_record_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_job["state"], "completed")
+            self.assertEqual(saved_job["output_sha256"], hashlib.sha256(content.encode("utf-8")).hexdigest())
+
+    def test_monitor_verifies_completed_orphan_reviewer_result_path(self):
+        import hashlib
+        from unittest.mock import patch
+        from scripts.run_autonomous import _monitor_worker_jobs
+
+        job_id = "cli-" + "c" * 32
+        content = "# Translation review\nTRANSLATION_STATUS: PASS\n"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            result_path = root / "daily_runs" / "run-a" / "review_report.md"
+            result_path.parent.mkdir(parents=True)
+            result_path.write_text(content, encoding="utf-8")
+            result_hash = hashlib.sha256(result_path.read_bytes()).hexdigest()
+            job_dir = root / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            job_record_path = job_dir / "job.json"
+            job_record_path.write_text(json.dumps({
+                "job_id": job_id, "role": "reviewer",
+                "worker_slot": "lead_reviewer", "model_id": "review-model",
+                "input_signature": "review-input",
+                "result_path": str(result_path.resolve()),
+                "final_text_sha256": result_hash, "state": "running",
+            }), encoding="utf-8")
+            job = {
+                "job_id": job_id, "role": "reviewer", "model_id": "review-model",
+                "input_signature": "review-input", "session_id": "review-session",
+                "remote_job_state": "running", "record_kind": "cli_job_record",
+                "record_path": str(job_record_path), "output_path": str(result_path),
+                "result_path": str(result_path),
+                "final_text_sha256": result_hash,
+            }
+            run_dir = root / "controller_run"
+            run_dir.mkdir()
+            with patch("scripts.run_autonomous._collect_worker_jobs", return_value={job_id: job}), \
+                 patch("scripts.worker_orchestrator.core.CLIENT.wait_result",
+                       return_value={"job_id": job_id, "state": "completed"}), \
+                 patch("scripts.worker_orchestrator.core.CLIENT.job_result",
+                       return_value={"job_id": job_id, "state": "completed", "usage": {}}):
+                results = _monitor_worker_jobs([], run_dir, timeout_seconds=5)
+
+            self.assertEqual(results[0]["remote_job_state"], "completed")
+            self.assertEqual(results[0]["artifact_state"], "RESULT_PATH_CONFIRMED")
+            saved_job = json.loads(job_record_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_job["state"], "completed")
+            self.assertEqual(saved_job["output_sha256"], result_hash)
+            self.assertEqual(saved_job["artifact_state"], "RESULT_PATH_CONFIRMED")
+
+    def test_collect_worker_jobs_finds_orphaned_cli_job_without_sidecar(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            job_id = "cli-" + "f" * 32
+            job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            output = root / "data" / "daily_runs" / "run-a" / "slot1.md"
+            (job_dir / "job.json").write_text(json.dumps({
+                "job_id": job_id,
+                "role": "writer",
+                "worker_slot": "writer_slot_1",
+                "model_id": "free-model",
+                "session_id": "orphan-session",
+                "state": "running",
+                "artifact_path": str(output),
+                "pid": 45123,
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+
+            self.assertIn(job_id, jobs)
+            self.assertEqual(jobs[job_id]["role"], "writer")
+            self.assertEqual(jobs[job_id]["session_id"], "orphan-session")
+            self.assertEqual(jobs[job_id]["record_kind"], "cli_job_record")
+            self.assertEqual(jobs[job_id]["record_path"], str((job_dir / "job.json").resolve()))
+            self.assertEqual(jobs[job_id]["output_path"], str(output.resolve()))
+
+    def test_collect_worker_jobs_rejects_cli_output_paths_outside_project_root(self):
+        from scripts.run_autonomous import _collect_worker_jobs
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            job_id = "cli-" + "d" * 32
+            job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+            job_dir.mkdir(parents=True)
+            outside = root.parent / (root.name + "-outside.md")
+            (job_dir / "job.json").write_text(json.dumps({
+                "job_id": job_id,
+                "role": "writer",
+                "worker_slot": "writer_slot_1",
+                "model_id": "free-model",
+                "input_signature": "input-sha",
+                "state": "running",
+                "artifact_path": str(outside),
+            }), encoding="utf-8")
+
+            jobs = _collect_worker_jobs(
+                [], pending_ledger_path=root / "missing.jsonl",
+                project_root=root,
+            )
+
+            self.assertNotIn(job_id, jobs)
+            self.assertFalse(outside.exists())
+
     def test_collect_worker_jobs_finds_writer_and_reviewer_sidecars(self):
         from scripts.run_autonomous import _collect_worker_jobs
 
@@ -110,6 +293,7 @@ class AutonomousControllerTests(unittest.TestCase):
             self.assertEqual(jobs["translation-review-job"]["role"], "reviewer")
 
     def test_receipt_merge_preserves_job_sidecar_path(self):
+        import hashlib
         from scripts.run_autonomous import _collect_worker_jobs
         from scripts.worker_artifacts import PROTOCOL, worker_artifact_paths
 
@@ -125,11 +309,14 @@ class AutonomousControllerTests(unittest.TestCase):
                 "slot": 1, "input_signature": "input-sha",
             }), encoding="utf-8")
             paths = worker_artifact_paths(output)
-            paths["staging"].write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            staged_content = ("# 标题\n" + "正文" * 800).encode("utf-8")
+            paths["staging"].write_bytes(staged_content)
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
                 "role": "writer", "model_id": "writer-model",
                 "input_signature": "input-sha",
+                "content_sha256": hashlib.sha256(staged_content).hexdigest(),
+                "size_bytes": len(staged_content),
             }), encoding="utf-8")
             from scripts.worker_artifacts import consume_worker_artifact
             consume_worker_artifact(
@@ -211,7 +398,7 @@ class AutonomousControllerTests(unittest.TestCase):
             ledger.write_text(json.dumps({
                 "job_id": "external-job",
                 "receipt_path": str(receipt_path),
-            }) + "\\n", encoding="utf-8")
+            }) + "\n", encoding="utf-8")
             found = _collect_worker_receipts(
                 [], pending_ledger_path=ledger, project_root=root
             )
@@ -223,7 +410,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "slot1.md"
-            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            output.write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             digest = hashlib.sha256(output.read_bytes()).hexdigest()
             saved = {
                 "state": "artifact_ready_unconfirmed",
@@ -244,7 +431,7 @@ class AutonomousControllerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "slot1.md"
-            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            output.write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
             with self.assertRaisesRegex(RuntimeError, "missing its output hash or file"):
                 _merge_reconciled_job_record(
@@ -269,13 +456,29 @@ class AutonomousControllerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "slot1.md"
-            output.write_text("# 标题\\n" + "正文" * 800, encoding="utf-8")
+            output.write_text("# 标题\n" + "正文" * 800, encoding="utf-8")
             saved = {"state": "artifact_ready_unconfirmed", "job_id": "writer-job"}
             with self.assertRaisesRegex(RuntimeError, "artifact hash mismatch"):
                 _merge_reconciled_job_record(
                     saved, job_id="writer-job", remote_state="completed",
                     receipt={"output_sha256": "not-the-file-hash"}, output_path=output,
                 )
+
+    def test_session_preflight_distinguishes_expired_mismatched_and_unverified(self):
+        from scripts.run_autonomous import _session_preflight_failure_state
+
+        self.assertEqual(
+            _session_preflight_failure_state("login_required", "login_or_verification_marker"),
+            "SESSION_EXPIRED",
+        )
+        self.assertEqual(
+            _session_preflight_failure_state("unknown", "account_identity_mismatch"),
+            "ACCOUNT_IDENTITY_MISMATCH",
+        )
+        self.assertEqual(
+            _session_preflight_failure_state("unknown", "account_identity_not_visible"),
+            "SESSION_AUTH_UNVERIFIED",
+        )
 
     def test_wechat_session_preflight_checks_every_account_profile(self):
         import sys
@@ -298,6 +501,7 @@ class AutonomousControllerTests(unittest.TestCase):
         class Page:
             def __init__(self, account_name):
                 self.account_name = account_name
+                self.url = "https://mp.weixin.qq.com/cgi-bin/home?token=123456"
             def goto(self, *_args, **_kwargs):
                 pass
             def wait_for_timeout(self, *_args):
@@ -317,14 +521,20 @@ class AutonomousControllerTests(unittest.TestCase):
             return Context(account_name)
 
         fake_browser_control = types.ModuleType("scripts.browser_control")
-        fake_browser_control.AUTH_MARKERS = ("请重新登录", "扫码登录")
         fake_browser_control._start_context = start_context
-        fake_browser_control.needs_human = lambda _snapshot: False
         fake_browser_control.page_probe = lambda _page: {
-            "url": "https://mp.weixin.qq.com/cgi-bin/home"
+            "url": "https://mp.weixin.qq.com/cgi-bin/home?token=123456",
+            "bodyText": "公众号后台",
         }
-        fake_browser_control.verify_account_identity = lambda expected, observed: (
-            None if expected == observed else (_ for _ in ()).throw(RuntimeError("account mismatch"))
+        fake_browser_control._read_configured_account_identity = (
+            lambda page, _selector: (page.account_name, None)
+        )
+        fake_browser_control.read_account_identity_with_fallback = (
+            lambda page, _selector: (page.account_name, None, "[data-account-name]")
+        )
+        fake_browser_control.classify_auth_state = lambda _snapshot, expected_account, observed_account: (
+            ("authenticated", "configured_account_identity_match")
+            if expected_account == observed_account else ("unknown", "account_identity_mismatch")
         )
 
         with tempfile.TemporaryDirectory() as config_temp:
@@ -348,62 +558,87 @@ class AutonomousControllerTests(unittest.TestCase):
             fake_package = types.ModuleType("playwright")
             fake_package.__path__ = []
 
-            with patch("scripts.run_autonomous.ROOT", Path(config_temp)), patch.dict(sys.modules, {
-                "playwright": fake_package,
-                "playwright.sync_api": fake_sync,
-                "scripts.browser_control": fake_browser_control,
-            }):
+            with patch("scripts.run_autonomous.ROOT", Path(config_temp)), \
+                 patch.dict(sys.modules, {
+                     "playwright": fake_package,
+                     "playwright.sync_api": fake_sync,
+                     "scripts.browser_control": fake_browser_control,
+                 }):
                 statuses = _preflight_wechat_sessions({
-                    "account_a": {
-                        "profile_dir": "/profiles/a", "label": "国科低碳视界"
-                    },
-                    "account_b": {
-                        "profile_dir": "/profiles/b", "label": "成核生长"
-                    },
+                    "guoke_lowcarbon": {"label": "国科低碳视界", "profile_dir": str(Path(config_temp) / "a")},
+                    "research_subscription": {"label": "成核生长", "profile_dir": str(Path(config_temp) / "b")},
                 })
 
         self.assertEqual(statuses, {
-            "account_a": "SESSION_READY_ACCOUNT_VERIFIED",
-            "account_b": "SESSION_READY_ACCOUNT_VERIFIED",
+            "guoke_lowcarbon": "SESSION_READY_ACCOUNT_VERIFIED",
+            "research_subscription": "SESSION_READY_ACCOUNT_VERIFIED",
         })
         self.assertEqual(len(opened), 2)
-        self.assertTrue(all(headless for _profile, headless in opened))
+        self.assertTrue(all(headless is True for _, headless in opened))
 
-    def test_browser_preflight_launches_edge_channel(self):
+    def test_browser_preflight_checks_headless_msedge_without_cdp(self):
         import sys
         import types
         from unittest.mock import patch
         from scripts.run_autonomous import _preflight_browser_runtime
 
-        calls = []
-        class Browser:
-            version = "Edge-Test-Version"
+        launched = []
+
+        class FakeBrowser:
+            version = "130.0.0.0"
             def close(self):
-                calls.append("close")
-        class Chromium:
+                launched.append("closed")
+
+        class FakeChromium:
             def launch(self, **kwargs):
-                calls.append(kwargs)
-                return Browser()
-        class Runtime:
-            chromium = Chromium()
+                launched.append(kwargs)
+                return FakeBrowser()
+
         class Manager:
             def __enter__(self):
-                return Runtime()
+                obj = types.SimpleNamespace(chromium=FakeChromium())
+                return obj
             def __exit__(self, *_args):
                 return False
+
         fake_sync = types.ModuleType("playwright.sync_api")
         fake_sync.sync_playwright = lambda: Manager()
         fake_package = types.ModuleType("playwright")
         fake_package.__path__ = []
+
         with patch.dict(sys.modules, {
             "playwright": fake_package,
             "playwright.sync_api": fake_sync,
         }):
             runtime = _preflight_browser_runtime()
-        self.assertEqual(runtime, {"channel": "msedge", "version": "Edge-Test-Version"})
-        self.assertEqual(calls[0]["channel"], "msedge")
-        self.assertTrue(calls[0]["headless"])
-        self.assertEqual(calls[1], "close")
+
+        self.assertTrue(runtime["available"])
+        self.assertTrue(runtime["headless"])
+        self.assertEqual(runtime["channel"], "msedge")
+        self.assertEqual(runtime["connection_mode"], "headless_persistent_profile")
+        self.assertEqual(launched[0]["channel"], "msedge")
+        self.assertEqual(launched[0]["headless"], True)
+
+    def test_skip_collections_does_not_force_api_draft_mode(self):
+        import sys
+        from unittest.mock import patch
+        from scripts import run_autonomous
+
+        captured = {}
+
+        def fake_preflight_only(*, skip_collections: bool = False, use_api_draft: bool = False):
+            captured["skip_collections"] = skip_collections
+            captured["use_api_draft"] = use_api_draft
+            return 0
+
+        with patch.object(sys, "argv", ["run_autonomous.py", "--preflight-only", "--skip-collections"]), \
+             patch("scripts.run_autonomous._run_preflight_only", side_effect=fake_preflight_only):
+            code = run_autonomous.main()
+
+        self.assertEqual(code, 0)
+        self.assertTrue(captured["skip_collections"])
+        self.assertFalse(captured["use_api_draft"])
+
 
     def test_controller_lease_is_global_and_blocks_a_second_run(self):
         from scripts.run_autonomous import _acquire_lock
@@ -428,7 +663,7 @@ class AutonomousControllerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = io.StringIO()
             with patch("scripts.run_autonomous._controller_root", return_value=Path(temp)), \
-                 patch("scripts.run_autonomous._preflight", return_value={"bridge_available": True}), \
+                 patch("scripts.run_autonomous._preflight", return_value={"opencode_cli_available": True}), \
                  redirect_stdout(output):
                 status = _run_preflight_only()
 
@@ -443,6 +678,34 @@ class AutonomousControllerTests(unittest.TestCase):
             saved = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertEqual(saved["status"], "PREFLIGHT_PASSED")
             self.assertFalse(saved["worker_dispatch_performed"])
+
+    def test_preflight_only_persists_failure_without_worker_or_draft_side_effects(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from scripts.run_autonomous import _run_preflight_only
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = io.StringIO()
+            with patch("scripts.run_autonomous._controller_root", return_value=Path(temp)), \
+                 patch(
+                     "scripts.run_autonomous._preflight",
+                     side_effect=RuntimeError(
+                         "SESSION_EXPIRED: no QR code was captured and no headed login was opened."
+                     ),
+                 ), \
+                 redirect_stdout(output):
+                status = _run_preflight_only()
+
+            self.assertEqual(status, 2)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["status"], "PREFLIGHT_FAILED")
+            self.assertIn("SESSION_EXPIRED", report["error"])
+            self.assertFalse(report["worker_dispatch_performed"])
+            self.assertFalse(report["draft_creation_performed"])
+            saved = json.loads((Path(temp) / "preflight_last.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["status"], "PREFLIGHT_FAILED")
+            self.assertFalse((Path(temp) / ".controller-lease.json").exists())
 
     def test_local_collection_preflight_validates_all_seven_mappings_per_account(self):
         from unittest.mock import patch
@@ -502,6 +765,152 @@ class AutonomousControllerTests(unittest.TestCase):
         self.assertNotIn("abc123", safe["url"])
         self.assertEqual(safe["usage"]["input_tokens"], 123)
         self.assertEqual(safe["usage"]["output_tokens"], 45)
+
+    def test_summarize_worker_usage_and_recovery_aggregates_run_scoped_data(self):
+        from scripts.run_autonomous import _summarize_worker_usage_and_recovery
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline_dir = root / "data" / "daily_runs" / "2026-11-14" / "guoke_lowcarbon" / "run-1"
+            paper_dir = root / "data" / "literature_cache" / "paper-1"
+            sections_dir = paper_dir / "translation" / "sections"
+            sections_dir.mkdir(parents=True)
+            pipeline_dir.mkdir(parents=True)
+
+            (pipeline_dir / "source_context.json").write_text(
+                json.dumps({"paper_dir": str(paper_dir)}), encoding="utf-8"
+            )
+            (sections_dir / "chunks_manifest.json").write_text(json.dumps({
+                "asset_name": "body",
+                "chunks": [{
+                    "chunk_id": "body_0001_abc",
+                    "state": "complete",
+                    "model_id": "beam-free",
+                    "job_id": "job-t-2",
+                    "recovery_count": 1,
+                    "repair_count": 1,
+                    "attempts_history": [{
+                        "model_id": "iceman-free",
+                        "job_id": "job-t-1",
+                        "attempt_kind": "initial",
+                        "remote_state": "completed",
+                        "reason_code": "NUMERIC_MISMATCH",
+                        "next_action": "targeted_repair",
+                    }],
+                }],
+            }), encoding="utf-8")
+            (pipeline_dir / "worker_summary.json").write_text(json.dumps({
+                "translation": {"job_id": "job-tr-rev", "recovery_count": 1},
+                "slots": [{"job_id": "job-w-1", "recovery_count": 1}],
+                "reviewer": {"job_id": "job-rev-1", "recovery_count": 0},
+            }), encoding="utf-8")
+
+            usage_dir = root / "data" / "runtime" / "opencode"
+            usage_dir.mkdir(parents=True)
+            (usage_dir / "model_usage.jsonl").write_text("\n".join([
+                json.dumps({
+                    "role": "translator", "model_id": "iceman-free", "job_id": "job-t-1",
+                    "state": "completed_numeric_mismatch", "duration_seconds": 12.0,
+                    "usage": {"input_tokens": 500, "output_tokens": 100},
+                    "timestamp": "2026-11-14T10:00:05+08:00",
+                }),
+                json.dumps({
+                    "role": "translator", "model_id": "beam-free", "job_id": "job-t-2",
+                    "state": "completed", "duration_seconds": 15.0,
+                    "usage": {"input_tokens": 600, "output_tokens": 150},
+                    "timestamp": "2026-11-14T10:00:25+08:00",
+                }),
+                json.dumps({
+                    "role": "writer", "model_id": "beam-free", "job_id": "job-w-1",
+                    "state": "completed", "duration_seconds": 30.0,
+                    "usage": {"input_tokens": 1000, "output_tokens": 400},
+                    "timestamp": "2026-11-14T10:01:00+08:00",
+                }),
+                # Unrelated job from another run must be excluded
+                json.dumps({
+                    "role": "translator", "model_id": "other-free", "job_id": "job-unrelated",
+                    "state": "completed", "duration_seconds": 99.0,
+                    "usage": {"input_tokens": 99999, "output_tokens": 99999},
+                    "timestamp": "2026-11-14T10:00:30+08:00",
+                }),
+            ]) + "\n", encoding="utf-8")
+
+            usage_sum, rec_sum = _summarize_worker_usage_and_recovery(
+                [pipeline_dir],
+                [],
+                created_at="2026-11-14T10:00:00+08:00",
+                finished_at="2026-11-14T10:02:00+08:00",
+                project_root=root,
+            )
+            self.assertEqual(usage_sum["total_calls"], 3)
+            self.assertEqual(usage_sum["completed_calls"], 2)
+            self.assertEqual(usage_sum["failed_or_recovered_calls"], 1)
+            self.assertEqual(usage_sum["total_input_tokens"], 2100)
+            self.assertEqual(usage_sum["total_output_tokens"], 650)
+            self.assertEqual(rec_sum["translation_recoveries"], 1)
+            self.assertEqual(rec_sum["writer_recoveries"], 1)
+            self.assertEqual(rec_sum["total_recoveries"], 2)
+            self.assertEqual(len(rec_sum["chunk_events"]), 1)
+            self.assertEqual(rec_sum["chunk_events"][0]["chunk_id"], "body_0001_abc")
+
+    def test_safe_payload_preserves_worker_authorization(self):
+        payload = {
+            "worker_authorization": {
+                "catalog_source": "live",
+                "authorized_models": {"translator": ["iceman-contributor-free"], "writer": ["beam-free"]},
+            },
+            "access_token": "secret-token",
+        }
+        safe = _safe_payload(payload)
+        self.assertNotIn("access_token", safe)
+        self.assertIn("worker_authorization", safe)
+        self.assertEqual(
+            safe["worker_authorization"]["authorized_models"]["translator"],
+            ["iceman-contributor-free"],
+        )
+
+    def test_two_account_isolation_allows_second_account_when_first_fails(self):
+        import os
+        from unittest.mock import patch
+        from scripts import run_autonomous
+
+        called_accounts = []
+
+        def fake_run_daily_pipeline(**kwargs):
+            acc = kwargs["account_name"]
+            called_accounts.append(acc)
+            if acc == "guoke_lowcarbon":
+                raise RuntimeError("Simulated translation failure for account 1")
+            return {
+                "success": True,
+                "appmsgid": "100000999",
+                "articles_count": 4,
+                "titles": ["t1", "t2", "t3", "t4"],
+                "delivery_state": "DRAFT_CREATED_COLLECTION_SKIPPED",
+                "collection_state": "COLLECTION_SKIPPED",
+                "draft_readback_verification": {"verified": True, "matched_title_count": 4},
+            }
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            daily_root = root / "daily_runs"
+            controller_root = root / "autonomous_runs"
+            with patch.dict(os.environ, {"WECHAT_ACCOUNT_PACE_SECONDS": "0"}), \
+                 patch("scripts.run_autonomous._controller_root", return_value=controller_root), \
+                 patch("scripts.run_autonomous._pipeline_run_dir", side_effect=lambda acc, pid: daily_root / acc / pid), \
+                 patch("scripts.run_autonomous._preflight", return_value={"wechat_sessions": {}, "model_order": {"translator": ["m1"], "writer": ["m1"], "reviewer": ["m1"]}}), \
+                 patch("scripts.run_autonomous._monitor_worker_jobs", return_value=[]), \
+                 patch("scripts.run_autonomous._summarize_worker_usage_and_recovery", return_value=({}, {})), \
+                 patch("scripts.run_daily_draft.run_daily_pipeline", side_effect=fake_run_daily_pipeline):
+                exit_code = run_autonomous.run_controller(reconcile_seconds=0, skip_collections=True)
+
+            self.assertEqual(exit_code, 2)
+            self.assertEqual(called_accounts, ["guoke_lowcarbon", "research_subscription"])
+            manifests = list(controller_root.rglob("controller_manifest.json"))
+            self.assertEqual(len(manifests), 1)
+            manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+            self.assertEqual(manifest["accounts"]["guoke_lowcarbon"]["status"], "RECOVERY_REQUIRED")
+            self.assertEqual(manifest["accounts"]["research_subscription"]["status"], "COMPLETED")
 
 
 if __name__ == "__main__":

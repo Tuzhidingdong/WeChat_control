@@ -1,8 +1,8 @@
-"""Verified file-drop handoff for OpenCode workers.
+"""Verified file-drop handoff from the OpenCode CLI to the Python Controller.
 
-Workers write a staging artifact and then a ready marker. The orchestrator
-validates the marker and snapshots bytes atomically; remote Job state remains
-independent and is never inferred from the existence of a file.
+The CLI returns a complete assistant response. Python writes the staging file
+and ready marker atomically, validates the protocol and snapshots the output.
+The remote process state remains independent from artifact validity.
 """
 from __future__ import annotations
 
@@ -51,7 +51,52 @@ def worker_artifact_paths(final_path: str | Path) -> dict[str, Path]:
 def worker_artifact_instruction(
     *, role: str, model_id: str, input_signature: str, final_path: str | Path
 ) -> str:
+    """Tell the read-only CLI Worker how its final response will be persisted."""
     paths = worker_artifact_paths(final_path)
+    return (
+        "WORKER RESULT HANDOFF PROTOCOL (mandatory):\n"
+        f"- Role: {role}\n"
+        f"- Selected model: {model_id}\n"
+        f"- Input signature: {input_signature}\n"
+        f"- Python Controller will persist your complete final response to staging file: {paths['staging'].resolve()}\n"
+        f"- Python Controller will create the ready marker: {paths['ready'].resolve()}\n"
+        "- Return the entire deliverable as your final assistant response. Do not use a code fence or add a preamble.\n"
+        "- Do not write, edit, patch, or create files. Do not run shell commands.\n"
+        "- The Python Controller validates the output, writes the final file atomically, and records its SHA-256."
+    )
+
+def prepare_worker_artifact(
+    final_path: str | Path,
+    *,
+    content: str,
+    role: str,
+    model_id: str,
+    input_signature: str,
+) -> dict[str, Any]:
+    """Persist a completed CLI response as a staging file plus ready marker."""
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Worker response is empty; refusing to prepare an artifact.")
+    final = Path(final_path)
+    paths = worker_artifact_paths(final)
+    data = content.encode("utf-8")
+    paths["staging"].parent.mkdir(parents=True, exist_ok=True)
+
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{paths['staging'].name}.", suffix=".tmp", dir=str(paths["staging"].parent)
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, paths["staging"])
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
     marker = {
         "protocol": PROTOCOL,
         "schema_version": 1,
@@ -59,17 +104,12 @@ def worker_artifact_instruction(
         "role": role,
         "model_id": model_id,
         "input_signature": input_signature,
+        "content_sha256": _sha256(data),
+        "size_bytes": len(data),
+        "prepared_at": datetime.now().astimezone().isoformat(),
     }
-    return (
-        "WORKER FILE DELIVERY PROTOCOL (mandatory):\n"
-        f"1. Write the complete output only to: {paths['staging'].resolve()}\n"
-        "2. Only after the entire staging file has been written, write this exact JSON object "
-        f"to: {paths['ready'].resolve()}\n"
-        + json.dumps(marker, ensure_ascii=False, indent=2)
-        + "\n3. Do not write or modify the final output path. The Python supervisor snapshots "
-          "the staging file atomically after validating this marker.\n"
-          "4. Do not claim the remote job is complete; the supervisor tracks that separately."
-    )
+    _atomic_json(paths["ready"], marker)
+    return marker
 
 
 def consume_worker_artifact(
@@ -93,6 +133,8 @@ def consume_worker_artifact(
         data.decode("utf-8")
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
+    if not isinstance(marker, dict):
+        return None
     expected = {
         "protocol": PROTOCOL,
         "schema_version": 1,
@@ -101,7 +143,12 @@ def consume_worker_artifact(
         "model_id": model_id,
         "input_signature": input_signature,
     }
-    if any(marker.get(key) != value for key, value in expected.items()) or not data.strip():
+    if (
+        any(marker.get(key) != value for key, value in expected.items())
+        or marker.get("content_sha256") != _sha256(data)
+        or marker.get("size_bytes") != len(data)
+        or not data.strip()
+    ):
         return None
 
     final.parent.mkdir(parents=True, exist_ok=True)

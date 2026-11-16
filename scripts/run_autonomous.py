@@ -73,17 +73,19 @@ def _redact_text(value: str) -> str:
 
 def _safe_payload(value: Any) -> Any:
     if isinstance(value, dict):
-        return {
-            str(key): _safe_payload(item)
-            for key, item in value.items()
-            if not (
-                any(word in str(key).lower() for word in ("secret", "cookie", "authorization"))
-                or re.search(
-                    r"(?:^|_)(?:access|refresh|api|bearer|wx)?_?token$",
-                    str(key).lower(),
+        result = {}
+        for key, item in value.items():
+            low = str(key).lower()
+            is_secret_key = (
+                low != "worker_authorization"
+                and (
+                    any(word in low for word in ("secret", "cookie", "authorization"))
+                    or bool(re.search(r"(?:^|_)(?:access|refresh|api|bearer|wx)?_?token$", low))
                 )
             )
-        }
+            if not is_secret_key:
+                result[str(key)] = _safe_payload(item)
+        return result
     if isinstance(value, list):
         return [_safe_payload(item) for item in value]
     if isinstance(value, str):
@@ -165,8 +167,8 @@ def _acquire_lock(run_dir: Path):
     raise RuntimeError("Unable to acquire the controller process lease.")
 
 
-def _preflight_browser_runtime() -> dict[str, str | None]:
-    """Verify Playwright can launch the configured Microsoft Edge channel before any Worker work."""
+def _preflight_browser_runtime() -> dict[str, Any]:
+    """Verify Playwright can launch the configured Microsoft Edge channel in Headless mode."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -183,7 +185,13 @@ def _preflight_browser_runtime() -> dict[str, str | None]:
             )
             browser_version = str(getattr(browser, "version", "") or "")
             browser.close()
-            return {"channel": "msedge", "version": browser_version or None}
+            return {
+                "channel": "msedge",
+                "version": browser_version or None,
+                "headless": True,
+                "available": True,
+                "connection_mode": "headless_persistent_profile",
+            }
     except Exception as exc:
         raise RuntimeError(
             f"Microsoft Edge/Playwright preflight failed before Worker dispatch: "
@@ -191,11 +199,19 @@ def _preflight_browser_runtime() -> dict[str, str | None]:
         ) from exc
 
 
+def _session_preflight_failure_state(auth_state: str, auth_reason: str) -> str:
+    if auth_state == "login_required":
+        return "SESSION_EXPIRED"
+    if auth_reason == "account_identity_mismatch":
+        return "ACCOUNT_IDENTITY_MISMATCH"
+    return "SESSION_AUTH_UNVERIFIED"
+
+
 def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]:
-    """Verify both persistent Edge profiles are already authenticated before expensive work."""
+    """Verify both persistent Edge profiles are already authenticated in Headless mode."""
     try:
         from playwright.sync_api import sync_playwright
-        from scripts.browser_control import AUTH_MARKERS, _start_context, needs_human, page_probe
+        from scripts.browser_control import _start_context, page_probe, classify_auth_state, _read_configured_account_identity
     except ImportError as exc:
         raise RuntimeError(
             "Playwright/browser-control runtime is unavailable; cannot verify both WeChat sessions."
@@ -210,6 +226,7 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
         raise RuntimeError("config/browser.json must define selectors.account_name for account preflight.")
 
     statuses: dict[str, str] = {}
+    failures: list[str] = []
     with sync_playwright() as playwright:
         for account_key, details in account_report.items():
             context = None
@@ -218,41 +235,49 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                 context = _start_context(playwright, profile, headless=True)
                 page = context.pages[0] if context.pages else context.new_page()
                 page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
-                page.wait_for_timeout(1200)
+                page.wait_for_timeout(1500)
+                token_present = bool(re.search(r"token=\d+", str(getattr(page, "url", "") or "")))
                 snapshot = page_probe(page)
-                current_url = str(snapshot.get("url") or "")
-                body_text = str(snapshot.get("bodyText") or "")
-                has_auth_challenge = any(
-                    marker.casefold() in body_text.casefold() for marker in AUTH_MARKERS
+                from scripts.browser_control import read_account_identity_with_fallback
+                observed_name, identity_error, matched_selector = read_account_identity_with_fallback(
+                    page, account_selector
                 )
-                has_authenticated_home = "token=" in current_url or "/cgi-bin/home" in current_url
-                if needs_human(snapshot) or has_auth_challenge or not has_authenticated_home:
-                    raise RuntimeError(
-                        f"WeChat session for {account_key} is not positively authenticated. "
-                        "Complete QR/2FA verification first with scripts/browser_control.py status --headed."
-                    )
-                account_locator = page.locator(account_selector)
-                if account_locator.count() != 1 or not account_locator.is_visible():
-                    raise RuntimeError(
-                        f"Account identity selector must match exactly one visible element for {account_key}."
-                    )
-                observed_name = account_locator.evaluate(
-                    "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+                auth_state, auth_reason = classify_auth_state(
+                    snapshot,
+                    expected_account=str(details.get("label") or ""),
+                    observed_account=observed_name,
                 )
-                from scripts.browser_control import verify_account_identity
-                verify_account_identity(str(details.get("label") or ""), str(observed_name or ""))
+                details["profile_check"] = {
+                    "profile_available": profile.is_dir(),
+                    "authenticated": bool(auth_state == "authenticated" and token_present),
+                    "account_identity": "matched" if auth_reason == "configured_account_identity_match" else "mismatched",
+                    "token_present": token_present,
+                    "account_selector_matched": matched_selector,
+                }
+                if auth_state != "authenticated" or not token_present:
+                    detail = identity_error or auth_reason
+                    if not token_present and auth_state == "authenticated":
+                        detail = "authenticated_token_missing"
+                    failure_state = _session_preflight_failure_state(auth_state, auth_reason)
+                    statuses[account_key] = failure_state
+                    raise RuntimeError(
+                        f"{failure_state}: WeChat session cannot be used for the configured account "
+                        f"(reason={detail}, token_present={token_present}). No QR code was captured, no headed login window was opened, "
+                        "and the controller did not clear, recreate, or replace the persistent Profile or deliberately alter its authentication data."
+                    )
                 statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
             except Exception as exc:
-                raise RuntimeError(
-                    f"WeChat session preflight failed for {account_key}: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
+                error = f"{type(exc).__name__}: {exc}"
+                statuses.setdefault(account_key, "SESSION_PREFLIGHT_FAILED")
+                failures.append(f"{account_key} [{statuses[account_key]}]: {error}")
             finally:
                 if context is not None:
                     try:
                         context.close()
                     except Exception:
                         pass
+    if failures:
+        raise RuntimeError("WeChat session preflight failed: " + " | ".join(failures))
     return statuses
 
 
@@ -300,12 +325,15 @@ def _validate_local_collection_assets() -> dict[str, Any]:
     return report
 
 
-def _preflight() -> dict[str, Any]:
+def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -> dict[str, Any]:
     config_dir = ROOT / "config"
     accounts_path = config_dir / "accounts.json"
     browser_path = config_dir / "browser.json"
     collections_path = config_dir / "collections.json"
-    for path in (accounts_path, browser_path, collections_path):
+    required_paths = [accounts_path, browser_path]
+    if not skip_collections:
+        required_paths.append(collections_path)
+    for path in required_paths:
         if not path.is_file():
             raise RuntimeError(f"Required local configuration is missing: {path}")
 
@@ -313,11 +341,15 @@ def _preflight() -> dict[str, Any]:
     accounts = accounts_cfg.get("accounts", accounts_cfg)
     browser_cfg = read_json(browser_path)
     selectors = browser_cfg.get("selectors", {})
-    required_selectors = (
-        "account_name", "title", "collection_article_item", "collection_open",
-        "collection_search", "collection_option", "collection_confirm",
-        "collection_selected", "save_draft",
-    )
+    required_selectors = [
+        "account_name", "title", "save_draft",
+    ]
+    if not skip_collections:
+        required_selectors.extend([
+            "collection_article_item", "collection_open",
+            "collection_search", "collection_option", "collection_confirm",
+            "collection_selected",
+        ])
     missing = [key for key in required_selectors if not selectors.get(key)]
     if missing:
         raise RuntimeError("config/browser.json is missing live UI selectors: " + ", ".join(missing))
@@ -326,19 +358,25 @@ def _preflight() -> dict[str, Any]:
         isinstance(marker, str) and marker.strip() for marker in markers
     ):
         raise RuntimeError("config/browser.json must define observed save_success_markers.")
-    unassigned_text = browser_cfg.get("collection_unassigned_text")
-    if not isinstance(unassigned_text, str) or not unassigned_text.strip():
-        raise RuntimeError(
-            "config/browser.json must define the exact collection_unassigned_text shown by the live editor."
-        )
+    if not skip_collections:
+        unassigned_text = browser_cfg.get("collection_unassigned_text")
+        if not isinstance(unassigned_text, str) or not unassigned_text.strip():
+            raise RuntimeError(
+                "config/browser.json must define the exact collection_unassigned_text shown by the live editor."
+            )
 
     account_report = {}
     for key, label in ACCOUNTS:
         account = accounts.get(key)
         if not isinstance(account, dict):
             raise RuntimeError(f"config/accounts.json has no account entry: {key}")
-        if account.get("allow_api_draft") is not True:
-            raise RuntimeError(f"Account {key} does not explicitly allow draft creation.")
+        draft_transport = "api" if use_api_draft else str(account.get("draft_transport") or "authenticated_edge_session")
+        if draft_transport == "api":
+            if account.get("allow_api_draft") is not True:
+                raise RuntimeError(
+                    f"Account {key} does not explicitly allow API draft creation "
+                    f"(allow_api_draft=false). Enable allow_api_draft for the target account(s) before API draft submission."
+                )
         if any(account.get(flag) for flag in (
             "allow_api_publish", "allow_api_mass_send",
             "allow_scheduled_publish", "allow_scheduled_mass_send",
@@ -352,28 +390,54 @@ def _preflight() -> dict[str, Any]:
         profile = Path(profile_value)
         if not profile.is_absolute():
             profile = ROOT / profile
-        if not profile.is_dir():
+        if not use_api_draft and not profile.is_dir():
             raise RuntimeError(f"Browser profile directory is missing for {key}: {profile}")
-        # The proven delivery transport is the authenticated Edge session and
-        # in-page /cgi-bin/operate_appmsg request, not the official AppID/AppSecret API.
-        # Do not block a valid browser session on unrelated API credentials.
         account_report[key] = {
             "label": label,
             "profile_dir": str(profile),
             "draft_transport": "authenticated_edge_session",
         }
 
-    collection_assets = _validate_local_collection_assets()
-    edge_runtime = _preflight_browser_runtime()
-    session_statuses = _preflight_wechat_sessions(account_report)
+    if skip_collections or use_api_draft:
+        collection_assets = {"skipped": True, "reason": "skip_collections_enabled" if skip_collections else "api_draft_mode"}
+    else:
+        collection_assets = _validate_local_collection_assets()
+
+    if use_api_draft:
+        edge_runtime = {
+            "available": False,
+            "cdp_status": "NOT_REQUIRED_API_DRAFT_MODE",
+            "endpoint": None,
+            "connection_mode": "wechat_official_account_api",
+            "approval_may_be_required": False,
+        }
+        session_statuses = {}
+        from scripts.wechat_api import load_account, WeChatClient
+        for key, label in ACCOUNTS:
+            account = accounts.get(key)
+            try:
+                acct = load_account(key, accounts_path)
+                client = WeChatClient(acct["app_id"], acct["app_secret"], acct["key"])
+                client.token(force=False)
+                session_statuses[key] = "API_TOKEN_OK"
+                account_report[key]["draft_transport"] = "wechat_official_account_api"
+                account_report[key]["app_id_env"] = account.get("app_id_env")
+                account_report[key]["app_secret_env"] = account.get("app_secret_env")
+            except Exception as exc:
+                session_statuses[key] = "API_CREDENTIAL_OR_TOKEN_FAILED"
+                raise RuntimeError(f"WeChat API preflight failed for {key}: {type(exc).__name__}: {exc}")
+    else:
+        edge_runtime = _preflight_browser_runtime()
+        session_statuses = _preflight_wechat_sessions(account_report)
 
     try:
         from scripts import worker_orchestrator
         if not worker_orchestrator.HAS_OPENCODE:
-            raise RuntimeError("OpenCode Go Bridge worker core is not importable.")
+            raise RuntimeError("OpenCode CLI executable was not found.")
+        cli_runtime = worker_orchestrator.core.preflight(ROOT)
         snapshot, policy, routes = worker_orchestrator._load_runtime_model_routes(str(ROOT))
     except Exception as exc:
-        raise RuntimeError(f"OpenCode Bridge/model preflight failed: {exc}") from exc
+        raise RuntimeError(f"OpenCode CLI/model preflight failed: {exc}") from exc
     if bool(policy.get("allow_over_limit", False)) or bool(policy.get("paid_fallback_enabled", False)):
         raise RuntimeError("Model policy allows over-limit or paid fallback; autonomous draft run is fail-closed.")
     roles_policy = policy.get("roles", {}) if isinstance(policy.get("roles"), dict) else {}
@@ -385,6 +449,13 @@ def _preflight() -> dict[str, Any]:
     for role in ("translator", "writer", "reviewer"):
         if not routes.get(role):
             raise RuntimeError(f"No authorized {role} model is available under the current policy.")
+        for candidate in routes.get(role, []):
+            prices = candidate.get("prices_per_million_tokens") or {}
+            if any(prices.get(k) is None for k in ("input", "output", "cache_read", "cache_write")):
+                raise RuntimeError(
+                    f"Unknown pricing for model {candidate.get('model_id')!r} in role {role!r}; "
+                    "unknown-price models must be excluded and cannot authorize Worker dispatch."
+                )
 
     import importlib.metadata
     import platform
@@ -394,7 +465,62 @@ def _preflight() -> dict[str, Any]:
     except importlib.metadata.PackageNotFoundError:
         playwright_version = None
 
-    bridge_module = getattr(worker_orchestrator.core, "__file__", None)
+    def _route_detail(role: str) -> dict[str, Any]:
+        candidates = routes.get(role, []) or []
+        role_policy = roles_policy.get(role, {}) if isinstance(roles_policy, dict) else {}
+        estimates = role_policy.get("estimated_tokens", {}) if isinstance(role_policy, dict) else {}
+        detail_candidates = []
+        for idx, item in enumerate(candidates):
+            prices = item.get("prices_per_million_tokens") or {}
+            detail_candidates.append({
+                "order": idx + 1,
+                "is_primary": idx == 0,
+                "model_id": item.get("model_id"),
+                "model_name": item.get("name") or item.get("model_id"),
+                "status": item.get("model_status") or item.get("availability") or "unknown",
+                "availability": item.get("availability"),
+                "pricing_class": item.get("pricing_class"),
+                "prices_per_million_tokens_usd": {
+                    "input": prices.get("input"),
+                    "output": prices.get("output"),
+                    "cache_read": prices.get("cache_read"),
+                    "cache_write": prices.get("cache_write"),
+                },
+                "estimated_tokens": {
+                    "input": (estimates or {}).get("input", 0),
+                    "output": (estimates or {}).get("output", 0),
+                    "cache_read": (estimates or {}).get("cache_read", 0),
+                    "cache_write": (estimates or {}).get("cache_write", 0),
+                },
+                "estimated_cost_usd": item.get("estimated_cost_usd"),
+            })
+        return {
+            "role": role,
+            "primary_model": detail_candidates[0] if detail_candidates else None,
+            "candidates": detail_candidates,
+            "fallback_order": [c.get("model_id") for c in detail_candidates],
+            "authorized_model_ids": [c.get("model_id") for c in detail_candidates],
+            "paid_fallback_enabled_for_role": bool(role_policy.get("allow_paid_fallback", False)) if isinstance(role_policy, dict) else False,
+            "estimated_tokens": estimates or {},
+        }
+
+    worker_authorization = {
+        "catalog_fetched_at": snapshot.fetched_at,
+        "catalog_source": snapshot.source,
+        "catalog_sha256": snapshot.snapshot_sha256,
+        "paid_fallback_enabled": bool(policy.get("paid_fallback_enabled", False)),
+        "allow_over_limit": bool(policy.get("allow_over_limit", False)),
+        "roles": {
+            role: _route_detail(role)
+            for role in ("translator", "writer", "reviewer")
+        },
+        "authorized_models": {
+            role: [c.get("model_id") for c in (routes.get(role) or [])]
+            for role in ("translator", "writer", "reviewer")
+        },
+        "dispatch_allowed_only_for": "authorized OpenCode CLI jobs under current project policy; draft-only",
+    }
+
     return {
         "project_root": str(ROOT),
         "runtime": {
@@ -403,19 +529,23 @@ def _preflight() -> dict[str, Any]:
             "platform": platform.platform(),
             "playwright_version": playwright_version,
             "edge": edge_runtime,
-            "opencode_bridge_dir_env": os.environ.get("OPENCODE_GO_BRIDGE_DIR"),
-            "opencode_bridge_module": str(Path(bridge_module).resolve()) if bridge_module else None,
+            "worker_engine": "opencode_cli",
+            "opencode_cli": cli_runtime,
         },
         "accounts": account_report,
         "collection_assets": collection_assets,
+        "collections_skipped": bool(skip_collections),
+        "use_api_draft": bool(use_api_draft),
         "wechat_sessions": session_statuses,
-        "bridge_available": True,
+        "opencode_cli_available": True,
         "model_catalog_source": snapshot.source,
         "model_catalog_sha256": snapshot.snapshot_sha256,
+        "model_catalog_fetched_at": snapshot.fetched_at,
         "model_order": {
             role: [item.get("model_id") for item in routes.get(role, [])]
             for role in ("translator", "writer", "reviewer")
         },
+        "worker_authorization": worker_authorization,
         "paid_fallback_enabled": False,
         "publication_enabled": False,
     }
@@ -564,6 +694,14 @@ def _collect_worker_jobs(
                 return
         except OSError:
             return
+        resolved_output = None
+        if output_path is not None:
+            try:
+                resolved_output = output_path.resolve()
+                if not resolved_output.is_relative_to(root):
+                    return
+            except OSError:
+                return
         active = state in {"starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"}
         if not active and job_id not in jobs:
             return
@@ -580,13 +718,16 @@ def _collect_worker_jobs(
             "chunk_id": record.get("chunk_id") or existing.get("chunk_id"),
             "input_signature": record.get("input_signature") or existing.get("input_signature"),
             "output_sha256": record.get("output_sha256") or existing.get("output_sha256"),
+            "final_text_sha256": record.get("final_text_sha256") or existing.get("final_text_sha256"),
+            "artifact_path": record.get("artifact_path") or existing.get("artifact_path"),
+            "result_path": record.get("result_path") or existing.get("result_path"),
             "artifact_state": record.get("artifact_state") or existing.get("artifact_state"),
             "remote_job_state": record.get("remote_job_state") or existing.get("remote_job_state") or state or "UNKNOWN",
             "record_path": retained_record_path or str(resolved_record),
             "record_kind": retained_record_kind or record_kind,
         }
-        if output_path is not None:
-            item["output_path"] = str(output_path.resolve())
+        if resolved_output is not None:
+            item["output_path"] = str(resolved_output)
         if receipt_path is not None:
             try:
                 resolved_receipt = receipt_path.resolve()
@@ -673,6 +814,45 @@ def _collect_worker_jobs(
             output_path=Path(receipt.get("output_path", "")) if receipt.get("output_path") else None,
             receipt_path=receipt_file,
         )
+
+    # A crash can occur after Popen succeeds but before the role-specific
+    # Translator/Writer/Reviewer sidecar records the returned Job ID. Include
+    # such unresolved CLI jobs in final reconciliation, even without a receipt.
+    cli_jobs_root = root / "data" / "runtime" / "opencode" / "cli_jobs"
+    if cli_jobs_root.is_dir():
+        for job_record_path in cli_jobs_root.glob("*/job.json"):
+            try:
+                cli_record = json.loads(job_record_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(cli_record, dict):
+                continue
+            if cli_record.get("state") not in {
+                "starting", "running", "outcome_unknown"
+            }:
+                continue
+            job_id = str(cli_record.get("job_id") or job_record_path.parent.name)
+            if job_id in jobs:
+                continue
+            artifact_value = cli_record.get("artifact_path")
+            result_value = cli_record.get("result_path")
+            output_value = artifact_value or result_value
+            output_path = Path(output_value) if output_value else None
+            receipt_path = None
+            if artifact_value:
+                try:
+                    from scripts.worker_artifacts import worker_artifact_paths
+                    receipt_path = worker_artifact_paths(artifact_value)["receipt"]
+                except (OSError, ValueError):
+                    receipt_path = None
+            add_record(
+                cli_record,
+                role=str(cli_record.get("role") or "worker"),
+                record_path=job_record_path,
+                record_kind="cli_job_record",
+                output_path=output_path,
+                receipt_path=receipt_path,
+            )
     return jobs
 
 
@@ -698,7 +878,11 @@ def _merge_reconciled_job_record(
         # A terminal remote state alone is not proof of a usable file artifact.
         # Require a protocol receipt (or a previously persisted sidecar hash) and
         # verify the exact output bytes before marking this job reusable.
-        expected_hash = (receipt or {}).get("output_sha256") or saved.get("output_sha256")
+        expected_hash = (
+            (receipt or {}).get("output_sha256")
+            or saved.get("output_sha256")
+            or saved.get("final_text_sha256")
+        )
         candidate_path = Path(output_path) if output_path else None
         if not expected_hash or not candidate_path or not candidate_path.is_file():
             raise RuntimeError(
@@ -710,7 +894,11 @@ def _merge_reconciled_job_record(
                 f"Reconciled artifact hash mismatch for job {job_id}: "
                 f"receipt={expected_hash}, file={actual_hash}"
             )
-        saved["artifact_state"] = "ARTIFACT_READY_CONFIRMED"
+        saved["artifact_state"] = (
+            "RESULT_PATH_CONFIRMED"
+            if receipt and receipt.get("verification_source") == "cli_final_text_sha256"
+            else "ARTIFACT_READY_CONFIRMED"
+        )
         saved["output_sha256"] = actual_hash
     elif receipt and remote_state in {"failed", "interrupted"}:
         saved["artifact_state"] = "ARTIFACT_READY_REMOTE_TERMINAL_FAILURE"
@@ -769,6 +957,8 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                             or remote_state
                         )
                         break
+                    if remote_state == "outcome_unknown":
+                        break
                     retry_delay = 1.0
                     time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
                 except Exception as exc:
@@ -805,8 +995,59 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
             })
 
         try:
+            if remote_state == "completed" and record.get("record_kind") == "cli_job_record":
+                # The Controller may have crashed before the role-specific
+                # sidecar consumed a completed CLI Job. Recreate the missing
+                # artifact receipt from Python's ready marker, or verify a
+                # Reviewer result_path directly against the CLI final-text hash.
+                if record.get("artifact_path"):
+                    from scripts.worker_artifacts import consume_worker_artifact, worker_artifact_paths
+
+                    recovered_receipt = consume_worker_artifact(
+                        record["artifact_path"],
+                        role=str(record.get("role") or "worker"),
+                        model_id=str(record.get("model_id") or ""),
+                        input_signature=str(record.get("input_signature") or ""),
+                        job_id=job_id,
+                        remote_job_state="completed",
+                        session_id=record.get("session_id"),
+                    )
+                    if not recovered_receipt:
+                        raise RuntimeError(
+                            f"Completed orphan CLI Job {job_id} has no valid staging/ready artifact pair."
+                        )
+                    receipt = recovered_receipt
+                    receipt_path = worker_artifact_paths(record["artifact_path"])["receipt"]
+                    record["output_path"] = receipt.get("output_path")
+                    record["output_sha256"] = receipt.get("output_sha256")
+                elif record.get("result_path"):
+                    result_file = Path(record["result_path"])
+                    expected_text_hash = record.get("final_text_sha256")
+                    if not expected_text_hash or not result_file.is_file():
+                        raise RuntimeError(
+                            f"Completed orphan Reviewer Job {job_id} has no result file/final-text hash."
+                        )
+                    actual_text_hash = hashlib.sha256(result_file.read_bytes()).hexdigest()
+                    if actual_text_hash != expected_text_hash:
+                        raise RuntimeError(
+                            f"Orphan Reviewer result hash mismatch for {job_id}: "
+                            f"job={expected_text_hash}, file={actual_text_hash}"
+                        )
+                    receipt = {
+                        "artifact_state": "RESULT_PATH_CONFIRMED",
+                        "verification_source": "cli_final_text_sha256",
+                        "output_path": str(result_file.resolve()),
+                        "output_sha256": actual_text_hash,
+                    }
+                    record["output_path"] = str(result_file.resolve())
+                    record["output_sha256"] = actual_text_hash
+
             if remote_state == "completed":
-                expected_hash = (receipt or {}).get("output_sha256") or record.get("output_sha256")
+                expected_hash = (
+                    (receipt or {}).get("output_sha256")
+                    or record.get("output_sha256")
+                    or record.get("final_text_sha256")
+                )
                 output_value = record.get("output_path") or (receipt or {}).get("output_path")
                 output_file = Path(output_value) if output_value else None
                 if not expected_hash or not output_file or not output_file.is_file():
@@ -884,9 +1125,285 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
     return results
 
 
+def _parse_iso_epoch(value: Any) -> float | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _summarize_worker_usage_and_recovery(
+    pipeline_dirs: Iterable[Path],
+    jobs: list[dict[str, Any]],
+    *,
+    created_at: str | None = None,
+    finished_at: str | None = None,
+    project_root: Path = ROOT,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Aggregate Worker model/token usage and auto-recovery telemetry for one controller run."""
+    run_job_ids: set[str] = {
+        str(j.get("job_id")) for j in jobs if isinstance(j, dict) and j.get("job_id")
+    }
+    translation_recoveries = 0
+    writer_recoveries = 0
+    reviewer_recoveries = 0
+    chunk_events: list[dict[str, Any]] = []
+    seen_chunks: set[tuple[str, str]] = set()
+    seen_translation_dirs: set[Path] = set()
+
+    for p_dir in pipeline_dirs:
+        if not p_dir.is_dir():
+            continue
+        worker_summary_file = p_dir / "worker_summary.json"
+        if worker_summary_file.is_file():
+            try:
+                ws = json.loads(worker_summary_file.read_text(encoding="utf-8"))
+                if isinstance(ws, dict):
+                    tr = ws.get("translation") or {}
+                    if isinstance(tr, dict) and tr.get("job_id"):
+                        run_job_ids.add(str(tr["job_id"]))
+                    for slot in ws.get("slots") or []:
+                        if isinstance(slot, dict):
+                            if slot.get("job_id"):
+                                run_job_ids.add(str(slot["job_id"]))
+                            writer_recoveries += int(slot.get("recovery_count") or 0)
+                    rev = ws.get("reviewer") or {}
+                    if isinstance(rev, dict):
+                        if rev.get("job_id"):
+                            run_job_ids.add(str(rev["job_id"]))
+                        reviewer_recoveries += int(rev.get("recovery_count") or 0)
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        for job_sidecar in p_dir.rglob("*.job.json"):
+            try:
+                rec = json.loads(job_sidecar.read_text(encoding="utf-8"))
+                if isinstance(rec, dict) and rec.get("job_id"):
+                    run_job_ids.add(str(rec["job_id"]))
+            except (OSError, json.JSONDecodeError):
+                pass
+        for manifest_file in p_dir.glob("slot*.manifest.json"):
+            try:
+                rec = json.loads(manifest_file.read_text(encoding="utf-8"))
+                if isinstance(rec, dict) and rec.get("job_id"):
+                    run_job_ids.add(str(rec["job_id"]))
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        source_context = p_dir / "source_context.json"
+        if source_context.is_file():
+            try:
+                ctx = json.loads(source_context.read_text(encoding="utf-8"))
+                paper_dir_val = ctx.get("paper_dir")
+                paper_dir = Path(paper_dir_val) if paper_dir_val else None
+                if paper_dir is not None and not paper_dir.is_absolute():
+                    paper_dir = project_root / paper_dir
+                if paper_dir is not None:
+                    t_dir = (paper_dir / "translation").resolve()
+                    if t_dir.is_dir() and t_dir not in seen_translation_dirs:
+                        seen_translation_dirs.add(t_dir)
+                        rev_job_file = t_dir / "translation_review_job.json"
+                        if rev_job_file.is_file():
+                            try:
+                                rj = json.loads(rev_job_file.read_text(encoding="utf-8"))
+                                if isinstance(rj, dict) and rj.get("job_id"):
+                                    run_job_ids.add(str(rj["job_id"]))
+                            except (OSError, json.JSONDecodeError):
+                                pass
+                        for cm_path in t_dir.rglob("chunks_manifest.json"):
+                            try:
+                                cm = json.loads(cm_path.read_text(encoding="utf-8"))
+                            except (OSError, json.JSONDecodeError):
+                                continue
+                            asset_name = str(cm.get("asset_name") or cm_path.parent.name)
+                            for ch in cm.get("chunks", []):
+                                if not isinstance(ch, dict):
+                                    continue
+                                if ch.get("job_id"):
+                                    run_job_ids.add(str(ch["job_id"]))
+                                attempts_hist = ch.get("attempts_history") or []
+                                for att in attempts_hist:
+                                    if isinstance(att, dict) and att.get("job_id"):
+                                        run_job_ids.add(str(att["job_id"]))
+                                ch_id = str(ch.get("chunk_id") or "")
+                                key = (asset_name, ch_id)
+                                rec_cnt = int(ch.get("recovery_count") or 0)
+                                if ch_id and key not in seen_chunks:
+                                    seen_chunks.add(key)
+                                    translation_recoveries += rec_cnt
+                                    if rec_cnt > 0 or ch.get("state") == "failed":
+                                        chunk_events.append({
+                                            "asset_name": asset_name,
+                                            "chunk_id": ch_id,
+                                            "state": ch.get("state"),
+                                            "model_id": ch.get("model_id"),
+                                            "recovery_count": rec_cnt,
+                                            "repair_count": int(ch.get("repair_count") or 0),
+                                            "diagnostic_dir": ch.get("diagnostic_dir"),
+                                            "attempts": [
+                                                {
+                                                    "model_id": a.get("model_id"),
+                                                    "attempt_kind": a.get("attempt_kind"),
+                                                    "remote_state": a.get("remote_state"),
+                                                    "reason_code": a.get("reason_code"),
+                                                    "next_action": a.get("next_action"),
+                                                }
+                                                for a in attempts_hist if isinstance(a, dict)
+                                            ],
+                                        })
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    start_ep = _parse_iso_epoch(created_at)
+    end_ep = _parse_iso_epoch(finished_at)
+    usage_ledger = project_root / "data" / "runtime" / "opencode" / "model_usage.jsonl"
+    by_role_model: dict[tuple[str, str], dict[str, Any]] = {}
+    total_calls = 0
+    completed_calls = 0
+    failed_or_recovered_calls = 0
+    total_input = 0
+    total_output = 0
+    total_reasoning = 0
+    total_cache_read = 0
+    total_cost = 0.0
+
+    if usage_ledger.is_file():
+        try:
+            lines = usage_ledger.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            jid = str(rec.get("job_id") or "")
+            ts_ep = _parse_iso_epoch(rec.get("timestamp"))
+            in_window = (
+                start_ep is not None
+                and ts_ep is not None
+                and ts_ep >= (start_ep - 2.0)
+                and (end_ep is None or ts_ep <= (end_ep + 5.0))
+            )
+            matched = (jid and jid in run_job_ids) or (not jid and in_window) or (not run_job_ids and in_window)
+            if not matched:
+                continue
+            total_calls += 1
+            role = str(rec.get("role") or "unknown")
+            model_id = str(rec.get("model_id") or "unknown")
+            state = str(rec.get("state") or "")
+            if state in {"completed", "translation_pass"}:
+                completed_calls += 1
+            else:
+                failed_or_recovered_calls += 1
+            usage_obj = rec.get("usage") if isinstance(rec.get("usage"), dict) else {}
+            in_tok = int(usage_obj.get("input_tokens") or 0)
+            out_tok = int(usage_obj.get("output_tokens") or 0)
+            reas_tok = int(usage_obj.get("reasoning_tokens") or 0)
+            cache_tok = int(usage_obj.get("cache_read_tokens") or 0)
+            cost_val = float(usage_obj.get("cost_usd") or rec.get("estimated_cost_usd") or 0.0)
+            dur_val = float(rec.get("duration_seconds") or 0.0)
+
+            total_input += in_tok
+            total_output += out_tok
+            total_reasoning += reas_tok
+            total_cache_read += cache_tok
+            total_cost += cost_val
+
+            bucket = by_role_model.setdefault((role, model_id), {
+                "role": role,
+                "model_id": model_id,
+                "calls": 0,
+                "completed": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_tokens": 0,
+                "cache_read_tokens": 0,
+                "duration_seconds": 0.0,
+                "estimated_cost_usd": 0.0,
+            })
+            bucket["calls"] += 1
+            if state in {"completed", "translation_pass"}:
+                bucket["completed"] += 1
+            bucket["input_tokens"] += in_tok
+            bucket["output_tokens"] += out_tok
+            bucket["reasoning_tokens"] += reas_tok
+            bucket["cache_read_tokens"] += cache_tok
+            bucket["duration_seconds"] = round(bucket["duration_seconds"] + dur_val, 3)
+            bucket["estimated_cost_usd"] = round(bucket["estimated_cost_usd"] + cost_val, 6)
+
+    usage_summary = {
+        "total_calls": total_calls,
+        "completed_calls": completed_calls,
+        "failed_or_recovered_calls": failed_or_recovered_calls,
+        "total_input_tokens": total_input,
+        "total_output_tokens": total_output,
+        "total_reasoning_tokens": total_reasoning,
+        "total_cache_read_tokens": total_cache_read,
+        "total_estimated_cost_usd": round(total_cost, 6),
+        "by_role_model": sorted(by_role_model.values(), key=lambda x: (x["role"], x["model_id"])),
+    }
+    recovery_summary = {
+        "total_recoveries": translation_recoveries + writer_recoveries + reviewer_recoveries,
+        "translation_recoveries": translation_recoveries,
+        "writer_recoveries": writer_recoveries,
+        "reviewer_recoveries": reviewer_recoveries,
+        "chunk_events": chunk_events,
+    }
+    return usage_summary, recovery_summary
+
+
+STAGE_DISPLAY_NAMES = {
+    "SOURCE_ACQUISITION": "阶段 3/8：文章任务生成",
+    "PDF_EXTRACTION": "阶段 4/8：PDF 和图片素材处理",
+    "ASSET_GENERATION_UPLOAD": "阶段 5/8：素材上传",
+    "WRITER_AND_REVIEW": "阶段 6/8：文章审核与排版",
+    "ARTICLE_ASSEMBLY": "阶段 6/8：文章审核与排版",
+    "DEDUPE_AND_PREFLIGHT": "阶段 6/8：文章审核与排版",
+    "DRAFT_DELIVERY": "阶段 7/8：微信草稿创建 / 阶段 8/8：草稿箱回读验证",
+}
+
+
+def _infer_preflight_failed_stage(exc: Exception) -> str:
+    msg = str(exc)
+    if any(marker in msg for marker in ("WeChat session preflight failed", "SESSION_", "ACCOUNT_IDENTITY_", "API preflight failed")):
+        return "阶段 2/8：账号会话检查"
+    return "阶段 1/8：环境检查"
+
+
+def _resolve_failed_stage(pipeline_dir: Path) -> str:
+    state_path = pipeline_dir / "run_state.json"
+    if not state_path.is_file():
+        return "阶段 3/8：文章任务生成"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "未知阶段"
+    stages = state.get("stages", {}) if isinstance(state.get("stages"), dict) else {}
+    current = state.get("current_stage")
+    if current and current in STAGE_DISPLAY_NAMES:
+        return STAGE_DISPLAY_NAMES[current]
+    for stage_key, info in reversed(list(stages.items())):
+        if isinstance(info, dict) and info.get("status") in {"FAILED", "INTERRUPTED", "RUNNING"}:
+            return STAGE_DISPLAY_NAMES.get(stage_key, stage_key)
+    return "未知阶段"
+
+
 def _account_result_status(result: dict[str, Any]) -> str:
     """Distinguish a saved draft awaiting collection from an unknown create outcome."""
     if result.get("appmsgid") and result.get("collection_state") == "DRAFT_SELECTION_VERIFIED":
+        return "COMPLETED"
+    if result.get("appmsgid") and (
+        result.get("collection_state") == "COLLECTION_SKIPPED"
+        or result.get("delivery_state") == "DRAFT_CREATED_COLLECTION_SKIPPED"
+    ):
         return "COMPLETED"
     if (
         result.get("appmsgid")
@@ -896,7 +1413,7 @@ def _account_result_status(result: dict[str, Any]) -> str:
     return "RECOVERY_REQUIRED"
 
 
-def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) -> int:
+def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, skip_collections: bool = False, use_api_draft: bool = False) -> int:
     root = _controller_root()
     root.mkdir(parents=True, exist_ok=True)
     created_new_run = False
@@ -919,6 +1436,9 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
             _atomic_json(run_dir / "controller_manifest.json", manifest)
         else:
             run_dir, manifest = _new_controller(root)
+            manifest["skip_collections"] = bool(skip_collections)
+            manifest["use_api_draft"] = bool(use_api_draft)
+            _atomic_json(run_dir / "controller_manifest.json", manifest)
             created_new_run = True
 
     try:
@@ -937,13 +1457,28 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
             "recovery": manifest.get("status") == "RECOVERING",
         })
         try:
-            preflight = _preflight()
+            print("[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：正在执行...")
+            preflight = _preflight(skip_collections=bool(manifest.get("skip_collections", False)), use_api_draft=bool(manifest.get("use_api_draft", False)))
+            print("[阶段 1/8] 环境检查 -> 成功")
+            print(f"[阶段 2/8] 账号会话检查 -> 成功 | 会话状态: {preflight.get('wechat_sessions')}")
+            model_order = preflight.get("model_order") or {}
+            if isinstance(model_order, dict) and model_order:
+                print(
+                    "[模型路由] 已授权免费模型: "
+                    + " | ".join(
+                        f"{role}={','.join(model_order.get(role) or []) or 'none'}"
+                        for role in ("translator", "writer", "reviewer")
+                    )
+                )
         except Exception as exc:
+            failed_stage = _infer_preflight_failed_stage(exc)
             manifest["status"] = "FAILED_PREFLIGHT"
+            manifest["failed_stage"] = failed_stage
             manifest["preflight_error"] = _redact_text(f"{type(exc).__name__}: {exc}")
             manifest["finished_at"] = _now()
             _atomic_json(run_dir / "controller_manifest.json", manifest)
-            _event(run_dir, manifest, "PREFLIGHT_FAILED", {"error": manifest["preflight_error"]})
+            _event(run_dir, manifest, "PREFLIGHT_FAILED", {"failed_stage": failed_stage, "error": manifest["preflight_error"]})
+            print(f"[{failed_stage}] -> 失败: {manifest['preflight_error']}", file=sys.stderr)
             raise
         _atomic_json(run_dir / "preflight.json", _safe_payload(preflight))
         manifest["preflight"] = _safe_payload(preflight)
@@ -952,11 +1487,25 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
 
         pipeline_dirs = []
         failures = []
-        for account_key, label in ACCOUNTS:
+        succeeded_accounts = sum(
+            1 for k, _ in ACCOUNTS if manifest["accounts"].get(k, {}).get("status") == "COMPLETED"
+        )
+        failed_accounts = 0
+        for acc_index, (account_key, label) in enumerate(ACCOUNTS, start=1):
             account_state = manifest["accounts"][account_key]
             if account_state.get("status") == "COMPLETED":
+                print(f"[进度] 账号 {acc_index}/{len(ACCOUNTS)}: {account_key} ({label}) 已完成，跳过重复执行 | 当前成功={succeeded_accounts}, 失败={failed_accounts}")
                 pipeline_dirs.append(_pipeline_run_dir(account_key, account_state["pipeline_run_id"]))
                 continue
+            if acc_index > 1:
+                try:
+                    account_pace = float(os.environ.get("WECHAT_ACCOUNT_PACE_SECONDS", "5.0"))
+                except ValueError:
+                    account_pace = 5.0
+                if account_pace > 0:
+                    print(f"[节流控制] 账号切换冷却 {account_pace:.1f}s，避免连续高吞吐请求...")
+                    time.sleep(account_pace)
+            print(f"\n[进度] 开始处理账号 {acc_index}/{len(ACCOUNTS)}: {account_key} ({label}) | 预计文章数: 4 篇 | 当前成功={succeeded_accounts}, 失败={failed_accounts}")
             pipeline_id = account_state["pipeline_run_id"]
             pipeline_dir = _pipeline_run_dir(account_key, pipeline_id)
             pipeline_dirs.append(pipeline_dir)
@@ -1000,7 +1549,11 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                         result = run_daily_pipeline(
                             account_name=account_key,
                             use_workers=True,
+                            update_appmsgid=None,
                             resume_run=pipeline_id,
+                            skip_collections=bool(manifest.get("skip_collections", False)),
+                            use_api_draft=bool(manifest.get("use_api_draft", False)),
+                            allow_draft_update=False,
                         )
                 if not isinstance(result, dict):
                     raise RuntimeError("Daily pipeline returned no structured result.")
@@ -1010,26 +1563,39 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                     "collection_targets": result.get("collection_targets"),
                     "collection_error": result.get("collection_error"),
                 }))
+                readback_obj = result.get("draft_readback_verification") or result.get("api_readback_verification") or {}
+                titles_list = result.get("titles") or readback_obj.get("expected_titles") or []
                 account_state["result"] = _safe_payload({
                     "success": result.get("success"),
                     "appmsgid": result.get("appmsgid"),
+                    "articles_count": result.get("articles_count", len(titles_list) or 4),
+                    "titles": titles_list,
                     "delivery_state": result.get("delivery_state"),
                     "collection_state": result.get("collection_state"),
+                    "draft_readback_verified": bool(readback_obj.get("verified")),
+                    "matched_title_count": readback_obj.get("matched_title_count"),
+                    "screenshot": result.get("screenshot"),
                     "recovery_required": result.get("recovery_required", False),
                 })
                 result_status = _account_result_status(result)
                 if result_status == "COMPLETED":
                     account_state["status"] = "COMPLETED"
+                    account_state.pop("failed_stage", None)
+                    account_state["error"] = None
+                    account_state["recovery_required"] = False
+                    succeeded_accounts += 1
                     _event(run_dir, manifest, "ACCOUNT_COMPLETED", {
                         "account": account_key, "result": account_state["result"],
                     })
                 elif result_status == "COLLECTION_PENDING":
                     # Resume only this known saved draft; never create a replacement draft.
                     account_state["status"] = "COLLECTION_PENDING"
+                    account_state["failed_stage"] = "阶段 7/8：微信草稿创建（原生合集待配置）"
                     account_state["collection_error"] = _redact_text(
                         str(result.get("collection_error") or "Collection selection not verified.")
                     )
                     failures.append(account_key)
+                    failed_accounts += 1
                     _event(run_dir, manifest, "ACCOUNT_COLLECTION_PENDING", {
                         "account": account_key,
                         "collection_state": result.get("collection_state"),
@@ -1038,6 +1604,7 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                 else:
                     # Unknown/rejected outcomes require reconciliation, not a collection retry.
                     account_state["status"] = "RECOVERY_REQUIRED"
+                    account_state["failed_stage"] = _resolve_failed_stage(pipeline_dir)
                     account_state["error"] = _redact_text(
                         str(result.get("error") or (
                             "Draft creation outcome is not confirmed; inspect the delivery ledger "
@@ -1045,6 +1612,7 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                         ))
                     )
                     failures.append(account_key)
+                    failed_accounts += 1
                     _event(run_dir, manifest, "ACCOUNT_RECOVERY_REQUIRED", {
                         "account": account_key,
                         "delivery_state": result.get("delivery_state"),
@@ -1054,11 +1622,19 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
                 account_state["finished_at"] = _now()
             except Exception as exc:
                 error = _redact_text(f"{type(exc).__name__}: {exc}")
+                failed_stage = _resolve_failed_stage(pipeline_dir)
                 account_state["status"] = "RECOVERY_REQUIRED"
+                account_state["failed_stage"] = failed_stage
                 account_state["error"] = error
                 account_state["finished_at"] = _now()
                 failures.append(account_key)
-                _event(run_dir, manifest, "ACCOUNT_FAILED", {"account": account_key, "error": error})
+                failed_accounts += 1
+                _event(run_dir, manifest, "ACCOUNT_FAILED", {"account": account_key, "failed_stage": failed_stage, "error": error})
+            print(
+                f"[进度] 账号 {account_key} ({label}) 处理结束: 状态={account_state['status']} | "
+                f"AppMsgId={(account_state.get('result') or {}).get('appmsgid') or '无'} | "
+                f"当前累计: 成功={succeeded_accounts}, 失败={failed_accounts}"
+            )
             _atomic_json(account_dir / "account_state.json", account_state)
             _atomic_json(run_dir / "controller_manifest.json", manifest)
 
@@ -1075,13 +1651,27 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
         )
         manifest["finished_at"] = _now()
         manifest["final_report_path"] = str(run_dir / "final_report.json")
+        worker_usage_summary, recovery_summary = _summarize_worker_usage_and_recovery(
+            pipeline_dirs,
+            jobs,
+            created_at=manifest.get("created_at"),
+            finished_at=manifest.get("finished_at"),
+            project_root=ROOT,
+        )
+        manifest["worker_usage_summary"] = worker_usage_summary
+        manifest["recovery_summary"] = recovery_summary
         report = {
             "controller_run_id": manifest["controller_run_id"],
             "status": manifest["status"],
+            "skip_collections": bool(manifest.get("skip_collections", False)),
+            "succeeded_account_count": succeeded_accounts,
+            "failed_account_count": failed_accounts,
             "accounts": {
                 key: {
+                    "label": value.get("label"),
                     "status": value.get("status"),
                     "pipeline_run_id": value.get("pipeline_run_id"),
+                    "failed_stage": value.get("failed_stage"),
                     "result": value.get("result"),
                     "error": value.get("error"),
                 }
@@ -1089,6 +1679,8 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
             },
             "worker_jobs": jobs,
             "unresolved_worker_job_count": len(unresolved),
+            "worker_usage_summary": worker_usage_summary,
+            "recovery_summary": recovery_summary,
             "publication_performed": False,
             "finished_at": manifest["finished_at"],
         }
@@ -1104,29 +1696,52 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45) 
         lock_path.unlink(missing_ok=True)
 
 
-def _run_preflight_only() -> int:
-    """Verify local runtime, both accounts, collections and Bridge without dispatching Workers."""
+def _run_preflight_only(*, skip_collections: bool = False, use_api_draft: bool = False) -> int:
+    """Verify local runtime, accounts, collections (unless skipped) and OpenCode CLI without dispatching Workers."""
     root = _controller_root()
     root.mkdir(parents=True, exist_ok=True)
     lock_path = _acquire_lock(root)
     try:
-        report = _preflight()
-        payload = _safe_payload({
-            "status": "PREFLIGHT_PASSED",
-            "worker_dispatch_performed": False,
-            "draft_creation_performed": False,
-            **report,
-        })
         report_path = root / "preflight_last.json"
+        try:
+            report = _preflight(skip_collections=skip_collections, use_api_draft=use_api_draft)
+            payload = _safe_payload({
+                "status": "PREFLIGHT_PASSED",
+                "checked_at": _now(),
+                "worker_dispatch_performed": False,
+                "draft_creation_performed": False,
+                "skip_collections": bool(skip_collections),
+                "use_api_draft": bool(use_api_draft),
+                **report,
+            })
+            exit_code = 0
+        except Exception as exc:
+            payload = _safe_payload({
+                "status": "PREFLIGHT_FAILED",
+                "failed_stage": _infer_preflight_failed_stage(exc),
+                "checked_at": _now(),
+                "worker_dispatch_performed": False,
+                "draft_creation_performed": False,
+                "skip_collections": bool(skip_collections),
+                "use_api_draft": bool(use_api_draft),
+                "error": _redact_text(f"{type(exc).__name__}: {exc}"),
+            })
+            exit_code = 2
         payload["report_path"] = str(report_path)
         _atomic_json(report_path, payload)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return 0
+        return exit_code
     finally:
         lock_path.unlink(missing_ok=True)
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(
         description="Run and recover the complete two-account WeChat draft workflow."
     )
@@ -1135,19 +1750,28 @@ def main() -> int:
                         help="Maximum bounded reconciliation window per pending Worker Job.")
     parser.add_argument(
         "--preflight-only", action="store_true",
-        help="Verify Python, Edge, both account sessions, collections and Bridge without dispatching Workers.",
+        help="Verify Python, Edge, both account sessions, collections and OpenCode CLI without dispatching Workers.",
+    )
+    parser.add_argument(
+        "--skip-collections", action="store_true",
+        help="Explicit mode: create/save/verify draft without native collection assignment. Collection selectors/assets checks are not required.",
+    )
+    parser.add_argument(
+        "--use-api-draft", action="store_true",
+        help="Create drafts via WeChat Official Account API (explicit opt-in only; default uses Headless Edge persistent profiles).",
     )
     args = parser.parse_args()
     if args.reconcile_seconds < 0 or args.reconcile_seconds > 900:
         parser.error("--reconcile-seconds must be between 0 and 900.")
     if args.preflight_only and args.resume_run:
         parser.error("--preflight-only cannot be combined with --resume-run.")
+    effective_use_api_draft = bool(getattr(args, "use_api_draft", False))
     resume = Path(args.resume_run).expanduser() if args.resume_run else None
     os.chdir(ROOT)
     try:
         if args.preflight_only:
-            return _run_preflight_only()
-        return run_controller(resume, args.reconcile_seconds)
+            return _run_preflight_only(skip_collections=bool(args.skip_collections), use_api_draft=effective_use_api_draft)
+        return run_controller(resume, args.reconcile_seconds, skip_collections=bool(args.skip_collections), use_api_draft=effective_use_api_draft)
     except Exception as exc:
         print(f"[Autonomous Controller] {type(exc).__name__}: {_redact_text(str(exc))}", file=sys.stderr)
         return 2

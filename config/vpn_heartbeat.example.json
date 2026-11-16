@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "cookie_file": "E:\\Agent\\AO_train\\phase5\\ucas_cookies_cache.json",
+  "endpoint_url": "https://libywn.ucas.ac.cn/api/authentication/getCurrentUser",
+  "interval_seconds": 300,
+  "timeout_seconds": 10,
+  "default_domain": "libywn.ucas.ac.cn",
+  "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 Edg/128.0.0.0",
+  "state_dir": "data/runtime/vpn_heartbeat"
+}

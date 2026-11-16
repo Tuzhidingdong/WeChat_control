@@ -15,7 +15,7 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 - **No wholesale republication:** explain verified facts in original prose, preserve attribution, and separate reported facts from analysis.
 - **Draft is not publish:** draft creation, public publication, and fan mass-send are separate operations with different permissions and safety gates.
 - **Per-account policy:** each account has its own intended delivery mode and permissions.
-- **Headless first, headed for human verification:** use an isolated persistent profile; never bypass QR/2FA/CAPTCHA.
+- **Headless persistent profiles by default:** daily tasks never auto-open a QR/login window. A visible headed browser is allowed only for a separately and explicitly invoked manual-maintenance operation; never bypass QR/2FA/CAPTCHA.
 - **Auditable artifacts:** preserve sources, selection rationale, article Markdown, rendered HTML, preflight results, and draft-delivery state.
 
 ## Quick start
@@ -39,35 +39,55 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
    python scripts/run_daily.py --prepare-only
    ```
 
-5. For the complete two-account draft workflow, use the autonomous controller after the local configuration, browser profiles and OpenCode Go bridge are ready:
+5. For the complete two-account draft workflow, enable Edge remote debugging (`edge://inspect/#remote-debugging`, default `http://127.0.0.1:9222`) with both accounts logged in on the running Edge, then use the autonomous controller after local configuration and OpenCode CLI/OpenCode Go authentication are ready:
 
    ```powershell
    python scripts/run_autonomous.py
    ```
 
-   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, both authenticated account profiles, all seven collection mappings, profile-card assets and Bridge without starting Workers or creating drafts:
+   Before the first full run or after an environment upgrade, validate the local Python/Edge/Playwright runtime, Edge CDP connectivity, both authenticated account tabs/identities, all seven collection mappings, profile-card assets and OpenCode CLI without starting Workers or creating drafts:
 
    ```powershell
    python scripts/run_autonomous.py --preflight-only
    ```
 
-   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts.
+   The report is also saved to `data/autonomous_runs/preflight_last.json`. This check does not create a controller run, dispatch Workers, or create drafts. CDP/account/tab/identity problems fail closed with explicit errors and required user action. The routine never launches a separate browser/profile, never opens a QR/login window, and never resets user Edge data; re-login is a separate manual operation in the running Edge.
 
    It runs the two configured accounts sequentially, persists a separate resumable pipeline for each, and writes a controller run under data/autonomous_runs/. If exactly one incomplete controller run exists, the next invocation resumes it automatically. If multiple incomplete runs exist, specify --resume-run with the exact controller run directory. This entry point creates and verifies drafts only; it never publishes, schedules publication, or mass-sends.
 
    The older run_daily.py and run_dual_account_pipeline.py draft commands remain available for compatibility and single-account diagnosis. They are not the recommended autonomous entry point.
 
-6. Configure the OpenCode Go bridge location through the environment variable OPENCODE_GO_BRIDGE_DIR when the bridge module is not already importable by Python. Do not hard-code machine-specific bridge paths in repository scripts.
+6. Initialize the Windows manual launcher without installing or modifying any scheduled task:
 
-5. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
+   ```powershell
+   .\scripts\Initialize_WeChat_Drafts.ps1 -PythonExe "D:\Anaconda\python.exe"
+   ```
+
+   The initializer discovers OpenCode CLI on PATH (or accepts `-OpenCodeExe "C:\path\to\opencode.exe"`), validates Python 3.10+ and OpenCode CLI 2.2.5+, and writes the local ignored `config/windows_runtime.json`. It does not register, enable, disable, or modify any Windows scheduled task.
+
+7. Double-click `Preflight_WeChat_Drafts.bat`. It verifies the local runtime, Edge CDP availability, both authenticated account tabs/identities on the running Edge, all seven collection mappings and profile-card assets, plus OpenCode CLI/model routing. It does not start Workers or create drafts. Fix any reported blocker before continuing. The full report is saved to `data/autonomous_runs/preflight_last.json`.
+
+8. Only after preflight passes, double-click `Run_WeChat_Drafts.bat` (`E:\Agent\WeChat\Run_WeChat_Drafts.bat`) to start the complete two-account workflow. In manual mode it runs preflight, shows the execution plan/models/policy summary, and requires explicit confirmation (`YES`) before any real Worker dispatch. It connects to the existing Edge over CDP, saves and verifies drafts only, never publishes/schedules/mass-sends, and disconnects without closing the user's browser or tabs. See [docs/WINDOWS_ONE_CLICK_CDP.md](docs/WINDOWS_ONE_CLICK_CDP.md).
+
+   Installing the optional 01:00 daily Windows task is a separate, explicit action. Only run the following command when unattended scheduling is actually wanted:
+
+   ```powershell
+   .\scripts\Install_WeChat_Drafts_Task.ps1 -PythonExe "D:\Anaconda\python.exe"
+   ```
+
+   The installer registers only `WeChat_Drafts_Autonomous_0100` and disables only the old duplicate task `WeChat_Daily_Draft_Automation`, if present. It does not touch the unrelated weekly Analytics task. The scheduled task runs in the current user's interactive session; the screen may be locked, but the user must remain signed in. Use `scripts/Uninstall_WeChat_Drafts_Task.ps1` to remove only the new task.
+
+   On failure, inspect `logs/launcher/latest_error.txt` and double-click `Collect_Last_Error.bat` to create a sanitized diagnostic ZIP. Raw Worker prompts/events, credentials, cookies and browser profiles are excluded.
+
+9. Review the generated work/YYYY-MM-DD/ directory. The agent reads editorial_brief.md and sources.json, writes article.md, and then renders and validates it:
 
    ```powershell
    python scripts/render_wechat.py work/YYYY-MM-DD/article.md
    python scripts/preflight.py work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
    ```
 
-6. The two-account album mapping is committed in config/collections.json. The article metadata must include account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
-7. Create a draft with the WeChat API adapter when the account has the relevant API permission:
+10. The two-account album mapping is committed in config/collections.json. The article metadata must include account_key and pillar_id; the renderer appends the correct album URL and the locally captured native account card. First capture one card per account as described in SKILL.md.
+11. Create a draft with the WeChat API adapter when the account has the relevant API permission:
 
    ```powershell
    python scripts/wechat_api.py doctor --account <account-key>
@@ -76,19 +96,20 @@ The WeChat channel is designed to bring qualified researchers and R&D decision-m
 
 ## Browser editor workflow
 
-Install the optional dependency with python -m pip install -e ".[browser]". First inspect the live editor page; do not guess or copy selectors from third-party tutorials:
+Install the optional dependency with `python -m pip install -e ".[browser]"`. Automation connects to the user's already running, logged-in Edge via CDP (`edge://inspect/#remote-debugging`, default `http://127.0.0.1:9222`) and reuses existing tabs; it never launches a separate profile and never opens QR/login windows.
 
 ```powershell
+python scripts/browser_control.py status --account <account-key> --browser-config config/browser.json
 python scripts/browser_control.py inspect-editor --account <account-key> --browser-config config/browser.json
 ```
 
-Set the exact observed editor URL and selectors in the local ignored config/browser.json, including the visible account-name selector, and replace the example account display_name with the real name. Configure a save-success marker observed on the real account. Then create a UI draft:
+Set the exact observed editor URL/selectors in local ignored `config/browser.json`, including the unique visible account-name selector matching the real `display_name`. Configure a save-success marker observed on the real account. Then create a UI draft (draft-save only):
 
 ```powershell
 python scripts/browser_control.py draft --account <account-key> --browser-config config/browser.json --article work/YYYY-MM-DD/article.html --metadata work/YYYY-MM-DD/metadata.json
 ```
 
-The browser command uses native HTML clipboard paste, focus and read-back assertions, configured direct file-input upload for local body images, a guarded save click, and a diagnostic screenshot on failure. It does not publish or mass-send. A UI save-success marker is not an API media_id or proof of public delivery. See [BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md).
+The browser commands use guarded focus/read-back assertions, configured image upload/paste behavior, a single guarded save click, and fail closed on ambiguous identity, missing tabs, or unsaved content. They disconnect from Edge without closing the browser or other tabs. A UI save-success marker is not an API `media_id` or proof of public delivery. See [BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md) and [docs/WINDOWS_ONE_CLICK_CDP.md](docs/WINDOWS_ONE_CLICK_CDP.md).
 
 ## Draft-only operating boundary
 
@@ -100,7 +121,7 @@ Keep `allow_api_publish`, `allow_api_mass_send`, `allow_scheduled_publish`, and 
 
 Existing Translator/Writer/Reviewer Worker calls use the shared OpenCode Go model catalogue and router. The catalogue refreshes once per process/project run and falls back to the last valid snapshot if the API is unavailable. Eligible free models are tried first; paid fallback remains disabled until exact model IDs and per-task cost ceilings are explicitly configured in the local, gitignored config/opencode_models_policy.json. The academic Translator runs before the Slot 1 Writer, saves hash-checked paragraph chunks and a full translation manifest, and requires a translation Reviewer PASS. Model usage is recorded in data/runtime/opencode/model_usage.jsonl.
 
-Set OPENCODE_GO_BRIDGE_DIR if needed. See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
+The Python Controller launches each restricted Worker directly with OpenCode CLI in standalone mode. No Antigravity MCP host or custom Worker Bridge service is required. See docs/MODEL_GOVERNANCE.md and docs/PIPELINE_RECOVERY.md.
 
 ## Tests
 

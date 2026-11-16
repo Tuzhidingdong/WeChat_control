@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from scripts.browser_control import (
-    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity, _redact_auth_text
+    BrowserStageError, CircuitBreaker, normalize_text, validate_article_html, validate_editor_url, verify_account_identity, editor_has_unsaved_content, assert_editor_empty, assert_text_readback, assert_exact_readback, present_save_markers, browser_draft_attempt_path, ensure_browser_draft_not_attempted, write_browser_draft_attempt, needs_human, classify_auth_state, safe_auth_snapshot, _read_configured_account_identity, _redact_auth_text, _human_fallback
 )
 
 
@@ -72,13 +72,39 @@ class BrowserControlTests(unittest.TestCase):
     def test_generic_verification_word_alone_does_not_mean_login_required(self):
         snapshot = {
             "url": "https://mp.weixin.qq.com/cgi-bin/home",
-            "bodyText": "公众号首页\\n素材说明中包含验证码一词",
+            "bodyText": "公众号首页\n素材说明中包含验证码一词",
         }
         self.assertFalse(needs_human(snapshot))
         self.assertEqual(
             classify_auth_state(snapshot, "国科低碳视界"),
             ("unknown", "account_identity_not_visible"),
         )
+
+    def test_human_fallback_never_opens_a_headed_login_window(self):
+        from unittest.mock import patch
+
+        class Context:
+            closed = False
+
+            def close(self):
+                self.closed = True
+
+        context = Context()
+        snapshot = {
+            "url": "https://mp.weixin.qq.com/cgi-bin/loginpage",
+            "bodyText": "微信扫一扫，使用账号登录",
+        }
+        with patch("scripts.browser_control.page_probe", return_value=snapshot), \
+             patch("scripts.browser_control._start_context") as start_context:
+            new_context, new_page, blocked = _human_fallback(
+                object(), context, object(), Path("profile"), no_interactive=False
+            )
+        self.assertTrue(blocked)
+        self.assertIsNone(new_context)
+        self.assertIsNone(new_page)
+        self.assertTrue(context.closed)
+        start_context.assert_not_called()
+
 
     def test_account_identity_reader_requires_unique_visible_selector(self):
         class Locator:

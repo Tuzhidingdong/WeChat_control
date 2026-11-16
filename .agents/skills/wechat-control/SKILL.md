@@ -29,10 +29,11 @@ Accounts are registered in `config/accounts.json` with dedicated persistent brow
 - **Profile 1**: `data/browser-profiles/research_subscription` (Account: 【成核生长】)
 - **Profile 2**: `data/browser-profiles/guoke_lowcarbon` (Account: 【国科低碳视界】)
 
-### Headless Persistence & Remote QR Scan Protocol
-1. **Headless-First Session Check**: Launches Edge in headless mode with persistent context (`msedge`, `channel='msedge'`). If the token is valid, it navigates directly to draft management without prompting.
-2. **Offscreen QR Image Crop**: When the session expires or a new account logs in, the script extracts the login QR code (`#login_container img` or `#js_login_qrcode img`) from the DOM, crops it to an artifact image (`wechat_login_qrcode.png`), and alerts the user to scan via their mobile WeChat app.
-3. **Session Cookie Preservation**: Once scanned, authentication cookies and local storage are permanently stored in `data/browser-profiles/<account_key>`, surviving process restarts for weeks.
+### Headless Persistent Profile & Authentication Safety
+1. **Reuse Existing Profile Only**: Launch Edge headlessly with the account's existing persistent context (`msedge`, `channel='msedge'`). Verify the configured account identity before any draft operation. Never clear, recreate, clone, or silently replace a Profile.
+2. **Expired Session Means Stop**: If authentication is missing/revoked, a QR/2FA challenge appears, or the configured account identity cannot be verified, mark that account as `SESSION_EXPIRED` or `ACCOUNT_IDENTITY_MISMATCH` and stop before creating or modifying drafts. Do not extract/crop QR codes, save QR images, open a headed browser, trigger a login flow, or ask the user to scan automatically.
+3. **One-Time Manual Reinitialization Only With Authorization**: Initial Profile setup or re-login after a genuine server-side revocation is a separate, user-authorized operation. Preserve the same Profile directory and existing browser data; proceed with a manual login only after explicit authorization. Daily scheduled runs must never enter this path.
+4. **Session Preservation**: Cookies and local storage remain in `data/browser-profiles/<account_key>`. A failed preflight must not clear, recreate, replace, or deliberately alter Profile authentication data, and must never silently switch account identity.
 
 ---
 
@@ -223,9 +224,9 @@ Remaining qualification limits:
 
 ## Daily Scheduled Execution & Safety Invariant
 
-- **Supported entry point**: The user explicitly starts `python scripts/run_autonomous.py` once for the dual-account workflow.
+- **Supported entry points**: A manual double-click of `Run_WeChat_Drafts.bat` or the installed Windows Task Scheduler entry at 01:00 starts the same Python `scripts/run_autonomous.py` controller.
 - **Legacy per-account entry point**: `scripts/run_daily_draft.py` remains an internal pipeline component and recovery utility; do not use it as the overall dual-account controller.
-- **No scheduler**: The autonomous controller is foreground-only and is not registered with Windows Task Scheduler.
+- **Windows scheduler**: `scripts/Install_WeChat_Drafts_Task.ps1` installs only `WeChat_Drafts_Autonomous_0100`. The user must remain signed in; a locked screen is supported. `scripts/Uninstall_WeChat_Drafts_Task.ps1` removes only this task.
 - **Draft-only invariant**: The supported workflow stops after the saved draft and configured collection selections are verified. Do not publish to the public account, schedule publication, or mass-send under any circumstances.
 
 ---
@@ -243,7 +244,7 @@ Whenever scripts, models, configs, or skill documentation are updated, commit an
 - If multiple incomplete Controller Runs exist, specify `--resume-run <exact-controller-run-directory>`.
 - The Controller resumes the original account-scoped `PipelineRunStore` IDs internally. Do not launch `run_daily_draft.py`, `run_daily.py`, or the dual-account wrapper as a competing top-level controller.
 - Resume reuses a stage only when its input signature and every recorded output hash/size match. A stage status without valid artifacts is not sufficient. Dedupe/preflight always reruns against the current history ledger.
-- Translation chunks, translation review, Writer slots and final Reviewer jobs persist input signatures and OpenCode job IDs. Reattach to the exact nonterminal job; never dispatch a duplicate merely because the supervisor process exited or a polling timeout occurred. A `starting` record without a job ID is an ambiguous dispatch and requires bridge reconciliation.
+- Translation chunks, translation review, Writer slots and final Reviewer jobs persist input signatures and OpenCode job IDs. Reattach to the exact nonterminal job; never dispatch a duplicate merely because the supervisor process exited or a polling timeout occurred. A `starting` record without a job ID is an ambiguous local CLI dispatch and requires inspection of its exact CLI job record; never submit a duplicate.
 - The remote WeChat draft ledger is authoritative for create operations. `SUBMITTING` / `OUTCOME_UNKNOWN` blocks another create until the operator reconciles the correct account's draft box. If appmsgid is known, resume only the post-save action against that draft. Do not recreate an already saved bundle.
 - Media upload recovery uses the deterministic media filename to reconcile the existing WeChat media library before uploading again.
 - Publication, scheduled publication and fan mass-send are prohibited and are not part of the supported Skill workflow.
@@ -257,7 +258,7 @@ Whenever scripts, models, configs, or skill documentation are updated, commit an
 - The per-account workflow now creates a unique `run_id`, uses hash-verified stage checkpoints, and requires an exclusive process lease. Resume is explicit via `--resume-run`; translation chunks, Writer slots and Reviewer jobs reattach by saved OpenCode job ID. See [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md) for reuse/invalidation rules and remote-side-effect limits.
 - Writer slot reuse requires a matching input signature and output hash; an old file passing only length checks is not reusable.
 - Native draft collection assignment uses `scripts/native_collection_assigner.py` after a confirmed save: choose the exact mapped collection for each article in the authenticated editor, save, reopen the same draft, and read each selection back. Live selectors must be configured from `inspect-editor` in local `config/browser.json`; missing/ambiguous selectors keep the already-saved draft pending and never trigger a second create. `DRAFT_SELECTION_VERIFIED` means persisted draft-editor selection only. Public album visibility is not checked and remains outside this draft-only workflow.
-- The autonomous Controller is a one-shot foreground process; Python owns retries, Worker reconciliation, checkpoints and recovery after the process is restarted.
+- The autonomous Controller is a one-shot process started either manually or by Windows Task Scheduler; Python owns retries, local CLI Worker reconciliation, checkpoints and recovery after process restart.
 
 See [docs/DELIVERY_SAFETY.md](docs/DELIVERY_SAFETY.md) and [docs/PIPELINE_RECOVERY.md](docs/PIPELINE_RECOVERY.md).
 
@@ -272,7 +273,7 @@ python scripts/run_autonomous.py
 
 The Python process owns the full workflow after this one startup. It runs accounts sequentially, reuses the existing `PipelineRunStore` and `DraftDeliveryLedger`, saves account-isolated state, and discovers one incomplete Controller Run on the next invocation. If multiple incomplete runs exist, stop and specify `--resume-run` with the exact controller directory.
 
-Worker output delivery requires a staging file plus a matching ready marker bound to role, model and input signature. Python verifies the marker and snapshots the artifact atomically. `ARTIFACT_READY_UNCONFIRMED` allows safe downstream consumption but does not imply remote Job completion. Continue tracking the same Job ID and Session ID until the Bridge returns a real terminal state. An uncertain dispatch with no Job ID must never be started again automatically.
+Worker output delivery requires a staging file plus a matching ready marker bound to role, model and input signature. Python verifies the marker and snapshots the artifact atomically. `ARTIFACT_READY_UNCONFIRMED` allows safe downstream consumption but does not imply CLI Job completion. Continue tracking the same local CLI Job ID, PID and Session ID until its process/session export proves a terminal state. An uncertain dispatch with no Job ID must never be started again automatically.
 
 Native collection assignment must follow the confirmed editor sequence for each article:
 1. Click `下一步`.

@@ -27,7 +27,11 @@ except ImportError:
     from wechat_api import WeChatError, load_account
     from profile_card import extract_native_profile_card
 
-AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫码", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "安全验证", "登录后继续")
+AUTH_MARKERS = ("请重新登录", "扫码登录", "微信扫一扫", "使用账号登录", "选择公众号平台账号登录", "安全验证", "登录后继续")
+# A bare "微信扫码" also appears on the authenticated dashboard
+# ("微信扫码查看你的创作回顾"), so it is not login evidence by itself.
+AUTH_MARKERS_WEAK = ("微信扫码",)
+LOGIN_PAGE_PATH_SUFFIXES = ("/cgi-bin/loginpage", "/cgi-bin/login")
 KNOWN_SAFE_MODAL_MARKERS = ("自动保存成功", "草稿保存成功", "已保存到草稿箱", "我知道了", "插入话题卡片")
 DEFAULT_IMAGE_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn", "wx.qlogo.cn")
 LOCAL_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
@@ -99,7 +103,7 @@ def classify_auth_state(
     body = normalize_text(str(snapshot.get("bodyText") or ""))
     searchable = (body + " " + path).casefold()
 
-    if path.endswith("/cgi-bin/loginpage") or any(
+    if path.endswith(LOGIN_PAGE_PATH_SUFFIXES) or any(
         marker.casefold() in searchable for marker in AUTH_MARKERS
     ):
         return "login_required", "login_or_verification_marker"
@@ -153,6 +157,42 @@ def _read_configured_account_identity(page, selector: str) -> tuple[str | None, 
         return observed, None
     except Exception:
         return None, "account_name_selector_invalid_or_unreadable"
+
+
+DEFAULT_ACCOUNT_IDENTITY_SELECTORS = (
+    ".weui-desktop-account__info",
+    ".weui-desktop-account__nickname",
+    ".acount_box-nickname",
+    ".appmsg_account_name",
+)
+
+
+def read_account_identity_with_fallback(
+    page,
+    configured_selector: str,
+    fallback_selectors: tuple[str, ...] = DEFAULT_ACCOUNT_IDENTITY_SELECTORS,
+) -> tuple[str | None, str | None, str | None]:
+    """Read the account identity from the configured selector, then known WeChat fallbacks.
+
+    Returns (observed_name, error, matched_selector). WeChat has renamed the
+    home-page account element over time; a stale configured selector must not
+    block a valid session, but an identity read still has to come from exactly
+    one visible element.
+    """
+    candidates: list[str] = []
+    if isinstance(configured_selector, str) and configured_selector.strip():
+        candidates.append(configured_selector)
+    for selector in fallback_selectors:
+        if selector and selector not in candidates:
+            candidates.append(selector)
+    last_error = "account_name_selector_not_configured"
+    for selector in candidates:
+        observed, error = _read_configured_account_identity(page, selector)
+        if observed:
+            return observed, None, selector
+        if error:
+            last_error = error
+    return None, last_error, None
 
 
 def _redact_auth_text(value: str, limit: int = 1600) -> str:
@@ -211,6 +251,16 @@ def _start_context(playwright, profile: Path, headless: bool):
         args=["--no-first-run", "--disable-background-networking"],
         viewport={"width": 1440, "height": 1000},
     )
+
+
+def _load_browser_config(browser_config_path: Path | None) -> dict:
+    """Load local browser config. Missing config is allowed for status checks."""
+    path = browser_config_path or (ROOT / "config" / "browser.json")
+    try:
+        payload = read_json(path, default={})
+    except Exception as exc:
+        raise ValueError(f"Cannot read browser config {path}: {exc}") from exc
+    return payload if isinstance(payload, dict) else {}
 
 
 def normalize_text(value: str) -> str:
@@ -496,21 +546,16 @@ def _guard_navigation(page, selectors: dict) -> None:
 
 
 def _human_fallback(pw, context, page, profile: Path, no_interactive: bool):
+    """Never convert an ordinary headless task into an implicit login window."""
+    del pw, profile, no_interactive
     snapshot = page_probe(page)
     if not needs_human(snapshot):
         return context, page, False
-    context.close()
-    if no_interactive or not sys.stdin.isatty():
-        return None, None, True
-    print("Login or human verification required. The headless context is closed.")
-    print("Complete the QR/2FA challenge manually in the headed window; no verification is automated.")
-    context = _start_context(pw, profile, headless=False)
-    page = context.pages[0] if context.pages else context.new_page()
-    page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
-    input("After manual verification, press Enter to re-check the same profile...")
-    page.reload(wait_until="domcontentloaded", timeout=45000)
-    page.wait_for_timeout(1200)
-    return context, page, needs_human(page_probe(page))
+    try:
+        context.close()
+    except Exception:
+        pass
+    return None, None, True
 
 
 def run_status(
@@ -522,12 +567,7 @@ def run_status(
 ) -> int:
     try:
         account = load_account(account_key, accounts_config)
-        browser_cfg = read_json(
-            browser_config or (ROOT / "config" / "browser.json"),
-            default={},
-        )
-        if not isinstance(browser_cfg, dict):
-            raise ValueError("Browser configuration must be a JSON object")
+        browser_cfg = _load_browser_config(browser_config)
     except (WeChatError, ValueError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({
             "status": "configuration_error",
@@ -575,7 +615,7 @@ def run_status(
                             "profile": str(profile),
                             "auth_state": "login_required",
                             "page": safe_auth_snapshot(snapshot),
-                            "action": "Run --headed interactively and complete the platform verification manually; no verification was bypassed.",
+                            "action": "SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization.",
                         }, ensure_ascii=False, indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
@@ -585,7 +625,7 @@ def run_status(
                         "profile": str(profile),
                         "auth_state": "login_required",
                         "page": safe_auth_snapshot(snapshot),
-                        "action": "Run --headed from an interactive terminal and complete the platform verification manually.",
+                        "action": "SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization.",
                     }, ensure_ascii=False, indent=2))
                     return 3
                 else:
@@ -604,7 +644,7 @@ def run_status(
                 }, ensure_ascii=False, indent=2))
                 return 3
 
-            observed_account, identity_problem = _read_configured_account_identity(
+            observed_account, identity_problem, _matched = read_account_identity_with_fallback(
                 page, account_selector
             )
             auth_state, reason = classify_auth_state(
@@ -625,9 +665,7 @@ def run_status(
 
             modals = safe_modal_guard(page)
             verified_snapshot = page_probe(page)
-            # Recheck the configured identity after the only permitted status-page
-            # interaction (closing an allow-listed success notice).
-            verified_name, identity_problem = _read_configured_account_identity(
+            verified_name, identity_problem, _matched = read_account_identity_with_fallback(
                 page, account_selector
             )
             final_state, final_reason = classify_auth_state(
@@ -704,7 +742,7 @@ def run_inspect_editor(account_key: str, accounts_config: Path | None, browser_c
                 if not headed:
                     context, page, blocked = _human_fallback(pw, context, page, profile, no_interactive)
                     if blocked:
-                        print(json.dumps({"status":"human_verification_required","profile":str(profile)},ensure_ascii=False,indent=2))
+                        print(json.dumps({"status":"human_verification_required","profile":str(profile),"action":"SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization."},ensure_ascii=False,indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
                     print(json.dumps({"status":"human_verification_required","profile":str(profile),
@@ -837,10 +875,9 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                 used_headed_fallback = True
                 if blocked:
                     print(json.dumps({"status":"human_verification_required","profile":str(profile),
-                                      "action":"complete QR/2FA in headed mode and rerun the draft command"},
+                                      "action":"SESSION_EXPIRED: no QR/login window was opened. Reinitialization requires separate explicit user authorization."},
                                      ensure_ascii=False,indent=2))
                     return 3
-                # Do not continue after a mode switch without a fresh editor snapshot.
                 stage = "reopen_editor_after_verification"
                 if cfg["editor_url"] not in page.url:
                     _guard_navigation(page, selectors)
@@ -910,7 +947,6 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
                         except Exception as exc:
                             raise BrowserStageError("upload_image", selectors["image_file_input"], 1, str(exc)[:300]) from exc
                     else:
-                        # Already-hosted allow-listed WeChat CDN images may be pasted as HTML.
                         assert_focus(page, selectors["body"])
                         try:
                             _write_clipboard_html(page, context, fragment)
@@ -933,11 +969,9 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if already_visible:
                 raise RuntimeError(f"Save-success marker was already visible before the save click: {already_visible}")
             save_button = _is_selector_unique_visible(page, selectors["save_draft"], "save_draft")
-            # Persist the attempt before the non-idempotent click; never blindly re-submit this draft.
             write_browser_draft_attempt(ledger_path, "submitting", account_key, title, article_html,
                                         "Save button click is about to be attempted")
             save_attempt_started = True
-            # Saving is deliberately a single non-retryable click.
             try:
                 save_button.click(timeout=8000)
             except Exception as exc:
@@ -986,7 +1020,6 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             if context is not None:
                 try: context.close()
                 except Exception: pass
-
 
 
 def run_extract_profile_card(account_key: str, accounts_config: Path | None,
@@ -1053,14 +1086,14 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                         print(json.dumps({
                             "status": "human_verification_required",
                             "account": account_key,
-                            "action": "Complete QR/2FA in the headed browser, then rerun this read-only extraction."
+                            "action": "The explicitly requested headed maintenance session did not complete verification. No draft was changed; stop and request explicit reinitialization authorization before retrying."
                         }, ensure_ascii=False, indent=2))
                         return 3
                 elif no_interactive or not sys.stdin.isatty():
                     print(json.dumps({
                         "status": "human_verification_required",
                         "account": account_key,
-                        "action": "Run interactively with --headed and complete verification."
+                        "action": "No QR/login window was opened. Reinitialization requires separate explicit user authorization."
                     }, ensure_ascii=False, indent=2))
                     return 3
                 else:
@@ -1141,8 +1174,7 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
             observed_account = normalize_text(account_locator.evaluate(
                 "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
             ))
-            verify_account_identity(str(account.get("display_name") or ""),
-                                    observed_account)
+            verify_account_identity(str(account.get("display_name") or ""), observed_account)
 
             body_locator = page.locator(body_selector)
             if body_locator.count() != 1 or not body_locator.is_visible():
@@ -1176,7 +1208,6 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
             }, ensure_ascii=False, indent=2))
             return 0
         except Exception as exc:
-            # Do not include raw browser exception text; it can contain a tokenized URL.
             print(json.dumps({
                 "status": "profile_card_capture_failed",
                 "account": account_key,
@@ -1190,6 +1221,8 @@ def run_extract_profile_card(account_key: str, accounts_config: Path | None,
                     context.close()
                 except Exception:
                     pass
+
+
 
 
 def main() -> int:

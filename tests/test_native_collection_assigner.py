@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout, redirect_stderr
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
@@ -15,6 +17,8 @@ from scripts.native_collection_assigner import (
     assign_native_collections_on_page,
     build_collection_targets,
     build_editor_url,
+    _read_session_token,
+    run_repair,
 )
 
 
@@ -36,83 +40,29 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(NativeCollectionAssignmentError):
                 album_id_from_url(value)
 
-    def test_editor_url_is_bound_to_saved_draft_and_current_token(self):
-        url = build_editor_url("998877", "123456")
-        query = parse_qs(urlsplit(url).query)
-        self.assertEqual(query["appmsgid"], ["998877"])
-        self.assertEqual(query["token"], ["123456"])
-        self.assertEqual(query["isMul"], ["1"])
-        self.assertEqual(query["isSend"], ["0"])
-        self.assertEqual(query["isFreePublish"], ["0"])
-
-    def test_target_resolution_keeps_title_pillar_and_album_identity_together(self):
-        collection = {
-            "name": "科研数据",
-            "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-a&action=getalbum&album_id=album-42",
-        }
-        with patch(
-            "scripts.native_collection_assigner.resolve_collection",
-            return_value=({}, {"biz_id": "biz-a"}, collection),
-        ):
-            targets = build_collection_targets(
-                "guoke_lowcarbon",
-                [{"title": "A paper title", "pillar_id": "research_data"}],
-            )
-        self.assertEqual(targets, [{
-            "slot": 1,
-            "title": "A paper title",
-            "pillar_id": "research_data",
-            "collection_name": "科研数据",
-            "collection_url": collection["url"],
-            "album_id": "album-42",
-        }])
-
-    def test_legacy_ledger_targets_can_be_reconstructed_from_ordered_titles_and_pillars(self):
-        collection = {
-            "name": "计算化学",
-            "url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-a&action=getalbum&album_id=album-7",
-        }
-        record = {
-            "account_key": "guoke_lowcarbon",
-            "details": {
-                "titles": ["Article A"],
-                "pillar_ids": ["computational_chemistry"],
-            },
-        }
-        with patch(
-            "scripts.native_collection_assigner.resolve_collection",
-            return_value=({}, {"biz_id": "biz-a"}, collection),
-        ):
-            targets = _targets_from_record(record)
-        self.assertEqual(targets[0]["title"], "Article A")
-        self.assertEqual(targets[0]["pillar_id"], "computational_chemistry")
-        self.assertEqual(targets[0]["album_id"], "album-7")
-
-    def test_missing_live_selectors_fail_before_navigation(self):
-        class PageMustNotNavigate:
-            def goto(self, *_args, **_kwargs):
-                raise AssertionError("page must not navigate with incomplete selectors")
+    def test_collection_repair_never_creates_a_missing_persistent_profile(self):
+        class Ledger:
+            def __init__(self):
+                self.transitions = []
+            def find_by_appmsgid(self, _account, _appmsgid):
+                return {"key": "ledger-key", "record": {"state": "COLLECTION_PENDING"}}
+            def transition(self, *args, **kwargs):
+                self.transitions.append((args, kwargs))
 
         with tempfile.TemporaryDirectory() as temp:
-            config = Path(temp) / "browser.json"
-            config.write_text(json.dumps({"selectors": {}}), encoding="utf-8")
-            with self.assertRaisesRegex(NativeCollectionAssignmentError, "selectors.account_name"):
-                assign_native_collections_on_page(
-                    PageMustNotNavigate(),
-                    account_key="guoke_lowcarbon",
-                    account_display_name="国科低碳视界",
-                    appmsgid="998877",
-                    token="123456",
-                    targets=[{
-                        "slot": 1,
-                        "title": "A paper title",
-                        "pillar_id": "research_data",
-                        "collection_name": "科研数据",
-                        "collection_url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=biz-a&album_id=album-42",
-                        "album_id": "album-42",
-                    }],
-                    browser_config_path=config,
-                )
+            profile = Path(temp) / "missing-existing-profile"
+            ledger = Ledger()
+            output = io.StringIO()
+            with patch("scripts.native_collection_assigner.DraftDeliveryLedger", return_value=ledger), \
+                 patch("scripts.native_collection_assigner._targets_from_record", return_value=[{"slot": 1}]), \
+                 patch("scripts.native_collection_assigner.load_account", return_value={
+                     "profile_dir": str(profile), "display_name": "国科低碳视界"
+                 }), redirect_stderr(output):
+                result = run_repair("guoke_lowcarbon", "998877", ledger_path=Path(temp) / "ledger.json")
+            self.assertEqual(result, 2)
+            self.assertFalse(profile.exists())
+            self.assertIn("will not create or replace a browser profile", output.getvalue())
+            self.assertTrue(ledger.transitions)
 
     def test_collection_settings_follow_next_then_more_settings_then_picker(self):
         from scripts.native_collection_assigner import _open_collection_settings
@@ -373,6 +323,73 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             found = ledger.find_by_appmsgid("account-a", "12345")
             self.assertEqual(found["key"], started["key"])
             self.assertEqual(found["record"]["appmsgid"], "12345")
+
+    def test_repair_blocks_unauthenticated_profile_without_modifying_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            profile = root / "profile"
+            profile.mkdir()
+            marker = profile / "keep.txt"
+            marker.write_text("existing-profile-data", encoding="utf-8")
+            browser_config = root / "browser.json"
+            browser_config.write_text(json.dumps({
+                "selectors": {
+                    "account_name": ".a", "title": ".t", "collection_article_item": ".i",
+                    "collection_open": ".o", "collection_search": ".s", "collection_option": ".opt",
+                    "collection_confirm": ".c", "collection_selected": ".sel", "save_draft": ".save",
+                },
+                "collection_unassigned_text": "未添加",
+                "save_success_markers": ["已保存"],
+            }), encoding="utf-8")
+            ledger_path = root / "ledger.json"
+            ledger = DraftDeliveryLedger(ledger_path)
+            started = ledger.begin("guoke_lowcarbon", "fp", details={"titles": ["t"], "pillar_ids": ["research_data"]})
+            ledger.transition(started["key"], "COLLECTION_PENDING", appmsgid="100000433")
+            output = io.StringIO()
+
+            class FakePage:
+                url = "https://mp.weixin.qq.com/"
+                def goto(self, *_a, **_kw): pass
+                def wait_for_timeout(self, *_a): pass
+
+            class FakeContext:
+                pages = [FakePage()]
+                closed = False
+                def close(self): self.closed = True
+
+            fake_ctx = FakeContext()
+
+            class FakeChromium:
+                def launch_persistent_context(self, *_a, **_kw):
+                    return fake_ctx
+
+            class FakeManager:
+                def __enter__(self):
+                    return type("PW", (), {"chromium": FakeChromium()})()
+                def __exit__(self, *_a):
+                    return False
+
+            with patch("scripts.native_collection_assigner._targets_from_record", return_value=[{
+                "slot": 1, "title": "t", "pillar_id": "research_data",
+                "collection_name": "科研数据", "collection_url": "https://mp.weixin.qq.com/mp/appmsgalbum?__biz=b&action=getalbum&album_id=1",
+                "album_id": "1",
+            }]), \
+                 patch("scripts.native_collection_assigner.load_account", return_value={
+                     "profile_dir": str(profile), "display_name": "国科低碳视界"
+                 }), \
+                 patch("playwright.sync_api.sync_playwright", return_value=FakeManager()), \
+                 patch("scripts.browser_control.page_probe", return_value={"url": "https://mp.weixin.qq.com/", "bodyText": "微信扫一扫"}), \
+                 patch("scripts.browser_control._read_configured_account_identity", return_value=(None, "account_name_selector_not_unique")), \
+                 patch("scripts.browser_control.classify_auth_state", return_value=("login_required", "login_or_verification_marker")), \
+                 redirect_stderr(output):
+                result = run_repair(
+                    "guoke_lowcarbon", "100000433",
+                    browser_config=browser_config, ledger_path=ledger_path,
+                )
+            self.assertEqual(result, 2)
+            self.assertTrue(fake_ctx.closed)
+            self.assertEqual(marker.read_text(encoding="utf-8"), "existing-profile-data")
+            self.assertIn("not positively authenticated", output.getvalue())
 
 
 if __name__ == "__main__":

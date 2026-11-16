@@ -1,27 +1,12 @@
 # PowerShell script to register:
-# 1. Daily 01:00 AM scheduled task for WeChat Multi-Article Draft Automation (`WeChat_Daily_Draft_Automation`)
-# 2. Weekly Sunday 11:30 PM (23:30) scheduled task for WeChat Analytics Scraping & UCB Update (`WeChat_Weekly_Analytics_Sync`)
+# Legacy compatibility helper: daily draft scheduling moved to Install_WeChat_Drafts_Task.ps1.
+# This file now installs only the unrelated weekly analytics task.
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$DailyTaskName = "WeChat_Daily_Draft_Automation"
-$DailyAction = New-ScheduledTaskAction -Execute (Join-Path $PSScriptRoot "run_daily_draft.bat") -WorkingDirectory $RepoRoot
-$DailyTrigger = New-ScheduledTaskTrigger -Daily -At 01:00AM
-$Settings = New-ScheduledTaskSettingsSet `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable `
-    -RestartCount 3 `
-    -RestartInterval (New-TimeSpan -Minutes 15) `
-    -ExecutionTimeLimit (New-TimeSpan -Hours 6) `
-    -MultipleInstances IgnoreNew
-
-try {
-    Unregister-ScheduledTask -TaskName $DailyTaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Register-ScheduledTask -TaskName $DailyTaskName -Action $DailyAction -Trigger $DailyTrigger -Settings $Settings -Description "Daily 01:00 AM WeChat Multi-Article Draft Generator with bounded retry (v3.1)" | Out-Null
-    Write-Host "[SUCCESS] Task '$DailyTaskName' registered to run daily at 01:00 AM!" -ForegroundColor Green
-} catch {
-    Write-Host "[ERROR] Failed to register daily task: $_" -ForegroundColor Red
-}
+# The legacy daily draft scheduler has been retired.
+# Use Install_WeChat_Drafts_Task.ps1 to install the independent OpenCode CLI workflow.
+# This legacy helper deliberately does not register or modify any daily draft task.
+Write-Host "Daily draft scheduling is now managed by Install_WeChat_Drafts_Task.ps1." -ForegroundColor Yellow
 
 $WeeklyTaskName = "WeChat_Weekly_Analytics_Sync"
 $WeeklyAction = New-ScheduledTaskAction -Execute (Join-Path $PSScriptRoot "run_weekly_analytics.bat") -WorkingDirectory $RepoRoot

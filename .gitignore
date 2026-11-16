@@ -18,3 +18,11 @@ scratch/
 *.html
 *.txt
 
+
+# Local Windows launcher runtime configuration
+config/windows_runtime.json
+logs/
+
+config/edge_cdp.json
+config/vpn_heartbeat.json
+

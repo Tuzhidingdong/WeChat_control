@@ -1,5 +1,6 @@
 {
   "editor_url": "",
+  "cdp_endpoint": "http://127.0.0.1:9222",
   "save_timeout_ms": 20000,
   "save_success_markers": [],
   "allowed_image_hosts": [
@@ -27,6 +28,8 @@
     "collection_selected": ""
   },
   "_instructions": [
+    "Automation attaches to an already running, already logged-in Microsoft Edge instance over CDP. It never launches a separate browser profile and never opens QR/login windows.",
+    "Enable Edge remote debugging (edge://inspect/#remote-debugging) and keep the local server running at cdp_endpoint (default http://127.0.0.1:9222). To override the endpoint without changing selectors, create local gitignored config/edge_cdp.json with {\"cdp_endpoint\": \"http://127.0.0.1:9222\"}.",
     "Run inspect-editor first and identify selectors from the live account UI.",
     "Do not guess selectors. Each configured selector must match exactly one visible/enabled target when used.",
     "Configure selectors.account_name as a unique visible account-name element on both the WeChat home/dashboard and saved editor, and set the matching real display_name in config/accounts.json; preflight verifies the account before Worker dispatch and the editor verifies it again before collection changes.",

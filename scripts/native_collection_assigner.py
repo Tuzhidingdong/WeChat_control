@@ -47,6 +47,23 @@ def album_id_from_url(value: str) -> str:
     return album_ids[0].strip()
 
 
+def _read_session_token(page) -> str:
+    """Read a current session token from the official page URL or its links."""
+    value = page.evaluate("""() => {
+      const current = new URL(location.href).searchParams.get("token");
+      if (current && /^\\d+$/.test(current)) return current;
+      for (const link of document.querySelectorAll('a[href*="token="]')) {
+        try {
+          const target = new URL(link.href, location.href);
+          const token = target.searchParams.get("token");
+          if (target.origin === location.origin && token && /^\\d+$/.test(token)) return token;
+        } catch (_) {}
+      }
+      return "";
+    }""")
+    return str(value or "").strip()
+
+
 def build_editor_url(appmsgid: str, token: str) -> str:
     if not str(appmsgid).isdigit() or not str(token).isdigit():
         raise NativeCollectionAssignmentError("A numeric saved appmsgid and current numeric session token are required.")
@@ -426,6 +443,7 @@ def _targets_from_record(record: dict) -> list[dict]:
 
 
 def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False,
+                       hold_open: bool = False,
                        accounts_config: Path | None = None) -> int:
     """Read-only inspection of the actual saved multi-article editor and its visible controls."""
     context = None
@@ -434,7 +452,29 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
         profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
         if not profile.is_absolute():
             profile = ROOT / profile
+        if not profile.is_dir():
+            raise NativeCollectionAssignmentError(
+                f"Persistent Edge profile does not exist: {profile}. "
+                "Inspection will not create or replace a browser profile."
+            )
         from playwright.sync_api import sync_playwright
+        from scripts.browser_control import (
+            page_probe, classify_auth_state, _read_configured_account_identity,
+        )
+
+        browser_config_path = ROOT / "config" / "browser.json"
+        if not browser_config_path.is_file():
+            raise NativeCollectionAssignmentError(
+                f"Browser config is missing: {browser_config_path}"
+            )
+        browser_config = read_json(browser_config_path)
+        selectors = browser_config.get("selectors", {})
+        account_selector = selectors.get("account_name", "")
+        expected_account = str(account.get("display_name") or "").strip()
+        if not expected_account or not account_selector:
+            raise NativeCollectionAssignmentError(
+                "Cannot positively verify the configured account identity; inspection is blocked."
+            )
 
         with sync_playwright() as pw:
             context = pw.chromium.launch_persistent_context(
@@ -445,64 +485,105 @@ def inspect_saved_draft(account_key: str, appmsgid: str, *, headed: bool = False
             page = context.pages[0] if context.pages else context.new_page()
             page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
-            token_match = re.search(r"token=(\d+)", page.url)
-            if not token_match:
+            observed_account, identity_error = _read_configured_account_identity(
+                page, account_selector
+            )
+            auth_state, auth_reason = classify_auth_state(
+                page_probe(page),
+                expected_account=expected_account,
+                observed_account=observed_account,
+            )
+            if auth_state != "authenticated":
                 raise NativeCollectionAssignmentError(
-                    "No authenticated WeChat token found. Run browser_control.py status --headed and complete QR/2FA manually."
+                    f"Existing Edge profile is not positively authenticated for {account_key} "
+                    f"(reason={identity_error or auth_reason}). No QR/login window was opened, "
+                    "and the profile was not cleared or recreated."
                 )
-            editor_url = build_editor_url(appmsgid, token_match.group(1))
+            token = _read_session_token(page)
+            if not token:
+                raise NativeCollectionAssignmentError(
+                    "The authenticated homepage did not expose a session token in its URL or links. "
+                    "This does not prove the session expired; inspection stopped without opening QR/login."
+                )
+            editor_url = build_editor_url(appmsgid, token)
             page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
             page.wait_for_timeout(1500)
             opened = parse_qs(urlsplit(page.url).query).get("appmsgid", [""])[0]
             if opened != str(appmsgid):
                 raise NativeCollectionAssignmentError("The requested saved multi-article draft did not open.")
-            report = page.evaluate(r"""() => {
-              const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
-              const describe = e => {
-                const attrs = {};
-                for (const name of ['id','role','type','name','placeholder','aria-label','title',
-                                    'data-testid','data-role','contenteditable']) {
-                  const value = e.getAttribute(name);
-                  if (value) attrs[name] = value.slice(0,120);
-                }
-                const classes = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0,5) : [];
-                const selector = e.id ? '#' + CSS.escape(e.id)
-                  : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
-                  : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
-                  : e.tagName.toLowerCase();
-                let count = 0;
-                try { count = document.querySelectorAll(selector).length; } catch (_) {}
-                return {
-                  tag:e.tagName.toLowerCase(), selector, selector_match_count:count,
-                  text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,100),
-                  attributes:attrs
-                };
-              };
-              const nodes = [...document.querySelectorAll(
-                'button,[role=button],input,textarea,[role=tab],[role=option],[contenteditable=true],li'
-              )].filter(visible);
-              const sanitizedUrl = location.origin + location.pathname
-                + (new URL(location.href).searchParams.has('appmsgid')
-                    ? '?appmsgid=' + encodeURIComponent(new URL(location.href).searchParams.get('appmsgid'))
-                    : '');
-              return {
-                url:sanitizedUrl,
-                title:document.title,
-                candidates:nodes.slice(0,180).map(describe),
-                frames:[...document.querySelectorAll('iframe')].map(e => ({
-                  id:e.id||null,title:e.title||null,name:e.name||null
-                }))
-              };
-            }""")
+            _verify_account(page, selectors, expected_account)
+
+            def capture_visible_controls() -> dict:
+                return page.evaluate(r"""() => {
+                  const visible = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+                  const describe = e => {
+                    const attrs = {};
+                    for (const name of ['id','role','type','name','placeholder','aria-label','title',
+                                        'data-testid','data-role','contenteditable','aria-selected',
+                                        'aria-checked']) {
+                      const value = e.getAttribute(name);
+                      if (value) attrs[name] = value.slice(0,120);
+                    }
+                    const classes = typeof e.className === 'string' ? e.className.trim().split(/\s+/).slice(0,5) : [];
+                    const selector = e.id ? '#' + CSS.escape(e.id)
+                      : e.getAttribute('data-testid') ? '[data-testid="' + CSS.escape(e.getAttribute('data-testid')) + '"]'
+                      : classes.length ? e.tagName.toLowerCase() + classes.map(x => '.' + CSS.escape(x)).join('')
+                      : e.tagName.toLowerCase();
+                    let count = 0;
+                    try { count = document.querySelectorAll(selector).length; } catch (_) {}
+                    return {
+                      tag:e.tagName.toLowerCase(), selector, selector_match_count:count,
+                      text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,100),
+                      attributes:attrs
+                    };
+                  };
+                  const nodes = [...document.querySelectorAll(
+                    'button,[role=button],input,textarea,[role=tab],[role=option],[contenteditable=true],li,[aria-selected],[aria-checked]'
+                  )].filter(visible);
+                  const sanitizedUrl = location.origin + location.pathname
+                    + (new URL(location.href).searchParams.has('appmsgid')
+                        ? '?appmsgid=' + encodeURIComponent(new URL(location.href).searchParams.get('appmsgid'))
+                        : '');
+                  return {
+                    url:sanitizedUrl,
+                    title:document.title,
+                    candidates:nodes.slice(0,220).map(describe),
+                    frames:[...document.querySelectorAll('iframe')].map(e => ({
+                      id:e.id||null,title:e.title||null,name:e.name||null
+                    }))
+                  };
+                }""")
+
+            before_picker = capture_visible_controls()
+            after_picker = None
+            if hold_open:
+                if not headed:
+                    raise NativeCollectionAssignmentError("--hold-open requires --headed.")
+                if not sys.stdin.isatty():
+                    raise NativeCollectionAssignmentError(
+                        "--hold-open requires an interactive PowerShell terminal."
+                    )
+                print(
+                    "READ-ONLY INSPECTION: the existing saved draft is open in Edge. "
+                    "In that window, open the collection picker for an existing article. "
+                    "Do NOT select a collection, click Confirm, or click Save. "
+                    "Return here and press Enter to capture the visible controls.",
+                    flush=True,
+                )
+                input()
+                page.wait_for_timeout(500)
+                after_picker = capture_visible_controls()
+
             print(json.dumps({
                 "status": "saved_draft_editor_inspection_only",
                 "account": account_key,
                 "appmsgid": str(appmsgid),
-                "page": report,
+                "before_picker": before_picker,
+                "after_picker": after_picker,
                 "instruction": (
-                    "Use unique selector candidates with selector_match_count=1. "
-                    "Inspect the collection picker once in the visible editor if its search/option/confirm "
-                    "controls are not yet visible. No article values were changed and no save was clicked."
+                    "Use only candidates with selector_match_count=1 and verify each against the live page. "
+                    "The inspector did not select a collection, confirm a choice, change article content, "
+                    "save the draft, publish, or mass-send."
                 ),
             }, ensure_ascii=False, indent=2))
             return 0
@@ -544,7 +625,31 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
         profile = Path(account.get("profile_dir") or f"data/browser-profiles/{account_key}")
         if not profile.is_absolute():
             profile = ROOT / profile
+        if not profile.is_dir():
+            raise NativeCollectionAssignmentError(
+                f"Persistent Edge profile does not exist: {profile}. "
+                "Collection repair will not create or replace a browser profile."
+            )
         from playwright.sync_api import sync_playwright
+        from scripts.browser_control import (
+            page_probe, classify_auth_state, _read_configured_account_identity,
+        )
+
+        browser_config_path = Path(browser_config) if browser_config else ROOT / "config/browser.json"
+        if not browser_config_path.is_absolute():
+            browser_config_path = ROOT / browser_config_path
+        if not browser_config_path.is_file():
+            raise NativeCollectionAssignmentError(
+                f"Browser config is missing: {browser_config_path}"
+            )
+        browser_cfg = read_json(browser_config_path)
+        selectors = browser_cfg.get("selectors", {})
+        account_selector = selectors.get("account_name", "")
+        expected_account = str(account.get("display_name") or "").strip()
+        if not expected_account or not account_selector:
+            raise NativeCollectionAssignmentError(
+                "Cannot positively verify the configured account identity; collection repair is blocked."
+            )
 
         with sync_playwright() as pw:
             context = pw.chromium.launch_persistent_context(
@@ -556,15 +661,30 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
                 page = context.pages[0] if context.pages else context.new_page()
                 page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(1500)
-                token_match = re.search(r"token=(\d+)", page.url)
-                if not token_match:
+                observed_account, identity_error = _read_configured_account_identity(
+                    page, account_selector
+                )
+                auth_state, auth_reason = classify_auth_state(
+                    page_probe(page),
+                    expected_account=expected_account,
+                    observed_account=observed_account,
+                )
+                if auth_state != "authenticated":
                     raise NativeCollectionAssignmentError(
-                        "No authenticated WeChat token found. Run browser_control.py status --headed and complete QR/2FA manually."
+                        f"Existing Edge profile is not positively authenticated for {account_key} "
+                        f"(reason={identity_error or auth_reason}). No QR/login window was opened, "
+                        "and the profile was not cleared or recreated."
+                    )
+                token = _read_session_token(page)
+                if not token:
+                    raise NativeCollectionAssignmentError(
+                        "The authenticated homepage did not expose a session token in its URL or same-origin links. "
+                        "This does not prove the session expired; collection repair stopped without opening QR/login."
                     )
                 result = assign_native_collections_on_page(
-                    page, account_key=account_key, account_display_name=account.get("display_name", ""),
-                    appmsgid=appmsgid, token=token_match.group(1), targets=targets,
-                    browser_config_path=browser_config,
+                    page, account_key=account_key, account_display_name=expected_account,
+                    appmsgid=appmsgid, token=token, targets=targets,
+                    browser_config_path=browser_config_path,
                 )
             finally:
                 context.close()
@@ -605,6 +725,7 @@ def run_repair(account_key: str, appmsgid: str, *, headed: bool = False,
         return 2
 
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Inspect, assign and verify native WeChat collections on saved drafts.")
     parser.add_argument("action", choices=("inspect", "assign"), nargs="?", default="assign")
@@ -614,12 +735,18 @@ def main() -> int:
     parser.add_argument("--browser-config", type=Path, default=ROOT / "config/browser.json")
     parser.add_argument("--ledger", type=Path, default=ROOT / "data/runtime/draft_delivery_ledger.json")
     parser.add_argument("--headed", action="store_true", help="Open Edge visibly; this does not bypass QR/2FA.")
+    parser.add_argument(
+        "--hold-open", action="store_true",
+        help="For read-only inspect: keep the headed saved editor open while you reveal the collection picker, then press Enter to capture its DOM.",
+    )
     args = parser.parse_args()
     if args.action == "inspect":
         return inspect_saved_draft(
-            args.account, args.appmsgid, headed=args.headed,
+            args.account, args.appmsgid, headed=args.headed, hold_open=args.hold_open,
             accounts_config=args.accounts_config,
         )
+    if args.hold_open:
+        parser.error("--hold-open is available only with the inspect action.")
     return run_repair(
         args.account, args.appmsgid, headed=args.headed,
         accounts_config=args.accounts_config, browser_config=args.browser_config,

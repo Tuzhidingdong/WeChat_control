@@ -157,6 +157,30 @@ def _estimate_cost(
     return total / 1_000_000.0
 
 
+def _model_availability(model: dict[str, Any]) -> tuple[bool, str]:
+    """Interpret only explicit availability signals; an API-listed model is otherwise selectable."""
+    status_value = model.get("status")
+    if isinstance(status_value, dict):
+        status_value = status_value.get("status") or status_value.get("state")
+    status = str(status_value).strip().casefold() if status_value is not None else ""
+
+    unavailable_statuses = {
+        "disabled", "deprecated", "retired", "unavailable", "inactive",
+        "offline", "removed", "sunset", "suspended", "blocked",
+    }
+    if status in unavailable_statuses:
+        return False, status
+
+    for key in ("enabled", "active", "available", "is_enabled", "is_active", "is_available"):
+        if model.get(key) is False:
+            return False, status or f"{key}=false"
+    for key in ("disabled", "deprecated", "deleted", "archived", "is_disabled", "is_deprecated"):
+        if model.get(key) is True:
+            return False, status or f"{key}=true"
+
+    return True, status or "listed"
+
+
 def rank_models(
     models: list[dict[str, Any]],
     role: str,
@@ -192,6 +216,9 @@ def rank_models(
         model_id = model.get("id")
         if not isinstance(model_id, str) or not model_id:
             continue
+        available, model_status = _model_availability(model)
+        if not available:
+            continue
         if allowed_ids and model_id not in allowed_ids:
             continue
 
@@ -215,6 +242,8 @@ def rank_models(
         candidate = {
             "model_id": model_id,
             "name": model.get("name", model_id),
+            "model_status": model_status,
+            "availability": "available",
             "pricing_class": "free" if is_free else "paid",
             "prices_per_million_tokens": prices,
             "context_length": context_length,

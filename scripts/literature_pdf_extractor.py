@@ -324,6 +324,9 @@ class LiteraturePdfExtractor:
         matches = list(marker_re.finditer(body_part))
         for idx, m in enumerate(matches):
             raw_token = m.group(1) or m.group(2) or m.group(3) or m.group(4) or ""
+            # Reject Roman numerals such as "I, II, and III"
+            if raw_token == "I" and re.match(r"^\s*II\b", body_part[m.end():]):
+                continue
             expanded = cls._expand_subpanel_token(raw_token)
             if not expanded:
                 continue
@@ -348,22 +351,14 @@ class LiteraturePdfExtractor:
                 key_label = "-".join([valid_letters[0], valid_letters[-1]]) if len(valid_letters) > 1 else valid_letters[0]
                 clauses[key_label] = clause_str
 
-        # Filter contiguous valid sequence starting from 'a'
+        # Filter strictly contiguous valid sequence starting from the first detected subpanel
         if subpanels:
             ordered = sorted(set(subpanels))
-            if ordered[0] == "a":
-                contiguous = ["a"]
-                for ch in ordered[1:]:
-                    if ord(ch) - ord(contiguous[-1]) <= 2:
-                        # If a single gap letter exists (e.g. a, c detected), check if gap letter appears in body_part
-                        if ord(ch) - ord(contiguous[-1]) == 2:
-                            mid_ch = chr(ord(contiguous[-1]) + 1)
-                            if re.search(rf"\b{mid_ch}\b|\({mid_ch}\)", body_part, re.I):
-                                contiguous.append(mid_ch)
-                        contiguous.append(ch)
-                subpanels = sorted(set(contiguous))
-            else:
-                subpanels = []
+            contiguous = [ordered[0]]
+            for ch in ordered[1:]:
+                if ord(ch) - ord(contiguous[-1]) == 1:
+                    contiguous.append(ch)
+            subpanels = sorted(set(contiguous))
 
         return sorted(subpanels), clauses
 

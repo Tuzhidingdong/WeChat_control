@@ -63,10 +63,10 @@ def collect_one(source:dict[str,Any],timeout:int,user_agent:str,max_items:int)->
         return [],{"source_id":source.get("id","unknown"),"status":"error","items":0,"elapsed_ms":round((time.monotonic()-started)*1000),"error":str(exc)[:400]}
 def main()->int:
     p=argparse.ArgumentParser(description="Collect RSS / Atom / JSON Feed items")
-    p.add_argument("--config",default=str(ROOT/"config/sources.json"));p.add_argument("--output",help="Output run directory");p.add_argument("--max-workers",type=int,default=6);a=p.parse_args()
+    p.add_argument("--config",default=str(ROOT/"config/sources.json"));p.add_argument("--output",help="Output run directory");p.add_argument("--max-workers",type=int,default=2);a=p.parse_args()
     config=read_json(a.config);run_dir=resolve_run_dir(a.output);run_dir.mkdir(parents=True,exist_ok=True)
     sources=[s for s in config.get("sources",[]) if s.get("enabled",True)];records=[];health=[]
-    with ThreadPoolExecutor(max_workers=max(1,min(a.max_workers,12))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1,min(a.max_workers,3))) as pool:
         futures={pool.submit(collect_one,s,int(config.get("request_timeout_seconds",20)),config.get("user_agent","WeChat-control/0.1"),int(config.get("max_items_per_source",40))):s for s in sources}
         for future in as_completed(futures):
             items,status=future.result();records.extend(items);health.append(status)

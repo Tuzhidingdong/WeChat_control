@@ -136,9 +136,16 @@ def stage_and_upload_account_assets(
     doi_slug: str,
     date_compact: str,
     bundle_path: Path,
-    cover_files: Dict[str, Path]
+    cover_files: Dict[str, Path],
+    use_api_draft: bool = False,
 ) -> Dict[str, Any]:
-    """Stages all 1..N figures with immutable naming and uploads all covers + figures to WeChat CDN."""
+    """Stages all 1..N figures with immutable naming and uploads all covers + figures to WeChat.
+
+    - use_api_draft=False (default): uploads/reconciles via authenticated Edge CDP material library.
+    - use_api_draft=True: uploads via WeChat Official Account API (no browser/CDP). Uses
+      /cgi-bin/material/add_material for permanent image materials; returns media_id as file_id
+      and material URL as cdn_url for downstream draft construction.
+    """
     bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
     figures = sorted(bundle.get("figures", []), key=lambda f: int(f["fig_id"]))
     acc_short = account_short_key(account_name)
@@ -163,87 +170,127 @@ def stage_and_upload_account_assets(
         staged_figs.append((fid_num, dst_p))
 
     all_to_upload: List[Path] = list(cover_files.values()) + [p for _, p in staged_figs]
-
-    with open("config/accounts.json", "r", encoding="utf-8") as f:
-        acc_cfg = json.load(f)
-    acc = acc_cfg.get("accounts", acc_cfg)[account_name]
-
-    print(f"\n[AssetUploader] Uploading {len(all_to_upload)} standardized assets to 【{acc['display_name']}】...")
+    print(f"\n[AssetUploader] Uploading {len(all_to_upload)} standardized assets for {account_name} (mode={'api' if use_api_draft else 'edge_cdp'})...")
     uploaded_by_name: Dict[str, Dict[str, Any]] = {}
 
-    prof_dir = Path(acc["profile_dir"])
-    for lock_name in ["SingletonLock", "SingletonCookie", "SingletonSocket"]:
-        lp = prof_dir / lock_name
-        if lp.exists():
-            try:
-                lp.unlink()
-            except OSError:
-                pass
-
-    if sync_playwright is None:
-        raise RuntimeError("Playwright is required for WeChat CDN uploads; install the browser extra.")
-    with sync_playwright() as p:
-        ctx = p.chromium.launch_persistent_context(
-            acc["profile_dir"],
-            channel="msedge",
-            headless=True,
-            args=["--no-first-run", "--disable-background-networking"]
-        )
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded")
-        page.wait_for_timeout(2200)
-        m = re.search(r"token=(\d+)", page.url)
-        if not m:
-            ctx.close()
-            raise RuntimeError(f"WeChat session expired for {account_name}")
-        token = m.group(1)
-
-        filepage_url = f"https://mp.weixin.qq.com/cgi-bin/filepage?token={token}&lang=zh_CN&type=2"
-        page.goto(filepage_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(2200)
-
-        res = page.evaluate("""async (t) => {
-            const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=100');
-            return await resp.json();
-        }""", token)
-        items = res.get("page_info", {}).get("file_item", [])
-
+    if use_api_draft:
+        from scripts.wechat_api import load_account, WeChatClient, WeChatError
+        account = load_account(account_name)
+        if not account.get("allow_api_draft", False):
+            raise RuntimeError(
+                f"Account {account_name} does not allow API draft creation (allow_api_draft is false). "
+                "Enable it explicitly in config/accounts.json for the target account before API draft submission."
+            )
+        client = WeChatClient(account["app_id"], account["app_secret"], account["key"])
         for fp in all_to_upload:
             abs_p = fp.resolve()
-            matched = [it for it in items if it.get("name") == abs_p.name and it.get("cdn_url")]
-            if matched:
-                fid = matched[0]["file_id"]
-                cdn_url = matched[0]["cdn_url"]
-                uploaded_by_name[abs_p.name] = {"file_id": fid, "cdn_url": cdn_url, "cover_name": abs_p.name}
-                print(f"  [Cached] {abs_p.name} (fid={fid})")
-            else:
-                print(f"  [Uploading] {abs_p.name} ({abs_p.stat().st_size:,} bytes)...")
-                page.locator('input[type="file"]').first.set_input_files(str(abs_p))
-                page.wait_for_timeout(4500)
-                res_up = None
-                for _ in range(3):
-                    try:
-                        res_up = page.evaluate("""async (t) => {
-                            const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=5');
-                            return await resp.json();
-                        }""", token)
-                        break
-                    except Exception:
-                        page.wait_for_timeout(2000)
-                        page.goto(filepage_url, wait_until="domcontentloaded")
-                        page.wait_for_timeout(2000)
-                latest = (res_up or {}).get("page_info", {}).get("file_item", [])
-                if not latest or not latest[0].get("cdn_url"):
-                    ctx.close()
-                    raise RuntimeError(f"Failed to upload {abs_p.name}")
-                fid = latest[0]["file_id"]
-                cdn_url = latest[0]["cdn_url"]
-                uploaded_by_name[abs_p.name] = {"file_id": fid, "cdn_url": cdn_url, "cover_name": abs_p.name}
-                items.insert(0, latest[0])
-                print(f"  [Uploaded] {abs_p.name} -> fid={fid}")
-                page.wait_for_timeout(800)
+            if not abs_p.is_file():
+                raise RuntimeError(f"Asset file missing before upload: {abs_p}")
+            print(f"  [Uploading/API] {abs_p.name} ({abs_p.stat().st_size:,} bytes)...")
+            result = client.upload("/cgi-bin/material/add_material", abs_p, {"type": "image"})
+            media_id = result.get("media_id")
+            url = result.get("url") or result.get("cdn_url") or ""
+            if not media_id:
+                raise RuntimeError(f"material/add_material returned no media_id for {abs_p.name}: {result}")
+            # Keep keys compatible with existing pipeline expectations.
+            uploaded_by_name[abs_p.name] = {
+                "file_id": str(media_id),
+                "media_id": str(media_id),
+                "cdn_url": str(url),
+                "url": str(url),
+                "cover_name": abs_p.name,
+            }
+            print(f"  [Uploaded/API] {abs_p.name} -> media_id={media_id}")
+    else:
+        if sync_playwright is None:
+            raise RuntimeError("Playwright is required for WeChat CDN uploads; install the browser extra.")
+        project_root = Path(__file__).resolve().parents[1]
+        acc_cfg_path = project_root / "config" / "accounts.json"
+        acc_cfg = json.loads(acc_cfg_path.read_text(encoding="utf-8"))
+        acc = (acc_cfg.get("accounts") or acc_cfg)[account_name]
+        profile_dir = Path(acc.get("profile_dir") or f"data/browser-profiles/{account_name}")
+        if not profile_dir.is_absolute():
+            profile_dir = project_root / profile_dir
+        if not profile_dir.is_dir():
+            raise RuntimeError(
+                f"Persistent Edge profile does not exist for {account_name}: {profile_dir}. "
+                "Upload will not create or replace a browser profile."
+            )
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                str(profile_dir),
+                channel="msedge",
+                headless=True,
+                viewport={"width": 1440, "height": 960},
+                args=["--no-first-run", "--disable-background-networking"],
+            )
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page.goto("https://mp.weixin.qq.com/", wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(2200)
+                m = re.search(r"token=(\d+)", str(getattr(page, "url", "") or ""))
+                if not m:
+                    raise RuntimeError(f"WeChat session expired for {account_name}")
+                token = m.group(1)
 
-        ctx.close()
+                browser_cfg_path = project_root / "config" / "browser.json"
+                if browser_cfg_path.is_file():
+                    browser_cfg = json.loads(browser_cfg_path.read_text(encoding="utf-8"))
+                    selector = (browser_cfg.get("selectors") or {}).get("account_name", "")
+                    if isinstance(selector, str) and selector.strip():
+                        from scripts.browser_control import read_account_identity_with_fallback, verify_account_identity
+                        observed, identity_error, matched_selector = read_account_identity_with_fallback(page, selector)
+                        if not observed:
+                            raise RuntimeError(
+                                f"Account identity selector not unique/visible for {account_name}: {identity_error}"
+                            )
+                        verify_account_identity(str(acc.get("display_name") or ""), observed)
+
+                filepage_url = f"https://mp.weixin.qq.com/cgi-bin/filepage?token={token}&lang=zh_CN&type=2"
+                page.goto(filepage_url, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(2200)
+
+                res = page.evaluate("""async (t) => {
+                    const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=100');
+                    return await resp.json();
+                }""", token)
+                items = res.get("page_info", {}).get("file_item", [])
+
+                for fp in all_to_upload:
+                    abs_p = fp.resolve()
+                    matched = [it for it in items if it.get("name") == abs_p.name and it.get("cdn_url")]
+                    if matched:
+                        fid = matched[0]["file_id"]
+                        cdn_url = matched[0]["cdn_url"]
+                        uploaded_by_name[abs_p.name] = {"file_id": fid, "cdn_url": cdn_url, "cover_name": abs_p.name}
+                        print(f"  [Cached] {abs_p.name} (fid={fid})")
+                    else:
+                        print(f"  [Uploading] {abs_p.name} ({abs_p.stat().st_size:,} bytes)...")
+                        page.locator('input[type="file"]').first.set_input_files(str(abs_p))
+                        page.wait_for_timeout(4500)
+                        res_up = None
+                        for _ in range(3):
+                            try:
+                                res_up = page.evaluate("""async (t) => {
+                                    const resp = await fetch('/cgi-bin/filepage?token=' + t + '&lang=zh_CN&f=json&ajax=1&type=2&begin=0&count=5');
+                                    return await resp.json();
+                                }""", token)
+                                break
+                            except Exception:
+                                page.wait_for_timeout(2000)
+                                page.goto(filepage_url, wait_until="domcontentloaded", timeout=45000)
+                                page.wait_for_timeout(2000)
+                        latest = (res_up or {}).get("page_info", {}).get("file_item", [])
+                        if not latest or not latest[0].get("cdn_url"):
+                            raise RuntimeError(f"Failed to upload {abs_p.name}")
+                        fid = latest[0]["file_id"]
+                        cdn_url = latest[0]["cdn_url"]
+                        uploaded_by_name[abs_p.name] = {"file_id": fid, "cdn_url": cdn_url, "cover_name": abs_p.name}
+                        items.insert(0, latest[0])
+                        print(f"  [Uploaded] {abs_p.name} -> fid={fid}")
+                        page.wait_for_timeout(800)
+            finally:
+                ctx.close()
 
     fig_cdn_map: Dict[int, str] = {}
     for fid_num, dst_p in staged_figs:
@@ -343,9 +390,27 @@ def verify_grounding_assertions(bundle: dict, md_text: str) -> None:
 
     # Gate 2 & 3: Subpanel Inventory & Key Technical Token Alignment
     tech_tokens = ["XRD", "SEM", "TEM", "HRTEM", "STEM", "HAADF", "EDS", "XANES", "EXAFS", "XPS", "Raman", "FTIR", "EELS", "DFT", "AIMD", "GITT", "EIS", "LSV", "CV", "Tafel"]
+    def _resolve_allowed_subpanels(fig_obj: dict) -> set[str]:
+        detected = {str(s).strip().lower() for s in (fig_obj.get("subpanels_detected") or []) if str(s).strip()}
+        if detected:
+            return detected
+        clauses = fig_obj.get("subpanel_clauses") or {}
+        if isinstance(clauses, dict) and clauses:
+            recovered: set[str] = set()
+            for k in clauses:
+                ks = str(k).strip().lower()
+                if len(ks) == 1 and "a" <= ks <= "z":
+                    recovered.add(ks)
+                elif len(ks) == 3 and ks[1] == "-" and "a" <= ks[0] <= ks[2] <= "z":
+                    for code in range(ord(ks[0]), ord(ks[2]) + 1):
+                        recovered.add(chr(code))
+            if recovered:
+                return recovered
+        return set()
+
     for fig in figures:
         fid = int(fig["fig_id"])
-        allowed = set(fig.get("subpanels_detected", []))
+        allowed = _resolve_allowed_subpanels(fig)
         zh_cap = captions_by_id[fid]
         found_sub = set(_extract_caption_subpanels(zh_cap))
 
@@ -356,10 +421,10 @@ def verify_grounding_assertions(bundle: dict, md_text: str) -> None:
                 f"Ground-truth subpanels in PDF: {sorted(allowed)}\nCaption: {zh_cap}"
             )
         if allowed:
-            max_allowed = max(allowed)
-            if max_allowed not in found_sub:
+            missing_sub = sorted(allowed - found_sub)
+            if missing_sub:
                 raise AssertionError(
-                    f"[SUBPANEL_TRUNCATION_VIOLATION] Figure {fid} caption omitted tail subpanel '{max_allowed}'! "
+                    f"[SUBPANEL_TRUNCATION_VIOLATION] Figure {fid} caption omitted subpanels {missing_sub}! "
                     f"Expected subpanels {sorted(allowed)}, but only found {sorted(found_sub)}.\nCaption: {zh_cap}"
                 )
 
@@ -580,9 +645,27 @@ def auto_repair_and_verify_grounding(
     figures = sorted(bundle.get("figures", []), key=lambda f: int(f["fig_id"]))
     repaired_md = md_text
 
+    def _resolve_allowed_subpanels(fig_obj: dict) -> set[str]:
+        detected = {str(s).strip().lower() for s in (fig_obj.get("subpanels_detected") or []) if str(s).strip()}
+        if detected:
+            return detected
+        clauses = fig_obj.get("subpanel_clauses") or {}
+        if isinstance(clauses, dict) and clauses:
+            recovered: set[str] = set()
+            for k in clauses:
+                ks = str(k).strip().lower()
+                if len(ks) == 1 and "a" <= ks <= "z":
+                    recovered.add(ks)
+                elif len(ks) == 3 and ks[1] == "-" and "a" <= ks[0] <= ks[2] <= "z":
+                    for code in range(ord(ks[0]), ord(ks[2]) + 1):
+                        recovered.add(chr(code))
+            if recovered:
+                return recovered
+        return set()
+
     for fig in figures:
         fid = int(fig["fig_id"])
-        allowed = set(fig.get("subpanels_detected", []))
+        allowed = _resolve_allowed_subpanels(fig)
         grounded_cap = synthesize_grounded_zh_caption(fig)
         cdn_url = (fig_cdn_map or {}).get(fid, f"https://mmbiz.qpic.cn/fig_{fid}.png")
 

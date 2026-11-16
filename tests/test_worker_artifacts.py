@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,22 +9,54 @@ from pathlib import Path
 from scripts.worker_artifacts import (
     PROTOCOL,
     consume_worker_artifact,
+    prepare_worker_artifact,
     worker_artifact_paths,
     worker_artifact_is_usable,
 )
 
 
 class WorkerArtifactProtocolTests(unittest.TestCase):
+    def test_controller_prepares_worker_final_response_for_existing_protocol(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "slot1.md"
+            content = "# 标题\n" + "正文" * 800
+            marker = prepare_worker_artifact(
+                target, content=content, role="writer",
+                model_id="opencode-go/test-free", input_signature="input-sha",
+            )
+            self.assertTrue(marker["ready"])
+            self.assertEqual(marker["content_sha256"], hashlib.sha256(content.encode("utf-8")).hexdigest())
+            self.assertEqual(marker["size_bytes"], len(content.encode("utf-8")))
+            receipt = consume_worker_artifact(
+                target, role="writer", model_id="opencode-go/test-free",
+                input_signature="input-sha", job_id="cli-123",
+                remote_job_state="completed",
+            )
+            self.assertIsNotNone(receipt)
+            self.assertEqual(receipt["artifact_state"], "ARTIFACT_READY_CONFIRMED")
+            self.assertEqual(target.read_text(encoding="utf-8"), content)
+
+    def test_empty_worker_final_response_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(ValueError, "empty"):
+                prepare_worker_artifact(
+                    Path(temp) / "result.md", content=" ",
+                    role="writer", model_id="opencode-go/test", input_signature="sig",
+                )
+
     def test_ready_artifact_snapshot_keeps_remote_state_separate(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "slot1.md"
             paths = worker_artifact_paths(target)
             content = "# 标题\n" + "正文" * 800
-            paths["staging"].write_text(content, encoding="utf-8")
+            data = content.encode("utf-8")
+            paths["staging"].write_bytes(data)
             paths["ready"].write_text(json.dumps({
                 "protocol": PROTOCOL, "schema_version": 1, "ready": True,
                 "role": "writer", "model_id": "opencode-go/test-free",
                 "input_signature": "input-sha",
+                "content_sha256": hashlib.sha256(data).hexdigest(),
+                "size_bytes": len(data),
             }), encoding="utf-8")
             receipt = consume_worker_artifact(
                 target, role="writer", model_id="opencode-go/test-free",
@@ -90,6 +123,26 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
                 remote_job_state="running",
             ))
             self.assertFalse(target.exists())
+
+    def test_ready_marker_hash_or_size_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "artifact.md"
+            prepared = prepare_worker_artifact(
+                target, content="verified source content",
+                role="writer", model_id="opencode-go/test-free",
+                input_signature="input-sha",
+            )
+            paths = worker_artifact_paths(target)
+            paths["staging"].write_text("tampered but valid UTF-8", encoding="utf-8")
+            self.assertIsNone(consume_worker_artifact(
+                target, role="writer", model_id="opencode-go/test-free",
+                input_signature="input-sha", job_id="job-123",
+                remote_job_state="running",
+            ))
+            self.assertFalse(target.exists())
+            self.assertEqual(prepared["content_sha256"], hashlib.sha256(
+                b"verified source content"
+            ).hexdigest())
 
     def test_ready_marker_without_staging_file_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
