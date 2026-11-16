@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "asset_name": "body",
+  "prompt_version": "academic-zh-chunk-v1",
+  "chunks": [
+    {
+      "chunk_id": "body_0001_221a4fbbc2",
+      "input_sha256": "221a4fbbc211b137404fcbb982ef77d0981616a06c367e6fc26fca20d269f49f",
+      "output_sha256": "b91e4955ab62d95fa9205c895f76c6cb6dff331d51259f9d58d4df7c75c6fa8d",
+      "output_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\sections\\body_0001_221a4fbbc2.zh.md",
+      "model_id": "iceman-contributor-free",
+      "job_id": "cli-6d894aeac3274b6ea79d263ff18aab75",
+      "session_id": "ses_e1e554931ffetb50frO2V3zwm1",
+      "attempt": 1,
+      "attempt_kind": "initial",
+      "repair_round": 0,
+      "state": "complete",
+      "remote_job_state": "completed",
+      "artifact_state": "ARTIFACT_READY_CONFIRMED",
+      "usage": {
+        "cache_read_tokens": 4096,
+        "cache_write_tokens": 2859,
+        "cost_source": "session_export",
+        "cost_usd": 0.0,
+        "input_tokens": 2608,
+        "output_tokens": 1954,
+        "reasoning_tokens": 363,
+        "usage_source": "session_export"
+      },
+      "recovery_count": 0,
+      "repair_count": 0,
+      "attempts_history": []
+    },
+    {
+      "chunk_id": "body_0002_2af61a0a1a",
+      "input_sha256": "2af61a0a1a9cd9667dbd49e5a79d6d5d273c5482621cf4906444ac3ad8645c78",
+      "attempt_input_sha": "e7ac82813a99704efd37017b77ad7c2a9a661edcc716987d27fc5362aed2eee3",
+      "output_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\sections\\body_0002_2af61a0a1a.zh.md",
+      "model_id": "longcat-2.5-free",
+      "attempt": 3,
+      "attempt_kind": "initial",
+      "repair_round": 0,
+      "worker_slot": "translator_body_2_cb6408b3",
+      "state": "outcome_unknown",
+      "job_id": "cli-053bc69d7ace49e28808bcb88674d451",
+      "session_id": "ses_e1d7c664dffeDCyi43wWRTNSwk",
+      "last_exception": "RuntimeError: Translation chunk body_0002_2af61a0a1a still has non-terminal Worker job cli-053bc69d7ace49e28808bcb88674d451; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.",
+      "last_traceback": "Traceback (most recent call last):\n  File \"E:\\Agent\\WeChat\\scripts\\worker_orchestrator.py\", line 1154, in _execute_translation_attempt\n    raise RuntimeError(\nRuntimeError: Translation chunk body_0002_2af61a0a1a still has non-terminal Worker job cli-053bc69d7ace49e28808bcb88674d451; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.\n"
+    }
+  ]
+}

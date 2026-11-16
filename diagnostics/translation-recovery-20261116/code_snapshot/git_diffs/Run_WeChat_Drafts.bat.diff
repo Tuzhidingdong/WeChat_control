@@ -1,0 +1,13 @@
+diff --git a/Run_WeChat_Drafts.bat b/Run_WeChat_Drafts.bat
+index f23d432..2297780 100644
+--- a/Run_WeChat_Drafts.bat
++++ b/Run_WeChat_Drafts.bat
+@@ -3,7 +3,7 @@ setlocal
+ chcp 65001 >nul
+ cd /d "%~dp0"
+ set "MODE=manual"
+-set "SKIPCOL=-SkipCollections"
++set "SKIPCOL="
+ 
+ :parse_args
+ if "%~1"=="" goto prepare_env

@@ -1,0 +1,42 @@
+diff --git a/scripts/windows_launcher.py b/scripts/windows_launcher.py
+index 1d4fa66..f728ff0 100644
+--- a/scripts/windows_launcher.py
++++ b/scripts/windows_launcher.py
+@@ -438,23 +438,28 @@ def format_failure_summary(
+     accounts = manifest.get("accounts", {}) if isinstance(manifest.get("accounts"), dict) else {}
+     succeeded = sum(1 for v in accounts.values() if isinstance(v, dict) and v.get("status") == "COMPLETED")
+     failed = sum(1 for v in accounts.values() if isinstance(v, dict) and v.get("status") != "COMPLETED")
++    account_failed_stage = next(
++        (v.get("failed_stage") for v in accounts.values() if isinstance(v, dict) and v.get("status") != "COMPLETED" and v.get("failed_stage")),
++        None,
++    )
++    account_error = next(
++        (v.get("error") or v.get("collection_error") for v in accounts.values() if isinstance(v, dict) and v.get("status") != "COMPLETED" and (v.get("error") or v.get("collection_error"))),
++        None,
++    )
++    preflight_passed = preflight.get("status") == "PREFLIGHT_PASSED" or bool(accounts)
+     failed_stage = (
+-        manifest.get("failed_stage")
++        (None if preflight_passed else (manifest.get("failed_stage") or preflight.get("failed_stage")))
++        or account_failed_stage
++        or manifest.get("failed_stage")
+         or preflight.get("failed_stage")
+-        or next(
+-            (v.get("failed_stage") for v in accounts.values() if isinstance(v, dict) and v.get("failed_stage")),
+-            None,
+-        )
+         or "未知阶段"
+     )
+     explicit_error = (
+         launch_error
++        or (None if preflight_passed else (manifest.get("preflight_error") or preflight.get("error")))
++        or account_error
+         or manifest.get("preflight_error")
+         or preflight.get("error")
+-        or next(
+-            (v.get("error") or v.get("collection_error") for v in accounts.values() if isinstance(v, dict) and (v.get("error") or v.get("collection_error"))),
+-            None,
+-        )
+         or "请查看日志尾部获取详细堆栈。"
+     )
+     explicit_error = _redact(str(explicit_error))

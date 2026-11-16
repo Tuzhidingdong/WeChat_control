@@ -1,0 +1,12 @@
+{
+  "input_signature": "026c0b1e323deb917c4e8e52f7d7321ef2b5234fd18cac6f044b4553710cd24a",
+  "pdf_sha256": "30b0f92af22445cb1a4146a84b6a4bc328c4796fcf9ad9515995fa8c89bc55cf",
+  "bundle_sha256": "1c9e0549a02f716abf5f0c52c105aa60b38fe2521e873e5dd62177809f5fe037",
+  "full_text_sha256": "0ae7fda55431d1cf671deab1c5971625dd96903a7679755e00937637572cb7d9",
+  "figure_artifacts": [
+    "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_1_full_pdf.png",
+    "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_2_full_pdf.png",
+    "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_3_full_pdf.png",
+    "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_4_full_pdf.png"
+  ]
+}

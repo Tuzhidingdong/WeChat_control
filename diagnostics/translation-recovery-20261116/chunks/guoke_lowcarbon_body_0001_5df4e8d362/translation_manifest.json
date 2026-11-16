@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "paper_bundle": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\full_paper_bundle.json",
+  "source_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\full_text_extracted.md",
+  "source_sha256": "0ae7fda55431d1cf671deab1c5971625dd96903a7679755e00937637572cb7d9",
+  "caption_source_sha256": "1dbccdc173245e9f35998e8c1f0f45c713736f04af1a6b0f1ff1068af0a1f92f",
+  "prompt_version": "academic-zh-chunk-v1",
+  "catalog_source": "live",
+  "status": "in_progress",
+  "body_chunks": [],
+  "caption_chunks": [],
+  "review_status": "pending"
+}

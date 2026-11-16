@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "asset_name": "body",
+  "prompt_version": "academic-zh-chunk-v1",
+  "chunks": [
+    {
+      "chunk_id": "body_0001_5df4e8d362",
+      "input_sha256": "5df4e8d362a1c335586c038abb0f78dc2f315686f755478fa36a123e9d0e80e7",
+      "output_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\sections\\body_0001_5df4e8d362.zh.md",
+      "state": "failed",
+      "artifact_state": "ARTIFACT_INVALID_OR_MISSING",
+      "recovery_count": 4,
+      "repair_count": 1,
+      "diagnostic_dir": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362",
+      "attempts_history": [
+        {
+          "attempt_seq": 1,
+          "attempt_kind": "initial",
+          "model_id": "iceman-contributor-free",
+          "job_id": "cli-5f9a7c46798248bebb17e41f3148fa1f",
+          "session_id": "ses_e1d8c9ce0ffe2QgoigCHyjFMII",
+          "remote_state": "completed",
+          "remote_error": null,
+          "error_category": "CONTENT_OR_OTHER",
+          "output_exists": true,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={}, extra={'1': 1, '2': 2, '6': 1, '5': 1, '10': 1, '8': 1, '9': 1, '14': 1, '11': 1, '17': 1, '18': 1}",
+          "usage": {
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 3129,
+            "cost_source": "session_export",
+            "cost_usd": 0.0,
+            "input_tokens": 6974,
+            "output_tokens": 2324,
+            "reasoning_tokens": 859,
+            "usage_source": "session_export"
+          },
+          "diagnostic_report": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_01_initial_iceman-contributor-free.validation.json",
+          "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_01_initial_iceman-contributor-free.zh.md",
+          "next_action": "escalate_next_model"
+        },
+        {
+          "attempt_seq": 2,
+          "attempt_kind": "initial",
+          "model_id": "beam-free",
+          "job_id": "cli-6ca6bff8466f4937899f9113031c97f4",
+          "session_id": "ses_e1d8b88cfffeIqQznx0Gnckyas",
+          "remote_state": "completed",
+          "remote_error": null,
+          "error_category": "CONTENT_OR_OTHER",
+          "output_exists": true,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'17635': 2, '6': 1, '1021': 1, '69179937': 1, '16': 1, '2026': 1}, extra={'1': 1, '2': 2, '5': 1, '8': 1, '9': 1, '11': 1, '14': 1, '17': 1, '18': 1}",
+          "usage": {
+            "cache_read_tokens": 8192,
+            "cache_write_tokens": 4368,
+            "cost_source": "session_export",
+            "cost_usd": 0.0,
+            "input_tokens": 10591,
+            "output_tokens": 2070,
+            "reasoning_tokens": 16412,
+            "usage_source": "session_export"
+          },
+          "diagnostic_report": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_02_initial_beam-free.validation.json",
+          "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_02_initial_beam-free.zh.md",
+          "next_action": "escalate_next_model"
+        },
+        {
+          "attempt_seq": 3,
+          "attempt_kind": "initial",
+          "model_id": "longcat-2.5-free",
+          "job_id": "cli-4b3b3a5185124d839edc363c43a86d48",
+          "session_id": "ses_e1d898a78ffe8ob13wY3m16LQ7",
+          "remote_state": "completed",
+          "remote_error": null,
+          "error_category": "CONTENT_OR_OTHER",
+          "output_exists": true,
+          "reason_code": "DOI_MISMATCH",
+          "summary": "DOI 保留不一致: {'missing': [], 'extra': ['10.1021/jacs.6c17635/69179937/jacs.6c17635.pdf，由univ']}",
+          "usage": {
+            "cache_read_tokens": 128,
+            "cache_write_tokens": 3953,
+            "cost_source": "session_export",
+            "cost_usd": 0.0,
+            "input_tokens": 7941,
+            "output_tokens": 1847,
+            "reasoning_tokens": 8127,
+            "usage_source": "session_export"
+          },
+          "diagnostic_report": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_03_initial_longcat-2.5-free.validation.json",
+          "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_03_initial_longcat-2.5-free.zh.md",
+          "next_action": "escalate_next_model"
+        },
+        {
+          "attempt_seq": 4,
+          "attempt_kind": "initial",
+          "model_id": "iceman-contributor-free",
+          "job_id": "cli-8914b5c2f08849a38e4ebd3d6e2fcfc0",
+          "session_id": "ses_e1d8763c7ffenl5IH4GgP8U37Y",
+          "remote_state": "completed",
+          "remote_error": null,
+          "error_category": "CONTENT_OR_OTHER",
+          "output_exists": true,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'17635': 2, '6': 1, '1021': 1, '69179937': 1, '16': 1, '2026': 1}, extra={'1': 1, '2': 2, '5': 1, '8': 1, '9': 1, '14': 1, '11': 1, '17': 1, '18': 1}",
+          "usage": {
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 3995,
+            "cost_source": "session_export",
+            "cost_usd": 0.0,
+            "input_tokens": 7840,
+            "output_tokens": 2306,
+            "reasoning_tokens": 840,
+            "usage_source": "session_export"
+          },
+          "diagnostic_report": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_04_initial_iceman-contributor-free.validation.json",
+          "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362\\attempt_04_initial_iceman-contributor-free.zh.md",
+          "next_action": "targeted_repair"
+        }
+      ]
+    }
+  ]
+}

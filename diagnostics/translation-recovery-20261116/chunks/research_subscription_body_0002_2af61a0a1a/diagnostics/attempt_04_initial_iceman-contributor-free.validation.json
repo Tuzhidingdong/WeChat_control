@@ -1,0 +1,151 @@
+{
+  "chunk_id": "body_0002_2af61a0a1a",
+  "attempt_seq": 4,
+  "attempt_kind": "initial",
+  "model_id": "iceman-contributor-free",
+  "job_id": "cli-a234589ce1034aafb8ea0b9c9cd17c82",
+  "session_id": "ses_e1e4cee5dffe9qY3xFH5pfuv5B",
+  "remote_state": "completed",
+  "remote_error": null,
+  "error_category": "CONTENT_OR_OTHER",
+  "output_exists": true,
+  "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\attempt_04_initial_iceman-contributor-free.zh.md",
+  "source_chunk_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\source_chunk.txt",
+  "validation": {
+    "is_valid": false,
+    "reason_code": "NUMERIC_MISMATCH",
+    "summary": "数值/编号保留校验未通过: missing={}, extra={'3': 4, '4': 4, '2': 13, '1': 7, '11': 1, '12': 1}",
+    "missing_numbers": {},
+    "extra_numbers": {
+      "3": 4,
+      "4": 4,
+      "2": 13,
+      "1": 7,
+      "11": 1,
+      "12": 1
+    },
+    "unit_mismatches": [],
+    "percentage_mismatches": {},
+    "scientific_notation_mismatches": {},
+    "doi_mismatches": {},
+    "identifier_mismatches": [],
+    "untranslated_spans": [],
+    "notes": [],
+    "mismatch_classification": {
+      "prose_number": [
+        "3",
+        "4",
+        "11",
+        "12"
+      ],
+      "identifier_or_ref": [
+        "3",
+        "2",
+        "1"
+      ],
+      "scientific_value": [
+        "4",
+        "2",
+        "1"
+      ]
+    },
+    "mismatch_locations": [
+      {
+        "side": "translation",
+        "line": 2,
+        "token": "3",
+        "category": "prose_number",
+        "snippet": "倾向于形成与所施加应变最为匹配的相。对于未施加任何应力/应变或电场的 BaTiO3"
+      },
+      {
+        "side": "translation",
+        "line": 5,
+        "token": "3",
+        "category": "identifier_or_ref",
+        "snippet": "至 200 K，菱方相（R 3 m）在 200 K 以下 [25]。"
+      },
+      {
+        "side": "translation",
+        "line": 3,
+        "token": "4",
+        "category": "scientific_value",
+        "snippet": "晶体，朗道能量决定了最稳定铁电态的温度范围：四方相（P 4 mm）"
+      },
+      {
+        "side": "translation",
+        "line": 146,
+        "token": "4",
+        "category": "prose_number",
+        "snippet": "𝑃4"
+      },
+      {
+        "side": "translation",
+        "line": 4,
+        "token": "2",
+        "category": "scientific_value",
+        "snippet": "在 400 至 270 K，正交相（Amm 2）在 270"
+      },
+      {
+        "side": "translation",
+        "line": 38,
+        "token": "2",
+        "category": "identifier_or_ref",
+        "snippet": "图 2 聚焦于 1 K 下的应变相关性质，"
+      },
+      {
+        "side": "translation",
+        "line": 11,
+        "token": "1",
+        "category": "scientific_value",
+        "snippet": "越来越占优势，且超过 -1% 后，“生长态”相"
+      },
+      {
+        "side": "translation",
+        "line": 13,
+        "token": "1",
+        "category": "identifier_or_ref",
+        "snippet": "均被消除，仅剩下四方 c 相（图 1a）。"
+      },
+      {
+        "side": "translation",
+        "line": 24,
+        "token": "11",
+        "category": "prose_number",
+        "snippet": "展示了模拟得到的 r51 和 r11 电光响应随"
+      },
+      {
+        "side": "translation",
+        "line": 25,
+        "token": "11",
+        "category": "prose_number",
+        "snippet": "温度和应变的变化。r51 和 r11 电光"
+      },
+      {
+        "side": "translation",
+        "line": 52,
+        "token": "12",
+        "category": "prose_number",
+        "snippet": "2 of 12"
+      },
+      {
+        "side": "translation",
+        "line": 167,
+        "token": "12",
+        "category": "prose_number",
+        "snippet": "+ 𝑎12"
+      }
+    ]
+  },
+  "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 3798,
+    "cost_source": "session_export",
+    "cost_usd": 0.0,
+    "input_tokens": 7643,
+    "output_tokens": 2425,
+    "reasoning_tokens": 946,
+    "usage_source": "session_export"
+  },
+  "next_action": "targeted_repair",
+  "recorded_at": "2026-11-16T08:14:01.240799+08:00"
+}

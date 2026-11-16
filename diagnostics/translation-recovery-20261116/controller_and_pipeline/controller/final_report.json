@@ -1,0 +1,136 @@
+{
+  "accounts": {
+    "guoke_lowcarbon": {
+      "error": "RuntimeError: Translation chunk body_0001_5df4e8d362 failed across all authorized models (recovery_attempts=4, repairs_attempted=1, diagnostics=E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362): iceman-contributor-free[initial]: completed / NUMERIC_MISMATCH (数值/编号保留校验未通过: missing={}, extra={'1': 1, '2': 2, '6': 1, '5': 1, '10': 1, '8': 1, '9': 1, '14': 1, '11': 1, '17': 1, '18': 1}); beam-free[initial]: completed / NUMERIC_MISMATCH (数值/编号保留校验未通过: missing={'17635': 2, '6': 1, '1021': 1, '69179937': 1, '16': 1, '2026': 1}, extra={'1': 1, '2': 2, '5': 1, '8': 1, '9': 1, '11': 1, '14': 1, '17': 1, '18': 1}); longcat-2.5-free[initial]: completed / DOI_MISMATCH (DOI 保留不一致: {'missing': [], 'extra': ['10.1021/jacs.6c17635/69179937/jacs.6c17635.pdf，由univ']}); iceman-contributor-free[initial]: completed / NUMERIC_MISMATCH (数值/编号保留校验未通过: missing={'17635': 2, '6': 1, '1021': 1, '69179937': 1, '16': 1, '2026': 1}, extra={'1': 1, '2': 2, '5': 1, '8': 1, '9': 1, '14': 1, '11': 1, '17': 1, '18': 1})",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "label": "国科低碳视界",
+      "pipeline_run_id": "20261116T114213-47ae03ee",
+      "result": null,
+      "status": "RECOVERY_REQUIRED"
+    },
+    "research_subscription": {
+      "error": "RuntimeError: Translator job cli-053bc69d7ace49e28808bcb88674d451 may still be active after an exception (RuntimeError: Translation chunk body_0002_2af61a0a1a still has non-terminal Worker job cli-053bc69d7ace49e28808bcb88674d451; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.); resume this exact job instead of dispatching a duplicate.",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "label": "成核生长",
+      "pipeline_run_id": "20261116T114213-17efc204",
+      "result": null,
+      "status": "RECOVERY_REQUIRED"
+    }
+  },
+  "controller_run_id": "20261116T114213-3bffe7d0",
+  "failed_account_count": 2,
+  "finished_at": "2026-11-16T12:01:53.466793+08:00",
+  "publication_performed": false,
+  "recovery_summary": {
+    "chunk_events": [
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "beam-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "longcat-2.5-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "DOI_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          }
+        ],
+        "chunk_id": "body_0001_5df4e8d362",
+        "diagnostic_dir": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362",
+        "model_id": null,
+        "recovery_count": 4,
+        "repair_count": 1,
+        "state": "failed"
+      }
+    ],
+    "reviewer_recoveries": 0,
+    "total_recoveries": 4,
+    "translation_recoveries": 4,
+    "writer_recoveries": 0
+  },
+  "skip_collections": false,
+  "status": "NEEDS_RECOVERY",
+  "succeeded_account_count": 0,
+  "unresolved_worker_job_count": 1,
+  "worker_jobs": [
+    {
+      "artifact_state": null,
+      "job_id": "cli-053bc69d7ace49e28808bcb88674d451",
+      "model_id": "longcat-2.5-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\sections\\chunks_manifest.json",
+      "remote_job_state": "running",
+      "role": "translator",
+      "session_id": "ses_e1d7c664dffeDCyi43wWRTNSwk",
+      "usage": {}
+    }
+  ],
+  "worker_usage_summary": {
+    "by_role_model": [
+      {
+        "cache_read_tokens": 8192,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 130.594,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 10591,
+        "model_id": "beam-free",
+        "output_tokens": 2070,
+        "reasoning_tokens": 16412,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 4096,
+        "calls": 3,
+        "completed": 1,
+        "duration_seconds": 201.89,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 17422,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 6584,
+        "reasoning_tokens": 2062,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 128,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 171.796,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 7941,
+        "model_id": "longcat-2.5-free",
+        "output_tokens": 1847,
+        "reasoning_tokens": 8127,
+        "role": "translator"
+      }
+    ],
+    "completed_calls": 1,
+    "failed_or_recovered_calls": 5,
+    "total_cache_read_tokens": 12416,
+    "total_calls": 6,
+    "total_estimated_cost_usd": 0.0,
+    "total_input_tokens": 35954,
+    "total_output_tokens": 10501,
+    "total_reasoning_tokens": 26601
+  }
+}

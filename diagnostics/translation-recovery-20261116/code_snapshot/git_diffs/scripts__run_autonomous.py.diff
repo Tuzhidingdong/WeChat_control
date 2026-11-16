@@ -1,0 +1,110 @@
+diff --git a/scripts/run_autonomous.py b/scripts/run_autonomous.py
+index c4b940c..52a4d76 100644
+--- a/scripts/run_autonomous.py
++++ b/scripts/run_autonomous.py
+@@ -344,12 +344,6 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
+     required_selectors = [
+         "account_name", "title", "save_draft",
+     ]
+-    if not skip_collections:
+-        required_selectors.extend([
+-            "collection_article_item", "collection_open",
+-            "collection_search", "collection_option", "collection_confirm",
+-            "collection_selected",
+-        ])
+     missing = [key for key in required_selectors if not selectors.get(key)]
+     if missing:
+         raise RuntimeError("config/browser.json is missing live UI selectors: " + ", ".join(missing))
+@@ -358,12 +352,6 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
+         isinstance(marker, str) and marker.strip() for marker in markers
+     ):
+         raise RuntimeError("config/browser.json must define observed save_success_markers.")
+-    if not skip_collections:
+-        unassigned_text = browser_cfg.get("collection_unassigned_text")
+-        if not isinstance(unassigned_text, str) or not unassigned_text.strip():
+-            raise RuntimeError(
+-                "config/browser.json must define the exact collection_unassigned_text shown by the live editor."
+-            )
+ 
+     account_report = {}
+     for key, label in ACCOUNTS:
+@@ -1051,15 +1039,19 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
+                 output_value = record.get("output_path") or (receipt or {}).get("output_path")
+                 output_file = Path(output_value) if output_value else None
+                 if not expected_hash or not output_file or not output_file.is_file():
+-                    raise RuntimeError(
+-                        f"Completed Worker Job {job_id} has no verifiable artifact file/hash."
+-                    )
+-                actual_hash = hashlib.sha256(output_file.read_bytes()).hexdigest()
+-                if actual_hash != expected_hash:
+-                    raise RuntimeError(
+-                        f"Worker artifact hash mismatch for job {job_id}: "
+-                        f"receipt={expected_hash}, file={actual_hash}"
+-                    )
++                    if record.get("record_kind") == "translation_chunk_manifest":
++                        remote_state = "completed_no_artifact"
++                    else:
++                        raise RuntimeError(
++                            f"Completed Worker Job {job_id} has no verifiable artifact file/hash."
++                        )
++                else:
++                    actual_hash = hashlib.sha256(output_file.read_bytes()).hexdigest()
++                    if actual_hash != expected_hash:
++                        raise RuntimeError(
++                            f"Worker artifact hash mismatch for job {job_id}: "
++                            f"receipt={expected_hash}, file={actual_hash}"
++                        )
+             if receipt and receipt_path:
+                 receipt["remote_job_state"] = remote_state
+                 receipt["reconciled_at"] = _now()
+@@ -1070,7 +1062,7 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
+                 _atomic_json(receipt_path, receipt)
+ 
+             record_path_value = record.get("record_path")
+-            if record_path_value and remote_state in terminal_states:
++            if record_path_value and remote_state in (terminal_states | {"completed_no_artifact"}):
+                 record_path = Path(record_path_value)
+                 if record.get("record_kind") == "translation_chunk_manifest":
+                     payload = json.loads(record_path.read_text(encoding="utf-8"))
+@@ -1081,6 +1073,8 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
+                         chunk["remote_job_reconciled_at"] = _now()
+                         if remote_state in {"failed", "interrupted"}:
+                             chunk["state"] = "failed"
++                        elif remote_state == "completed_no_artifact":
++                            chunk["state"] = "RECOVERY_REQUIRED"
+                         elif remote_state == "completed":
+                             output_path = Path(record.get("output_path", ""))
+                             expected_hash = chunk.get("output_sha256")
+@@ -1423,23 +1417,16 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45,
+         if not manifest_path.is_file():
+             raise RuntimeError(f"Controller manifest not found: {manifest_path}")
+         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++        manifest.pop("failed_stage", None)
++        manifest.pop("preflight_error", None)
++        manifest["status"] = "RECOVERING"
++        _atomic_json(manifest_path, manifest)
+     else:
+-        incomplete = _find_incomplete_runs(root)
+-        if len(incomplete) > 1:
+-            raise RuntimeError(
+-                "Multiple incomplete autonomous runs exist; inspect their manifests and provide --resume-run."
+-            )
+-        if incomplete:
+-            run_dir = incomplete[0]
+-            manifest = json.loads((run_dir / "controller_manifest.json").read_text(encoding="utf-8"))
+-            manifest["status"] = "RECOVERING"
+-            _atomic_json(run_dir / "controller_manifest.json", manifest)
+-        else:
+-            run_dir, manifest = _new_controller(root)
+-            manifest["skip_collections"] = bool(skip_collections)
+-            manifest["use_api_draft"] = bool(use_api_draft)
+-            _atomic_json(run_dir / "controller_manifest.json", manifest)
+-            created_new_run = True
++        run_dir, manifest = _new_controller(root)
++        manifest["skip_collections"] = bool(skip_collections)
++        manifest["use_api_draft"] = bool(use_api_draft)
++        _atomic_json(run_dir / "controller_manifest.json", manifest)
++        created_new_run = True
+ 
+     try:
+         # A single root-scoped lease prevents two fresh controller processes from

@@ -1,0 +1,187 @@
+{
+  "chunk_id": "body_0002_2af61a0a1a",
+  "attempt_seq": 5,
+  "attempt_kind": "initial",
+  "model_id": "beam-free",
+  "job_id": "cli-2df9a898d33e46ae874bb7c6079d7a7c",
+  "session_id": "ses_e1d7ec9edffedEoitGBhl621Qu",
+  "remote_state": "completed",
+  "remote_error": null,
+  "error_category": "CONTENT_OR_OTHER",
+  "output_exists": true,
+  "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\attempt_05_initial_beam-free.zh.md",
+  "source_chunk_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\source_chunk.txt",
+  "validation": {
+    "is_valid": false,
+    "reason_code": "PERCENTAGE_MISMATCH",
+    "summary": "百分比数值不一致: missing={'-1%': 1, '0.925%': 1, '0.875%': 1}, extra={'1%': 1, '1': 1, '11': 1, '-0.875%': 1, '-0.925%': 1}",
+    "missing_numbers": {
+      "-1%": 1,
+      "0.925%": 1,
+      "0.875%": 1
+    },
+    "extra_numbers": {
+      "1%": 1,
+      "1": 1,
+      "11": 1,
+      "-0.875%": 1,
+      "-0.925%": 1
+    },
+    "unit_mismatches": [],
+    "percentage_mismatches": {
+      "missing": [
+        "-1%",
+        "0.925%",
+        "0.875%"
+      ],
+      "extra": [
+        "1%",
+        "-0.875%",
+        "-0.925%"
+      ]
+    },
+    "scientific_notation_mismatches": {},
+    "doi_mismatches": {},
+    "identifier_mismatches": [],
+    "untranslated_spans": [
+      "FIGURE 1 Simulated strain-engineered electro-optic response of BaTiO3 . (a), Temperature-strain phase diagram of BaTiO3 showing the stability regions of the tet...",
+      "blue, 𝜒𝐿 21 orange, 𝜒𝐿 31 yellow) at 1 K. The dashed lines indicate the phase boundaries. Symbols denote simulated data points, and the connecting lines are gui..."
+    ],
+    "notes": [],
+    "mismatch_classification": {
+      "scientific_value": [
+        "-1%",
+        "0.925%",
+        "0.875%",
+        "1%",
+        "1",
+        "-0.875%",
+        "-0.925%"
+      ],
+      "identifier_or_ref": [
+        "1%",
+        "1",
+        "11"
+      ]
+    },
+    "mismatch_locations": [
+      {
+        "side": "source",
+        "line": 16,
+        "token": "-1%",
+        "category": "scientific_value",
+        "snippet": "increasingly favored, and beyond -1%, the ‘as grown’ phase"
+      },
+      {
+        "side": "source",
+        "line": 57,
+        "token": "0.925%",
+        "category": "scientific_value",
+        "snippet": "and r51 peaking at -0.925% strain. This behavior can be understood"
+      },
+      {
+        "side": "source",
+        "line": 112,
+        "token": "0.925%",
+        "category": "scientific_value",
+        "snippet": "maximized in the Mc phase at − 0.925% strain, which coincides"
+      },
+      {
+        "side": "source",
+        "line": 56,
+        "token": "0.875%",
+        "category": "scientific_value",
+        "snippet": "value at two distinct strain states, with r11 peaking at -0.875% strain"
+      },
+      {
+        "side": "source",
+        "line": 124,
+        "token": "0.875%",
+        "category": "scientific_value",
+        "snippet": "is maximized at − 0.875% rather than the strain where 𝜒𝐿"
+      },
+      {
+        "side": "translation",
+        "line": 1,
+        "token": "1%",
+        "category": "scientific_value",
+        "snippet": "由两种热力学驱动力共同决定：每种铁电相的本征化学稳定性，由 Landau 能量化；以及弹性能贡献，后者有利于与所施加应变密切匹配的相。对于无任何外加应力/应变或电场的 BaTiO3 晶体，Landau 能量决定最稳定铁电态的温度范围：四方相 (P 4 mm) 为 400 至 270 K，正交相 (Amm 2) 为 270 至 200 K，以及菱方相 (R 3"
+      },
+      {
+        "side": "translation",
+        "line": 47,
+        "token": "1%",
+        "category": "identifier_or_ref",
+        "snippet": "图3 进一步考察了不同应变条件下 r51 和 r11 电光系数的温度依赖，并展示了量子饱和行为。如图3a 所示，r51 达到最大值的温度随压应变从 0% 增加到 -1.2% 而移向更低值。这一趋势与 Mc 相的应变依赖起始相吻合，表现为非零 r11 电光系数的出现；r11 在四方相中因对称性而禁戒，但当极化偏离四方轴时允许出现（图3b）。当压应变强于负 1%"
+      },
+      {
+        "side": "translation",
+        "line": 1,
+        "token": "1",
+        "category": "scientific_value",
+        "snippet": "由两种热力学驱动力共同决定：每种铁电相的本征化学稳定性，由 Landau 能量化；以及弹性能贡献，后者有利于与所施加应变密切匹配的相。对于无任何外加应力/应变或电场的 BaTiO3 晶体，Landau 能量决定最稳定铁电态的温度范围：四方相 (P 4 mm) 为 400 至 270 K，正交相 (Amm 2) 为 270 至 200 K，以及菱方相 (R 3"
+      },
+      {
+        "side": "translation",
+        "line": 3,
+        "token": "1",
+        "category": "identifier_or_ref",
+        "snippet": "应变可被利用来促进相竞争，在相图中形成多种铁电相几乎热力学简并的区域，从而产生紧密的能量竞争。在某些情况下，系统不是形成两相混合物，而是通过采用一种中间的低对称相来解决这种相竞争，该相在两个竞争相之间起桥接作用 [26, 27]。相场模拟揭示了两种不同的单斜相（图1a）。第一种是单斜 Ma 相（空间群 Cm），作为四方相与菱方相之间的桥接相，由相图中的橙色区"
+      },
+      {
+        "side": "translation",
+        "line": 3,
+        "token": "11",
+        "category": "identifier_or_ref",
+        "snippet": "应变可被利用来促进相竞争，在相图中形成多种铁电相几乎热力学简并的区域，从而产生紧密的能量竞争。在某些情况下，系统不是形成两相混合物，而是通过采用一种中间的低对称相来解决这种相竞争，该相在两个竞争相之间起桥接作用 [26, 27]。相场模拟揭示了两种不同的单斜相（图1a）。第一种是单斜 Ma 相（空间群 Cm），作为四方相与菱方相之间的桥接相，由相图中的橙色区"
+      },
+      {
+        "side": "translation",
+        "line": 5,
+        "token": "11",
+        "category": "identifier_or_ref",
+        "snippet": "图2 关注 1 K 下的应变相关性质，突出了自发极化和晶格介电响应如何调控电光系数。图2a 显示 r11 和 r51 电光系数的应变依赖。值得注意的是，这两个系数在两个不同的应变状态下达到最大值：r11 在 -0.875% 应变处达到峰值，r51 在 -0.925% 应变处达到峰值。这一行为可通过考察电光效应的张量贡献来理解，"
+      },
+      {
+        "side": "translation",
+        "line": 5,
+        "token": "-0.875%",
+        "category": "scientific_value",
+        "snippet": "图2 关注 1 K 下的应变相关性质，突出了自发极化和晶格介电响应如何调控电光系数。图2a 显示 r11 和 r51 电光系数的应变依赖。值得注意的是，这两个系数在两个不同的应变状态下达到最大值：r11 在 -0.875% 应变处达到峰值，r51 在 -0.925% 应变处达到峰值。这一行为可通过考察电光效应的张量贡献来理解，"
+      },
+      {
+        "side": "translation",
+        "line": 44,
+        "token": "-0.875%",
+        "category": "scientific_value",
+        "snippet": "11 在 -0.875% 处而非 𝜒𝐿"
+      },
+      {
+        "side": "translation",
+        "line": 5,
+        "token": "-0.925%",
+        "category": "scientific_value",
+        "snippet": "图2 关注 1 K 下的应变相关性质，突出了自发极化和晶格介电响应如何调控电光系数。图2a 显示 r11 和 r51 电光系数的应变依赖。值得注意的是，这两个系数在两个不同的应变状态下达到最大值：r11 在 -0.875% 应变处达到峰值，r51 在 -0.925% 应变处达到峰值。这一行为可通过考察电光效应的张量贡献来理解，"
+      },
+      {
+        "side": "translation",
+        "line": 39,
+        "token": "-0.925%",
+        "category": "scientific_value",
+        "snippet": "11 晶格介电常数在 Mc 相的 -0.925% 应变处最大化，这与 r51 的最大值相吻合，因为 𝑃𝐿"
+      }
+    ]
+  },
+  "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 3645,
+    "cost_source": "session_export",
+    "cost_usd": 0.0,
+    "input_tokens": 7523,
+    "output_tokens": 2000,
+    "reasoning_tokens": 11744,
+    "usage_source": "session_export"
+  },
+  "next_action": "targeted_repair",
+  "recorded_at": "2026-11-16T11:59:16.201028+08:00"
+}

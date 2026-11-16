@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "run_id": "20261116T114213-47ae03ee",
+  "account_key": "guoke_lowcarbon",
+  "status": "FAILED",
+  "current_stage": null,
+  "stages": {
+    "SOURCE_ACQUISITION": {
+      "status": "COMPLETED",
+      "input_signature": "537a113d27be618c3a607488527465dd7b8b979897f0a56e0d133957500dcac9",
+      "attempt": 1,
+      "started_at": "2026-11-16T11:42:33.242948+08:00",
+      "details": {
+        "doi": "10.1021/jacs.6c17635",
+        "pdf_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\paper.pdf",
+        "pdf_sha256": "30b0f92af22445cb1a4146a84b6a4bc328c4796fcf9ad9515995fa8c89bc55cf",
+        "download_channel": "Tier2_UCAS_WebVPN"
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\source_context.json",
+          "sha256": "0a29d823df63b341904104d920cfd21494f14a079f3f51673458d4f3d3b8f932",
+          "size_bytes": 3783
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\bundle_plan.json",
+          "sha256": "e24414d92e7ef54e21e8c3be7f288d8d6b917f5b8568d36845946ab07b684afc",
+          "size_bytes": 2359
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\paper.pdf",
+          "sha256": "30b0f92af22445cb1a4146a84b6a4bc328c4796fcf9ad9515995fa8c89bc55cf",
+          "size_bytes": 3835429
+        }
+      ],
+      "completed_at": "2026-11-16T11:42:41.950696+08:00"
+    },
+    "PDF_EXTRACTION": {
+      "status": "COMPLETED",
+      "input_signature": "026c0b1e323deb917c4e8e52f7d7321ef2b5234fd18cac6f044b4553710cd24a",
+      "attempt": 1,
+      "started_at": "2026-11-16T11:42:42.004622+08:00",
+      "details": {
+        "bundle_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\full_paper_bundle.json",
+        "figures": 4,
+        "words": 6493
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\full_paper_bundle.json",
+          "sha256": "1c9e0549a02f716abf5f0c52c105aa60b38fe2521e873e5dd62177809f5fe037",
+          "size_bytes": 58046
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\full_text_extracted.md",
+          "sha256": "0ae7fda55431d1cf671deab1c5971625dd96903a7679755e00937637572cb7d9",
+          "size_bytes": 49194
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_1_full_pdf.png",
+          "sha256": "aa997c91895b000d8701d2e835f57de03b5ed4b376e08e34be850d2f1175e921",
+          "size_bytes": 609808
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_2_full_pdf.png",
+          "sha256": "b44d5f494f46e059296b6f58f8b18206c9e1c4d05310130e4f3d752a93c628c6",
+          "size_bytes": 60729
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_3_full_pdf.png",
+          "sha256": "9e32e1bb26f195210be1aeda8f2520daf307a0b5a36ce5272861b8565fd0779e",
+          "size_bytes": 679421
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\figures\\fig_4_full_pdf.png",
+          "sha256": "1f1e6febb558d52c7684dc903600ef965b0ebdfcff329116d8d93db0c762d32d",
+          "size_bytes": 514325
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\pdf_extraction_manifest.json",
+          "sha256": "b02cbbd307862c0f4dfd846a043cd9987bcdbb49b2eb781ec80538bbe711583d",
+          "size_bytes": 841
+        }
+      ],
+      "completed_at": "2026-11-16T11:42:43.031389+08:00"
+    },
+    "ASSET_GENERATION_UPLOAD": {
+      "status": "COMPLETED",
+      "input_signature": "d7e2be52e988ac826eb7d3c8e7dd8b3460f9aa03c3d25a7f62398b1d78036e79",
+      "attempt": 1,
+      "started_at": "2026-11-16T11:42:43.080510+08:00",
+      "details": {
+        "manifest_path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\uploaded_assets_manifest.json",
+        "covers": 4,
+        "figures": 4,
+        "remote_media_reconciled": true
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\uploaded_assets_manifest.json",
+          "sha256": "100ff7c6281fd3d97b7a8b904170d2c84dfa0b22192128b47fc0bd96c763ad4d",
+          "size_bytes": 5123
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\staged_covers\\cover_head_guoke_10_1021_jacs_6c17635_20261116_v2.png",
+          "sha256": "aabb7bf4db0ef5c1ef81fe60d1c6e3ba5ef127f2090dd55596766cfd85de56e4",
+          "size_bytes": 37211
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\staged_covers\\cover_sub_guoke_s2_research_data_10_1021_jacs_6c17635_20261116.png",
+          "sha256": "0e8e0a78ebd1b8c9226acc44ff9db8be534571d0b6fe6636cecc681ef39774f0",
+          "size_bytes": 40020
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\staged_covers\\cover_sub_guoke_s3_computational_chemistry_10_1021_jacs_6c17635_20261116.png",
+          "sha256": "2393e9ab1f5d660f31023b35192f0b7f1df1aa2af3c12b57264ef1c49421403b",
+          "size_bytes": 35985
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\daily_runs\\2026-11-16\\guoke_lowcarbon\\20261116T114213-47ae03ee\\staged_covers\\cover_sub_guoke_s4_scientific_ml_10_1021_jacs_6c17635_20261116.png",
+          "sha256": "dabcb644a525b9698bbf1efbb7b989352aa702bad6a8138b3bad6bc598ad6538",
+          "size_bytes": 38212
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\standard_figures\\paper_guoke_10_1021_jacs_6c17635_20261116_fig1.png",
+          "sha256": "aa997c91895b000d8701d2e835f57de03b5ed4b376e08e34be850d2f1175e921",
+          "size_bytes": 609808
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\standard_figures\\paper_guoke_10_1021_jacs_6c17635_20261116_fig2.png",
+          "sha256": "b44d5f494f46e059296b6f58f8b18206c9e1c4d05310130e4f3d752a93c628c6",
+          "size_bytes": 60729
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\standard_figures\\paper_guoke_10_1021_jacs_6c17635_20261116_fig3.png",
+          "sha256": "9e32e1bb26f195210be1aeda8f2520daf307a0b5a36ce5272861b8565fd0779e",
+          "size_bytes": 679421
+        },
+        {
+          "path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\pdf_extracted\\standard_figures\\paper_guoke_10_1021_jacs_6c17635_20261116_fig4.png",
+          "sha256": "1f1e6febb558d52c7684dc903600ef965b0ebdfcff329116d8d93db0c762d32d",
+          "size_bytes": 514325
+        }
+      ],
+      "completed_at": "2026-11-16T11:42:54.439708+08:00"
+    },
+    "WRITER_AND_REVIEW": {
+      "status": "FAILED",
+      "input_signature": "8b4a4b15fb22513828bfcc8388bcb5d01e5ccfca9a996d1938c0d55c1dbf2b90",
+      "attempt": 1,
+      "started_at": "2026-11-16T11:42:54.499780+08:00",
+      "details": {
+        "slot_count": 4,
+        "dedup_round": 0
+      },
+      "outputs": [],
+      "failed_at": "2026-11-16T11:50:23.012878+08:00",
+      "error": "RuntimeError: Translation chunk body_0001_5df4e8d362 failed across all authorized models (recovery_attempts=4, repairs_attempted=1, diagnostics=E:\\Agent\\WeChat\\data\\literature_cache\\10_1021_jacs_6c17635\\translation\\diagnostics\\body_0001_5df4e8d362): iceman-contributor-free[initial]: completed / NUMERIC_MISMATCH (数值/编号保留校验未通过: missing={}, extra={'1': 1, '2': 2, '6': 1, '5': 1, '10': 1, '8': 1, '9': 1, '14': 1, '11': 1, '17': 1, '18': 1}); beam-free[initial]: completed / NUMERIC_MISMATCH (数值/编号保留校验未通过: missing={'17635': 2, '6': 1, '1021': 1, '69179937': 1, '16': 1, '2026': 1}, extra={'1': 1, '2': 2, '5': 1, '8': 1, '9': 1, '11': 1, '14': 1, '17': 1, '18': 1}); longcat-2.5-free[initial]: completed / DOI_MISMATCH (DOI 保留不一致: {'missing': [], 'extra': ['10.1021/jacs.6c17635/69179937/jacs.6c17635.pdf，由univ']}); iceman-contributor-free[initial]: completed / NUMERIC_MISMATCH (数值/编号保留校验未通过: missing={'17635': 2, '6': 1, '1021': 1, '69179937': 1, '16': 1, '2026': 1}, extra={'1': 1, '2': 2, '5': 1, '8': 1, '9': 1, '14': 1, '11': 1, '17': 1, '18': 1})"
+    }
+  },
+  "articles": {},
+  "updated_at": "2026-11-16T11:50:23.012878+08:00"
+}

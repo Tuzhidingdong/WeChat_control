@@ -1,0 +1,103 @@
+{
+  "chunk_id": "body_0002_2af61a0a1a",
+  "attempt_seq": 2,
+  "attempt_kind": "initial",
+  "model_id": "longcat-2.5-free",
+  "job_id": "cli-a30a505b98ec4f88bd921dd3d524141d",
+  "session_id": "ses_e1d851241ffefK0mZ9rLLahdHO",
+  "remote_state": "completed",
+  "remote_error": null,
+  "error_category": "CONTENT_OR_OTHER",
+  "output_exists": true,
+  "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\attempt_02_initial_longcat-2.5-free.zh.md",
+  "source_chunk_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\source_chunk.txt",
+  "validation": {
+    "is_valid": false,
+    "reason_code": "NUMERIC_MISMATCH",
+    "summary": "数值/编号保留校验未通过: missing={'4': 3, '2': 9}, extra={'1': 1}",
+    "missing_numbers": {
+      "4": 3,
+      "2": 9
+    },
+    "extra_numbers": {
+      "1": 1
+    },
+    "unit_mismatches": [],
+    "percentage_mismatches": {},
+    "scientific_notation_mismatches": {},
+    "doi_mismatches": {},
+    "identifier_mismatches": [],
+    "untranslated_spans": [],
+    "notes": [],
+    "mismatch_classification": {
+      "scientific_value": [
+        "4",
+        "2",
+        "1"
+      ],
+      "prose_number": [
+        "4"
+      ],
+      "identifier_or_ref": [
+        "2",
+        "1"
+      ]
+    },
+    "mismatch_locations": [
+      {
+        "side": "source",
+        "line": 7,
+        "token": "4",
+        "category": "scientific_value",
+        "snippet": "the most stable ferroelectric state: the tetragonal phase ( P 4 mm )"
+      },
+      {
+        "side": "source",
+        "line": 190,
+        "token": "4",
+        "category": "prose_number",
+        "snippet": "𝑃4"
+      },
+      {
+        "side": "source",
+        "line": 8,
+        "token": "2",
+        "category": "scientific_value",
+        "snippet": "from 400 to 270 K, the orthorhombic phase ( Amm 2) from 270"
+      },
+      {
+        "side": "source",
+        "line": 51,
+        "token": "2",
+        "category": "identifier_or_ref",
+        "snippet": "Figure 2 focuses on the strain-dependent properties at 1 K,"
+      },
+      {
+        "side": "translation",
+        "line": 1,
+        "token": "1",
+        "category": "scientific_value",
+        "snippet": "由两种热力学驱动力的共同作用：Landau 能量所量化的每种铁电相的本征化学稳定性，以及弹性能量贡献，后者有利于与所施加应变紧密匹配的相。对于在无外加应力/应变或电场下的 BaTiO3 晶体，Landau 能量决定最稳定铁电态的温度范围：四方相 (P 4 mm) 从 400 至 270 K，正交相 (Amm 2) 从 270 至 200 K，以及菱方相 (R"
+      },
+      {
+        "side": "translation",
+        "line": 3,
+        "token": "1",
+        "category": "identifier_or_ref",
+        "snippet": "应变可被利用来促进相竞争，在相图中产生多个铁电相几乎热力学简并的区域，导致紧密的能量竞争。在某些情况下，系统不是形成两相混合物，而是通过采取一种中间的低对称性相来解决这种相竞争，该相桥接这两个竞争相 [26, 27]。相场模拟揭示了两种不同的单斜相 (Figure 1a)。第一种是单斜 Ma 相 (空间群 Cm)，它作为四方相与菱方相之间的桥接，以相图中的橙"
+      }
+    ]
+  },
+  "usage": {
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 4070,
+    "cost_source": "session_export",
+    "cost_usd": 0.0,
+    "input_tokens": 7985,
+    "output_tokens": 1971,
+    "reasoning_tokens": 18068,
+    "usage_source": "session_export"
+  },
+  "next_action": "escalate_next_model",
+  "recorded_at": "2026-11-16T11:55:44.225249+08:00"
+}

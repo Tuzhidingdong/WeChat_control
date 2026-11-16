@@ -1,0 +1,66 @@
+{
+  "chunk_id": "body_0002_2af61a0a1a",
+  "attempt_seq": 2,
+  "attempt_kind": "initial",
+  "model_id": "beam-free",
+  "job_id": "cli-8be400b854c040b8a2f7f55e73b3dec7",
+  "session_id": "ses_e1e537083ffewEnqy1u8X7TsbQ",
+  "remote_state": "completed",
+  "remote_error": null,
+  "error_category": "CONTENT_OR_OTHER",
+  "output_exists": true,
+  "candidate_draft_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\attempt_02_initial_beam-free.zh.md",
+  "source_chunk_path": "E:\\Agent\\WeChat\\data\\literature_cache\\10_1002_adma_75543\\translation\\diagnostics\\body_0002_2af61a0a1a\\source_chunk.txt",
+  "validation": {
+    "is_valid": false,
+    "reason_code": "NUMERIC_MISMATCH",
+    "summary": "数值/编号保留校验未通过: missing={}, extra={'1': 1}",
+    "missing_numbers": {},
+    "extra_numbers": {
+      "1": 1
+    },
+    "unit_mismatches": [],
+    "percentage_mismatches": {},
+    "scientific_notation_mismatches": {},
+    "doi_mismatches": {},
+    "identifier_mismatches": [],
+    "untranslated_spans": [],
+    "notes": [],
+    "mismatch_classification": {
+      "scientific_value": [
+        "1"
+      ],
+      "identifier_or_ref": [
+        "1"
+      ]
+    },
+    "mismatch_locations": [
+      {
+        "side": "translation",
+        "line": 1,
+        "token": "1",
+        "category": "scientific_value",
+        "snippet": "由两种热力学驱动力共同决定：一种是每个铁电相的本征化学稳定性，由朗道能量量化；另一种是弹性能贡献，其倾向于与所施加应变最为匹配的相。对于在没有任何外加应力/应变或电场的 BaTiO3 晶体，朗道能量决定了最稳定铁电态所对应的温度区间：四方相（P 4 mm）为 400 至 270 K，正交相（Amm 2）为 270 至 200 K，而菱方相（R 3 m）则低于"
+      },
+      {
+        "side": "translation",
+        "line": 3,
+        "token": "1",
+        "category": "identifier_or_ref",
+        "snippet": "应变可被用来促进相竞争，在相图中形成多个铁电相近乎热力学简并的区域，导致紧密的能量竞争。在某些情况下，体系并不形成两相混合物，而是通过采用一种桥接这两个竞争相的中间、低对称性相来化解这种相竞争 [26, 27]。相场模拟揭示了两种不同的单斜相（图 1a）。第一种是单斜 Ma 相（空间群 Cm），它在四方相与菱方相之间起到桥接作用，由相图中的橙色区域标出；第二"
+      }
+    ]
+  },
+  "usage": {
+    "cache_read_tokens": 8128,
+    "cache_write_tokens": 4320,
+    "cost_source": "session_export",
+    "cost_usd": 0.0,
+    "input_tokens": 12154,
+    "output_tokens": 2106,
+    "reasoning_tokens": 17824,
+    "usage_source": "session_export"
+  },
+  "next_action": "escalate_next_model",
+  "recorded_at": "2026-11-16T08:07:39.960882+08:00"
+}

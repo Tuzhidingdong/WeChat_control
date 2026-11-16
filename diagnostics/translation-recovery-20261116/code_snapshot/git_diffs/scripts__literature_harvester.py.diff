@@ -1,0 +1,137 @@
+diff --git a/scripts/literature_harvester.py b/scripts/literature_harvester.py
+index e2f1ba6..b992cd7 100644
+--- a/scripts/literature_harvester.py
++++ b/scripts/literature_harvester.py
+@@ -333,9 +333,15 @@ class WebVpnDownloader:
+         self.vpn_healthy: Optional[bool] = None
+         self.consecutive_failures: int = 0
+         self.max_failures_before_trip: int = 4
++        self.heartbeat_status_path: Path = (
++            Path(__file__).resolve().parent.parent / "data" / "runtime" / "vpn_heartbeat" / "status.json"
++        )
++        self.heartbeat_max_age_seconds: int = 360
++        self.active_cookie_file: Optional[Path] = None
+ 
+     def _load_cookies(self) -> Dict[str, str]:
+         cookie_dict: Dict[str, str] = {}
++        self.active_cookie_file = None
+         for cp in WEBVPN_COOKIE_PATHS:
+             if cp.exists():
+                 try:
+@@ -344,11 +350,50 @@ class WebVpnDownloader:
+                         if c.get("domain") in ["libywn.ucas.ac.cn", ".ucas.ac.cn", "sep.ucas.ac.cn"]:
+                             cookie_dict[c["name"]] = c["value"]
+                     if cookie_dict:
++                        self.active_cookie_file = cp.resolve()
+                         break
+                 except Exception:
+                     continue
+         return cookie_dict
+ 
++    def _check_heartbeat_status(self) -> bool:
++        """Reuse fresh HEALTHY heartbeat status when cookie_file matches."""
++        from datetime import datetime, timezone
++
++        if not self.heartbeat_status_path.is_file():
++            return False
++        try:
++            payload = json.loads(self.heartbeat_status_path.read_text(encoding="utf-8"))
++        except Exception:
++            return False
++        if not isinstance(payload, dict) or payload.get("state") != "HEALTHY":
++            return False
++
++        checked_at_raw = payload.get("checked_at")
++        if not isinstance(checked_at_raw, str) or not checked_at_raw.strip():
++            return False
++        try:
++            checked_dt = datetime.fromisoformat(checked_at_raw.strip())
++            if checked_dt.tzinfo is None:
++                checked_dt = checked_dt.replace(tzinfo=timezone.utc)
++        except ValueError:
++            return False
++
++        age_seconds = (datetime.now(timezone.utc) - checked_dt).total_seconds()
++        if age_seconds < -5 or age_seconds > self.heartbeat_max_age_seconds:
++            return False
++
++        hb_cookie_raw = payload.get("cookie_file")
++        if not isinstance(hb_cookie_raw, str) or not hb_cookie_raw.strip() or self.active_cookie_file is None:
++            return False
++        try:
++            if Path(hb_cookie_raw).resolve() != self.active_cookie_file:
++                return False
++        except Exception:
++            return False
++
++        return True
++
+     def _harvest_live_edge_token(self) -> bool:
+         """Attempts to refresh WebVPN cookies from live Edge memory if session expired."""
+         try:
+@@ -442,6 +487,11 @@ class WebVpnDownloader:
+         if self.vpn_healthy is True:
+             return True
+ 
++        if self._check_heartbeat_status():
++            self.vpn_healthy = True
++            print("  [WebVPN] Reusing fresh HEALTHY heartbeat status (libywn.ucas.ac.cn).")
++            return True
++
+         # Check WebVPN authentication endpoint
+         try:
+             r = self.session.get("https://libywn.ucas.ac.cn/api/authentication/getCurrentUser", timeout=12)
+@@ -471,6 +521,23 @@ class WebVpnDownloader:
+         self.vpn_healthy = False
+         return False
+ 
++    def _trip_auth_expired(self, reason: str) -> None:
++        self.vpn_healthy = False
++        print(f"      [WebVPN Auth Expired] {reason} -> Stopping WebVPN subscription attempts; OA channels remain active.")
++
++    def _is_webvpn_login_response(self, resp: requests.Response) -> bool:
++        final_url = (getattr(resp, "url", "") or "").lower()
++        if any(marker in final_url for marker in ("/login", "sep.ucas.ac.cn", "authserver", "wengine-auth")):
++            return True
++        content_type = (resp.headers.get("Content-Type") or "").lower() if hasattr(resp, "headers") and resp.headers else ""
++        if "text/html" in content_type or (resp.content and resp.content.lstrip().startswith(b"<")):
++            snippet = (resp.text[:4096] if hasattr(resp, "text") and resp.text else "").lower()
++            has_ucas = any(k in snippet for k in ("libywn.ucas.ac.cn", "sep.ucas.ac.cn", "统一身份认证", "wengine-auth"))
++            has_login = any(k in snippet for k in ("login", "登录", "password", "密码"))
++            if has_ucas and has_login:
++                return True
++        return False
++
+     def download_via_webvpn(self, doi: str) -> Optional[bytes]:
+         """Downloads subscription PDF via UCAS WebVPN proxy endpoints."""
+         if not self.ensure_session() or self.session is None:
+@@ -512,6 +579,29 @@ class WebVpnDownloader:
+                 if r.status_code == 200 and r.content.startswith(b"%PDF-") and len(r.content) > 200_000:
+                     self.consecutive_failures = 0
+                     return r.content
++                if r.status_code == 401:
++                    self._trip_auth_expired("HTTP 401 Unauthorized")
++                    return None
++                if r.status_code == 403:
++                    try:
++                        auth_r = self.session.get(
++                            "https://libywn.ucas.ac.cn/api/authentication/getCurrentUser",
++                            timeout=12,
++                        )
++                        if auth_r.status_code == 200 and auth_r.json().get("success"):
++                            print("      [Tier 2 WebVPN] HTTP 403 from publisher (WebVPN session still active); skipping publisher.")
++                            continue
++                    except Exception:
++                        pass
++                    self._trip_auth_expired("HTTP 403 and getCurrentUser check failed")
++                    return None
++                if self._is_webvpn_login_response(r):
++                    self._trip_auth_expired("Redirected to WebVPN login page")
++                    return None
++                if r.status_code == 200:
++                    print(f"      [Tier 2 WebVPN] Non-PDF 200 response ({len(r.content)} bytes); skipping.")
++            except (requests.Timeout, requests.ConnectionError) as e:
++                print(f"      [Tier 2 WebVPN] Network error: {e}")
+             except Exception as e:
+                 print(f"      [Tier 2 WebVPN] Request warning: {e}")
+ 
