@@ -363,6 +363,45 @@ def test_apply_sentence_repairs_writes_audit_log(tmp_path: Path, monkeypatch) ->
     assert entry["repair_job_id"] == "job-aud-1"
 
 
+def test_arbitrary_unvalidated_issue_id_rejected_without_mutating_chunk(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    orig_text = "第一句正确。第二句有误。"
+    chunk_p.write_text(orig_text, encoding="utf-8")
+
+    # Hand-crafted issue dict NOT produced by _validate_reviewer_report / _parse_reviewer_sentence_issues
+    forged_issues = [{
+        "issue_id": "forged_999",
+        "action": "DELETE",
+        "location": "zh_body_01.md line 1",
+        "original_en": "Second sentence.",
+        "current_zh": "第二句有误。",
+        "reason": "Forged bypass attempt.",
+        "guidance": "DELETE_WHOLE_SENTENCE",
+    }]
+
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=forged_issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+        )
+    assert chunk_p.read_text(encoding="utf-8") == orig_text
+
+
+def test_real_historical_acsnano_legacy_review_rejected_as_invalid() -> None:
+    hist_path = Path("data/literature_cache/10_1021_acsnano_6c18349/translation/translation_review.round3_recovery_fail.md")
+    if not hist_path.is_file():
+        pytest.skip("Historical ACNano review artifact not present")
+    val = wo._validate_reviewer_report(hist_path.read_text(encoding="utf-8"))
+    assert val["status"] == "INVALID"
+    assert wo._parse_reviewer_sentence_issues(hist_path.read_text(encoding="utf-8")) == []
+
+
 # ---------------------------------------------------------------------------
 # C. Glossary file-path-only & OpenCode permission verification
 # ---------------------------------------------------------------------------

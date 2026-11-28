@@ -5073,6 +5073,7 @@ def _validate_reviewer_report(review_report: str) -> dict[str, Any]:
                 "current_zh": extracted["Current Chinese sentence"],
                 "reason": extracted["Concrete error and reason"],
                 "guidance": extracted["Guidance"],
+                "_reviewer_validated": True,
             })
 
     if errors:
@@ -5273,10 +5274,16 @@ def _apply_sentence_level_review_repairs(
     paper_context: dict | None = None,
     context_translation_enabled: bool = False,
     caption_records: list[dict[str, Any]] | None = None,
+    review_report: str | None = None,
 ) -> dict[str, Any]:
     """Locate Reviewer-cited Chinese sentences in body/caption chunks, delete DELETE sentences,
-    dispatch single-sentence Repair Worker for REPLACE issues, and apply replacements in descending offset order.
-    """
+    and invoke single-sentence Repair Worker for REPLACE sentences."""
+    if review_report is not None:
+        _vr = _validate_reviewer_report(review_report)
+        if _vr["status"] != "VALID_FAIL":
+            raise RuntimeError(
+                f"[Authority Violation] Cannot apply repairs from non-VALID_FAIL Reviewer report ({_vr['status']})."
+            )
     sent_ctx_brief = _require_context_brief(
         paper_context,
         translation_dir=translation_dir,
@@ -5406,10 +5413,11 @@ def _apply_sentence_level_review_repairs(
     # Apply edits per chunk in descending offset order so earlier replacements never shift later offsets
     audit_log_path = translation_dir / "review_edit_audit.jsonl"
     for cid, edits in edits_by_chunk.items():
-        # Strict Reviewer-authorization guard: every edit must trace to a valid Reviewer REPLACE/DELETE issue.
+        # Strict Reviewer-authorization guard: every edit must trace to a validated Reviewer REPLACE/DELETE issue.
         unauthorized = [
             e for e in edits
             if not isinstance(e.get("issue"), dict)
+            or not e["issue"].get("_reviewer_validated")
             or not e["issue"].get("issue_id")
             or e["issue"].get("action") not in {"REPLACE", "DELETE"}
         ]
@@ -6414,6 +6422,7 @@ def run_full_translation_worker(
                     paper_context=paper_context,
                     context_translation_enabled=context_translation_enabled,
                     caption_records=caption_records,
+                    review_report=round_fail_report,
                 )
                 if _r3_res["modified_chunks"]:
                     if _r3_res.get("modified_body_chunks"):
@@ -6523,6 +6532,7 @@ def run_full_translation_worker(
                 paper_context=paper_context,
                 context_translation_enabled=context_translation_enabled,
                 caption_records=caption_records,
+                review_report=round_fail_report,
             )
             print(
                 f"  [逐句修复] 第 {review_round + 1} 轮: 替换={_sent_res['repaired_count']} 句, "
