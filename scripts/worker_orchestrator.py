@@ -5274,6 +5274,8 @@ def _apply_sentence_level_review_repairs(
     context_translation_enabled: bool = False,
     caption_records: list[dict[str, Any]] | None = None,
     review_report: str | None = None,
+    expected_review_signature: str | None = None,
+    expected_review_round: int | None = None,
 ) -> dict[str, Any]:
     """Locate Reviewer-cited Chinese sentences in body/caption chunks, delete DELETE sentences,
     and invoke single-sentence Repair Worker for REPLACE sentences."""
@@ -5322,6 +5324,43 @@ def _apply_sentence_level_review_repairs(
         # Always use the canonical issue parsed internally from review_report, never caller dict fields.
         authorized_issues.append(dict(canonical_by_key[_k]))
 
+    # Gap A: Enforce complete 1-to-1 issue set coverage (no omissions, no partial subsets)
+    if len(consumed_keys) != len(canonical_by_key) or len(authorized_issues) != len(_vr["issues"]):
+        raise RuntimeError(
+            f"[Authority Violation] Partial issue execution is forbidden: supplied {len(consumed_keys)} "
+            f"of {len(canonical_by_key)} canonical Reviewer issues."
+        )
+
+    # Gap B: Enforce target/run/round binding against translation_review_job.json when present
+    review_job_path = Path(translation_dir) / "translation_review_job.json"
+    if review_job_path.is_file():
+        try:
+            _rjob = json.loads(review_job_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"[Authority Violation] Unreadable translation_review_job.json at {review_job_path}: {exc}"
+            ) from exc
+        if not isinstance(_rjob, dict):
+            raise RuntimeError(f"[Authority Violation] Invalid translation_review_job.json at {review_job_path}.")
+        if _rjob.get("translation_dir") and Path(str(_rjob["translation_dir"])).resolve() != Path(translation_dir).resolve():
+            raise RuntimeError(
+                "[Authority Violation] Reviewer report belongs to a different translation_dir (cross-article replay rejected)."
+            )
+        _report_sha = _sha256_bytes(review_report.encode("utf-8"))
+        if _rjob.get("report_sha256") and _rjob["report_sha256"] != _report_sha:
+            raise RuntimeError(
+                "[Authority Violation] Reviewer report SHA256 does not match the active review job (cross-round or cross-article replay rejected)."
+            )
+        if expected_review_signature and _rjob.get("input_signature") and _rjob["input_signature"] != expected_review_signature:
+            raise RuntimeError(
+                "[Authority Violation] Reviewer input_signature mismatch (stale round or modified article rejected)."
+            )
+        if expected_review_round is not None and _rjob.get("review_round") is not None:
+            if int(_rjob["review_round"]) != int(expected_review_round):
+                raise RuntimeError(
+                    f"[Authority Violation] Reviewer round mismatch: report round={_rjob['review_round']} != expected={expected_review_round}."
+                )
+
     sent_ctx_brief = _require_context_brief(
         paper_context,
         translation_dir=translation_dir,
@@ -5352,6 +5391,29 @@ def _apply_sentence_level_review_repairs(
             chunk_paths[cid] = cp
             chunk_texts[cid] = cp.read_text(encoding="utf-8", errors="replace")
 
+    shard_dir = Path(translation_dir) / "review_shards"
+    has_shards_on_disk = shard_dir.is_dir()
+
+    def _chunk_char_ranges(rec_list: list[dict[str, Any]]) -> tuple[str, dict[str, tuple[int, int]]]:
+        parts: list[str] = []
+        ranges: dict[str, tuple[int, int]] = {}
+        pos = 0
+        for rec in rec_list:
+            cid = str(rec.get("chunk_id") or "")
+            if cid not in chunk_texts:
+                continue
+            txt = chunk_texts[cid].strip()
+            if parts:
+                pos += 2  # "\n\n"
+            start = pos
+            parts.append(txt)
+            pos += len(txt)
+            ranges[cid] = (start, pos)
+        return "\n\n".join(parts), ranges
+
+    joined_body, body_ranges = _chunk_char_ranges(body_records)
+    joined_caps, cap_ranges = _chunk_char_ranges(list(caption_records or []))
+
     located_items: list[tuple[dict[str, str], str, tuple[int, int], bool]] = []
     for iss in authorized_issues:
         is_delete = iss["action"] == "DELETE"
@@ -5360,9 +5422,37 @@ def _apply_sentence_level_review_repairs(
         loc = iss.get("location") or ""
         # Cross-target / cross-chunk binding checks before any Repair Worker or file write
         m_explicit_cid = re.search(r"\b((?:body|figure_captions)_\d{4}(?:_[0-9a-f]{6,12})?)\b", loc)
+        m_shard = re.search(r"\b((?:zh|src)_(?:body|captions)_\d{2}\.md)\b", loc, re.I)
         loc_lower = loc.lower()
         expects_caption = "zh_captions" in loc_lower or "src_captions" in loc_lower or "figure_captions" in loc_lower
-        expects_body = "zh_body" in loc_lower or "src_body" in loc_lower
+        expects_body = "zh_body" in loc_lower or "src_body" in loc_lower or "body_zh" in loc_lower
+
+        eligible_cids: set[str] | None = None
+        if m_shard and has_shards_on_disk:
+            shard_name = m_shard.group(1)
+            if shard_name.lower().startswith("zh_"):
+                shard_file = shard_dir / shard_name
+                if not shard_file.is_file():
+                    unlocated_issues.append(iss)
+                    continue
+                shard_text = shard_file.read_text(encoding="utf-8", errors="replace").strip()
+                if iss["current_zh"] not in shard_text and re.sub(r"\s+", "", iss["current_zh"]) not in re.sub(r"\s+", "", shard_text):
+                    unlocated_issues.append(iss)
+                    continue
+                is_cap_shard = "captions" in shard_name.lower()
+                joined_ref = (joined_caps if is_cap_shard else joined_body).replace("\r\n", "\n")
+                shard_norm = shard_text.replace("\r\n", "\n")
+                ref_ranges = cap_ranges if is_cap_shard else body_ranges
+                sh_idx = joined_ref.find(shard_norm)
+                if sh_idx >= 0:
+                    sh_end = sh_idx + len(shard_norm)
+                    eligible_cids = {
+                        c for c, (cs, ce) in ref_ranges.items()
+                        if cs < sh_end and ce > sh_idx
+                    }
+                else:
+                    # Fail closed: shard content does not match the current target's chunks
+                    eligible_cids = set()
 
         m_line = re.search(r"(?:line|lines)\s+(\d+)", loc, re.I)
         hint_ratio: float | None = None
@@ -5377,6 +5467,8 @@ def _apply_sentence_level_review_repairs(
             if expects_caption and cid not in caption_cids:
                 continue
             if expects_body and cid in caption_cids:
+                continue
+            if eligible_cids is not None and cid not in eligible_cids:
                 continue
             sp = _locate_sentence_span(ctxt, iss["current_zh"], occurrence_hint_ratio=hint_ratio)
             if sp is not None:
@@ -6406,6 +6498,9 @@ def run_full_translation_worker(
                 _atomic_write_json(review_job_path, {
                     "state": "completed" if state == "completed" else "failed",
                     "input_signature": review_input_signature,
+                    "review_round": review_round,
+                    "translation_dir": str(translation_dir.resolve()),
+                    "report_sha256": _sha256_bytes(report_text.encode("utf-8")) if report_text else None,
                     "model_id": model_id, "job_id": job_id,
                     "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else None,
                 })
@@ -6476,6 +6571,8 @@ def run_full_translation_worker(
                     context_translation_enabled=context_translation_enabled,
                     caption_records=caption_records,
                     review_report=round_fail_report,
+                    expected_review_signature=review_input_signature,
+                    expected_review_round=review_round,
                 )
                 if _r3_res["modified_chunks"]:
                     if _r3_res.get("modified_body_chunks"):
@@ -6586,6 +6683,8 @@ def run_full_translation_worker(
                 context_translation_enabled=context_translation_enabled,
                 caption_records=caption_records,
                 review_report=round_fail_report,
+                expected_review_signature=review_input_signature,
+                expected_review_round=review_round,
             )
             print(
                 f"  [逐句修复] 第 {review_round + 1} 轮: 替换={_sent_res['repaired_count']} 句, "

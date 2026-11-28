@@ -771,6 +771,243 @@ def test_auth_g_valid_replace_and_h_valid_delete_behavior(tmp_path: Path, monkey
 
 
 # ---------------------------------------------------------------------------
+# F. Gap A (Complete 1-to-1 Issue Set) & Gap B (Shard / Asset / Article / Round Binding)
+# ---------------------------------------------------------------------------
+
+def test_gap_a_partial_issue_subset_rejected_and_reordered_complete_allowed(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    orig = "第一句有误。\n多余重复句。\n"
+    chunk_p.write_text(orig, encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+    monkeypatch.setattr(wo, "_throttle_worker_dispatch", lambda **kw: None)
+    monkeypatch.setattr(wo, "_reconcile_worker_usage", lambda *a, **kw: None)
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+    assert len(issues) == 2
+
+    # Only first issue supplied -> rejected
+    with pytest.raises(RuntimeError, match="Partial issue execution is forbidden"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=[issues[0]],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+        )
+
+    # Only second issue supplied -> rejected
+    with pytest.raises(RuntimeError, match="Partial issue execution is forbidden"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=[issues[1]],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+        )
+
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+    # Reordered complete list -> allowed!
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path),
+        translation_dir=tmp_path,
+        issues=[issues[1], issues[0]],
+        body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+        translator_candidates=[{"model_id": "m1"}],
+        catalog_source="test",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        review_report=report,
+    )
+    assert res["repaired_count"] == 1
+    assert res["deleted_count"] == 1
+    assert len(worker_calls) == 1
+
+
+def test_gap_b_shard_replay_to_wrong_body_chunk_rejected(tmp_path: Path, monkeypatch) -> None:
+    sec_dir = tmp_path / "sections"
+    shard_dir = tmp_path / "review_shards"
+    sec_dir.mkdir(parents=True)
+    shard_dir.mkdir(parents=True)
+
+    c1_p = sec_dir / "body_0001.zh.md"
+    c2_p = sec_dir / "body_0002.zh.md"
+    c1_p.write_text("第一块独有句。\n重复的句子。\n", encoding="utf-8")
+    c2_p.write_text("第二块独有句。\n重复的句子。\n", encoding="utf-8")
+    c2_sha = wo._sha256_bytes(c2_p.read_bytes())
+
+    # Shard 01 covers chunk 1; Shard 02 covers chunk 2
+    (shard_dir / "zh_body_01.md").write_text("第一块独有句。\n重复的句子。\n", encoding="utf-8")
+    (shard_dir / "zh_body_02.md").write_text("第二块独有句。\n重复的句子。\n", encoding="utf-8")
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** REPLACE\n"
+        "- **Location:** zh_body_01.md line 2\n"
+        "- **Original English sentence:** \"Repeated sentence.\"\n"
+        "- **Current Chinese sentence:** \"重复的句子。\"\n"
+        "- **Concrete error and reason:** Fix in shard 1.\n"
+        "- **Guidance:** Fix sentence.\n"
+    )
+    issues = wo._parse_reviewer_sentence_issues(report)
+
+    # Replay zh_body_01.md against body_0002 only (which has identical text!) -> must NOT match body_0002
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path),
+        translation_dir=tmp_path,
+        issues=issues,
+        body_records=[{"chunk_id": "body_0002", "output_path": str(c2_p)}],
+        translator_candidates=[{"model_id": "m1"}],
+        catalog_source="test",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        review_report=report,
+    )
+    assert res["repaired_count"] == 0
+    assert len(res["unlocated_issues"]) == 1
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(c2_p.read_bytes()) == c2_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_gap_b_body_report_replayed_to_captions_rejected(tmp_path: Path, monkeypatch) -> None:
+    cap_p = tmp_path / "figure_captions_0001.zh.md"
+    cap_p.write_text("图注中的相同句子。\n", encoding="utf-8")
+    cap_sha = wo._sha256_bytes(cap_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** REPLACE\n"
+        "- **Location:** zh_body_01.md line 1\n"
+        "- **Original English sentence:** \"Same.\"\n"
+        "- **Current Chinese sentence:** \"图注中的相同句子。\"\n"
+        "- **Concrete error and reason:** Body error.\n"
+        "- **Guidance:** Fix.\n"
+    )
+    issues = wo._parse_reviewer_sentence_issues(report)
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path),
+        translation_dir=tmp_path,
+        issues=issues,
+        body_records=[],
+        caption_records=[{"chunk_id": "figure_captions_0001", "output_path": str(cap_p)}],
+        translator_candidates=[{"model_id": "m1"}],
+        catalog_source="test",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        review_report=report,
+    )
+    assert res["repaired_count"] == 0
+    assert len(res["unlocated_issues"]) == 1
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(cap_p.read_bytes()) == cap_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_gap_b_cross_article_and_cross_round_replay_rejected(tmp_path: Path, monkeypatch) -> None:
+    dir_a = tmp_path / "article_a" / "translation"
+    dir_b = tmp_path / "article_b" / "translation"
+    dir_a.mkdir(parents=True)
+    dir_b.mkdir(parents=True)
+
+    chunk_b = dir_b / "body_0001.zh.md"
+    chunk_b.write_text("完全相同的中文句子。\n", encoding="utf-8")
+    b_sha = wo._sha256_bytes(chunk_b.read_bytes())
+
+    report_a = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** DELETE\n"
+        "- **Location:** zh_body_01.md line 1\n"
+        "- **Original English sentence:** \"Identical.\"\n"
+        "- **Current Chinese sentence:** \"完全相同的中文句子。\"\n"
+        "- **Concrete error and reason:** Artifact in A.\n"
+        "- **Guidance:** DELETE_WHOLE_SENTENCE\n"
+    )
+    report_b_r2 = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** REPLACE\n"
+        "- **Location:** zh_body_01.md line 1\n"
+        "- **Original English sentence:** \"Identical.\"\n"
+        "- **Current Chinese sentence:** \"完全相同的中文句子。\"\n"
+        "- **Concrete error and reason:** Error in B Round 2.\n"
+        "- **Guidance:** Fix in B.\n"
+    )
+    (dir_b / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(dir_b.resolve()),
+            "review_round": 1,
+            "input_signature": "sig_b_r2",
+            "report_sha256": wo._sha256_bytes(report_b_r2.encode("utf-8")),
+        }),
+        encoding="utf-8",
+    )
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    # Cross-article replay: report_a replayed against dir_b
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=dir_b,
+            issues=wo._parse_reviewer_sentence_issues(report_a),
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report_a,
+            expected_review_signature="sig_b_r2",
+            expected_review_round=1,
+        )
+
+    # Cross-round replay: report_b_r2 replayed when expected_review_round is 2 (Round 3)
+    with pytest.raises(RuntimeError, match="round mismatch"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=dir_b,
+            issues=wo._parse_reviewer_sentence_issues(report_b_r2),
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report_b_r2,
+            expected_review_signature="sig_b_r2",
+            expected_review_round=2,
+        )
+
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_b.read_bytes()) == b_sha
+    assert not (dir_b / "review_edit_audit.jsonl").exists()
+
+
+# ---------------------------------------------------------------------------
 # C. Glossary file-path-only & OpenCode permission verification
 # ---------------------------------------------------------------------------
 
