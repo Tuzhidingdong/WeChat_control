@@ -969,24 +969,26 @@ def _prepare_slot_literature_if_needed(
     paper_meta = harvester.harvest_by_doi(new_doi)
     doi_slug = LiteratureHarvester.safe_doi_slug(new_doi)
     new_paper_dir = root_path / "data" / "literature_cache" / doi_slug
-    trans_dir = new_paper_dir / "translation"
-    full_trans_path = trans_dir / "full_translation.md"
-    trans_manifest_path = trans_dir / "translation_manifest.json"
-    has_valid_translation = False
-    if full_trans_path.is_file() and full_trans_path.read_text(encoding="utf-8", errors="replace").strip() and trans_manifest_path.is_file():
-        try:
-            tm = json.loads(trans_manifest_path.read_text(encoding="utf-8"))
-            if isinstance(tm, dict) and tm.get("review_status") != "FAIL":
-                has_valid_translation = True
-        except Exception:
-            has_valid_translation = False
-    if has_valid_translation:
-        return
 
     extracted_dir = new_paper_dir / f"pdf_extracted_v{EXTRACTOR_VERSION}"
     bundle_json_path = extracted_dir / "full_paper_bundle.json"
     extracted_text_path = extracted_dir / "full_text_extracted.md"
-    if not bundle_json_path.is_file() or not extracted_text_path.is_file():
+    needs_extract = not bundle_json_path.is_file() or not extracted_text_path.is_file()
+    if not needs_extract:
+        try:
+            existing_bundle = json.loads(bundle_json_path.read_text(encoding="utf-8"))
+            b_doi = str((existing_bundle or {}).get("doi") or "").replace("https://doi.org/", "").strip()
+            t_doi = new_doi.replace("https://doi.org/", "").strip()
+            if b_doi and b_doi.casefold() != t_doi.casefold():
+                raise RuntimeError(
+                    f"Extracted bundle DOI mismatch for '{new_doi}': found '{b_doi}' in {bundle_json_path}."
+                )
+        except RuntimeError:
+            raise
+        except Exception:
+            needs_extract = True
+
+    if needs_extract:
         pdf_path = new_paper_dir / "paper.pdf"
         if not pdf_path.is_file() or not pdf_path.read_bytes().startswith(b"%PDF-"):
             raise RuntimeError(f"Valid PDF is missing for newly selected DOI '{new_doi}': {pdf_path}")
@@ -1020,6 +1022,7 @@ def _prepare_slot_literature_if_needed(
         if account_name
         else False
     )
+    # Never bypass Reviewer cache validation here; delegate directly to run_full_translation_worker.
     tr_res = run_full_translation_worker(
         project_root=str(root_path),
         paper_bundle_path=bundle_json_path,

@@ -152,34 +152,64 @@ def test_harvest_by_doi_rejects_invalid_pdf_and_blocks_translation(tmp_path: Pat
     assert not (tmp_path / "data" / "literature_cache" / slug / "paper.pdf").exists()
 
 
-# 6 & 7: _prepare_slot_literature_if_needed skips translation when valid, and extracts+translates when missing
-def test_prepare_slot_literature_reuses_valid_translation_and_extracts_when_missing(tmp_path: Path, monkeypatch):
+# 6 & 7 & Part B (1-5): _prepare_slot_literature_if_needed NEVER bypasses run_full_translation_worker
+@pytest.mark.parametrize(
+    "manifest_payload",
+    [
+        {"review_status": "pending", "status": "in_progress", "complete": False},
+        {"status": "complete", "complete": True},  # missing review_status
+        {"review_status": "PASS", "status": "complete", "complete": True},
+        {"review_status": "FAIL", "status": "complete", "complete": True},
+        {"review_status": "PASS", "status": "complete", "complete": True, "full_translation_sha256": "0" * 64, "figure_captions_sha256": "0" * 64},
+    ],
+)
+def test_prepare_slot_literature_never_bypasses_translation_worker(tmp_path: Path, monkeypatch, manifest_payload: dict):
     target_doi = "10.1038/s41467-026-33333-c"
     slug = lh.LiteratureHarvester.safe_doi_slug(target_doi)
     pdir = tmp_path / "data" / "literature_cache" / slug
     trans_dir = pdir / "translation"
     trans_dir.mkdir(parents=True, exist_ok=True)
-    (trans_dir / "full_translation.md").write_text("# 完整译文\n内容", encoding="utf-8")
-    (trans_dir / "translation_manifest.json").write_text(json.dumps({"review_status": "PASS"}), encoding="utf-8")
+    (trans_dir / "full_translation.md").write_text("# 已有译文\n内容", encoding="utf-8")
+    (trans_dir / "translation_manifest.json").write_text(json.dumps(manifest_payload), encoding="utf-8")
+
+    ext_dir = pdir / f"pdf_extracted_v{run_daily_draft.EXTRACTOR_VERSION}"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    (ext_dir / "full_paper_bundle.json").write_text(json.dumps({"doi": target_doi}), encoding="utf-8")
+    (ext_dir / "full_text_extracted.md").write_text("Extracted text", encoding="utf-8")
 
     monkeypatch.setattr(lh, "WebVpnDownloader", lambda: types.SimpleNamespace(download_via_webvpn=lambda d: None))
-    monkeypatch.setattr(lh.LiteratureHarvester, "harvest_by_doi", lambda self, doi, **kw: {"doi": doi, "title": "Paper C"})
+    monkeypatch.setattr(lh.LiteratureHarvester, "harvest_by_doi", lambda self, d, **kw: {"doi": d, "title": "Paper C"})
 
     import scripts.worker_orchestrator as wo
+    worker_calls: list[Path] = []
+    monkeypatch.setattr(
+        wo,
+        "_load_runtime_model_routes",
+        lambda pr, **kw: (types.SimpleNamespace(source="live"), {}, {"translator": [{"model_id": "m-free"}], "reviewer": [{"model_id": "m-free"}]}),
+    )
     monkeypatch.setattr(
         wo,
         "run_full_translation_worker",
-        lambda **kw: (_ for _ in ()).throw(AssertionError("Should not re-translate when valid translation exists")),
+        lambda **kw: worker_calls.append(kw["paper_bundle_path"]) or {"success": True},
     )
 
-    # Case A: valid translation exists -> no extraction, no translation
     run_daily_draft._prepare_slot_literature_if_needed(
         old_doi="10.1038/old", new_doi=target_doi, slot=3, project_root=str(tmp_path), paper_dir=tmp_path
     )
+    assert len(worker_calls) == 1
+    assert worker_calls[0] == ext_dir / "full_paper_bundle.json"
 
-    # Case B: translation missing -> runs LiteraturePdfExtractor then run_full_translation_worker
-    (trans_dir / "full_translation.md").unlink()
+
+def test_prepare_slot_literature_extracts_pdf_when_missing_before_worker(tmp_path: Path, monkeypatch):
+    target_doi = "10.1038/s41467-026-44444-d"
+    slug = lh.LiteratureHarvester.safe_doi_slug(target_doi)
+    pdir = tmp_path / "data" / "literature_cache" / slug
+    pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "paper.pdf").write_bytes(b"%PDF-1.4\n" + b"0" * 1024)
+
+    monkeypatch.setattr(lh, "WebVpnDownloader", lambda: types.SimpleNamespace(download_via_webvpn=lambda d: None))
+    monkeypatch.setattr(lh.LiteratureHarvester, "harvest_by_doi", lambda self, d, **kw: {"doi": d, "title": "Paper D"})
+
     extracted_calls: list[Path] = []
     translated_calls: list[Path] = []
 
@@ -194,6 +224,7 @@ def test_prepare_slot_literature_reuses_valid_translation_and_extracts_when_miss
             (output_dir / "full_text_extracted.md").write_text("Extracted text", encoding="utf-8")
             return {"doi": meta["doi"]}
 
+    import scripts.worker_orchestrator as wo
     monkeypatch.setattr(run_daily_draft, "LiteraturePdfExtractor", FakeExtractor)
     monkeypatch.setattr(
         wo,
