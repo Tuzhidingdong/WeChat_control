@@ -57,7 +57,7 @@
 ### 2. `pg_res.modified` 修复前后区别与无授权拒绝证据
 - **修复前**：`_run_chunk_provenance_gate()` 在 `pg_res.modified=True` 时直接覆盖 `out_path`，导致 `test_orchestrator_cache_reuse_and_context_propagation_with_modify` 中 `"35%"` 被未经 Reviewer 裁决地改写为 `"32%"`。
 - **修复后**：`_run_chunk_provenance_gate()` 保持原分块内容不变，仅记录 `evidence_only=True`、`body_mutated_by_program=False` 与 `needs_spot_check=True`（已在 `tests/test_provenance_gate.py` 与 `tests/test_reviewer_authority_glossary_contract.py` 验证）。
-- **无有效 Reviewer 授权拒绝修改**：本次验收补充加固 `_apply_sentence_level_review_repairs`，新增 `test_arbitrary_unvalidated_issue_id_rejected_without_mutating_chunk`，验证手工伪造的任意 `issue_id` 会触发 `RuntimeError("[Authority Violation] ...")` 且分块文件零改动。
+- **无有效 Reviewer 授权拒绝修改**：本次验收补充加固 `_apply_sentence_level_review_repairs`：除校验 `review_report` 为 `VALID_FAIL` 与 `_reviewer_validated=True` 外，当传入 `review_report` 时进一步逐条核对 `(issue_id, action, current_zh)` 必须精确匹配 `_vr["issues"]`；新增 `test_arbitrary_unvalidated_issue_id_rejected_without_mutating_chunk` 与 `test_mismatched_issue_against_review_report_rejected`，验证伪造或跨报告不匹配的 issue 均触发 `RuntimeError("[Authority Violation] ...")` 且分块文件零改动。
 
 ---
 
@@ -75,9 +75,11 @@
 8. Reviewer：`run_full_translation_worker` -> `_build_translation_review_prompt`
 
 ### 2. 各角色 Agent 权限与工作目录核验
-- **Translator / Repair Worker / PDF Vision Worker**（`role="translator"` -> `.opencode/agents/wechat-translator.md`）：
+- **Translator / Repair Worker**（`role="translator"` -> `.opencode/agents/wechat-translator.md`）：
   - `cwd=project_root`（`scripts/opencode_cli_runner.py`）；
   - 权限规则保持默认 `* -> deny` 与 `external_directory -> deny`，仅放行 `read` 对 `**/translation_context.json` 与 `translation_context.json`，并由 `_EXPECTED_TRANSLATOR_RULES` 与 `_validate_worker_agent` 强校验。
+- **PDF 视觉恢复 Worker**（`scripts/pdf_vision_fallback.py` `invoke_vision_model()`）：
+  - 验收发现此前 `invoke_vision_model()` 未传 `--agent` 且将 `OPENCODE_CONFIG_CONTENT` 硬编码为全工具 `deny`，已最小定向修复为校验并传入 `--agent wechat-translator`，且 `OPENCODE_CONFIG_CONTENT` 仅放行 `read` 对 `**/translation_context.json` 与 `translation_context.json`（保留 `* -> deny` 与 `external_directory -> deny`），并由 `test_invoke_vision_model_allows_glossary_read_and_uses_translator_agent` 验证。
 - **Reviewer Worker**（`role="reviewer"` -> `.opencode/agents/wechat-worker.md`）：
   - `cwd=project_root`；
   - 权限规则允许 `read *`（排除 `config/accounts.json`、`data/runtime/**`、`.git/**`、`.env*` 等敏感路径），因此可直接读取 `data/literature_cache/**/translation_context.json`，且 `external_directory` 保持 `deny`。
@@ -89,11 +91,12 @@
 
 ### 1. 本次修改直接覆盖的核心回归与契约套件（全部通过）
 ```powershell
-python -m pytest tests/test_translation_patch_and_scope_fixes.py tests/test_reviewer_authority_glossary_contract.py tests/test_provenance_gate.py tests/test_dual_channel_ctx_upgrade.py tests/test_cross_run_reliability_fixes_20261125.py tests/test_session_contaminated_reuse_regression_20261125.py tests/test_structured_reviewer_gate.py tests/test_fine_grained_subchunk_recovery.py -v
+python -m pytest tests/test_translation_patch_and_scope_fixes.py tests/test_reviewer_authority_glossary_contract.py tests/test_provenance_gate.py tests/test_pdf_vision_fallback.py tests/test_dual_channel_ctx_upgrade.py tests/test_cross_run_reliability_fixes_20261125.py tests/test_session_contaminated_reuse_regression_20261125.py tests/test_structured_reviewer_gate.py tests/test_fine_grained_subchunk_recovery.py -v
 ```
-- **结果**：**75 passed, 0 failed, 0 skipped**（耗时 `8.25s`）。
+- **结果**：**81 passed, 0 failed, 0 skipped**（耗时 `8.26s`）。
   - `test_translation_patch_and_scope_fixes.py`: 17 passed
-  - `test_reviewer_authority_glossary_contract.py`: 9 passed（含本次新增 `test_arbitrary_unvalidated_issue_id_rejected_without_mutating_chunk` 与 `test_real_historical_acsnano_legacy_review_rejected_as_invalid`）
+  - `test_reviewer_authority_glossary_contract.py`: 11 passed（含 `test_arbitrary_unvalidated_issue_id_rejected_without_mutating_chunk`、`test_real_historical_acsnano_legacy_review_rejected_as_invalid`、`test_mismatched_issue_against_review_report_rejected` 与 `test_invoke_vision_model_allows_glossary_read_and_uses_translator_agent`）
+  - `test_pdf_vision_fallback.py`: 4 passed
   - `test_provenance_gate.py` + `test_dual_channel_ctx_upgrade.py` + `test_cross_run_reliability_fixes_20261125.py` + `test_session_contaminated_reuse_regression_20261125.py` + `test_structured_reviewer_gate.py` + `test_fine_grained_subchunk_recovery.py`: 49 passed
 
 ### 2. 其余关联模块测试对照说明（基线已有无关故障）

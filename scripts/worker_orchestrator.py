@@ -5284,6 +5284,20 @@ def _apply_sentence_level_review_repairs(
             raise RuntimeError(
                 f"[Authority Violation] Cannot apply repairs from non-VALID_FAIL Reviewer report ({_vr['status']})."
             )
+        _authorized_keys = {
+            (i["issue_id"], i["action"], i["current_zh"])
+            for i in _vr["issues"]
+        }
+        for _iss in issues:
+            _key = (
+                str(_iss.get("issue_id") or ""),
+                str(_iss.get("action") or ""),
+                str(_iss.get("current_zh") or ""),
+            )
+            if _key not in _authorized_keys:
+                raise RuntimeError(
+                    f"[Authority Violation] Issue {_key[0]!r} does not match any validated issue in the supplied Reviewer report."
+                )
     sent_ctx_brief = _require_context_brief(
         paper_context,
         translation_dir=translation_dir,

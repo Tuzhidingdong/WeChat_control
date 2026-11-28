@@ -402,6 +402,94 @@ def test_real_historical_acsnano_legacy_review_rejected_as_invalid() -> None:
     assert wo._parse_reviewer_sentence_issues(hist_path.read_text(encoding="utf-8")) == []
 
 
+def test_mismatched_issue_against_review_report_rejected(tmp_path: Path) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    orig_text = "第一句正确。第二句有误。"
+    chunk_p.write_text(orig_text, encoding="utf-8")
+
+    valid_report = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** DELETE\n"
+        "- **Location:** zh_body_01.md line 1\n"
+        "- **Original English sentence:** \"First.\"\n"
+        "- **Current Chinese sentence:** \"第一句正确。\"\n"
+        "- **Concrete error and reason:** Test.\n"
+        "- **Guidance:** DELETE_WHOLE_SENTENCE\n"
+    )
+    mismatched_issues = [{
+        "issue_id": "iss_001",
+        "action": "DELETE",
+        "location": "zh_body_01.md line 1",
+        "original_en": "Second.",
+        "current_zh": "第二句有误。",
+        "reason": "Cross-report mismatch",
+        "guidance": "DELETE_WHOLE_SENTENCE",
+        "_reviewer_validated": True,
+    }]
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=mismatched_issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=valid_report,
+        )
+    assert chunk_p.read_text(encoding="utf-8") == orig_text
+
+
+def test_invoke_vision_model_allows_glossary_read_and_uses_translator_agent(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parent.parent
+    png_p = tmp_path / "page1.png"
+    png_p.write_bytes(b"\x89PNG\r\n\x1a\n")
+    out_dir = tmp_path / "vision_out"
+    out_dir.mkdir(parents=True)
+
+    captured: dict[str, object] = {}
+
+    class _FakeProc:
+        returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    def _fake_popen(cmd, **kwargs):
+        captured["cmd"] = list(cmd)
+        captured["cwd"] = kwargs.get("cwd")
+        captured["env"] = dict(kwargs.get("env") or {})
+        return _FakeProc()
+
+    monkeypatch.setattr(pvf, "resolve_opencode_exe", lambda: "opencode.exe")
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+
+    pvf.invoke_vision_model(
+        model_id="hungerg-free",
+        png_path=png_p,
+        project_root=repo_root,
+        out_dir=out_dir,
+        sub_id="sub_01",
+        prompt="Read translation_context.json",
+        timeout_seconds=30,
+    )
+
+    cmd = captured["cmd"]
+    assert "--agent" in cmd
+    assert cmd[cmd.index("--agent") + 1] == "wechat-translator"
+    assert captured["cwd"] == str(repo_root)
+    cfg = json.loads(captured["env"]["OPENCODE_CONFIG_CONTENT"])
+    perms = {(p["action"], p["resource"], p["effect"]) for p in cfg["permissions"]}
+    assert ("*", "*", "deny") in perms
+    assert ("external_directory", "*", "deny") in perms
+    assert ("read", "**/translation_context.json", "allow") in perms
+    assert ("read", "translation_context.json", "allow") in perms
+
+
 # ---------------------------------------------------------------------------
 # C. Glossary file-path-only & OpenCode permission verification
 # ---------------------------------------------------------------------------
