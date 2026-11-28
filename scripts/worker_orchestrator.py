@@ -11,14 +11,47 @@ import re
 import hashlib
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from collections import Counter, deque
 from pathlib import Path
 from datetime import datetime
+from typing import Callable
 
 from scripts.opencode_model_catalog import ModelCatalogError, load_model_catalog
 from scripts.opencode_model_router import load_model_policy, rank_models
 from scripts.opencode_usage import append_usage_record
 from scripts.free_model_pool import FreeModelPool, PoolDispatchResult
+from scripts.translation_context import (
+    advance_prefix_context_in_memory,
+    apply_reviewer_term_updates,
+    build_initial_prefix_context,
+    compute_context_sha256,
+    compute_semantic_context_sha256,
+    compute_session_chain_sha256,
+    compute_translation_request_fingerprint,
+    init_or_load_translation_context,
+    load_pre_chunk_snapshot,
+    mark_session_contaminated,
+    render_context_brief,
+    save_pre_chunk_snapshot,
+    snapshots_dir_path,
+    update_context_after_verified_chunk,
+    verify_chunk_context_compatibility,
+    verify_unchanged_chunk_for_localized_repair,
+)
+from scripts.worker_lifecycle import (
+    ACTION_BLOCK_UNKNOWN,
+    ACTION_RESUME_JOB,
+    ACTION_RETRY_NEW_ATTEMPT,
+    STAGE_PREPARED,
+    STAGE_REJECTED_BEFORE_SUBMISSION,
+    STAGE_SUBMITTED,
+    STAGE_SUBMITTING,
+    is_proven_pre_submission_error,
+    new_attempt_id,
+    reconcile_chunk_intent,
+)
 
 
 def dispatch_with_free_model_pool(
@@ -53,6 +86,9 @@ from scripts.translation_validator import (
     TranslationValidationResult,
     normalize_for_numeric_check as _normalize_for_numeric_check,
     validate_translation_chunk,
+    normalize_for_numeric_check,
+    evaluate_article_quality_gate,
+    NORMALIZER_VERSION,
 )
 
 def count_chinese_chars(text: str) -> int:
@@ -155,18 +191,80 @@ _COOLDOWN_UNTIL_MONO = 0.0
 # Each entry: {"ts": float, "chars": int, "tokens": int, "model_id": str, "role": str, "reconciled": bool}
 _DISPATCH_HISTORY: deque[dict] = deque()
 _MODEL_UNAVAILABLE_UNTIL: dict[str, tuple[float, str]] = {}
+_MODEL_COOLDOWN_CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "runtime" / "opencode" / "model_cooldowns.json"
+_GLOBAL_DISPATCH_THROTTLE_PATH = Path(__file__).resolve().parent.parent / "data" / "runtime" / "opencode" / "dispatch_throttle.json"
+_MODEL_COOLDOWN_DISK_ENABLED = True
+_MODEL_COOLDOWN_DISK_LOADED = False
 _WORKER_DISPATCH_LOCK = threading.Lock()
 _RETRY_AFTER_MS_RE = re.compile(r"retryAfterMs\s*=\s*(\d+)", re.IGNORECASE)
 
 
 def _reset_worker_throttle_state() -> None:
     """Reset in-memory dispatch throttle state (used by unit tests)."""
-    global _LAST_WORKER_DISPATCH_MONO, _COOLDOWN_UNTIL_MONO
+    global _LAST_WORKER_DISPATCH_MONO, _COOLDOWN_UNTIL_MONO, _MODEL_COOLDOWN_DISK_ENABLED, _MODEL_COOLDOWN_DISK_LOADED
     with _WORKER_DISPATCH_LOCK:
         _LAST_WORKER_DISPATCH_MONO = 0.0
         _COOLDOWN_UNTIL_MONO = 0.0
         _DISPATCH_HISTORY.clear()
         _MODEL_UNAVAILABLE_UNTIL.clear()
+        _MODEL_COOLDOWN_DISK_ENABLED = False
+        _MODEL_COOLDOWN_DISK_LOADED = False
+
+
+def _load_persisted_model_cooldowns_locked() -> None:
+    """Hydrate unexpired cross-process model cooldowns into _MODEL_UNAVAILABLE_UNTIL."""
+    global _MODEL_COOLDOWN_DISK_LOADED
+    if not _MODEL_COOLDOWN_DISK_ENABLED or _MODEL_COOLDOWN_DISK_LOADED:
+        return
+    _MODEL_COOLDOWN_DISK_LOADED = True
+    try:
+        if not _MODEL_COOLDOWN_CACHE_PATH.is_file():
+            return
+        raw = json.loads(_MODEL_COOLDOWN_CACHE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return
+        now_wall = time.time()
+        now_mono = time.monotonic()
+        for mid, entry in raw.items():
+            if not isinstance(entry, dict):
+                continue
+            until_wall = float(entry.get("until_epoch") or 0.0)
+            rem = until_wall - now_wall
+            if rem > 1.0:
+                reason = str(entry.get("reason") or "")
+                _MODEL_UNAVAILABLE_UNTIL[str(mid)] = (now_mono + rem, reason)
+    except Exception:
+        return
+
+
+def _persist_model_cooldown_locked(model_id: str, block_s: float, reason: str) -> None:
+    """Persist long model cooldowns across launcher restarts."""
+    if not _MODEL_COOLDOWN_DISK_ENABLED or not model_id or block_s <= 60.0:
+        return
+    try:
+        _MODEL_COOLDOWN_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        existing: dict = {}
+        if _MODEL_COOLDOWN_CACHE_PATH.is_file():
+            try:
+                loaded = json.loads(_MODEL_COOLDOWN_CACHE_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except Exception:
+                existing = {}
+        now_wall = time.time()
+        cleaned = {
+            k: v for k, v in existing.items()
+            if isinstance(v, dict) and float(v.get("until_epoch") or 0.0) > now_wall
+        }
+        cleaned[model_id] = {
+            "until_epoch": now_wall + float(block_s),
+            "reason": str(reason or "")[:240],
+        }
+        tmp = _MODEL_COOLDOWN_CACHE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(_MODEL_COOLDOWN_CACHE_PATH)
+    except Exception:
+        return
 
 
 def _usage_total_tokens(usage: dict | None) -> int:
@@ -279,6 +377,7 @@ def _classify_worker_error(
 def _is_model_temporarily_unavailable(model_id: str) -> tuple[bool, float, str]:
     """Check whether a model is currently marked temporarily unavailable."""
     with _WORKER_DISPATCH_LOCK:
+        _load_persisted_model_cooldowns_locked()
         entry = _MODEL_UNAVAILABLE_UNTIL.get(model_id)
         if not entry:
             return False, 0.0, ""
@@ -328,6 +427,7 @@ def _note_worker_rate_limit(error_text: str | None, model_id: str | None = None)
         with _WORKER_DISPATCH_LOCK:
             if model_id:
                 _MODEL_UNAVAILABLE_UNTIL[model_id] = (now + block_s, text[:240])
+                _persist_model_cooldown_locked(model_id, block_s, text[:240])
                 _COOLDOWN_UNTIL_MONO = max(_COOLDOWN_UNTIL_MONO, now + 2.0)
             else:
                 try:
@@ -374,10 +474,169 @@ def _reconcile_worker_usage(model_id: str | None, usage: dict | None) -> int:
     return actual
 
 
+def _global_throttle_state_path() -> Path:
+    override = os.environ.get("WECHAT_WORKER_THROTTLE_STATE_PATH", "").strip()
+    return Path(override) if override else _GLOBAL_DISPATCH_THROTTLE_PATH
+
+
+def _throttle_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            h = kernel32.OpenProcess(0x1000, 0, int(pid))
+            if h:
+                kernel32.CloseHandle(h)
+                return True
+            return ctypes.get_last_error() != 87
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+@contextmanager
+def _cross_process_throttle_lock(state_path: Path, timeout_seconds: float = 15.0):
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = state_path.with_suffix(state_path.suffix + ".lock")
+    deadline = time.monotonic() + max(0.5, float(timeout_seconds))
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, json.dumps({"pid": os.getpid(), "ts": time.time()}).encode("utf-8"))
+            finally:
+                os.close(fd)
+            break
+        except FileExistsError:
+            reclaimed = False
+            try:
+                raw = lock_path.read_text(encoding="utf-8")
+                meta = json.loads(raw) if raw.strip() else {}
+                owner_pid = int(meta.get("pid") or 0)
+                if owner_pid and not _throttle_pid_alive(owner_pid):
+                    lock_path.unlink(missing_ok=True)
+                    reclaimed = True
+                elif (time.time() - lock_path.stat().st_mtime) > 30.0:
+                    lock_path.unlink(missing_ok=True)
+                    reclaimed = True
+            except Exception:
+                try:
+                    if (time.time() - lock_path.stat().st_mtime) > 30.0:
+                        lock_path.unlink(missing_ok=True)
+                        reclaimed = True
+                except OSError:
+                    pass
+            if reclaimed:
+                continue
+            if time.monotonic() >= deadline:
+                # Fail open only on stuck lock deletion? Better: wait briefly or fail safe on stale lock
+                raise TimeoutError(f"Timed out waiting for dispatch throttle lock: {lock_path}")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _try_acquire_cross_process_slot(
+    *,
+    payload_size: int,
+    req_tokens: int,
+    model_key: str,
+    role: str,
+    min_interval: float,
+    max_rpm: int,
+    max_chars_per_min: int,
+    effective_tpm: int,
+    model_max_rpm: int,
+    model_max_tpm: int,
+) -> float:
+    """Coordinate wall-clock dispatch limits atomically across independent OS processes."""
+    state_path = _global_throttle_state_path()
+    with _cross_process_throttle_lock(state_path):
+        wall_now = time.time()
+        try:
+            data = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        dispatches = [
+            item for item in (data.get("dispatches") or [])
+            if isinstance(item, dict) and (wall_now - float(item.get("ts") or 0.0)) < 60.0
+        ]
+        last_wall = float(data.get("last_dispatch_ts") or 0.0)
+        wait_candidates: list[float] = []
+        if min_interval > 0 and last_wall > 0:
+            gap = min_interval - (wall_now - last_wall)
+            if gap > 0:
+                wait_candidates.append(gap)
+        if max_rpm > 0 and len(dispatches) >= max_rpm:
+            w = 60.05 - (wall_now - float(dispatches[0].get("ts") or wall_now))
+            if w > 0:
+                wait_candidates.append(w)
+        if max_chars_per_min > 0 and dispatches:
+            r_chars = sum(int(i.get("chars") or 0) for i in dispatches)
+            if r_chars > 0 and (r_chars + payload_size) > max_chars_per_min:
+                w = 60.05 - (wall_now - float(dispatches[0].get("ts") or wall_now))
+                if w > 0:
+                    wait_candidates.append(w)
+        if effective_tpm > 0 and dispatches:
+            r_toks = sum(int(i.get("tokens") or 0) for i in dispatches)
+            if r_toks > 0 and (r_toks + req_tokens) > effective_tpm:
+                w = 60.05 - (wall_now - float(dispatches[0].get("ts") or wall_now))
+                if w > 0:
+                    wait_candidates.append(w)
+        if model_key:
+            m_items = [i for i in dispatches if str(i.get("model_id") or "") == model_key]
+            if model_max_rpm > 0 and len(m_items) >= model_max_rpm:
+                w = 60.05 - (wall_now - float(m_items[0].get("ts") or wall_now))
+                if w > 0:
+                    wait_candidates.append(w)
+            if model_max_tpm > 0 and m_items:
+                m_toks = sum(int(i.get("tokens") or 0) for i in m_items)
+                if m_toks > 0 and (m_toks + req_tokens) > model_max_tpm:
+                    w = 60.05 - (wall_now - float(m_items[0].get("ts") or wall_now))
+                    if w > 0:
+                        wait_candidates.append(w)
+
+        wait_needed = max(wait_candidates, default=0.0)
+        if wait_needed > 0:
+            return wait_needed
+
+        dispatches.append({
+            "ts": wall_now,
+            "chars": payload_size,
+            "tokens": req_tokens,
+            "model_id": model_key,
+            "role": str(role or ""),
+            "pid": os.getpid(),
+        })
+        _atomic_write_json(
+            state_path,
+            {
+                "schema_version": 1,
+                "last_dispatch_ts": wall_now,
+                "dispatches": dispatches,
+            },
+        )
+        return 0.0
+
+
 def _throttle_worker_dispatch(
     payload_chars: int = 0,
     *,
     force: bool = False,
+    cross_process: bool = True,
     model_id: str | None = None,
     role: str | None = None,
     estimated_tokens: int | None = None,
@@ -385,7 +644,8 @@ def _throttle_worker_dispatch(
     """Strictly serialize and pace OpenCode CLI dispatches under rolling 60s RPM and 2,000,000 TPM limits."""
     global _LAST_WORKER_DISPATCH_MONO
     client = getattr(core, "CLIENT", None)
-    if not force and (client is None or client.__class__.__name__ != "OpenCodeCLIClient"):
+    is_real_cli = client is not None and client.__class__.__name__ == "OpenCodeCLIClient"
+    if not force and not is_real_cli:
         return 0.0
     try:
         min_interval = float(os.environ.get("WECHAT_WORKER_DISPATCH_INTERVAL", "15.0"))
@@ -475,6 +735,20 @@ def _throttle_worker_dispatch(
                             wait_candidates.append(m_tpm_wait)
 
             wait_for = max(wait_candidates, default=0.0)
+            if wait_for <= 0 and cross_process and (is_real_cli or bool(os.environ.get("WECHAT_WORKER_THROTTLE_STATE_PATH", "").strip())):
+                wait_for = _try_acquire_cross_process_slot(
+                    payload_size=payload_size,
+                    req_tokens=req_tokens,
+                    model_key=model_key,
+                    role=str(role or ""),
+                    min_interval=min_interval,
+                    max_rpm=max_rpm,
+                    max_chars_per_min=max_chars_per_min,
+                    effective_tpm=effective_tpm,
+                    model_max_rpm=model_max_rpm,
+                    model_max_tpm=model_max_tpm,
+                )
+
             if wait_for <= 0:
                 recorded_now = time.monotonic()
                 _LAST_WORKER_DISPATCH_MONO = recorded_now
@@ -574,9 +848,15 @@ def _atomic_write_text(path: Path, content: str) -> None:
 
 
 def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
-    """Split on paragraph boundaries; split only exceptionally long paragraphs."""
+    """Split on paragraph boundaries after L0 Document IR bypass; split only exceptionally long paragraphs."""
     normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    paragraphs = re.split(r"\n[ \t]*\n", normalized)
+    try:
+        from scripts.document_ir import classify_and_build_ir, partition_for_chunking
+        blocks = classify_and_build_ir(normalized)
+        translatable_blocks, _ = partition_for_chunking(blocks)
+        paragraphs = [b.content for b in translatable_blocks]
+    except ImportError:
+        paragraphs = re.split(r"\n[ \t]*\n", normalized)
     chunks: list[str] = []
     buffer: list[str] = []
     buffer_len = 0
@@ -712,7 +992,69 @@ def _resolve_figure_caption(figure: dict, source_text: str) -> str:
 
 
 def _translation_chunk_is_valid(source_text: str, translated_text: str) -> bool:
-    return validate_translation_chunk(source_text, translated_text).is_valid
+    return _is_validation_valid(validate_translation_chunk(source_text, translated_text))
+
+
+def _is_validation_valid(val: Any) -> bool:
+    return bool(val is not None and getattr(val, "is_valid", False))
+
+
+def _validation_reason_code(val: Any) -> str:
+    if val is None:
+        return "VALIDATION_MISSING"
+    return str(getattr(val, "reason_code", "") or "VALIDATION_MISSING")
+
+
+def _validation_summary(val: Any) -> str:
+    if val is None:
+        return "validation result missing (None)"
+    return str(getattr(val, "summary", "") or "")
+
+
+_UNCERTAIN_SEGMENTS_BLOCK_RE = re.compile(
+    r"<<<UNCERTAIN_SEGMENTS_JSON>>>\s*(.*?)\s*<<<END_UNCERTAIN_SEGMENTS_JSON>>>",
+    re.DOTALL,
+)
+_EDITORIAL_INSTRUCTION_RE = re.compile(
+    r"^\s*(?:[（(]\s*(?:删除|删去|省略|移除|保留|无需修改|此处删除|该句删除)[^）)]*[）)]|"
+    r"(?:DELETE_WHOLE_SENTENCE|删除该重复句|删除该句|删除此句|整句删除)\s*)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _contains_internal_placeholder_markers(text: str) -> bool:
+    if not text:
+        return False
+    return any(mk in text for mk in _INTERNAL_ARTIFACT_MARKERS)
+
+
+def _is_editorial_instruction_text(text: str) -> bool:
+    stripped = (text or "").strip()
+    if not stripped:
+        return False
+    if _EDITORIAL_INSTRUCTION_RE.match(stripped):
+        return True
+    if stripped.startswith(("（删除", "(删除", "【删除", "注：", "说明：", "备注：")) and len(stripped) <= 40:
+        return True
+    return False
+
+
+def _split_translation_and_uncertain_segments(raw_text: str) -> tuple[str, list[dict[str, Any]]]:
+    """Separate normal Chinese translation text from trailing uncertain_segments JSON diagnostics."""
+    text = raw_text or ""
+    uncertain: list[dict[str, Any]] = []
+    m = _UNCERTAIN_SEGMENTS_BLOCK_RE.search(text)
+    if m:
+        payload = m.group(1).strip()
+        try:
+            parsed = json.loads(payload)
+            if isinstance(parsed, list):
+                uncertain = [item for item in parsed if isinstance(item, dict)]
+        except json.JSONDecodeError:
+            if payload:
+                uncertain = [{"raw_payload": payload, "status": "parse_error"}]
+        text = (text[:m.start()] + text[m.end():]).strip()
+    return text, uncertain
 
 
 def _build_initial_translation_prompt(
@@ -723,6 +1065,7 @@ def _build_initial_translation_prompt(
     artifact_instruction: str,
     source_chunk: str,
     prior_diagnostic_hint: str = "",
+    context_brief: str = "",
 ) -> str:
     hint_block = ""
     if prior_diagnostic_hint:
@@ -730,6 +1073,9 @@ def _build_initial_translation_prompt(
             "\nCRITICAL WARNING FROM PRIOR ATTEMPT FAILURE (DO NOT REPEAT THESE ERRORS):\n"
             f"{prior_diagnostic_hint}\n"
         )
+    context_block = ""
+    if context_brief and context_brief.strip():
+        context_block = f"\n{context_brief.strip()}\n"
     return f"""[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]
 Translate the complete source chunk below into precise, natural Chinese academic language.
 
@@ -739,10 +1085,11 @@ Non-negotiable rules:
 - Preserve all numeric values, effective digits, signs, units, variables, chemical formulae, subscripts/superscripts, equations, citation numbers, DOIs, and reference numbers verbatim.
 - When translating month names (e.g., January, October), write them in Chinese characters (一月、十月) rather than converting them into Arabic numerals.
 - Preserve all citation markers and Figure/Table/Scheme/Equation identifiers.
-- Keep technical terms consistent. Retain standard acronyms where appropriate and translate their surrounding explanation.
-- If a source span is unreadable or genuinely ambiguous, mark it clearly as [原文无法辨认/需核验]; never invent replacement content.
-- Output only the Chinese translation. Do not add commentary, a summary, or a preface.
-{hint_block}
+- Keep technical terms consistent with the PAPER CONTINUITY CONTEXT below. Retain standard acronyms where appropriate and translate their surrounding explanation.
+- NEVER insert internal placeholders or diagnostic notes (such as '[原文无法辨认/需核验]', '[待确认]', '[原文片段位置存疑/需核验]', or '[原文在此处截断/需核验]') into the Chinese translation text.
+- If any source span is unreadable or genuinely ambiguous due to PDF extraction damage: do NOT guess or invent replacement content, and do NOT emit placeholders in the translation body. Omit the unverifiable fragment/sentence from the Chinese translation and report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block (e.g. `[{{"source_span": "...", "reason": "...", "status": "uncertain"}}]`).
+- Output only the Chinese translation (plus the optional `<<<UNCERTAIN_SEGMENTS_JSON>>>` block if needed). Do not add commentary, a summary, or a preface.
+{hint_block}{context_block}
 Asset: {asset_name}
 Chunk ID: {chunk_id}
 Supervisor output: {output_path.resolve()} (do not write to this path)
@@ -757,32 +1104,297 @@ Return the complete translation as your final assistant response, exactly as req
 """
 
 
+def _resolve_canonical_doi(
+    paper_bundle_path: Path | None,
+    *,
+    bundle: dict[str, Any] | None = None,
+    paper_context: dict[str, Any] | None = None,
+) -> str | None:
+    """Resolve canonical DOI from bundle, paper_context, or sibling source_context / run_manifest files."""
+    candidates: list[Any] = [
+        (bundle or {}).get("doi"),
+        ((paper_context or {}).get("paper_meta") or {}).get("doi"),
+    ]
+    if paper_bundle_path is not None:
+        search_files = [
+            paper_bundle_path.parent / "source_context.json",
+            paper_bundle_path.parent.parent / "source_context.json",
+            paper_bundle_path.parent.parent / "run_manifest.json",
+            paper_bundle_path.parent.parent / "translation" / "translation_context.json",
+        ]
+        for cand_file in search_files:
+            if not cand_file.is_file():
+                continue
+            try:
+                data = json.loads(cand_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            candidates.append(data.get("doi"))
+            if isinstance(data.get("paper_meta"), dict):
+                candidates.append(data["paper_meta"].get("doi"))
+            if isinstance(data.get("selected_paper"), dict):
+                candidates.append(data["selected_paper"].get("doi"))
+    for raw in candidates:
+        val = str(raw or "").strip()
+        if val and val.upper() != "N/A" and re.match(r"^10\.\d{4,9}/\S+$", val):
+            return val
+    return None
+
+
+def _require_context_brief(
+    paper_context: dict[str, Any] | None,
+    *,
+    translation_dir: Path | None = None,
+    context_translation_enabled: bool = False,
+    asset_name: str = "body",
+    is_session_continuation: bool = False,
+    model_context_tokens: int | None = None,
+    include_pending_conflicts: bool = False,
+) -> str:
+    """Validate local translation_context.json and render file-path-only glossary instruction; fail-closed if missing/unreadable."""
+    ctx_path = (Path(translation_dir) / "translation_context.json") if translation_dir is not None else None
+    loaded_ctx: dict[str, Any] | None = None
+    if ctx_path is not None and ctx_path.is_file():
+        try:
+            loaded = json.loads(ctx_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("paper_meta"):
+                loaded_ctx = loaded
+            elif context_translation_enabled:
+                raise RuntimeError(
+                    f"[Context Translation Fail-Closed] Invalid translation_context.json (missing paper_meta) at {ctx_path}"
+                )
+        except (OSError, json.JSONDecodeError) as exc:
+            if context_translation_enabled:
+                raise RuntimeError(
+                    f"[Context Translation Fail-Closed] Unreadable translation_context.json at {ctx_path}: {exc}"
+                ) from exc
+    elif context_translation_enabled:
+        raise RuntimeError(
+            f"[Context Translation Fail-Closed] Required translation_context.json is missing at {ctx_path or '<translation_dir=None>'}."
+        )
+
+    ctx = paper_context if (isinstance(paper_context, dict) and paper_context.get("paper_meta")) else loaded_ctx
+    if context_translation_enabled and (not isinstance(ctx, dict) or not ctx.get("paper_meta")):
+        raise RuntimeError(
+            "[Context Translation Fail-Closed] Required translation_context.json / glossary is missing or invalid."
+        )
+    if not isinstance(ctx, dict) or not ctx.get("paper_meta"):
+        return ""
+    return render_context_brief(
+        ctx,
+        model_context_tokens=model_context_tokens,
+        is_session_continuation=is_session_continuation,
+        asset_name=asset_name,
+        include_pending_conflicts=include_pending_conflicts,
+        glossary_file_path=ctx_path.resolve() if (ctx_path is not None and ctx_path.is_file()) else None,
+    )
+
+
+def _collect_translation_anomalies_evidence(
+    *,
+    source_text: str,
+    translated_body: str,
+    translated_captions: str,
+    canonical_doi: str | None,
+    pdf_tail_adj: dict[str, Any] | None,
+) -> str:
+    """Collect programmatic anomaly evidence for Reviewer without mutating source or body text."""
+    evidence_lines: list[str] = []
+
+    if canonical_doi:
+        doi_re = re.compile(r"10\.\d{4,9}/[^\s\]\)>,;\"'<>]+")
+        mismatched: list[str] = []
+        for label, txt in (("source_text", source_text), ("translated_body", translated_body)):
+            for found in doi_re.findall(txt or ""):
+                cleaned = found.rstrip(".,;:)")
+                if cleaned != canonical_doi and cleaned not in mismatched:
+                    mismatched.append(f"{label}: '{cleaned}' (canonical: '{canonical_doi}')")
+        if mismatched:
+            evidence_lines.append("- DOI Mismatch Evidence (verify against canonical DOI and issue REPLACE if wrong in Chinese translation):")
+            for item in mismatched[:8]:
+                evidence_lines.append(f"  * {item}")
+
+    adj = pdf_tail_adj or {}
+    suspected = adj.get("suspected_spans") or []
+    judgments = adj.get("judgments") or []
+    jmap = {
+        str(j.get("span_id") or ""): j
+        for j in judgments
+        if isinstance(j, dict)
+    }
+    if suspected:
+        evidence_lines.append("- PDF Margin/Tail Vision Evidence (program did NOT delete these from source; Reviewer must adjudicate and issue DELETE/REPLACE if polluted in Chinese translation):")
+        for sp in suspected[:10]:
+            sid = str(sp.get("span_id") or "")
+            j = jmap.get(sid) or {}
+            decision = str(j.get("decision") or "UNADJUDICATED")
+            reason = str(j.get("reason") or "")
+            snippet = str(sp.get("text") or "").replace("\n", " / ")[:160]
+            evidence_lines.append(
+                f"  * [{sid} page={sp.get('page_number')} vision={decision}] '{snippet}' ({reason})"
+            )
+
+    artifact_hits: list[str] = []
+    for label, txt in (("translated_body", translated_body), ("translated_captions", translated_captions)):
+        for line in (txt or "").splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if (
+                _contains_internal_placeholder_markers(s)
+                or _is_editorial_instruction_text(s)
+                or _contains_patch_protocol_markers(s)
+            ):
+                artifact_hits.append(f"  * [{label}] {s[:180]}")
+    if artifact_hits:
+        evidence_lines.append("- Detected Internal Placeholders / Editorial Notes / Patch Residue (MUST be flagged as REPLACE or DELETE):")
+        evidence_lines.extend(artifact_hits[:12])
+
+    return "\n".join(evidence_lines)
+
+
 _PATCH_BLOCK_RE = re.compile(
     r"<<<PATCH_START>>>\s*<<<FIND>>>\n?(.*?)\n?<<<REPLACE>>>\n?(.*?)\n?<<<PATCH_END>>>",
     re.DOTALL,
 )
+_PATCH_PROTOCOL_MARKERS = ("<<<PATCH_START>>>", "<<<PATCH_END>>>", "<<<FIND>>>", "<<<REPLACE>>>")
+
+
+def _contains_patch_protocol_markers(text: str) -> bool:
+    return any(mk in (text or "") for mk in _PATCH_PROTOCOL_MARKERS)
 
 
 def _apply_surgical_patches(base_draft: str, worker_output: str) -> tuple[str, int]:
-    """Apply <<<FIND>>>/<<<REPLACE>>> patch blocks to base_draft when emitted by repair Worker."""
-    if not base_draft or "<<<PATCH_START>>>" not in (worker_output or ""):
+    """Apply <<<FIND>>>/<<<REPLACE>>> patch blocks to base_draft atomically (all-or-nothing).
+    If PATCH markers are malformed, any FIND block fails to match, or patch markers remain,
+    reject the entire patch set and preserve base_draft with count 0.
+    """
+    if not base_draft:
         return worker_output, 0
+    if not _contains_patch_protocol_markers(worker_output):
+        return base_draft, 0
+    matches = list(_PATCH_BLOCK_RE.finditer(worker_output or ""))
+    if not matches:
+        return base_draft, 0
+    # Ensure no stray/unclosed patch markers exist outside matched blocks
+    outside = _PATCH_BLOCK_RE.sub("", worker_output or "")
+    if _contains_patch_protocol_markers(outside):
+        return base_draft, 0
+
     patched = base_draft
     applied = 0
-    for m in _PATCH_BLOCK_RE.finditer(worker_output):
+    for m in matches:
         find_text = m.group(1)
         replace_text = m.group(2)
-        if not find_text:
-            continue
+        if not find_text or _contains_patch_protocol_markers(replace_text):
+            return base_draft, 0
         if find_text in patched:
             patched = patched.replace(find_text, replace_text, 1)
             applied += 1
         elif find_text.strip() and find_text.strip() in patched:
             patched = patched.replace(find_text.strip(), replace_text.strip(), 1)
             applied += 1
-    if applied > 0:
-        return patched, applied
-    return worker_output, 0
+        else:
+            # All-or-nothing: any single FIND mismatch aborts the entire patch transaction
+            return base_draft, 0
+    if applied != len(matches) or _contains_patch_protocol_markers(patched):
+        return base_draft, 0
+    return patched, applied
+
+
+_LOCALIZED_REPAIRABLE_CODES = frozenset({
+    "DOI_MISMATCH",
+    "PLACEHOLDER_MISMATCH",
+    "NUMERIC_MISMATCH",
+    "CHEMICAL_FORMULA_MISMATCH",
+    "IDENTIFIER_MISMATCH",
+})
+
+
+def _attempt_deterministic_local_repair(
+    source_chunk: str,
+    candidate_text: str,
+    validation: Any,
+    protection_manifest: Any = None,
+) -> tuple[str, list[str]]:
+    """Attempt strictly deterministic, zero-token local repair for uniquely resolvable DOI or placeholder errors.
+    Never guesses DOI suffixes, never strips suffixes generically, and never auto-deletes numeric/chemical tokens.
+    """
+    if not candidate_text or validation is None:
+        return candidate_text, []
+    repaired = candidate_text
+    applied: list[str] = []
+
+    # 1. Deterministic placeholder whitespace recovery (e.g. '⟦ P01 ⟧' -> '⟦P01⟧' or original_text)
+    if protection_manifest is not None and getattr(protection_manifest, "items", None):
+        for item in protection_manifest.items:
+            pid = getattr(item, "placeholder_id", "")
+            orig = getattr(item, "original_text", "")
+            if not pid or not orig:
+                continue
+            inner = pid.strip("⟦⟧")
+            spaced_pat = re.compile(rf"⟦\s*{re.escape(inner)}\s*⟧")
+            if pid not in repaired and orig not in repaired:
+                matches = list(spaced_pat.finditer(repaired))
+                if len(matches) == 1:
+                    repaired = spaced_pat.sub(pid, repaired, count=1)
+                    applied.append(f"placeholder_whitespace:{pid}")
+
+    # 2. Deterministic DOI_MISMATCH recovery (only when uniquely resolvable)
+    doi_mismatches = getattr(validation, "doi_mismatches", None) or {}
+    missing_dois = list(doi_mismatches.get("missing") or [])
+    extra_dois = list(doi_mismatches.get("extra") or [])
+    if len(missing_dois) == 1 and extra_dois:
+        target_doi = missing_dois[0]
+        # Verify target_doi is uniquely confirmed in source_chunk or manifest
+        in_source = source_chunk.count(target_doi) == 1
+        in_manifest = bool(
+            protection_manifest is not None
+            and any(
+                getattr(it, "entity_type", "") == "doi" and getattr(it, "original_text", "") == target_doi
+                for it in (getattr(protection_manifest, "items", None) or [])
+            )
+        )
+        if in_source or in_manifest:
+            # Case A: whitespace-split DOI in candidate_text (e.g. '10.1038/s41586 026 11282 0.1')
+            parts = re.split(r"[-./]", target_doi)
+            if len(parts) >= 3:
+                ws_pat = re.compile(r"[-./\s]+".join(re.escape(p) for p in parts))
+                ws_matches = [m for m in ws_pat.finditer(repaired) if m.group(0) != target_doi]
+                if len(ws_matches) == 1:
+                    m = ws_matches[0]
+                    repaired = repaired[:m.start()] + target_doi + repaired[m.end():]
+                    applied.append(f"doi_whitespace:{m.group(0)}->{target_doi}")
+            # Case B: exact single extra_doi in candidate_text that is a strict whitespace-free corruption
+            if not applied and len(extra_dois) == 1:
+                ext = extra_dois[0]
+                if re.sub(r"\s+", "", ext) == target_doi and repaired.count(ext) == 1:
+                    repaired = repaired.replace(ext, target_doi, 1)
+                    applied.append(f"doi_exact:{ext}->{target_doi}")
+
+    return repaired, applied
+
+
+def _decide_translation_recovery_action(
+    *,
+    validation: Any,
+    candidate_text: str,
+    remote_state: str | None,
+) -> str:
+    """Classify translation failure into differentiated recovery action."""
+    quality_status = getattr(validation, "quality_status", "TRANSLATION_ERROR")
+    if quality_status == "SOURCE_UNCERTAIN":
+        return "NEEDS_REVIEW"
+    reason_code = _validation_reason_code(validation)
+    if (
+        remote_state == "completed"
+        and len((candidate_text or "").strip()) >= 80
+        and reason_code in _LOCALIZED_REPAIRABLE_CODES
+    ):
+        return "TARGETED_PATCH_REPAIR"
+    return "FULL_CHUNK_RETRANSLATION"
 
 
 def _build_repair_translation_prompt(
@@ -795,16 +1407,22 @@ def _build_repair_translation_prompt(
     candidate_draft: str,
     validation: TranslationValidationResult,
     repair_round: int,
+    context_brief: str = "",
 ) -> str:
+    context_block = f"\n{context_brief.strip()}\n" if (context_brief and context_brief.strip()) else ""
     return f"""[ROLE: TRANSLATOR] [TASK: TARGETED TRANSLATION REPAIR (ROUND {repair_round})]
 Your task is to make surgical repairs ONLY to the problematic lines/sentences in the previous Chinese translation below. Do NOT re-translate or duplicate unaffected paragraphs or captions.
 
 Exact validation failures detected in the previous draft:
 {validation.format_repair_instructions()}
-
+{context_block}
 Non-negotiable repair rules:
 - Compare the SOURCE CHUNK against the PREVIOUS DRAFT carefully and fix EVERY listed issue.
-- Restore every omitted number, percentage, unit, DOI, citation marker, and Figure/Table/Equation identifier verbatim.
+- For CLEAR_ERROR issues (unambiguous translation errors): revise ONLY the problematic complete Chinese sentence(s).
+- For UNCERTAIN_DELETE issues (ambiguous structure/configuration/quantity/condition or incomplete source extraction where fixing would require guessing): DELETE the ENTIRE problematic Chinese sentence (set <<<REPLACE>>> to empty). NEVER delete only one number/variable/phrase, NEVER guess a replacement, and NEVER ask the user to verify. Check that surrounding sentences remain grammatically coherent after deletion.
+- Restore every omitted number, percentage, unit, DOI, citation marker, and Figure/Table/Equation identifier verbatim (except when deleting an entire UNCERTAIN_DELETE / DELETE sentence).
+- Keep scientific notation in the exact source format (e.g., '8.94 × 10^-7' rather than rewriting to '8.94e-7'). NEVER insert or retain internal placeholders or diagnostic notes such as '[原文无法辨认/需核验]' or '[待确认]' in the Chinese translation; if a garbled/unverifiable source fragment makes a sentence unreliable, delete the entire problematic sentence instead of leaving placeholders.
+- If any source span remains unverifiable, report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block rather than inside the Chinese text.
 - Remove any duplicated figure caption or duplicated numeric token if it was accidentally repeated.
 - Translate every untranslated English prose span into natural Chinese academic language (do not leave English body/caption paragraphs untranslated).
 - Prefer outputting surgical patch blocks covering ONLY the lines/paragraphs that need fixing:
@@ -812,7 +1430,7 @@ Non-negotiable repair rules:
   <<<FIND>>>
   exact substring copied verbatim from PREVIOUS DRAFT
   <<<REPLACE>>>
-  corrected Chinese text
+  corrected Chinese text (or empty to delete an UNCERTAIN_DELETE complete sentence)
   <<<PATCH_END>>>
   (If more than half of the draft is missing or corrupted, output the complete corrected Chinese translation instead.)
 - Do not add commentary, apologies, or a preface.
@@ -880,13 +1498,946 @@ def _save_failed_translation_diagnostic(
             "output_exists": bool(candidate_text.strip()),
             "candidate_draft_path": str(draft_path) if candidate_text else None,
             "source_chunk_path": str(chunk_diag_dir / "source_chunk.txt") if source_chunk is not None else None,
-            "validation": validation.to_dict(),
+            "validation": (
+                validation.to_dict()
+                if validation is not None
+                else {"is_valid": False, "reason_code": "VALIDATION_MISSING", "summary": "validation result missing (None)"}
+            ),
             "usage": usage if isinstance(usage, dict) else {},
             "next_action": next_action,
             "recorded_at": datetime.now().astimezone().isoformat(),
         },
     )
     return report_path
+
+
+def _split_oversized_table_or_line_block(para: str, max_chars: int) -> list[str]:
+    """Split an oversized table block between complete rows first, and cell boundaries only when a single row exceeds max_chars."""
+    rows = [ln.strip() for ln in para.splitlines() if ln.strip()]
+    units: list[str] = []
+    for row in rows:
+        if len(row) <= max_chars:
+            units.append(row)
+            continue
+        # Single row exceeds max_chars: split at complete cell boundaries (' | ') or clause delimiters
+        cells = [c.strip() for c in re.split(r"\s*\|\s*", row) if c.strip()] if " | " in row else [row]
+        cur_row = ""
+        for cell in cells:
+            sep = " | " if cur_row else ""
+            if cur_row and len(cur_row) + len(sep) + len(cell) > max_chars:
+                units.append(cur_row)
+                cur_row = cell
+            elif len(cell) > max_chars:
+                if cur_row:
+                    units.append(cur_row)
+                    cur_row = ""
+                sub_parts = [p.strip() for p in re.split(r"(?<=[;；,，])\s+", cell) if p.strip()]
+                cur_part = ""
+                for part in sub_parts:
+                    if cur_part and len(cur_part) + 1 + len(part) > max_chars:
+                        units.append(cur_part)
+                        cur_part = part
+                    else:
+                        cur_part = f"{cur_part} {part}".strip() if cur_part else part
+                if cur_part:
+                    units.append(cur_part)
+            else:
+                cur_row = f"{cur_row}{sep}{cell}" if cur_row else cell
+        if cur_row:
+            units.append(cur_row)
+    return units or [para]
+
+
+def _split_chunk_semantically(source_chunk: str, max_chars: int = 1800) -> list[str]:
+    """Split a failed translation chunk along paragraph, table-row, or sentence boundaries without breaking rows or formulas."""
+    text = (source_chunk or "").strip()
+    if not text:
+        return []
+    raw_paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    units: list[str] = []
+    for para in raw_paras:
+        if len(para) <= max_chars:
+            units.append(para)
+            continue
+        # Table-aware fast path: keep complete table rows intact when paragraph has multi-row/pipe table structure
+        if " | " in para or ("\n" in para and para.count("\n") >= 2 and all(len(ln) < max_chars for ln in para.splitlines())):
+            row_units = _split_oversized_table_or_line_block(para, max_chars)
+            cur_group = ""
+            for ru in row_units:
+                if cur_group and len(cur_group) + 1 + len(ru) > max_chars:
+                    units.append(cur_group)
+                    cur_group = ru
+                else:
+                    cur_group = f"{cur_group}\n{ru}".strip() if cur_group else ru
+            if cur_group:
+                units.append(cur_group)
+            continue
+        # Split long paragraphs only at top-level sentence boundaries (outside parentheses)
+        sentences: list[str] = []
+        buf: list[str] = []
+        depth = 0
+        for token in re.split(r"(\s+)", para):
+            buf.append(token)
+            depth += token.count("(") - token.count(")")
+            if depth < 0:
+                depth = 0
+            if depth == 0 and not token.isspace() and re.search(r"[.!?。！？][\"'”’\)\]]*$", token):
+                cur = "".join(buf).strip()
+                if cur:
+                    sentences.append(cur)
+                buf = []
+        tail = "".join(buf).strip()
+        if tail:
+            sentences.append(tail)
+        if not sentences:
+            units.extend(_split_oversized_table_or_line_block(para, max_chars))
+        else:
+            cur_group = ""
+            for sent in sentences:
+                if len(sent) > max_chars:
+                    if cur_group:
+                        units.append(cur_group)
+                        cur_group = ""
+                    units.extend(_split_oversized_table_or_line_block(sent, max_chars))
+                    continue
+                if cur_group and len(cur_group) + 1 + len(sent) > max_chars:
+                    units.append(cur_group)
+                    cur_group = sent
+                else:
+                    cur_group = f"{cur_group} {sent}".strip() if cur_group else sent
+            if cur_group:
+                units.append(cur_group)
+
+    sub_chunks: list[str] = []
+    cur_pack = ""
+    for unit in units:
+        # Never split mid-sentence across PDF page-break / paragraph-break artifacts
+        cur_stripped = cur_pack.rstrip()
+        cur_check = re.sub(r"(?:\n+## --- Page \d+ ---\s*)+$", "", cur_stripped).rstrip()
+        mid_sentence_open = bool(
+            cur_check
+            and (
+                not re.search(r"[.!?。！？][\"'”’\)\]]*(?:\d+(?:[-–,]\d+)*)?$", cur_check)
+                or re.match(r"^(?:## --- Page \d+ ---\s*\n+)*[a-z]", unit.lstrip())
+                or re.match(r"^(?:## --- Page \d+ ---\s*)$", unit.strip())
+            )
+        )
+        if cur_pack and len(cur_pack) + 2 + len(unit) > max_chars and not mid_sentence_open:
+            sub_chunks.append(cur_pack)
+            cur_pack = unit
+        else:
+            cur_pack = f"{cur_pack}\n\n{unit}".strip() if cur_pack else unit
+    if cur_pack:
+        sub_chunks.append(cur_pack)
+    return sub_chunks
+
+
+def _recover_chunk_fine_grained(
+    *,
+    project_root: str,
+    asset_name: str,
+    chunk_id: str,
+    source_chunk: str,
+    input_sha: str,
+    output_path: Path,
+    diagnostics_root: Path,
+    ordered_candidates: list[dict],
+    slot_scope: str,
+    catalog_source: str,
+    allow_over_limit: bool,
+    timeout_seconds: int,
+    attempt_history: list[dict],
+    repair_count: int,
+    paper_context: dict | None = None,
+    context_translation_enabled: bool = False,
+    translation_dir: Path | None = None,
+    canonical_doi: str | None = None,
+) -> dict | None:
+    """Recover a failed chunk by splitting into semantic sub-chunks, reusing completed ones, and validating the reassembly."""
+    sub_chunks = _split_chunk_semantically(source_chunk, max_chars=1800)
+    if len(sub_chunks) <= 1:
+        return None
+
+    chunk_diag_dir = diagnostics_root / chunk_id
+    sub_dir = chunk_diag_dir / "subchunks"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+    sub_progress_path = chunk_diag_dir / "subchunks_progress.json"
+
+    existing_sub_map: dict[str, dict] = {}
+    if sub_progress_path.is_file():
+        try:
+            saved = json.loads(sub_progress_path.read_text(encoding="utf-8"))
+            for item in saved.get("subchunks") or []:
+                if isinstance(item, dict) and item.get("sub_id"):
+                    existing_sub_map[str(item["sub_id"])] = item
+        except Exception:
+            existing_sub_map = {}
+
+    from scripts.scientific_protection import protect_high_risk_identifiers
+    bundle_p = output_path.parent.parent.parent / "full_paper_bundle.json"
+    canon_doi = canonical_doi or _resolve_canonical_doi(bundle_p, paper_context=paper_context)
+    sub_ctx_brief = _require_context_brief(
+        paper_context,
+        translation_dir=translation_dir or output_path.parent.parent,
+        context_translation_enabled=context_translation_enabled,
+        asset_name=asset_name,
+    )
+
+    print(
+        f"  [细粒度恢复] {asset_name} 块 ({chunk_id}) 整块翻译未通过，拆分为 {len(sub_chunks)} 个语义子块逐一恢复..."
+    )
+    sub_records: list[dict] = []
+    sub_outputs: list[str] = []
+    effective_sources: list[str] = []
+    any_vision_recovered = False
+    pdf_path = output_path.parent.parent.parent / "paper.pdf"
+
+    from scripts.pdf_vision_fallback import (
+        detect_pdf_extraction_corruption,
+        recover_subchunk_via_pdf_vision,
+        verify_vision_transcription_completeness,
+    )
+
+    def _try_vision_recovery(cur_sub_id: str, cur_sub_text: str, cur_sub_sha: str, cur_out_path: Path) -> tuple[dict | None, str | None, str | None]:
+        if not pdf_path.is_file():
+            return None, None, None
+        print(f"    [视觉回退] {cur_sub_id} 检测到局部 PDF 提取异常，启动免费视觉模型恢复...")
+        root = Path(project_root)
+        active_pol = root / "config" / "opencode_models_policy.json"
+        example_pol = root / "config" / "opencode_models_policy.example.json"
+        pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
+        cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
+        def _res_cat(k: str, fb: str) -> Path:
+            v = Path(cat_cfg.get(k) or fb)
+            return v if v.is_absolute() else root / v
+        snap = load_model_catalog(
+            cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
+            metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
+            api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+            timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
+        )
+        vis_ev = recover_subchunk_via_pdf_vision(
+            pdf_path=pdf_path,
+            sub_id=cur_sub_id,
+            sub_text=cur_sub_text,
+            out_dir=sub_dir,
+            models=snap.models or [],
+            policy=pol,
+            project_root=root,
+            context_brief=sub_ctx_brief,
+        )
+        if not vis_ev:
+            return None, None, None
+        from scripts.pdf_vision_fallback import strip_vision_markers
+        vis_zh = strip_vision_markers(str(vis_ev.get("visual_translation_zh") or ""))
+        vis_zh, _ = _split_translation_and_uncertain_segments(vis_zh)
+        vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
+        if not vis_zh or not vis_src:
+            return None, None, None
+        # Reject truncated vision translations or internal placeholder contamination
+        if (
+            "原文在此处截断" in vis_zh
+            or vis_zh.rstrip().endswith(("……", "..."))
+            or _contains_internal_placeholder_markers(vis_zh)
+        ):
+            return None, None, None
+        _atomic_write_text(cur_out_path, vis_zh + "\n")
+        _ev_file = sub_dir / f"{cur_sub_id}.vision_recovery.json"
+        _ev_sha = _sha256_bytes(_ev_file.read_bytes()) if _ev_file.is_file() else None
+        _ev_pages = list(vis_ev.get("page_numbers") or [])
+        if not _ev_pages and isinstance(vis_ev.get("region"), dict) and vis_ev["region"].get("page_number"):
+            _ev_pages = [int(vis_ev["region"]["page_number"])]
+        rec = {
+            "sub_id": cur_sub_id,
+            "state": "complete",
+            "model_id": vis_ev.get("model_id"),
+            "recovery_mode": "PDF_VISION_FALLBACK",
+            "input_sha256": cur_sub_sha,
+            "visual_source_sha256": vis_ev.get("visual_source_sha256"),
+            "vision_evidence_path": str(_ev_file),
+            "vision_evidence_sha256": _ev_sha,
+            "page_numbers": _ev_pages,
+            "vision_schema_version": int(vis_ev.get("schema_version") or 1),
+            "output_path": str(cur_out_path),
+            "output_sha256": _sha256_bytes(cur_out_path.read_bytes()),
+        }
+        return rec, vis_zh, vis_src
+
+    for sub_idx, sub_text in enumerate(sub_chunks, start=1):
+        sub_sha = _sha256_bytes(sub_text.encode("utf-8"))
+        sub_id = f"{chunk_id}__sub_{sub_idx:02d}_{sub_sha[:8]}"
+        sub_out_path = sub_dir / f"{sub_id}.zh.md"
+        sub_prog_tmp = sub_dir / f"{sub_id}.progress.json"
+        vision_ev_path = sub_dir / f"{sub_id}.vision_recovery.json"
+
+        effective_sub_src = sub_text
+        used_vision_ev = False
+        vis_saved: dict | None = None
+        if vision_ev_path.is_file():
+            try:
+                vis_cand = json.loads(vision_ev_path.read_text(encoding="utf-8"))
+                vis_src_cand = str(vis_cand.get("visual_source_transcription") or "").strip()
+                _vis_headers = list(((vis_cand.get("region") or {}).get("filtered_headers") or []))
+                _vis_comp_ok, _ = (
+                    verify_vision_transcription_completeness(
+                        sub_text,
+                        vis_src_cand,
+                        filtered_headers=_vis_headers,
+                        min_len_ratio=0.45,
+                    )
+                    if vis_src_cand
+                    else (False, {})
+                )
+                if (
+                    vis_cand.get("original_pymupdf_sha256") == sub_sha
+                    and vis_src_cand
+                    and _vis_comp_ok
+                ):
+                    effective_sub_src = vis_src_cand
+                    used_vision_ev = True
+                    vis_saved = vis_cand
+            except Exception:
+                pass
+
+        old_sub = existing_sub_map.get(sub_id)
+        if (
+            old_sub
+            and old_sub.get("state") == "complete"
+            and old_sub.get("input_sha256") == sub_sha
+            and sub_out_path.is_file()
+            and _sha256_bytes(sub_out_path.read_bytes()) == old_sub.get("output_sha256")
+        ):
+            cached_zh = sub_out_path.read_text(encoding="utf-8", errors="replace").strip()
+            _, corrupt_reasons = detect_pdf_extraction_corruption(sub_text, cached_zh)
+            has_unreadable = (
+                "TRANSLATION_UNREADABLE_MARKER" in corrupt_reasons
+                or "右端截断" in cached_zh
+                or "以下为可辨认" in cached_zh
+                or "⟦裁切⟧" in cached_zh
+                or "原文在此处截断" in cached_zh
+                or "截断边界" in cached_zh
+                or ">>>" in cached_zh
+            )
+            if cached_zh and (used_vision_ev or not has_unreadable) and _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh)):
+                print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 已验证通过，直接复用。")
+                sub_records.append(old_sub)
+                sub_outputs.append(cached_zh)
+                effective_sources.append(effective_sub_src)
+                if used_vision_ev:
+                    any_vision_recovered = True
+                continue
+
+        sub_success: dict | None = None
+        sub_zh_text: str | None = None
+        best_sub_cand: dict | None = None
+        best_sub_zh: str | None = None
+        best_sub_val: Any = None
+        best_sub_manifest: dict | None = None
+
+        is_corrupt_src, _ = detect_pdf_extraction_corruption(sub_text)
+        if is_corrupt_src or used_vision_ev:
+            pass
+        if used_vision_ev and vis_saved:
+            from scripts.pdf_vision_fallback import strip_vision_markers
+            vis_zh_saved = strip_vision_markers(str(vis_saved.get("visual_translation_zh") or ""))
+            if vis_zh_saved and _is_validation_valid(validate_translation_chunk(effective_sub_src, vis_zh_saved)):
+                _atomic_write_text(sub_out_path, vis_zh_saved + "\n")
+                _saved_pages = list(vis_saved.get("page_numbers") or [])
+                if not _saved_pages and isinstance(vis_saved.get("region"), dict) and vis_saved["region"].get("page_number"):
+                    _saved_pages = [int(vis_saved["region"]["page_number"])]
+                sub_success = {
+                    "sub_id": sub_id,
+                    "state": "complete",
+                    "model_id": vis_saved.get("model_id"),
+                    "recovery_mode": "PDF_VISION_FALLBACK",
+                    "input_sha256": sub_sha,
+                    "visual_source_sha256": vis_saved.get("visual_source_sha256"),
+                    "vision_evidence_path": str(vision_ev_path),
+                    "vision_evidence_sha256": _sha256_bytes(vision_ev_path.read_bytes()),
+                    "page_numbers": _saved_pages,
+                    "vision_schema_version": int(vis_saved.get("schema_version") or 1),
+                    "output_path": str(sub_out_path),
+                    "output_sha256": _sha256_bytes(sub_out_path.read_bytes()),
+                }
+                sub_zh_text = vis_zh_saved
+                any_vision_recovered = True
+                print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 复用已验证视觉恢复证据。")
+        if sub_success is None and is_corrupt_src and pdf_path.is_file():
+            vis_rec, vis_zh, vis_src = _try_vision_recovery(sub_id, sub_text, sub_sha, sub_out_path)
+            if vis_rec and vis_zh and vis_src:
+                sub_success = vis_rec
+                sub_zh_text = vis_zh
+                effective_sub_src = vis_src
+                any_vision_recovered = True
+
+        for cand_idx, cand in ([] if sub_success is not None else enumerate(ordered_candidates, start=1)):
+            model_id = cand["model_id"]
+            blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
+            if blocked and rem_s > 65.0 and any(
+                not _is_model_temporarily_unavailable(c["model_id"])[0] for c in ordered_candidates
+            ):
+                continue
+
+            attempt_sig = _sha256_bytes(f"{sub_sha}:sub:{cand_idx}:{model_id}".encode("utf-8"))
+            protected_sub, sub_manifest = protect_high_risk_identifiers(
+                sub_text, chunk_id=sub_id, attempt_id=attempt_sig, canonical_doi=canon_doi
+            )
+            artifact_instruction = worker_artifact_instruction(
+                role="translator", model_id=model_id,
+                input_signature=attempt_sig, final_path=sub_out_path,
+            )
+            prompt = _build_initial_translation_prompt(
+                asset_name=asset_name,
+                chunk_id=sub_id,
+                output_path=sub_out_path,
+                artifact_instruction=artifact_instruction,
+                source_chunk=protected_sub,
+                context_brief=sub_ctx_brief,
+            )
+            print(f"    [子块翻译] {sub_id} ({sub_idx}/{len(sub_chunks)}) | 模型={model_id} | len={len(sub_text)}")
+            outcome = _execute_translation_attempt(
+                project_root=project_root,
+                asset_name=asset_name,
+                chunk_id=sub_id,
+                source_chunk=sub_text,
+                source_input_sha=sub_sha,
+                attempt_input_sig=attempt_sig,
+                output_path=sub_out_path,
+                progress_path=sub_prog_tmp,
+                new_records=[],
+                candidate=cand,
+                attempt_index=cand_idx,
+                attempt_kind="subchunk_initial",
+                repair_round=0,
+                worker_slot=f"translator_{asset_name}_{sub_id}_{slot_scope}",
+                prompt=prompt,
+                catalog_source=catalog_source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=timeout_seconds,
+                active_resume=None,
+                protection_manifest=sub_manifest,
+            )
+            cand_zh = (outcome.get("candidate_text") or "").strip()
+            val = outcome.get("validation")
+            if outcome.get("valid") and sub_out_path.is_file():
+                sub_zh_text = sub_out_path.read_text(encoding="utf-8", errors="replace").strip()
+                sub_success = {
+                    "sub_id": sub_id,
+                    "state": "complete",
+                    "model_id": model_id,
+                    "input_sha256": sub_sha,
+                    "output_path": str(sub_out_path),
+                    "output_sha256": _sha256_bytes(sub_out_path.read_bytes()),
+                }
+                break
+            if outcome.get("remote_state") == "completed" and cand_zh:
+                rep_zh, det_rep = _attempt_deterministic_local_repair(sub_text, cand_zh, val, sub_manifest)
+                if det_rep:
+                    recheck_rep = validate_translation_chunk(sub_text, rep_zh)
+                    if _is_validation_valid(recheck_rep):
+                        _atomic_write_text(sub_out_path, rep_zh.strip() + "\n")
+                        sub_zh_text = rep_zh.strip()
+                        sub_success = {
+                            "sub_id": sub_id,
+                            "state": "complete",
+                            "model_id": model_id,
+                            "input_sha256": sub_sha,
+                            "output_path": str(sub_out_path),
+                            "output_sha256": _sha256_bytes(sub_out_path.read_bytes()),
+                            "deterministic_repairs": det_rep,
+                        }
+                        break
+                    cand_zh = rep_zh
+                    val = recheck_rep
+                if best_sub_zh is None:
+                    best_sub_cand = cand
+                    best_sub_zh = cand_zh
+                    best_sub_val = val
+                    best_sub_manifest = sub_manifest
+
+        if sub_success is None and best_sub_zh and best_sub_val is not None:
+            repair_cands = [c for c in ordered_candidates if not _is_model_temporarily_unavailable(c["model_id"])[0]][:2]
+            for rep_idx, rep_cand in enumerate(repair_cands, start=1):
+                rep_model_id = rep_cand["model_id"]
+                rep_sig = _sha256_bytes(f"{sub_sha}:subrep:{rep_idx}:{rep_model_id}".encode("utf-8"))
+                protected_sub, sub_manifest = protect_high_risk_identifiers(
+                    sub_text, chunk_id=sub_id, attempt_id=rep_sig, canonical_doi=canon_doi
+                )
+                artifact_instruction = worker_artifact_instruction(
+                    role="translator", model_id=rep_model_id,
+                    input_signature=rep_sig, final_path=sub_out_path,
+                )
+                rep_prompt = _build_repair_translation_prompt(
+                    asset_name=asset_name,
+                    chunk_id=sub_id,
+                    output_path=sub_out_path,
+                    artifact_instruction=artifact_instruction,
+                    source_chunk=protected_sub,
+                    candidate_draft=best_sub_zh,
+                    validation=best_sub_val,
+                    repair_round=1,
+                    context_brief=sub_ctx_brief,
+                )
+                print(f"    [子块修复] {sub_id} ({sub_idx}/{len(sub_chunks)}) | 模型={rep_model_id}")
+                rep_outcome = _execute_translation_attempt(
+                    project_root=project_root,
+                    asset_name=asset_name,
+                    chunk_id=sub_id,
+                    source_chunk=sub_text,
+                    source_input_sha=sub_sha,
+                    attempt_input_sig=rep_sig,
+                    output_path=sub_out_path,
+                    progress_path=sub_prog_tmp,
+                    new_records=[],
+                    candidate=rep_cand,
+                    attempt_index=rep_idx,
+                    attempt_kind="subchunk_repair",
+                    repair_round=1,
+                    worker_slot=f"translator_{asset_name}_{sub_id}_rep_{slot_scope}",
+                    prompt=rep_prompt,
+                    catalog_source=catalog_source,
+                    allow_over_limit=allow_over_limit,
+                    timeout_seconds=timeout_seconds,
+                    active_resume=None,
+                    base_draft_for_patch=best_sub_zh,
+                    protection_manifest=sub_manifest,
+                )
+                if rep_outcome.get("valid") and sub_out_path.is_file():
+                    sub_zh_text = sub_out_path.read_text(encoding="utf-8", errors="replace").strip()
+                    sub_success = {
+                        "sub_id": sub_id,
+                        "state": "complete",
+                        "model_id": rep_model_id,
+                        "input_sha256": sub_sha,
+                        "output_path": str(sub_out_path),
+                        "output_sha256": _sha256_bytes(sub_out_path.read_bytes()),
+                        "repaired": True,
+                    }
+                    break
+                rep_cand_zh = (rep_outcome.get("candidate_text") or "").strip()
+                if rep_outcome.get("remote_state") == "completed" and rep_cand_zh:
+                    det_fixed, det_rep = _attempt_deterministic_local_repair(
+                        sub_text, rep_cand_zh, rep_outcome.get("validation"), sub_manifest
+                    )
+                    if det_rep and _is_validation_valid(validate_translation_chunk(sub_text, det_fixed)):
+                        _atomic_write_text(sub_out_path, det_fixed.strip() + "\n")
+                        sub_zh_text = det_fixed.strip()
+                        sub_success = {
+                            "sub_id": sub_id,
+                            "state": "complete",
+                            "model_id": rep_model_id,
+                            "input_sha256": sub_sha,
+                            "output_path": str(sub_out_path),
+                            "output_sha256": _sha256_bytes(sub_out_path.read_bytes()),
+                            "repaired": True,
+                            "deterministic_repairs": det_rep,
+                        }
+                        break
+
+        if sub_success is None and pdf_path.is_file():
+            is_corrupt_fb, _ = detect_pdf_extraction_corruption(sub_text, best_sub_zh or "")
+            if is_corrupt_fb:
+                vis_rec, vis_zh, vis_src = _try_vision_recovery(sub_id, sub_text, sub_sha, sub_out_path)
+                if vis_rec and vis_zh and vis_src:
+                    sub_success = vis_rec
+                    sub_zh_text = vis_zh
+                    effective_sub_src = vis_src
+                    any_vision_recovered = True
+
+        if sub_success is None or not sub_zh_text:
+            _atomic_write_json(sub_progress_path, {
+                "schema_version": 1,
+                "parent_chunk_id": chunk_id,
+                "input_sha256": input_sha,
+                "subchunks": sub_records + [{"sub_id": sub_id, "state": "failed", "input_sha256": sub_sha}],
+            })
+            print(f"    [子块失败] {sub_id} ({sub_idx}/{len(sub_chunks)}) 所有授权免费模型均未通过。")
+            return None
+
+        sub_records.append(sub_success)
+        sub_outputs.append(sub_zh_text)
+        effective_sources.append(effective_sub_src)
+        _atomic_write_json(sub_progress_path, {
+            "schema_version": 1,
+            "parent_chunk_id": chunk_id,
+            "input_sha256": input_sha,
+            "subchunks": sub_records,
+        })
+
+    full_zh = "\n\n".join(sub_outputs).strip() + "\n"
+    validation_source = "\n\n".join(effective_sources).strip() if any_vision_recovered else source_chunk
+    full_val = validate_translation_chunk(validation_source, full_zh)
+    if not _is_validation_valid(full_val):
+        _, full_manifest = protect_high_risk_identifiers(
+            validation_source, chunk_id=chunk_id, attempt_id=f"{input_sha}:submerge", canonical_doi=canon_doi
+        )
+        rep_full, det_full = _attempt_deterministic_local_repair(validation_source, full_zh, full_val, full_manifest)
+        if det_full:
+            recheck_full = validate_translation_chunk(validation_source, rep_full)
+            if _is_validation_valid(recheck_full):
+                full_zh = rep_full.strip() + "\n"
+                full_val = recheck_full
+
+    if not _is_validation_valid(full_val):
+        repair_cands = [c for c in ordered_candidates if not _is_model_temporarily_unavailable(c["model_id"])[0]]
+        id_miss_tokens = {
+            tok.lower()
+            for item in (full_val.identifier_mismatches or [])
+            for tok in re.findall(r"[A-Za-z]+", item)
+            if len(tok) >= 4
+        }
+        _missing_dois = list((getattr(full_val, "doi_mismatches", None) or {}).get("missing") or [])
+        for idx_s, (s_txt, z_txt) in enumerate(zip(effective_sources, sub_outputs)):
+            s_val = validate_translation_chunk(s_txt, z_txt)
+            has_id_miss = any(tok in z_txt.lower() for tok in id_miss_tokens)
+            has_doi_miss = any(d in s_txt and d not in z_txt for d in _missing_dois)
+            if not (s_val.missing_numbers or s_val.extra_numbers or has_doi_miss or (has_id_miss and not _missing_dois)):
+                continue
+            s_rec = sub_records[idx_s]
+            s_id = s_rec["sub_id"]
+            s_sha = s_rec["input_sha256"]
+            s_out = Path(s_rec["output_path"])
+            s_prog = sub_dir / f"{s_id}.progress.json"
+            cur_diff = sum(s_val.missing_numbers.values()) + sum(s_val.extra_numbers.values())
+            for r_idx, r_cand in enumerate(repair_cands, start=1):
+                r_mid = r_cand["model_id"]
+                r_sig = _sha256_bytes(f"{s_sha}:postmerge:{r_idx}:{r_mid}".encode("utf-8"))
+                p_sub, s_man = protect_high_risk_identifiers(s_txt, chunk_id=s_id, attempt_id=r_sig, canonical_doi=canon_doi)
+                art_inst = worker_artifact_instruction(role="translator", model_id=r_mid, input_signature=r_sig, final_path=s_out)
+                r_prompt = _build_repair_translation_prompt(
+                    asset_name=asset_name, chunk_id=s_id, output_path=s_out,
+                    artifact_instruction=art_inst, source_chunk=p_sub,
+                    candidate_draft=z_txt, validation=s_val if (s_val.missing_numbers or s_val.extra_numbers) else full_val, repair_round=1,
+                    context_brief=sub_ctx_brief,
+                )
+                print(f"    [拼接后子块精修] {s_id} ({idx_s+1}/{len(sub_chunks)}) | 模型={r_mid}")
+                r_out = _execute_translation_attempt(
+                    project_root=project_root, asset_name=asset_name, chunk_id=s_id,
+                    source_chunk=s_txt, source_input_sha=s_sha, attempt_input_sig=r_sig,
+                    output_path=s_out, progress_path=s_prog, new_records=[], candidate=r_cand,
+                    attempt_index=r_idx, attempt_kind="subchunk_postmerge_repair", repair_round=1,
+                    worker_slot=f"translator_{asset_name}_{s_id}_pm_{slot_scope}",
+                    prompt=r_prompt, catalog_source=catalog_source, allow_over_limit=allow_over_limit,
+                    timeout_seconds=timeout_seconds, active_resume=None,
+                    base_draft_for_patch=z_txt, protection_manifest=s_man,
+                )
+                cand_fixed = (r_out.get("candidate_text") or "").strip()
+                if (
+                    r_out.get("valid")
+                    or (r_out.get("record") or {}).get("remote_job_state") == "completed"
+                    or r_out.get("remote_state") == "completed"
+                ) and cand_fixed:
+                    c_val = validate_translation_chunk(s_txt, cand_fixed)
+                    new_diff = sum(c_val.missing_numbers.values()) + sum(c_val.extra_numbers.values())
+                    if _is_validation_valid(c_val) and (new_diff == 0 or new_diff < cur_diff or ((has_id_miss or has_doi_miss) and new_diff <= cur_diff)):
+                        _atomic_write_text(s_out, cand_fixed + "\n")
+                        sub_outputs[idx_s] = cand_fixed
+                        sub_records[idx_s] = {
+                            **s_rec, "model_id": r_mid,
+                            "output_sha256": _sha256_bytes(s_out.read_bytes()),
+                            "postmerge_repaired": True,
+                        }
+                        _atomic_write_json(sub_progress_path, {
+                            "schema_version": 1, "parent_chunk_id": chunk_id,
+                            "input_sha256": input_sha, "subchunks": sub_records,
+                        })
+                        if new_diff == 0:
+                            break
+                        cur_diff = new_diff
+                        z_txt = cand_fixed
+                        s_val = c_val
+        full_zh = "\n\n".join(sub_outputs).strip() + "\n"
+        full_val = validate_translation_chunk(validation_source, full_zh)
+
+    if not _is_validation_valid(full_val):
+        print(f"  [细粒度拼接校验未通过] {chunk_id}: {getattr(full_val, 'summary', '')}")
+        return None
+
+    _atomic_write_text(output_path, full_zh)
+    final_output_sha = _sha256_bytes(output_path.read_bytes())
+
+    val_src_mode = "subchunk_vision_composite" if any_vision_recovered else "original_pymupdf"
+    val_src_builder_ver = "subchunk-composite-v1"
+    val_src_path = chunk_diag_dir / "validation_source.md"
+    _atomic_write_text(val_src_path, validation_source.strip() + "\n")
+    val_src_sha = _sha256_bytes(val_src_path.read_text(encoding="utf-8", errors="replace").strip().encode("utf-8"))
+
+    subchunk_sources: list[dict] = []
+    span_cursor = 0
+    for idx_sc, (raw_sub, eff_sub, s_rec) in enumerate(zip(sub_chunks, effective_sources, sub_records), start=1):
+        pos = source_chunk.find(raw_sub, span_cursor)
+        if pos < 0 and len(raw_sub) >= 24:
+            pos = source_chunk.find(raw_sub[:24], span_cursor)
+        if pos >= 0:
+            end_pos = min(len(source_chunk), pos + len(raw_sub))
+            span_cursor = end_pos
+        else:
+            pos = span_cursor
+            end_pos = min(len(source_chunk), pos + len(raw_sub))
+            span_cursor = end_pos
+        sc_entry: dict = {
+            "index": idx_sc,
+            "sub_id": s_rec.get("sub_id"),
+            "char_span": [pos, end_pos],
+            "source_mode": "pdf_vision_fallback" if s_rec.get("recovery_mode") == "PDF_VISION_FALLBACK" else "pymupdf_slice",
+            "original_sub_sha256": _sha256_bytes(raw_sub.encode("utf-8")),
+            "effective_source_sha256": _sha256_bytes(eff_sub.strip().encode("utf-8")),
+        }
+        if s_rec.get("recovery_mode") == "PDF_VISION_FALLBACK":
+            ev_p = Path(str(s_rec.get("vision_evidence_path") or ""))
+            sc_entry.update({
+                "vision_evidence_path": str(ev_p) if ev_p else None,
+                "vision_evidence_sha256": s_rec.get("vision_evidence_sha256") or (_sha256_bytes(ev_p.read_bytes()) if ev_p.is_file() else None),
+                "visual_source_sha256": s_rec.get("visual_source_sha256"),
+                "page_numbers": list(s_rec.get("page_numbers") or []),
+                "vision_schema_version": int(s_rec.get("vision_schema_version") or 1),
+            })
+        subchunk_sources.append(sc_entry)
+
+    val_result_summary = {
+        "is_valid": bool(full_val.is_valid),
+        "reason_code": str(getattr(full_val, "reason_code", "PASS")),
+        "normalizer_version": NORMALIZER_VERSION,
+        "validated_against_source_sha256": val_src_sha,
+        "validated_output_sha256": final_output_sha,
+    }
+    _atomic_write_json(sub_progress_path, {
+        "schema_version": 2,
+        "parent_chunk_id": chunk_id,
+        "input_sha256": input_sha,
+        "original_source_sha256": input_sha,
+        "validation_source_mode": val_src_mode,
+        "validation_source_builder_version": val_src_builder_ver,
+        "validation_source_provenance": "first_generation",
+        "validation_source_path": str(val_src_path),
+        "validation_source_sha256": val_src_sha,
+        "subchunk_sources": subchunk_sources,
+        "validation_result_summary": val_result_summary,
+        "subchunks": sub_records,
+    })
+
+    print(f"  [细粒度恢复成功] {asset_name} 块 ({chunk_id}) | 子块={len(sub_chunks)} 全部通过且整块校验通过。")
+    return {
+        "chunk_id": chunk_id,
+        "state": "complete",
+        "input_sha256": input_sha,
+        "original_source_sha256": input_sha,
+        "output_path": str(output_path),
+        "output_sha256": final_output_sha,
+        "model_id": sub_records[-1].get("model_id") or "fine-grained-subchunk",
+        "recovery_mode": "fine_grained_subchunk",
+        "validation_source_mode": val_src_mode,
+        "validation_source_builder_version": val_src_builder_ver,
+        "validation_source_provenance": "first_generation",
+        "validation_source_path": str(val_src_path),
+        "validation_source_sha256": val_src_sha,
+        "subchunk_sources": subchunk_sources,
+        "validation_result_summary": val_result_summary,
+        "subchunk_count": len(sub_chunks),
+        "subchunks": sub_records,
+        "recovery_count": len(attempt_history),
+        "repair_count": repair_count,
+        "attempts_history": attempt_history,
+    }
+
+
+def _resolve_chunk_validation_source(
+    *,
+    source_chunk: str,
+    input_sha: str,
+    old_record: dict | None,
+    chunk_diag_dir: Path,
+    chunk_id: str,
+) -> dict:
+    """Resolve and verify the exact source text for chunk validation without ever conflating output hashes."""
+    if not old_record or old_record.get("input_sha256") != input_sha:
+        return {
+            "source_text": source_chunk,
+            "source_sha256": input_sha,
+            "mode": "original_pymupdf",
+            "provenance": "original_source",
+            "validation_source_path": None,
+            "usable": True,
+            "reason": "ORIGINAL_SOURCE",
+        }
+
+    is_subchunk_composite = (
+        old_record.get("recovery_mode") == "fine_grained_subchunk"
+        or old_record.get("validation_source_mode") == "subchunk_vision_composite"
+    )
+    if not is_subchunk_composite:
+        return {
+            "source_text": source_chunk,
+            "source_sha256": input_sha,
+            "mode": "original_pymupdf",
+            "provenance": "original_source",
+            "validation_source_path": None,
+            "usable": True,
+            "reason": "ORIGINAL_SOURCE",
+        }
+
+    sub_progress_path = chunk_diag_dir / "subchunks_progress.json"
+    saved_subs: list[dict] = []
+    if sub_progress_path.is_file():
+        try:
+            sp = json.loads(sub_progress_path.read_text(encoding="utf-8"))
+            if sp.get("parent_chunk_id") == chunk_id and sp.get("input_sha256") == input_sha:
+                saved_subs = [s for s in (sp.get("subchunks") or []) if isinstance(s, dict)]
+        except (OSError, json.JSONDecodeError):
+            saved_subs = []
+    if not saved_subs:
+        saved_subs = [s for s in (old_record.get("subchunks") or []) if isinstance(s, dict)]
+
+    sub_chunks = _split_chunk_semantically(source_chunk, max_chars=1800)
+    if not sub_chunks or len(saved_subs) != len(sub_chunks):
+        return {
+            "source_text": source_chunk,
+            "source_sha256": input_sha,
+            "mode": "original_pymupdf",
+            "provenance": "unrecoverable_incomplete_subchunk_evidence",
+            "validation_source_path": None,
+            "usable": False,
+            "reason": "SUBCHUNK_COUNT_OR_PROGRESS_MISMATCH",
+        }
+
+    from scripts.pdf_vision_fallback import verify_vision_transcription_completeness
+
+    effective_sources: list[str] = []
+    any_vision = False
+    seen_sub_ids: set[str] = set()
+    for sub_idx, (sub_text, saved_sub) in enumerate(zip(sub_chunks, saved_subs), start=1):
+        sub_sha = _sha256_bytes(sub_text.encode("utf-8"))
+        expected_sub_id = f"{chunk_id}__sub_{sub_idx:02d}_{sub_sha[:8]}"
+        sid = str(saved_sub.get("sub_id") or "")
+        if sid != expected_sub_id or sid in seen_sub_ids:
+            return {
+                "source_text": source_chunk,
+                "source_sha256": input_sha,
+                "mode": "original_pymupdf",
+                "provenance": "unrecoverable_subchunk_order_mismatch",
+                "validation_source_path": None,
+                "usable": False,
+                "reason": "SUBCHUNK_ORDER_OR_ID_MISMATCH",
+            }
+        seen_sub_ids.add(sid)
+        if saved_sub.get("input_sha256") != sub_sha or saved_sub.get("state") != "complete":
+            return {
+                "source_text": source_chunk,
+                "source_sha256": input_sha,
+                "mode": "original_pymupdf",
+                "provenance": "unrecoverable_subchunk_incomplete",
+                "validation_source_path": None,
+                "usable": False,
+                "reason": "SUBCHUNK_INCOMPLETE_OR_HASH_MISMATCH",
+            }
+        if saved_sub.get("recovery_mode") == "PDF_VISION_FALLBACK":
+            any_vision = True
+            ev_path = Path(str(saved_sub.get("vision_evidence_path") or (chunk_diag_dir / "subchunks" / f"{sid}.vision_recovery.json")))
+            if not ev_path.is_file():
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_missing_vision_evidence",
+                    "validation_source_path": None,
+                    "usable": False,
+                    "reason": "MISSING_VISION_EVIDENCE_FILE",
+                }
+            try:
+                vis_ev = json.loads(ev_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_corrupt_vision_evidence",
+                    "validation_source_path": None,
+                    "usable": False,
+                    "reason": "CORRUPT_VISION_EVIDENCE_FILE",
+                }
+            vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
+            if (
+                not vis_src
+                or vis_ev.get("original_pymupdf_sha256") != sub_sha
+                or _sha256_bytes(vis_src.encode("utf-8")) != saved_sub.get("visual_source_sha256")
+            ):
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_vision_hash_mismatch",
+                    "validation_source_path": None,
+                    "usable": False,
+                    "reason": "VISION_SOURCE_HASH_MISMATCH",
+                }
+            vis_hdrs = list(((vis_ev.get("region") or {}).get("filtered_headers") or []))
+            comp_ok, _ = verify_vision_transcription_completeness(
+                sub_text, vis_src, filtered_headers=vis_hdrs, min_len_ratio=0.45
+            )
+            if not comp_ok:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_incomplete_vision_transcription",
+                    "validation_source_path": None,
+                    "usable": False,
+                    "reason": "INCOMPLETE_VISION_TRANSCRIPTION",
+                }
+            effective_sources.append(vis_src)
+        else:
+            effective_sources.append(sub_text)
+
+    rebuilt_source = "\n\n".join(effective_sources).strip() if any_vision else source_chunk.strip()
+    rebuilt_sha = _sha256_bytes(rebuilt_source.encode("utf-8"))
+    val_mode = "subchunk_vision_composite" if any_vision else "original_pymupdf"
+
+    hist_sha = old_record.get("validation_source_sha256")
+    hist_path_raw = old_record.get("validation_source_path")
+    if hist_sha:
+        hist_path = Path(str(hist_path_raw)) if hist_path_raw else (chunk_diag_dir / "validation_source.md")
+        if not hist_path.is_file():
+            return {
+                "source_text": source_chunk,
+                "source_sha256": input_sha,
+                "mode": "original_pymupdf",
+                "provenance": "unrecoverable_missing_validation_source_file",
+                "validation_source_path": None,
+                "usable": False,
+                "reason": "MISSING_VALIDATION_SOURCE_FILE",
+            }
+        disk_text = hist_path.read_text(encoding="utf-8", errors="replace").strip()
+        disk_sha = _sha256_bytes(disk_text.encode("utf-8"))
+        if disk_sha != hist_sha or rebuilt_sha != hist_sha:
+            return {
+                "source_text": source_chunk,
+                "source_sha256": input_sha,
+                "mode": "original_pymupdf",
+                "provenance": "unrecoverable_validation_source_hash_mismatch",
+                "validation_source_path": str(hist_path),
+                "usable": False,
+                "reason": "VALIDATION_SOURCE_HASH_MISMATCH",
+            }
+        return {
+            "source_text": disk_text,
+            "source_sha256": disk_sha,
+            "mode": val_mode,
+            "provenance": "historical_equivalence_verified",
+            "validation_source_path": str(hist_path),
+            "usable": True,
+            "reason": "MODE_A_HISTORICAL_EQUIVALENCE_VERIFIED",
+        }
+
+    # Mode B: legacy cache without historical validation_source_sha256, but complete source evidence enables independent rebuild & strict re-verification
+    return {
+        "source_text": rebuilt_source,
+        "source_sha256": rebuilt_sha,
+        "mode": val_mode,
+        "provenance": "legacy_rebuilt_and_reverified",
+        "validation_source_path": None,
+        "usable": True,
+        "reason": "MODE_B_LEGACY_INDEPENDENT_REBUILD",
+    }
 
 
 def _execute_translation_attempt(
@@ -911,6 +2462,8 @@ def _execute_translation_attempt(
     timeout_seconds: int,
     active_resume: dict | None = None,
     base_draft_for_patch: str | None = None,
+    protection_manifest: dict | None = None,
+    session_id: str | None = None,
 ) -> dict:
     """Run or resume one bounded Translator Worker attempt and validate its result."""
     model_id = candidate["model_id"]
@@ -919,6 +2472,20 @@ def _execute_translation_attempt(
     job_id = active_resume.get("job_id") if resuming_job else None
     terminal: dict = {}
     artifact_paths = worker_artifact_paths(output_path)
+    from scripts.scientific_protection import protect_high_risk_identifiers
+    canonical_doi = None
+    bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+    if bundle_path.exists():
+        try:
+            canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+        except Exception:
+            canonical_doi = None
+    if protection_manifest is None:
+        protected_chunk, protection_manifest = protect_high_risk_identifiers(
+            source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+        )
+        if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+            prompt = prompt.replace(source_chunk, protected_chunk)
     base_draft_path_str = None
     base_draft_sha256 = None
     if base_draft_for_patch and not resuming_job:
@@ -948,21 +2515,39 @@ def _execute_translation_attempt(
         for artifact_path in artifact_paths.values():
             artifact_path.unlink(missing_ok=True)
 
+    attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+    requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
     starting_record = {
         "chunk_id": chunk_id,
+        "attempt_id": attempt_id,
         "input_sha256": source_input_sha,
         "attempt_input_sha": attempt_input_sig,
         "output_path": str(output_path),
         "model_id": model_id,
+        "requested_session_id": requested_session_id,
         "attempt": attempt_index,
         "attempt_kind": attempt_kind,
         "repair_round": repair_round,
         "worker_slot": worker_slot,
         "state": "starting",
+        "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
     }
     if base_draft_path_str:
         starting_record["base_draft_path"] = base_draft_path_str
         starting_record["base_draft_sha256"] = base_draft_sha256
+
+    if not resuming_job and protection_manifest is not None:
+        expected_placeholders = [
+            item.placeholder_id
+            for item in (getattr(protection_manifest, "items", None) or [])
+            if getattr(item, "placeholder_id", None)
+        ]
+        missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+        if missing_in_prompt:
+            raise ValueError(
+                f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                f"missing from dispatched prompt for chunk {chunk_id}"
+            )
 
     try:
         if not resuming_job:
@@ -971,18 +2556,69 @@ def _execute_translation_attempt(
                 "prompt_version": TRANSLATION_PROMPT_VERSION,
                 "chunks": new_records + [starting_record],
             })
+            prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
             _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
-            start_result = core.CLIENT.start_worker(
-                raw_root=project_root,
-                role="translator",
-                task=prompt,
-                model_id=model_id,
-                worker_slot=worker_slot,
-                session_strategy="new",
-                allow_over_limit=allow_over_limit,
-                artifact_path=str(output_path),
-                input_signature=attempt_input_sig,
-            )
+            try:
+                start_result = core.CLIENT.start_worker(
+                    raw_root=project_root,
+                    role="translator",
+                    task=prompt,
+                    model_id=model_id,
+                    worker_slot=worker_slot,
+                    session_strategy="reuse" if requested_session_id else "new",
+                    session_id=requested_session_id,
+                    allow_over_limit=allow_over_limit,
+                    artifact_path=str(output_path),
+                    input_signature=attempt_input_sig,
+                )
+            except Exception as start_exc:
+                err_text = str(start_exc)
+                if type(start_exc).__name__ == "OpenCodeCLIError" or is_proven_pre_submission_error(err_text):
+                    is_policy_mismatch = any(
+                        marker in err_text
+                        for marker in (
+                            "Restricted Worker Agent",
+                            "Restricted Translator Agent",
+                            "Agent ID and path mismatch",
+                            "read/glob-only policy",
+                            "tool-free deny-all policy",
+                        )
+                    )
+                    err_category = "AGENT_POLICY_MISMATCH" if is_policy_mismatch else "PRE_SUBMISSION_REJECTED"
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{
+                            **starting_record,
+                            "state": "failed",
+                            "submission_stage": STAGE_REJECTED_BEFORE_SUBMISSION,
+                            "error_category": err_category,
+                            "process_started": False,
+                            "remote_error": err_text[:500],
+                        }],
+                    })
+                    _record_model_attempt(
+                        project_root, "translator", model_id, None, err_category.lower(),
+                        attempt_started, catalog_source, candidate,
+                    )
+                    return {
+                        "valid": False,
+                        "model_id": model_id,
+                        "job_id": None,
+                        "session_id": None,
+                        "remote_state": "failed",
+                        "remote_error": err_text,
+                        "error_info": {
+                            "category": err_category,
+                            "retryable": False,
+                            "escalate": not is_policy_mismatch,
+                            "reason": err_text,
+                        },
+                        "candidate_text": "",
+                        "validation": None,
+                        "usage": {},
+                    }
+                raise
             job_id = start_result.get("job_id")
             if not job_id:
                 _atomic_write_json(progress_path, {
@@ -1002,6 +2638,9 @@ def _execute_translation_attempt(
                 **starting_record,
                 "job_id": job_id,
                 "session_id": start_result.get("session_id") or start_result.get("sessionId"),
+                "pid": start_result.get("pid"),
+                "process_started": not bool(start_result.get("start_failed")),
+                "submission_stage": STAGE_SUBMITTED,
                 "state": "running",
             }
             _atomic_write_json(progress_path, {
@@ -1012,18 +2651,18 @@ def _execute_translation_attempt(
         else:
             running_record = dict(active_resume)
 
-        deadline = time.monotonic() + max(10, timeout_seconds)
         state = None
         artifact_receipt = None
+        terminal: dict[str, Any] = {}
         retry_delay = 1.0
-        while time.monotonic() < deadline:
-            remaining = max(1, int(deadline - time.monotonic()))
+        poll_slice = max(2, min(int(timeout_seconds or 30), 30))
+        while True:
             try:
                 wait_result = core.CLIENT.wait_result(
                     job_id=job_id,
                     raw_root=project_root,
-                    timeout_seconds=min(remaining, 45),
-                    poll_interval=5.0,
+                    timeout_seconds=poll_slice,
+                    poll_interval=2.0,
                 )
                 state = wait_result.get("state") or wait_result.get("terminal_state")
                 session_id = wait_result.get("session_id") or wait_result.get("sessionId")
@@ -1043,9 +2682,9 @@ def _execute_translation_attempt(
                 ) if output_path.is_file() else ""
                 if base_draft_for_patch and candidate_text:
                     candidate_text, _ = _apply_surgical_patches(base_draft_for_patch, candidate_text)
-                if artifact_receipt and validate_translation_chunk(source_chunk, candidate_text).is_valid:
+                if artifact_receipt and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text)):
                     break
-                time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
+                time.sleep(retry_delay)
                 retry_delay = min(10.0, retry_delay * 2.0)
                 continue
 
@@ -1057,10 +2696,14 @@ def _execute_translation_attempt(
             candidate_text = output_path.read_text(
                 encoding="utf-8", errors="replace"
             ) if output_path.is_file() else ""
-            if base_draft_for_patch and candidate_text:
-                candidate_text, _ = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+            _poll_patch_ok = True
+            if base_draft_for_patch and candidate_text and _contains_patch_protocol_markers(candidate_text):
+                candidate_text, _poll_applied = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                _poll_patch_ok = _poll_applied > 0
             artifact_ok = bool(
-                artifact_receipt and validate_translation_chunk(source_chunk, candidate_text).is_valid
+                artifact_receipt
+                and _poll_patch_ok
+                and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text))
             )
             if state in ("completed", "failed", "interrupted"):
                 terminal = {}
@@ -1086,23 +2729,114 @@ def _execute_translation_attempt(
             if state == "outcome_unknown":
                 break
 
-        translated_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
-        if base_draft_for_patch and translated_text:
-            patched_text, patches_applied = _apply_surgical_patches(base_draft_for_patch, translated_text)
-            if patches_applied > 0:
-                translated_text = patched_text
+        if job_id and state not in ("completed", "failed", "interrupted"):
+            try:
+                refreshed_terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                if isinstance(refreshed_terminal, dict):
+                    terminal = refreshed_terminal
+                    refreshed_state = terminal.get("state") or terminal.get("terminal_state")
+                    if refreshed_state:
+                        state = refreshed_state
+            except Exception:
+                pass
+            if state == "completed":
+                artifact_receipt = consume_worker_artifact(
+                    output_path, role="translator", model_id=model_id,
+                    input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                    session_id=running_record.get("session_id"),
+                )
+
+        raw_worker_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
+        translated_text, uncertain_segments = _split_translation_and_uncertain_segments(raw_worker_text)
+        if uncertain_segments:
+            unc_diag_path = output_path.with_name(f"{output_path.name}.uncertain_segments.json")
+            _atomic_write_json(unc_diag_path, {
+                "chunk_id": chunk_id,
+                "model_id": model_id,
+                "attempt_input_sha": attempt_input_sig,
+                "uncertain_segments": uncertain_segments,
+            })
+        if not base_draft_for_patch and translated_text != raw_worker_text and translated_text:
+            _atomic_write_text(output_path, translated_text.strip() + "\n")
+            if isinstance(artifact_receipt, dict):
+                artifact_receipt = dict(artifact_receipt)
+                artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+        patch_apply_failed = False
+        if base_draft_for_patch and raw_worker_text:
+            # Persist raw Worker repair output separately for traceability before touching output_path
+            raw_snap = output_path.with_name(f"{output_path.name}.repair_raw.{attempt_input_sig[:12]}.txt")
+            _atomic_write_text(raw_snap, raw_worker_text)
+            if _contains_patch_protocol_markers(raw_worker_text):
+                patched_text, patches_applied = _apply_surgical_patches(base_draft_for_patch, translated_text)
+                if patches_applied > 0:
+                    translated_text = patched_text
+                    _atomic_write_text(output_path, translated_text)
+                    if isinstance(artifact_receipt, dict):
+                        artifact_receipt = dict(artifact_receipt)
+                        artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                        artifact_receipt["surgical_patches_applied"] = patches_applied
+                else:
+                    # Transactional rollback: never leave unapplied/partial patch markers on disk
+                    patch_apply_failed = True
+                    translated_text = raw_worker_text
+                    _atomic_write_text(output_path, base_draft_for_patch)
+                    if isinstance(artifact_receipt, dict):
+                        artifact_receipt = dict(artifact_receipt)
+                        artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                        artifact_receipt["surgical_patches_applied"] = 0
+        usage = terminal.get("usage_so_far", terminal.get("usage", {}))
+        _reconcile_worker_usage(model_id, usage)
+        final_session_id = terminal.get("session_id") or terminal.get("sessionId") or running_record.get("session_id")
+        if final_session_id:
+            running_record["session_id"] = final_session_id
+        effective_req_sid = terminal.get("requested_session_id") or running_record.get("requested_session_id") or requested_session_id
+        last_message_id = terminal.get("last_message_id")
+        session_continued = bool(
+            effective_req_sid
+            and final_session_id == effective_req_sid
+            and terminal.get("session_continued", True)
+        )
+        session_mismatch = bool(
+            terminal.get("session_mismatch")
+            or (effective_req_sid and final_session_id and final_session_id != effective_req_sid)
+        )
+        remote_error = terminal.get("error")
+        from scripts.translation_validator import TranslationValidationResult, validate_translation_chunk_v2
+        if patch_apply_failed:
+            validation = TranslationValidationResult(
+                is_valid=False,
+                reason_code="PATCH_APPLY_FAILED",
+                summary="局部修复补丁未能全部匹配原译文（事务回滚，已保留原有效译文）。",
+                blocking_errors=["PATCH_APPLY_FAILED: FIND block(s) did not match base draft"],
+            )
+        elif _contains_internal_placeholder_markers(translated_text):
+            placeholder_diag = output_path.with_name(f"{output_path.name}.placeholder_rejected.{attempt_input_sig[:12]}.txt")
+            _atomic_write_text(placeholder_diag, raw_worker_text)
+            validation = TranslationValidationResult(
+                is_valid=False,
+                reason_code="INTERNAL_PLACEHOLDER_CONTAMINATION",
+                summary="译文正文包含内部占位符或诊断标记，已拒绝写入正式译文。",
+                blocking_errors=["INTERNAL_PLACEHOLDER_CONTAMINATION: internal diagnostic placeholder found in translated_text"],
+            )
+        else:
+            validation = validate_translation_chunk_v2(
+                source_chunk, translated_text, protection_manifest=protection_manifest
+            )
+        if not _is_validation_valid(validation) and base_draft_for_patch:
+            # Ensure failed repair attempt never leaves corrupted draft on output_path
+            _atomic_write_text(output_path, base_draft_for_patch)
+        if _is_validation_valid(validation) and protection_manifest is not None and getattr(protection_manifest, "items", None):
+            from scripts.scientific_protection import restore_and_verify_placeholders
+            _restored_text, _ph_chk = restore_and_verify_placeholders(translated_text, protection_manifest)
+            if _ph_chk.ok and _restored_text != translated_text:
+                translated_text = _restored_text
                 _atomic_write_text(output_path, translated_text)
                 if isinstance(artifact_receipt, dict):
                     artifact_receipt = dict(artifact_receipt)
                     artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
-                    artifact_receipt["surgical_patches_applied"] = patches_applied
-        usage = terminal.get("usage_so_far", terminal.get("usage", {}))
-        _reconcile_worker_usage(model_id, usage)
-        remote_error = terminal.get("error")
-        validation = validate_translation_chunk(source_chunk, translated_text)
         usable = worker_artifact_is_usable(
             artifact_receipt,
-            content_valid=validation.is_valid,
+            content_valid=_is_validation_valid(validation),
             output_sha256=(_sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None),
             remote_job_state=state,
         )
@@ -1132,6 +2866,10 @@ def _execute_translation_attempt(
                     "model_id": model_id,
                     "job_id": job_id,
                     "session_id": running_record.get("session_id"),
+                    "requested_session_id": effective_req_sid,
+                    "session_continued": session_continued,
+                    "session_mismatch": session_mismatch,
+                    "last_message_id": last_message_id,
                     "attempt": attempt_index,
                     "attempt_kind": attempt_kind,
                     "repair_round": repair_round,
@@ -1157,7 +2895,10 @@ def _execute_translation_attempt(
             )
 
         # Isolate failed candidate output away from official cache and clean up staging artifacts.
-        output_path.unlink(missing_ok=True)
+        if base_draft_for_patch:
+            _atomic_write_text(output_path, base_draft_for_patch)
+        else:
+            output_path.unlink(missing_ok=True)
         for artifact_path in artifact_paths.values():
             artifact_path.unlink(missing_ok=True)
 
@@ -1178,6 +2919,10 @@ def _execute_translation_attempt(
             "model_id": model_id,
             "job_id": job_id,
             "session_id": running_record.get("session_id"),
+            "requested_session_id": effective_req_sid,
+            "session_continued": session_continued,
+            "session_mismatch": session_mismatch,
+            "last_message_id": last_message_id,
             "remote_state": state,
             "remote_error": remote_error,
             "error_info": error_info,
@@ -1230,6 +2975,173 @@ def _execute_translation_attempt(
         ) from exc
 
 
+_INCOMPLETE_STATES = frozenset({
+    "starting",
+    "running",
+    "queued",
+    "pending",
+    "unknown",
+    "outcome_unknown",
+    "artifact_ready_unconfirmed",
+    "start_outcome_unknown",
+})
+
+
+def _collect_historical_candidates_by_sha(
+    *,
+    output_dir: Path,
+    asset_name: str,
+    previous_records: list[dict] | None,
+    progress_records: list[dict],
+) -> dict[str, list[dict]]:
+    """Index verified historical chunk candidates by exact source SHA-256 (never fuzzy)."""
+    by_sha: dict[str, list[dict]] = {}
+    seen_keys: set[tuple[str, str]] = set()
+
+    def _add(entry: dict) -> None:
+        if not isinstance(entry, dict):
+            return
+        cid = str(entry.get("chunk_id") or "").strip()
+        in_sha = str(entry.get("input_sha256") or entry.get("input_signature") or "").strip()
+        out_sha = str(entry.get("output_sha256") or "").strip()
+        if not cid or not in_sha or not out_sha:
+            return
+        out_path_raw = str(entry.get("output_path") or "").strip()
+        out_path = Path(out_path_raw) if out_path_raw else (output_dir / f"{cid}.zh.md")
+        key = (cid, out_sha)
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        normalized = dict(entry)
+        normalized["chunk_id"] = cid
+        normalized["input_sha256"] = in_sha
+        normalized["output_sha256"] = out_sha
+        normalized["output_path"] = str(out_path)
+        by_sha.setdefault(in_sha, []).append(normalized)
+
+    for item in (previous_records or []):
+        _add(item)
+    for item in progress_records:
+        _add(item)
+    if output_dir.is_dir():
+        for wr_path in sorted(output_dir.glob("*.zh.md.worker_result.json")):
+            try:
+                wr = json.loads(wr_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(wr, dict):
+                continue
+            cid = wr_path.name[: -len(".zh.md.worker_result.json")]
+            if not cid.startswith(f"{asset_name}_"):
+                continue
+            wr_entry = {
+                "chunk_id": cid,
+                "asset_name": asset_name,
+                "input_sha256": wr.get("input_signature") or wr.get("input_sha256"),
+                "output_sha256": wr.get("output_sha256"),
+                "output_path": wr.get("output_path") or str(output_dir / f"{cid}.zh.md"),
+                "job_id": wr.get("job_id"),
+                "session_id": wr.get("session_id"),
+                "model_id": wr.get("model_id"),
+                "remote_job_state": wr.get("remote_job_state"),
+                "state": "complete" if wr.get("remote_job_state") == "completed" else wr.get("remote_job_state"),
+                "prompt_version": wr.get("prompt_version"),
+                "protected_chunk_sha256": wr.get("protected_chunk_sha256"),
+                "protection_manifest": wr.get("protection_manifest"),
+            }
+            _add(wr_entry)
+    return by_sha
+
+
+def _protection_items_compatible(cand_manifest: Any, current_manifest: Any) -> bool:
+    if cand_manifest is None:
+        return True
+    if not isinstance(cand_manifest, dict):
+        return False
+    cand_items = cand_manifest.get("items")
+    if not isinstance(cand_items, list):
+        return False
+    cur_items = [
+        (it.placeholder_id, it.original_text, it.entity_type, it.start_offset, it.content_sha256)
+        for it in getattr(current_manifest, "items", [])
+    ]
+    old_items = [
+        (
+            it.get("placeholder_id"),
+            it.get("original_text"),
+            it.get("entity_type"),
+            it.get("start_offset"),
+            it.get("content_sha256"),
+        )
+        for it in cand_items
+        if isinstance(it, dict)
+    ]
+    return old_items == cur_items
+
+
+def _find_reusable_historical_candidate(
+    *,
+    candidates: list[dict],
+    asset_name: str,
+    chunk_id: str,
+    source_chunk: str,
+    input_sha: str,
+    protected_chunk_sha: str,
+    protection_manifest: Any,
+    diagnostics_root: Path,
+    consumed_candidates: set[tuple[str, str]],
+) -> tuple[dict, str, Path] | None:
+    """Strictly verify all 10 invariants before reusing a historical candidate across chunk_ids."""
+    for cand in candidates:
+        cand_cid = str(cand.get("chunk_id") or "")
+        cand_asset = str(cand.get("asset_name") or "")
+        if cand_asset and cand_asset != asset_name:
+            continue
+        if not cand_cid.startswith(f"{asset_name}_"):
+            continue
+        cand_prompt = cand.get("prompt_version")
+        if cand_prompt is not None and cand_prompt != TRANSLATION_PROMPT_VERSION:
+            continue
+        cand_prot_sha = cand.get("protected_chunk_sha256")
+        if cand_prot_sha is not None and cand_prot_sha != protected_chunk_sha:
+            continue
+        if not _protection_items_compatible(cand.get("protection_manifest"), protection_manifest):
+            continue
+
+        cand_state = str(cand.get("state") or "").strip().lower()
+        cand_remote_state = str(cand.get("remote_job_state") or "").strip().lower()
+        if cand_state in _INCOMPLETE_STATES or cand_remote_state in _INCOMPLETE_STATES:
+            continue
+        if cand_remote_state != "completed" and cand_state not in {"complete", "completed"}:
+            continue
+        if not str(cand.get("job_id") or "").strip():
+            continue
+
+        cand_path = Path(str(cand.get("output_path") or ""))
+        if not cand_path.is_file():
+            continue
+        cand_out_sha = str(cand.get("output_sha256") or "")
+        consume_key = (str(cand_path.resolve()), cand_out_sha)
+        if consume_key in consumed_candidates:
+            continue
+
+        cand_text = cand_path.read_text(encoding="utf-8", errors="replace")
+        if _sha256_bytes(cand_text.encode("utf-8")) != cand_out_sha:
+            continue
+
+        diag_src = diagnostics_root / cand_cid / "source_chunk.txt"
+        if diag_src.is_file():
+            diag_src_text = diag_src.read_text(encoding="utf-8", errors="replace")
+            if diag_src_text != source_chunk or _sha256_bytes(diag_src_text.encode("utf-8")) != input_sha:
+                continue
+
+        if not _is_validation_valid(validate_translation_chunk(source_chunk, cand_text)):
+            continue
+
+        return cand, cand_text, cand_path
+    return None
+
+
 def _translate_text_asset(
     project_root: str,
     asset_name: str,
@@ -1242,7 +3154,21 @@ def _translate_text_asset(
     previous_records: list[dict] | None = None,
     forced_chunk_ids: set[str] | None = None,
     reviewer_feedback: dict[str, str] | None = None,
+    context_translation_enabled: bool = False,
+    translation_dir: Path | None = None,
+    paper_context: dict | None = None,
+    full_paper_source_text: str | None = None,
+    full_paper_source_sha: str | None = None,
+    extra_verified_texts: list[str] | None = None,
+    pdf_path: Path | None = None,
 ) -> tuple[str, list[dict]]:
+    if context_translation_enabled:
+        if translation_dir is None or not isinstance(paper_context, dict) or not paper_context.get("paper_meta"):
+            raise RuntimeError(
+                "[Context Translation Fail-Closed] Context-continuous translation is enabled, "
+                "but translation_dir or initialized paper_context is missing."
+            )
+
     chunks = _split_translation_chunks(source_text)
     if not chunks:
         return "", []
@@ -1270,31 +3196,344 @@ def _translate_text_asset(
         for item in progress_records
         if isinstance(item, dict) and item.get("chunk_id")
     })
+    historical_by_sha = _collect_historical_candidates_by_sha(
+        output_dir=output_dir,
+        asset_name=asset_name,
+        previous_records=previous_records,
+        progress_records=progress_records,
+    )
+    consumed_historical_candidates: set[tuple[str, str]] = set()
     new_records: list[dict] = []
     translated_parts: list[str] = []
     total_chunks = len(chunks)
     slot_scope = _sha256_bytes(str(output_dir.resolve()).encode("utf-8"))[:8]
-    max_repairs_per_chunk = max(3, len(model_candidates))
-    max_total_attempts_per_chunk = max(len(model_candidates) * 3, len(model_candidates) + max_repairs_per_chunk)
+    max_repairs_per_chunk = min(3, max(2, len(model_candidates)))
+    max_total_attempts_per_chunk = min(8, max(4, len(model_candidates) * 2))
+
+    _agent_policy_file = Path(project_root) / ".opencode" / "agents" / "wechat-translator.md"
+    agent_policy_sha256 = (
+        _sha256_bytes(_agent_policy_file.read_bytes()) if _agent_policy_file.is_file() else ""
+    )
+    authorized_model_ids = {
+        str(c.get("model_id"))
+        for c in model_candidates
+        if isinstance(c, dict) and c.get("model_id")
+    }
+    prefix_ctx: dict | None = None
+    active_session_chains: dict[str, dict] = {}
+    upstream_retranslated_chunk_ids: set[str] = set()
+    if context_translation_enabled and paper_context is not None:
+        first_input_sha = _sha256_bytes(chunks[0].encode("utf-8"))
+        first_chunk_id = f"{asset_name}_0001_{first_input_sha[:10]}"
+        first_old = previous.get(first_chunk_id) or {}
+        first_snap_raw = first_old.get("pre_context_snapshot")
+        first_snap_path = (
+            Path(str(first_snap_raw))
+            if first_snap_raw
+            else (snapshots_dir_path(translation_dir) / f"{first_chunk_id}.pre_context.json")
+        )
+        prefix_ctx = build_initial_prefix_context(
+            paper_context,
+            first_snap_path if first_snap_path.is_file() else None,
+            asset_name=asset_name,
+        )
+
+    from scripts.provenance_gate import (
+        PROVENANCE_GATE_VERSION,
+        build_paper_provenance_index,
+        is_provenance_gate_enabled,
+        run_provenance_gate,
+    )
+
+    provenance_gate_enabled = is_provenance_gate_enabled()
+    provenance_index = None
+    eff_pdf_path = pdf_path or (output_dir.parent.parent / "paper.pdf")
+    if provenance_gate_enabled:
+        _full_src = full_paper_source_text if full_paper_source_text is not None else source_text
+        _full_sha = full_paper_source_sha or _sha256_bytes(_full_src.encode("utf-8"))
+        provenance_index = build_paper_provenance_index(
+            _full_src,
+            source_sha256=_full_sha,
+            extra_verified_texts=extra_verified_texts,
+        )
+
+    def _run_chunk_provenance_gate(
+        cid: str,
+        src_chunk: str,
+        out_path: Path,
+        rec: dict,
+    ) -> None:
+        if not provenance_gate_enabled or provenance_index is None or not out_path.is_file():
+            return
+        cur_text = out_path.read_text(encoding="utf-8", errors="replace")
+        cur_sha = _sha256_bytes(cur_text.encode("utf-8"))
+        existing_pg = rec.get("provenance_gate")
+        if (
+            isinstance(existing_pg, dict)
+            and existing_pg.get("gate_version") == PROVENANCE_GATE_VERSION
+            and existing_pg.get("source_sha256") == provenance_index.source_sha256
+            and existing_pg.get("final_translation_sha256") == cur_sha
+        ):
+            return
+
+        _vision_cache: dict[str, Any] = {}
+
+        def _vision_reviewer(unit: Any) -> dict[str, Any]:
+            if not eff_pdf_path.is_file():
+                return {
+                    "decision": "UNVERIFIED",
+                    "unverified_reason": "PDF_MISSING",
+                    "evidence_source": "vision_model_reported",
+                    "page_numbers": [],
+                }
+            if "loaded" not in _vision_cache:
+                root = Path(project_root)
+                active_pol = root / "config" / "opencode_models_policy.json"
+                example_pol = root / "config" / "opencode_models_policy.example.json"
+                pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
+                cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
+
+                def _res_cat(k: str, fb: str) -> Path:
+                    v = Path(cat_cfg.get(k) or fb)
+                    return v if v.is_absolute() else root / v
+
+                snap = load_model_catalog(
+                    cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
+                    metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
+                    api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+                    timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
+                )
+                _vision_cache["loaded"] = (root, pol, snap.models or [])
+            root, pol, cat_models = _vision_cache["loaded"]
+            from scripts.pdf_vision_fallback import review_semantic_unit_via_pdf_vision
+
+            return review_semantic_unit_via_pdf_vision(
+                pdf_path=eff_pdf_path,
+                sub_id=f"{cid}_{unit.unit_id}",
+                source_chunk=src_chunk,
+                unit=unit,
+                out_dir=diagnostics_root / cid / "provenance_vision",
+                models=cat_models,
+                policy=pol,
+                project_root=root,
+            )
+
+        pg_res = run_provenance_gate(
+            source_chunk=src_chunk,
+            translated_text=cur_text,
+            paper_index=provenance_index,
+            vision_reviewer=_vision_reviewer,
+        )
+        # Strict content-modification authority: provenance gate NEVER mutates body text directly.
+        # Record candidate/warning evidence only so Reviewer adjudicates REPLACE or DELETE.
+        audit_dict = pg_res.to_audit_dict()
+        audit_dict["evidence_only"] = True
+        audit_dict["body_mutated_by_program"] = False
+        rec["provenance_gate"] = audit_dict
+        if pg_res.modified or pg_res.status == "PROVENANCE_UNVERIFIED":
+            rec["quality_status"] = "PASS_WITH_WARNING"
+            rec["needs_spot_check"] = True
+            print(
+                f"  [溯源证据收集] {cid} 存在待审核溯源异常 (未直接改写正文，交由 Reviewer 裁决): "
+                f"{pg_res.warnings[:3]}"
+            )
+
+    def _record_session_chain_step(
+        sid: str | None,
+        cid: str,
+        out_sha: str | None,
+        last_msg_id: str | None,
+        *,
+        continued: bool,
+        dirty: bool = False,
+    ) -> None:
+        clean_sid = str(sid or "").strip()
+        if not clean_sid:
+            return
+        cur = active_session_chains.get(clean_sid)
+        if not continued or cur is None:
+            entries: list[dict] = []
+        else:
+            entries = list(cur.get("entries") or [])
+        if dirty:
+            active_session_chains[clean_sid] = {
+                "entries": entries,
+                "dirty": True,
+                "last_message_id": (cur or {}).get("last_message_id"),
+                "last_output_sha256": (cur or {}).get("last_output_sha256"),
+                "last_chunk_id": (cur or {}).get("last_chunk_id"),
+                "chain_sha256": (cur or {}).get("chain_sha256"),
+            }
+            return
+        entries.append({
+            "chunk_id": cid,
+            "output_sha256": str(out_sha or ""),
+            "session_id": clean_sid,
+            "last_message_id": str(last_msg_id or ""),
+        })
+        active_session_chains[clean_sid] = {
+            "entries": entries,
+            "dirty": bool(cur.get("dirty")) if (continued and cur is not None) else False,
+            "last_message_id": str(last_msg_id or "") or None,
+            "last_output_sha256": str(out_sha or "") or None,
+            "last_chunk_id": cid,
+            "chain_sha256": compute_session_chain_sha256(entries, mode="continued_session"),
+        }
 
     for index, source_chunk in enumerate(chunks, 1):
         input_sha = _sha256_bytes(source_chunk.encode("utf-8"))
         chunk_id = f"{asset_name}_{index:04d}_{input_sha[:10]}"
+        import dataclasses
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        _contract_protected, _contract_manifest = protect_high_risk_identifiers(
+            source_chunk,
+            chunk_id=chunk_id,
+        )
+        _protected_chunk_sha = _sha256_bytes(_contract_protected.encode("utf-8"))
+        _contract_payload = json.dumps(
+            {
+                "schema": "translation-input-contract-v1",
+                "asset_name": asset_name,
+                "chunk_id": chunk_id,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "source_sha256": input_sha,
+                "protected_chunk_sha256": _protected_chunk_sha,
+                "protection_manifest": dataclasses.asdict(_contract_manifest),
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        input_contract_sha = _sha256_bytes(_contract_payload.encode("utf-8"))
         output_path = output_dir / f"{chunk_id}.zh.md"
         old = previous.get(chunk_id)
         force_this_chunk = bool(forced_chunk_ids and chunk_id in forced_chunk_ids)
+        pre_context_sha: str | None = None
+        sem_context_sha: str | None = None
+        snap_path: Path | None = None
 
         existing_valid_draft = ""
         if old and old.get("input_sha256") == input_sha and output_path.is_file():
             existing_text = output_path.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"⟦P\d+⟧", existing_text) and getattr(_contract_manifest, "items", None):
+                from scripts.scientific_protection import restore_and_verify_placeholders
+                _restored_existing, _ph_chk = restore_and_verify_placeholders(existing_text, _contract_manifest)
+                if _ph_chk.ok and not re.search(r"⟦P\d+⟧", _restored_existing):
+                    existing_text = _restored_existing
+                    _atomic_write_text(output_path, existing_text)
+                    old = dict(old)
+                    old["output_sha256"] = _sha256_bytes(existing_text.encode("utf-8"))
             output_sha = _sha256_bytes(existing_text.encode("utf-8"))
+            val_src_info = _resolve_chunk_validation_source(
+                source_chunk=source_chunk,
+                input_sha=input_sha,
+                old_record=old,
+                chunk_diag_dir=diagnostics_root / chunk_id,
+                chunk_id=chunk_id,
+            )
+            eff_validation_source = val_src_info["source_text"]
+            context_compatible = True
+            if reviewer_feedback is not None and not force_this_chunk and context_translation_enabled and paper_context is not None:
+                context_compatible, _ctx_reason = verify_unchanged_chunk_for_localized_repair(
+                    translation_dir=translation_dir,
+                    chunk_id=chunk_id,
+                    old_record=old,
+                    live_context=paper_context,
+                )
+            elif context_translation_enabled and paper_context is not None and prefix_ctx is not None:
+                context_compatible, _ctx_reason = verify_chunk_context_compatibility(
+                    translation_dir=translation_dir,
+                    chunk_id=chunk_id,
+                    source_chunk=source_chunk,
+                    old_record=old,
+                    live_context=paper_context,
+                    prefix_ctx=prefix_ctx,
+                    active_session_chains=active_session_chains,
+                    upstream_retranslated_chunk_ids=upstream_retranslated_chunk_ids,
+                    current_prompt_version=TRANSLATION_PROMPT_VERSION,
+                    current_agent_policy_sha256=agent_policy_sha256,
+                    authorized_model_ids=authorized_model_ids,
+                    current_input_contract_sha256=input_contract_sha,
+                )
+            _reuse_val = (
+                validate_translation_chunk(eff_validation_source, existing_text)
+                if val_src_info["usable"]
+                else None
+            )
             if (
-                old.get("output_sha256") == output_sha
-                and validate_translation_chunk(source_chunk, existing_text).is_valid
+                val_src_info["usable"]
+                and old.get("output_sha256") == output_sha
+                and not re.search(r"⟦P\d+⟧", existing_text)
+                and str(old.get("state") or "").strip().lower() not in _INCOMPLETE_STATES
+                and _reuse_val is not None
+                and _is_validation_valid(_reuse_val)
             ):
-                if not force_this_chunk:
-                    new_records.append(old)
+                if not force_this_chunk and context_compatible:
+                    reused_rec = dict(old)
+                    if val_src_info["provenance"] == "historical_equivalence_verified":
+                        reused_rec["validation_source_provenance"] = "historical_equivalence_verified"
+                    elif val_src_info["provenance"] == "legacy_rebuilt_and_reverified":
+                        reused_rec["validation_source_mode"] = val_src_info["mode"]
+                        reused_rec["validation_source_provenance"] = "legacy_rebuilt_and_reverified"
+                        reused_rec["validation_source_sha256"] = val_src_info["source_sha256"]
+                        reused_rec["validation_result_summary"] = {
+                            "is_valid": True,
+                            "reason_code": str(getattr(_reuse_val, "reason_code", "PASS")),
+                            "normalizer_version": NORMALIZER_VERSION,
+                            "validated_against_source_sha256": val_src_info["source_sha256"],
+                            "validated_output_sha256": output_sha,
+                        }
+                    consumed_historical_candidates.add((str(output_path.resolve()), output_sha))
+                    if provenance_gate_enabled:
+                        _run_chunk_provenance_gate(chunk_id, source_chunk, output_path, reused_rec)
+                        existing_text = output_path.read_text(encoding="utf-8", errors="replace")
+                        output_sha = reused_rec.get("output_sha256") or _sha256_bytes(existing_text.encode("utf-8"))
+                    new_records.append(reused_rec)
                     translated_parts.append(existing_text.strip())
+                    if context_translation_enabled and paper_context is not None and prefix_ctx is not None:
+                        sstate = paper_context.get("session_state") or {}
+                        reused_sid = old.get("session_id")
+                        reused_msg_id = old.get("last_verified_message_id") or old.get("last_message_id")
+                        contam = set(sstate.get("contaminated_sessions") or [])
+                        safe_sid = reused_sid if (reused_sid and reused_sid not in contam) else sstate.get("active_session_id")
+                        advance_prefix_context_in_memory(
+                            prefix_ctx,
+                            asset_name=asset_name,
+                            chunk_id=chunk_id,
+                            source_chunk=source_chunk,
+                            translated_chunk=existing_text,
+                        )
+                        _record_session_chain_step(
+                            reused_sid,
+                            chunk_id,
+                            output_sha,
+                            reused_msg_id,
+                            continued=bool(old.get("session_continued")),
+                        )
+                        already_in_history = any(
+                            isinstance(h, dict)
+                            and h.get("chunk_id") == chunk_id
+                            and h.get("status") == "verified"
+                            for h in (sstate.get("session_history") or [])
+                        )
+                        already_in_rolling = any(
+                            isinstance(r, str) and r.startswith(f"[{chunk_id}]")
+                            for r in (paper_context.get("rolling_summary") or [])
+                        )
+                        if not (already_in_history and already_in_rolling) or bool((reused_rec.get("provenance_gate") or {}).get("modified")):
+                            update_context_after_verified_chunk(
+                                translation_dir,
+                                paper_context,
+                                asset_name=asset_name,
+                                chunk_id=chunk_id,
+                                source_chunk=source_chunk,
+                                translated_chunk=existing_text,
+                                session_id=safe_sid,
+                                last_message_id=reused_msg_id,
+                                model_id=old.get("model_id"),
+                                job_id=old.get("job_id"),
+                            )
+                        elif safe_sid and sstate.get("active_session_id") != safe_sid:
+                            sstate["active_session_id"] = safe_sid
                     _atomic_write_json(
                         progress_path,
                         {
@@ -1308,31 +3547,145 @@ def _translate_text_asset(
                     continue
                 existing_valid_draft = existing_text
 
+        if context_translation_enabled and paper_context is not None and prefix_ctx is not None:
+            upstream_retranslated_chunk_ids.add(chunk_id)
+            if old and old.get("session_id"):
+                _record_session_chain_step(
+                    old.get("session_id"),
+                    chunk_id,
+                    old.get("output_sha256"),
+                    old.get("last_verified_message_id") or old.get("last_message_id"),
+                    continued=True,
+                    dirty=True,
+                )
+            try:
+                snap_path, pre_context_sha = save_pre_chunk_snapshot(translation_dir, chunk_id, prefix_ctx)
+                sem_context_sha = compute_semantic_context_sha256(prefix_ctx)
+            except Exception as ctx_exc:
+                raise RuntimeError(
+                    f"[Context Translation Fail-Closed] Failed persisting pre-context snapshot for {chunk_id}: {ctx_exc}"
+                ) from ctx_exc
+
+        if not force_this_chunk and not context_translation_enabled and input_sha in historical_by_sha:
+            reusable = _find_reusable_historical_candidate(
+                candidates=historical_by_sha[input_sha],
+                asset_name=asset_name,
+                chunk_id=chunk_id,
+                source_chunk=source_chunk,
+                input_sha=input_sha,
+                protected_chunk_sha=_protected_chunk_sha,
+                protection_manifest=_contract_manifest,
+                diagnostics_root=diagnostics_root,
+                consumed_candidates=consumed_historical_candidates,
+            )
+            if reusable is not None:
+                cand, cand_text, cand_path = reusable
+                cand_out_sha = str(cand.get("output_sha256") or "")
+                consumed_historical_candidates.add((str(cand_path.resolve()), cand_out_sha))
+                if cand_path.resolve() != output_path.resolve():
+                    _atomic_write_text(output_path, cand_text)
+                reused_record = {
+                    "chunk_id": chunk_id,
+                    "asset_name": asset_name,
+                    "state": "complete",
+                    "input_sha256": input_sha,
+                    "input_contract_sha256": input_contract_sha,
+                    "protected_chunk_sha256": _protected_chunk_sha,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "output_path": str(output_path),
+                    "output_sha256": cand_out_sha,
+                    "model_id": cand.get("model_id"),
+                    "reused": True,
+                    "reused_from": {
+                        "chunk_id": cand.get("chunk_id"),
+                        "job_id": cand.get("job_id"),
+                        "session_id": cand.get("session_id"),
+                        "model_id": cand.get("model_id"),
+                        "output_path": str(cand_path),
+                        "output_sha256": cand_out_sha,
+                        "input_sha256": cand.get("input_sha256"),
+                    },
+                    "recovery_count": 0,
+                    "repair_count": 0,
+                    "attempts_history": [],
+                }
+                if provenance_gate_enabled:
+                    _run_chunk_provenance_gate(chunk_id, source_chunk, output_path, reused_record)
+                    cand_text = output_path.read_text(encoding="utf-8", errors="replace")
+                new_records.append(reused_record)
+                translated_parts.append(cand_text.strip())
+                _atomic_write_json(
+                    progress_path,
+                    {
+                        "schema_version": 1,
+                        "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records,
+                    },
+                )
+                print(
+                    f"  [Translator] Safely reused historical candidate {cand.get('chunk_id')} -> {chunk_id} "
+                    f"({index}/{total_chunks}, job={cand.get('job_id')})"
+                )
+                continue
+
         active_resume = old if (
             not force_this_chunk
             and old and old.get("input_sha256") == input_sha
             and old.get("state") in {"starting", "running", "outcome_unknown", "artifact_ready_unconfirmed"}
         ) else None
-        if active_resume and not active_resume.get("job_id"):
-            raise RuntimeError(
-                f"Translation chunk {chunk_id} has an interrupted worker-start intent without a job_id. "
-                "Reconcile the saved local OpenCode CLI job record before dispatching another task."
+        if active_resume:
+            _chunk_diag_dir = diagnostics_root / chunk_id
+            _decision = reconcile_chunk_intent(
+                record=active_resume,
+                project_root=project_root,
+                worker_slot=f"{asset_name}:{chunk_id}",
+                diagnostics_dir=_chunk_diag_dir,
+                client=core.CLIENT,
             )
+            if _decision.action == ACTION_BLOCK_UNKNOWN:
+                raise RuntimeError(
+                    f"Translation chunk {chunk_id} has an unresolved worker-start intent "
+                    f"({_decision.reason}: {_decision.evidence}). "
+                    "Reconcile the saved local OpenCode CLI job record before dispatching another task."
+                )
+            elif _decision.action == ACTION_RETRY_NEW_ATTEMPT:
+                print(
+                    f"  [Translator] Reconciled {chunk_id} -> retry new attempt "
+                    f"(reason={_decision.reason}, evidence={_decision.evidence})"
+                )
+                active_resume = None
+            elif _decision.action == ACTION_RESUME_JOB and _decision.job_id and not active_resume.get("job_id"):
+                print(
+                    f"  [Translator] Reconciled {chunk_id} -> resume job {_decision.job_id} "
+                    f"(reason={_decision.reason})"
+                )
+                active_resume = {
+                    **active_resume,
+                    "job_id": _decision.job_id,
+                    "submission_stage": STAGE_SUBMITTED,
+                }
         if active_resume and active_resume.get("model_id") not in {x.get("model_id") for x in model_candidates}:
             raise RuntimeError(
                 f"Translation chunk {chunk_id} has an in-flight job on a model no longer in the authorized route."
             )
 
-        chunk_deadline = time.monotonic() + max(timeout_seconds, 600)
+        chunk_deadline = time.monotonic() + max(timeout_seconds, 450) * max(1, min(len(model_candidates), 4))
         attempt_history: list[dict] = list((old or {}).get("attempts_history", []) if old and old.get("input_sha256") == input_sha else [])
         prior_failed_models = {
             item.get("model_id"): item
             for item in attempt_history
-            if isinstance(item, dict) and item.get("attempt_kind") == "initial"
+            if isinstance(item, dict)
+            and item.get("attempt_kind") == "initial"
+            and item.get("input_contract_sha256") == input_contract_sha
         }
+        REPAIR_PROMPT_VERSION = "2026-11-19-nonregression-repair"
         repair_count = sum(
             1 for item in attempt_history
-            if isinstance(item, dict) and item.get("attempt_kind") == "repair"
+            if isinstance(item, dict)
+            and item.get("attempt_kind") == "repair"
+            and item.get("input_contract_sha256") == input_contract_sha
+            and item.get("repair_prompt_version") == REPAIR_PROMPT_VERSION
         )
         total_attempts = 0
         def _try_recover_from_diagnostics(
@@ -1376,8 +3729,13 @@ def _translate_text_asset(
                 text = cand_path.read_text(encoding="utf-8", errors="replace").strip()
                 if not text:
                     continue
+                if _contract_manifest.items:
+                    from scripts.scientific_protection import restore_and_verify_placeholders
+                    restored_text, ph_chk = restore_and_verify_placeholders(text, _contract_manifest)
+                    if ph_chk.ok:
+                        text = restored_text.strip()
                 recheck = validate_translation_chunk(source_chunk, text)
-                if not recheck.is_valid:
+                if not _is_validation_valid(recheck):
                     continue
                 _atomic_write_text(output_path, text + "\n")
                 out_sha = _sha256_bytes((text + "\n").encode("utf-8"))
@@ -1405,7 +3763,7 @@ def _translate_text_asset(
 
 
         success_record = None
-        if active_resume is None and not force_this_chunk:
+        if active_resume is None and not force_this_chunk and not context_translation_enabled:
             success_record = _try_recover_from_diagnostics(
                 diagnostics_root=diagnostics_root,
                 chunk_id=chunk_id,
@@ -1450,7 +3808,7 @@ def _translate_text_asset(
                 if active_resume and not resuming_job:
                     continue
 
-                if not resuming_job and pass_num == 1:
+                if not resuming_job:
                     blocked, rem_s, block_reason = _is_model_temporarily_unavailable(model_id)
                     if blocked and rem_s > 65.0 and any(
                         not _is_model_temporarily_unavailable(c["model_id"])[0]
@@ -1462,8 +3820,20 @@ def _translate_text_asset(
                         )
                         continue
 
-                # If Reviewer flagged an already-valid draft, go directly to surgical repair on the primary healthy model.
-                if force_this_chunk and best_candidate_draft and best_validation is not None and repair_count < max_repairs_per_chunk:
+                # If Reviewer flagged an already-valid draft, go directly to surgical repair on the primary healthy model;
+                # never fall back to full-block initial retranslation if localized repair budget is exhausted.
+                if force_this_chunk and best_candidate_draft and best_validation is not None:
+                    if repair_count >= max_repairs_per_chunk:
+                        break
+                    outcome = None
+                elif (
+                    pass_num > 1
+                    and model_id in prior_failed_models
+                    and best_candidate_draft
+                    and best_validation is not None
+                    and not best_validation.is_valid
+                    and repair_count < max_repairs_per_chunk
+                ):
                     outcome = None
                 else:
                     prev_failed = prior_failed_models.get(model_id) if (pass_num == 1 and not resuming_job and not force_this_chunk) else None
@@ -1478,11 +3848,17 @@ def _translate_text_asset(
                     if skip_blind_initial:
                         saved_draft_path = Path(str(prev_failed["candidate_draft_path"]))
                         saved_draft = saved_draft_path.read_text(encoding="utf-8", errors="replace")
-                        recheck = validate_translation_chunk(source_chunk, saved_draft)
-                        if not recheck.is_valid and not best_candidate_draft:
-                            best_candidate_draft = saved_draft
+                        saved_for_check = saved_draft
+                        if _contract_manifest.items:
+                            from scripts.scientific_protection import restore_and_verify_placeholders
+                            _restored_saved, _ph_chk = restore_and_verify_placeholders(saved_draft, _contract_manifest)
+                            if _ph_chk.ok:
+                                saved_for_check = _restored_saved
+                        recheck = validate_translation_chunk(source_chunk, saved_for_check)
+                        if not _is_validation_valid(recheck) and not best_candidate_draft:
+                            best_candidate_draft = saved_for_check
                             best_validation = recheck
-                            last_validation_hint = recheck.format_repair_instructions()
+                            last_validation_hint = recheck.format_repair_instructions() if recheck is not None else ""
                         # Phase 1: skip already-attempted initial model; do not run repair until all authorized models have initial attempts.
                         continue
                     else:
@@ -1506,13 +3882,86 @@ def _translate_text_asset(
                             role="translator", model_id=model_id,
                             input_signature=attempt_sig, final_path=output_path,
                         )
+                        from scripts.scientific_protection import protect_high_risk_identifiers
+                        _canon_doi = None
+                        _bundle_p = output_path.parent.parent.parent / "full_paper_bundle.json"
+                        if _bundle_p.exists():
+                            try:
+                                _canon_doi = (json.loads(_bundle_p.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+                            except Exception:
+                                _canon_doi = None
+                        _protected_chunk, _protection_manifest = protect_high_risk_identifiers(
+                            source_chunk, chunk_id=chunk_id, attempt_id=attempt_sig, canonical_doi=_canon_doi
+                        )
+                        attempt_session_id = None
+                        ctx_brief = ""
+                        pre_call_chain_info: dict = {}
+                        if context_translation_enabled and paper_context is not None:
+                            ctx_base = prefix_ctx if prefix_ctx is not None else paper_context
+                            if resuming_job:
+                                attempt_session_id = active_resume.get("requested_session_id") or active_resume.get("session_id")
+                            else:
+                                sstate = paper_context.get("session_state") or {}
+                                cand_sid = sstate.get("active_session_id")
+                                contam = set(sstate.get("contaminated_sessions") or [])
+                                cand_chain = active_session_chains.get(str(cand_sid)) if cand_sid else None
+                                if (
+                                    cand_sid
+                                    and cand_sid not in contam
+                                    and not force_this_chunk
+                                    and not (cand_chain and cand_chain.get("dirty"))
+                                ):
+                                    attempt_session_id = str(cand_sid)
+                            ctx_src = ctx_base if attempt_session_id else (
+                                load_pre_chunk_snapshot(snap_path) if snap_path is not None else ctx_base
+                            )
+                            ctx_brief = _require_context_brief(
+                                ctx_src,
+                                translation_dir=translation_dir,
+                                context_translation_enabled=True,
+                                model_context_tokens=candidate.get("context_tokens") or candidate.get("context_length"),
+                                is_session_continuation=bool(attempt_session_id),
+                                asset_name=asset_name,
+                            )
+                            _pre_chain = active_session_chains.get(str(attempt_session_id)) if attempt_session_id else None
+                            _chain_mode = "continued_session" if (attempt_session_id and _pre_chain and not _pre_chain.get("dirty")) else "isolated_new_session"
+                            pre_call_chain_info = {
+                                "session_chain_mode": _chain_mode,
+                                "parent_session_id": str(attempt_session_id) if _chain_mode == "continued_session" else None,
+                                "parent_message_id": (_pre_chain or {}).get("last_message_id") if _chain_mode == "continued_session" else None,
+                                "parent_chunk_id": (_pre_chain or {}).get("last_chunk_id") if _chain_mode == "continued_session" else None,
+                                "parent_chunk_output_sha256": (_pre_chain or {}).get("last_output_sha256") if _chain_mode == "continued_session" else None,
+                                "session_chain_sha256": (
+                                    (_pre_chain or {}).get("chain_sha256")
+                                    if _chain_mode == "continued_session"
+                                    else compute_session_chain_sha256(None, mode="isolated_new_session")
+                                ),
+                            }
                         prompt = _build_initial_translation_prompt(
                             asset_name=asset_name,
                             chunk_id=chunk_id,
                             output_path=output_path,
                             artifact_instruction=artifact_instruction,
-                            source_chunk=source_chunk,
+                            source_chunk=_protected_chunk,
                             prior_diagnostic_hint=last_validation_hint,
+                            context_brief=ctx_brief,
+                        )
+                        _req_fp = compute_translation_request_fingerprint(
+                            asset_name=asset_name,
+                            chunk_id=chunk_id,
+                            prompt_version=TRANSLATION_PROMPT_VERSION,
+                            role="translator",
+                            agent_policy_sha256=agent_policy_sha256,
+                            model_id=model_id,
+                            input_contract_sha256=input_contract_sha,
+                            pre_context_sha256=pre_context_sha,
+                            session_chain_sha256=pre_call_chain_info.get("session_chain_sha256"),
+                            context_brief_sha256=_sha256_bytes(ctx_brief.encode("utf-8")),
+                            key_params={
+                                "context_mode": "context_continuous" if context_translation_enabled else "legacy_isolated",
+                                "is_session_continuation": bool(attempt_session_id),
+                                "model_context_tokens": candidate.get("context_tokens") or candidate.get("context_length"),
+                            },
                         )
                         print(
                             f"  [翻译进度] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
@@ -1538,11 +3987,18 @@ def _translate_text_asset(
                             allow_over_limit=allow_over_limit,
                             timeout_seconds=min(timeout_seconds, remaining_budget),
                             active_resume=active_resume if resuming_job else None,
+                            protection_manifest=_protection_manifest,
+                            session_id=attempt_session_id,
                         )
                         if resuming_job:
                             active_resume = None
                         if outcome["valid"]:
                             success_record = dict(outcome["record"])
+                            success_record.update(pre_call_chain_info)
+                            success_record["input_contract_sha256"] = input_contract_sha
+                            success_record["agent_policy_sha256"] = agent_policy_sha256
+                            success_record["request_fingerprint"] = _req_fp
+                            success_record["actual_prompt_sha256"] = _sha256_bytes(prompt.encode("utf-8"))
                             success_record["recovery_count"] = len(attempt_history)
                             success_record["repair_count"] = repair_count
                             success_record["attempts_history"] = attempt_history
@@ -1554,23 +4010,76 @@ def _translate_text_asset(
 
                         validation = outcome["validation"]
                         candidate_text = outcome["candidate_text"]
+                        if outcome.get("remote_state") == "completed" and candidate_text:
+                            repaired_text, det_repairs = _attempt_deterministic_local_repair(
+                                source_chunk, candidate_text, validation, _protection_manifest
+                            )
+                            if det_repairs:
+                                recheck_det = validate_translation_chunk(source_chunk, repaired_text)
+                                candidate_text = repaired_text
+                                validation = recheck_det
+                                if _is_validation_valid(recheck_det):
+                                    output_path.parent.mkdir(parents=True, exist_ok=True)
+                                    output_path.write_text(repaired_text, encoding="utf-8")
+                                    rec = dict(outcome.get("record") or {})
+                                    rec.update(pre_call_chain_info)
+                                    rec["input_contract_sha256"] = input_contract_sha
+                                    rec["agent_policy_sha256"] = agent_policy_sha256
+                                    rec["request_fingerprint"] = _req_fp
+                                    rec["actual_prompt_sha256"] = _sha256_bytes(prompt.encode("utf-8"))
+                                    rec["deterministic_repairs"] = det_repairs
+                                    rec["output_sha256"] = _sha256_file(output_path)
+                                    rec["recovery_count"] = len(attempt_history)
+                                    rec["repair_count"] = repair_count
+                                    rec["attempts_history"] = attempt_history
+                                    success_record = rec
+                                    print(
+                                        f"  [确定性局部修复成功] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
+                                        f"模型={model_id} | 修复={det_repairs}"
+                                    )
+                                    break
+                        quality_status = getattr(
+                            validation,
+                            "quality_status",
+                            "PASS" if _is_validation_valid(validation) else "TRANSLATION_ERROR",
+                        )
+                        if (
+                            context_translation_enabled
+                            and paper_context is not None
+                            and (outcome.get("job_id") or outcome.get("session_id"))
+                        ):
+                            failed_sid = outcome.get("session_id") or attempt_session_id
+                            if failed_sid:
+                                mark_session_contaminated(
+                                    translation_dir,
+                                    paper_context,
+                                    session_id=str(failed_sid),
+                                    job_id=outcome.get("job_id"),
+                                    model_id=model_id,
+                                    chunk_id=chunk_id,
+                                    reason=str(outcome.get("remote_error") or _validation_reason_code(validation) or "failed_attempt"),
+                                )
                         err_info = outcome.get("error_info") or _classify_worker_error(
-                            outcome.get("remote_state"), outcome.get("remote_error"), validation.reason_code
+                            outcome.get("remote_state"), outcome.get("remote_error"), _validation_reason_code(validation)
                         )
                         if pass_num == 1 and err_info.get("retryable_same_model"):
                             transient_retry_pool.append(candidate)
-                        next_action = (
-                            "targeted_repair"
-                            if (
-                                pass_num > 1
-                                and len(candidate_text.strip()) >= 80
-                                and outcome.get("remote_state") == "completed"
-                                and repair_count < max_repairs_per_chunk
-                                and total_attempts < max_total_attempts_per_chunk
-                                and time.monotonic() < chunk_deadline
-                            )
-                            else "escalate_next_model"
+                        recovery_decision = _decide_translation_recovery_action(
+                            validation=validation,
+                            candidate_text=candidate_text,
+                            remote_state=outcome.get("remote_state"),
                         )
+                        if recovery_decision == "NEEDS_REVIEW":
+                            next_action = "hold_for_review"
+                        elif (
+                            recovery_decision == "TARGETED_PATCH_REPAIR"
+                            and repair_count < max_repairs_per_chunk
+                            and total_attempts < max_total_attempts_per_chunk
+                            and time.monotonic() < chunk_deadline
+                        ):
+                            next_action = "targeted_repair"
+                        else:
+                            next_action = "escalate_next_model"
                         diag_report = _save_failed_translation_diagnostic(
                             diagnostics_root=diagnostics_root,
                             chunk_id=chunk_id,
@@ -1591,6 +4100,7 @@ def _translate_text_asset(
                         attempt_entry = {
                             "attempt_seq": len(attempt_history) + 1,
                             "attempt_kind": "initial",
+                            "input_contract_sha256": input_contract_sha,
                             "model_id": model_id,
                             "job_id": outcome.get("job_id"),
                             "session_id": outcome.get("session_id"),
@@ -1598,8 +4108,8 @@ def _translate_text_asset(
                             "remote_error": outcome.get("remote_error"),
                             "error_category": err_info.get("category"),
                             "output_exists": bool(candidate_text.strip()),
-                            "reason_code": validation.reason_code,
-                            "summary": validation.summary,
+                            "reason_code": _validation_reason_code(validation),
+                            "summary": _validation_summary(validation),
                             "usage": outcome.get("usage", {}),
                             "diagnostic_report": str(diag_report),
                             "candidate_draft_path": (
@@ -1611,17 +4121,19 @@ def _translate_text_asset(
                         attempt_history.append(attempt_entry)
                         print(
                             f"  [翻译诊断] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
-                            f"模型={model_id} | 类别={err_info.get('category')} | 原因={validation.reason_code} | 详情={outcome.get('remote_error') or validation.summary}"
+                            f"模型={model_id} | 类别={err_info.get('category')} | 原因={_validation_reason_code(validation)} | 详情={outcome.get('remote_error') or _validation_summary(validation)}"
                         )
                         if candidate_text.strip():
                             best_candidate_draft = candidate_text
                             best_validation = validation
-                            last_validation_hint = validation.format_repair_instructions()
+                            last_validation_hint = validation.format_repair_instructions() if validation is not None else ""
+                        if err_info.get("category") == "AGENT_POLICY_MISMATCH":
+                            break
 
                 # Bounded targeted repair if we have a substantive candidate draft that failed validation or Reviewer audit.
-                # In Phase 1 (pass_num == 1, non-forced), defer repair until all authorized models have had their initial attempt.
+                # Enter immediately when differentiated recovery selects targeted_repair (including pass_num == 1).
                 if (
-                    (pass_num > 1 or force_this_chunk)
+                    (pass_num > 1 or force_this_chunk or next_action == "targeted_repair")
                     and best_candidate_draft
                     and best_validation is not None
                     and not best_validation.is_valid
@@ -1640,19 +4152,41 @@ def _translate_text_asset(
                         role="translator", model_id=model_id,
                         input_signature=repair_sig, final_path=output_path,
                     )
+                    from scripts.scientific_protection import protect_high_risk_identifiers
+                    _r_bundle_p = output_path.parent.parent.parent / "full_paper_bundle.json"
+                    _r_canon_doi = _resolve_canonical_doi(_r_bundle_p, paper_context=paper_context)
+                    _r_ctx_brief = _require_context_brief(
+                        paper_context,
+                        translation_dir=translation_dir,
+                        context_translation_enabled=context_translation_enabled,
+                        asset_name=asset_name,
+                    )
+                    _r_protected_chunk, _r_protection_manifest = protect_high_risk_identifiers(
+                        source_chunk, chunk_id=chunk_id, attempt_id=repair_sig, canonical_doi=_r_canon_doi
+                    )
+                    _repair_candidate_draft = best_candidate_draft
+                    for _p_item in _r_protection_manifest.items:
+                        if _p_item.original_text and _p_item.original_text in _repair_candidate_draft:
+                            if _p_item.placeholder_id in _repair_candidate_draft:
+                                _repair_candidate_draft = _repair_candidate_draft.replace(_p_item.original_text, "")
+                            else:
+                                _repair_candidate_draft = _repair_candidate_draft.replace(
+                                    _p_item.original_text, _p_item.placeholder_id
+                                )
                     repair_prompt = _build_repair_translation_prompt(
                         asset_name=asset_name,
                         chunk_id=chunk_id,
                         output_path=output_path,
                         artifact_instruction=repair_instruction,
-                        source_chunk=source_chunk,
-                        candidate_draft=best_candidate_draft,
+                        source_chunk=_r_protected_chunk,
+                        candidate_draft=_repair_candidate_draft,
                         validation=best_validation,
                         repair_round=repair_count,
+                        context_brief=_r_ctx_brief,
                     )
                     print(
                         f"  [自动恢复] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
-                        f"模型={model_id} | 第 {repair_count} 次针对性修正 ({best_validation.reason_code})"
+                        f"模型={model_id} | 第 {repair_count} 次针对性修正 ({_validation_reason_code(best_validation)})"
                     )
                     remaining_budget = max(30, int(chunk_deadline - time.monotonic()))
                     repair_outcome = _execute_translation_attempt(
@@ -1676,6 +4210,7 @@ def _translate_text_asset(
                         timeout_seconds=min(timeout_seconds, remaining_budget),
                         active_resume=None,
                         base_draft_for_patch=best_candidate_draft,
+                        protection_manifest=_r_protection_manifest,
                     )
                     if repair_outcome["valid"]:
                         success_record = dict(repair_outcome["record"])
@@ -1690,14 +4225,14 @@ def _translate_text_asset(
 
                     r_val = repair_outcome["validation"]
                     if (
-                        r_val.reason_code == best_validation.reason_code
+                        _validation_reason_code(r_val) == _validation_reason_code(best_validation)
                         and r_val.missing_numbers == best_validation.missing_numbers
                         and r_val.extra_numbers == best_validation.extra_numbers
                     ):
                         break
                     r_text = repair_outcome["candidate_text"]
                     r_err = repair_outcome.get("error_info") or _classify_worker_error(
-                        repair_outcome.get("remote_state"), repair_outcome.get("remote_error"), r_val.reason_code
+                        repair_outcome.get("remote_state"), repair_outcome.get("remote_error"), _validation_reason_code(r_val)
                     )
                     if pass_num == 1 and r_err.get("retryable_same_model") and candidate not in transient_retry_pool:
                         transient_retry_pool.append(candidate)
@@ -1721,6 +4256,8 @@ def _translate_text_asset(
                     attempt_history.append({
                         "attempt_seq": len(attempt_history) + 1,
                         "attempt_kind": "repair",
+                        "repair_prompt_version": REPAIR_PROMPT_VERSION,
+                        "input_contract_sha256": input_contract_sha,
                         "repair_round": repair_count,
                         "model_id": model_id,
                         "job_id": repair_outcome.get("job_id"),
@@ -1729,8 +4266,8 @@ def _translate_text_asset(
                         "remote_error": repair_outcome.get("remote_error"),
                         "error_category": r_err.get("category"),
                         "output_exists": bool(r_text.strip()),
-                        "reason_code": r_val.reason_code,
-                        "summary": r_val.summary,
+                        "reason_code": _validation_reason_code(r_val),
+                        "summary": _validation_summary(r_val),
                         "usage": repair_outcome.get("usage", {}),
                         "diagnostic_report": str(r_diag),
                         "candidate_draft_path": (
@@ -1740,18 +4277,63 @@ def _translate_text_asset(
                         "next_action": "escalate_next_model",
                     })
                     if r_text.strip():
-                        best_candidate_draft = r_text
-                        best_validation = r_val
-                        last_validation_hint = r_val.format_repair_instructions()
+                        _new_score = (
+                            1 if getattr(r_val, "doi_mismatches", None) else 0,
+                            sum(getattr(r_val, "missing_numbers", {}).values()) + sum(getattr(r_val, "extra_numbers", {}).values()),
+                        ) if r_val is not None else (1, 999999)
+                        _cur_score = (
+                            1 if getattr(best_validation, "doi_mismatches", None) else 0,
+                            sum(getattr(best_validation, "missing_numbers", {}).values()) + sum(getattr(best_validation, "extra_numbers", {}).values()),
+                        ) if best_validation is not None else (1, 999999)
+                        if _new_score <= _cur_score:
+                            best_candidate_draft = r_text
+                            best_validation = r_val
+                            last_validation_hint = r_val.format_repair_instructions() if r_val is not None else ""
 
-        _run_candidate_pass(ordered_candidates, pass_num=1)
+        if (
+            force_this_chunk
+            and old
+            and old.get("input_sha256") == input_sha
+            and old.get("recovery_mode") == "fine_grained_subchunk"
+            and active_resume is None
+        ):
+            success_record = _recover_chunk_fine_grained(
+                project_root=project_root,
+                asset_name=asset_name,
+                chunk_id=chunk_id,
+                source_chunk=source_chunk,
+                input_sha=input_sha,
+                output_path=output_path,
+                diagnostics_root=diagnostics_root,
+                ordered_candidates=ordered_candidates,
+                slot_scope=slot_scope,
+                catalog_source=catalog_source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=timeout_seconds,
+                attempt_history=attempt_history,
+                repair_count=repair_count,
+                paper_context=paper_context,
+                context_translation_enabled=context_translation_enabled,
+                translation_dir=translation_dir,
+            )
 
-        # Phase 2: Bounded repair only after all authorized models have completed initial exploration
+        if success_record is None:
+            _run_candidate_pass(ordered_candidates, pass_num=1)
+
+        # Phase 2: Bounded repair only if fewer than 2 distinct models produced a content-failing draft in pass 1;
+        # otherwise escalate straight to fine-grained subchunk recovery instead of repeating full-chunk failures.
+        _content_failed_models = {
+            str(item.get("model_id") or "")
+            for item in attempt_history
+            if item.get("remote_state") == "completed" and item.get("model_id")
+        }
         if (
             success_record is None
             and best_candidate_draft
             and best_validation is not None
             and not best_validation.is_valid
+            and getattr(best_validation, "quality_status", "TRANSLATION_ERROR") != "SOURCE_UNCERTAIN"
+            and len(_content_failed_models) < 2
             and repair_count < max_repairs_per_chunk
             and total_attempts < max_total_attempts_per_chunk
             and time.monotonic() < chunk_deadline
@@ -1776,6 +4358,27 @@ def _translate_text_asset(
                 )
                 time.sleep(sleep_s)
             _run_candidate_pass(transient_retry_pool, pass_num=2)
+
+        if success_record is None:
+            success_record = _recover_chunk_fine_grained(
+                project_root=project_root,
+                asset_name=asset_name,
+                chunk_id=chunk_id,
+                source_chunk=source_chunk,
+                input_sha=input_sha,
+                output_path=output_path,
+                diagnostics_root=diagnostics_root,
+                ordered_candidates=ordered_candidates,
+                slot_scope=slot_scope,
+                catalog_source=catalog_source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=timeout_seconds,
+                attempt_history=attempt_history,
+                repair_count=repair_count,
+                paper_context=paper_context,
+                context_translation_enabled=context_translation_enabled,
+                translation_dir=translation_dir,
+            )
 
         if success_record is None:
             chunk_diag_dir = diagnostics_root / chunk_id
@@ -1819,6 +4422,81 @@ def _translate_text_asset(
                 f"Translation chunk {chunk_id} failed {scope_label} "
                 f"(recovery_attempts={len(attempt_history)}, repairs_attempted={repair_count}, diagnostics={chunk_diag_dir}): {attempt_summaries}"
             )
+        if provenance_gate_enabled:
+            _run_chunk_provenance_gate(chunk_id, source_chunk, output_path, success_record)
+        if context_translation_enabled and paper_context is not None:
+            from scripts.translation_context import CONTEXT_SCHEMA_VERSION
+            _verified_zh_text = output_path.read_text(encoding="utf-8", errors="replace")
+            _verified_out_sha = success_record.get("output_sha256") or _sha256_bytes(_verified_zh_text.encode("utf-8"))
+            _verified_msg_id = success_record.get("last_verified_message_id") or success_record.get("last_message_id")
+            if not success_record.get("session_continued"):
+                success_record["session_chain_mode"] = "isolated_new_session"
+                success_record["parent_session_id"] = None
+                success_record["parent_message_id"] = None
+                success_record["parent_chunk_id"] = None
+                success_record["parent_chunk_output_sha256"] = None
+                success_record["session_chain_sha256"] = compute_session_chain_sha256(
+                    None, mode="isolated_new_session"
+                )
+            elif not success_record.get("session_chain_sha256"):
+                success_record["session_chain_mode"] = "continued_session"
+                success_record["session_chain_sha256"] = compute_session_chain_sha256(
+                    None, mode="isolated_new_session"
+                )
+            if not success_record.get("request_fingerprint"):
+                success_record["input_contract_sha256"] = input_contract_sha
+                success_record["agent_policy_sha256"] = agent_policy_sha256
+                success_record["request_fingerprint"] = compute_translation_request_fingerprint(
+                    asset_name=asset_name,
+                    chunk_id=chunk_id,
+                    prompt_version=TRANSLATION_PROMPT_VERSION,
+                    role="translator",
+                    agent_policy_sha256=agent_policy_sha256,
+                    model_id=success_record.get("model_id"),
+                    input_contract_sha256=input_contract_sha,
+                    pre_context_sha256=pre_context_sha,
+                    session_chain_sha256=success_record.get("session_chain_sha256"),
+                    key_params={"context_mode": "context_continuous", "recovery_mode": success_record.get("recovery_mode")},
+                )
+            success_record.update({
+                "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "context_mode": "context_continuous",
+                "context_schema_version": CONTEXT_SCHEMA_VERSION,
+                "context_version": int((prefix_ctx or paper_context).get("context_version") or 1),
+                "pre_context_sha256": pre_context_sha,
+                "semantic_context_sha256": sem_context_sha,
+                "pre_context_snapshot": str(snap_path) if snap_path else None,
+                "last_verified_message_id": _verified_msg_id,
+                "validation_status": "PASS",
+            })
+            if prefix_ctx is not None:
+                advance_prefix_context_in_memory(
+                    prefix_ctx,
+                    asset_name=asset_name,
+                    chunk_id=chunk_id,
+                    source_chunk=source_chunk,
+                    translated_chunk=_verified_zh_text,
+                )
+                _record_session_chain_step(
+                    success_record.get("session_id"),
+                    chunk_id,
+                    _verified_out_sha,
+                    _verified_msg_id,
+                    continued=bool(success_record.get("session_continued")),
+                )
+            update_context_after_verified_chunk(
+                translation_dir,
+                paper_context,
+                asset_name=asset_name,
+                chunk_id=chunk_id,
+                source_chunk=source_chunk,
+                translated_chunk=_verified_zh_text,
+                session_id=success_record.get("session_id"),
+                last_message_id=_verified_msg_id,
+                model_id=success_record.get("model_id"),
+                job_id=success_record.get("job_id"),
+            )
         new_records.append(success_record)
         translated_parts.append(output_path.read_text(encoding="utf-8").strip())
         _atomic_write_json(
@@ -1831,6 +4509,16 @@ def _translate_text_asset(
             },
         )
 
+    article_gate = evaluate_article_quality_gate(new_records)
+    print(
+        f"  [文章质量门禁] {asset_name} | allow_draft={article_gate['allow_draft']} | "
+        f"uncertain={article_gate['uncertain_body_chunks']}/{article_gate['nonempty_body_chunks']} "
+        f"({article_gate['uncertain_ratio']:.1%}) | needs_spot_check={article_gate['needs_spot_check']}"
+    )
+    if not article_gate["allow_draft"]:
+        raise RuntimeError(
+            f"Article quality gate blocked {asset_name}: {article_gate['blocking_reasons']}"
+        )
     return "\n\n".join(part for part in translated_parts if part).strip() + "\n", new_records
 
 
@@ -1842,6 +4530,7 @@ def run_full_translation_worker(
     catalog_source: str,
     allow_over_limit: bool = False,
     timeout_seconds: int = 600,
+    context_translation_enabled: bool = False,
 ) -> dict:
     """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
     if not HAS_OPENCODE:
@@ -1867,10 +4556,13 @@ def run_full_translation_worker(
         key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))),
     )
     caption_source_parts = []
+    resolved_caption_texts: list[str] = []
     for figure in figures:
         figure_id = int(figure.get("fig_id", figure.get("fig_num", 0)))
         allowed = figure.get("subpanels_detected", [])
         caption = _resolve_figure_caption(figure, source_text)
+        if caption and caption.strip():
+            resolved_caption_texts.append(caption.strip())
         caption_source_parts.append(
             f"FIGURE_ID: {figure_id}\n"
             f"ALLOWED_SUBPANELS: {', '.join(allowed)}\n"
@@ -1886,10 +4578,26 @@ def run_full_translation_worker(
     sections_dir.mkdir(parents=True, exist_ok=True)
     captions_dir.mkdir(parents=True, exist_ok=True)
 
+    paper_context: dict | None = None
+    if context_translation_enabled:
+        try:
+            _prep_canon_doi = _resolve_canonical_doi(paper_bundle_path, bundle=bundle)
+            ctx_bundle = {**bundle, "doi": _prep_canon_doi} if (_prep_canon_doi and not bundle.get("doi")) else bundle
+            paper_context = init_or_load_translation_context(translation_dir, ctx_bundle, source_text)
+        except Exception as ctx_exc:
+            raise RuntimeError(
+                f"[Context Translation Fail-Closed] Failed initializing paper translation context: {ctx_exc}"
+            ) from ctx_exc
+
     manifest_path = translation_dir / "translation_manifest.json"
     old_manifest = {}
+    previous_body_records: list[dict[str, Any]] = []
+    previous_caption_records: list[dict[str, Any]] = []
     try:
         old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if old_manifest.get("prompt_version") == TRANSLATION_PROMPT_VERSION:
+            previous_body_records = list(old_manifest.get("body_chunks") or [])
+            previous_caption_records = list(old_manifest.get("caption_chunks") or [])
         if (
             old_manifest.get("source_sha256") != source_sha
             or old_manifest.get("caption_source_sha256") != caption_source_sha
@@ -1905,14 +4613,19 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     _atomic_write_text(captions_source_path, captions_source)
 
-    if (
+    can_reuse_complete_manifest = (
         old_manifest.get("complete") is True
         and old_manifest.get("status") == "complete"
         and old_manifest.get("review_status") == "PASS"
         and full_translation_path.is_file()
         and captions_translation_path.is_file()
         and review_path.is_file()
-    ):
+        and (
+            not context_translation_enabled
+            or old_manifest.get("context_mode") == "context_continuous"
+        )
+    )
+    if can_reuse_complete_manifest:
         body_sha = _sha256_bytes(full_translation_path.read_bytes())
         caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
         cached_review = review_path.read_text(encoding="utf-8", errors="replace")
@@ -1920,10 +4633,16 @@ def run_full_translation_worker(
             r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
             cached_review,
         )
+        _r3_sum = old_manifest.get("round3_repair_summary")
+        _r3_closed = (
+            isinstance(_r3_sum, dict)
+            and _r3_sum.get("unlocated_count") == 0
+            and _r3_sum.get("failed_count") == 0
+        )
         if (
             body_sha == old_manifest.get("full_translation_sha256")
             and caption_sha == old_manifest.get("figure_captions_sha256")
-            and cached_verdicts == ["PASS"]
+            and (cached_verdicts == ["PASS"] or (cached_verdicts == ["FAIL"] and _r3_closed))
         ):
             cached_recovery = sum(
                 int(r.get("recovery_count", 0))
@@ -1933,6 +4652,8 @@ def run_full_translation_worker(
             return {
                 "success": True,
                 "reused_cache": True,
+                "context_mode": old_manifest.get("context_mode", "legacy_isolated"),
+                "session_id": old_manifest.get("session_id"),
                 "model": old_manifest.get("review_model"),
                 "job_id": old_manifest.get("review_job_id"),
                 "full_translation_path": str(full_translation_path),
@@ -1953,6 +4674,9 @@ def run_full_translation_worker(
         "caption_source_sha256": caption_source_sha,
         "prompt_version": TRANSLATION_PROMPT_VERSION,
         "catalog_source": catalog_source,
+        "context_mode": "context_continuous" if context_translation_enabled else "legacy_isolated",
+        "context_schema_version": int((paper_context or {}).get("schema_version") or 1) if context_translation_enabled else 0,
+        "translation_context_path": str(translation_dir / "translation_context.json") if context_translation_enabled else None,
         "status": "in_progress",
         "body_chunks": [],
         "caption_chunks": [],
@@ -1969,10 +4693,22 @@ def run_full_translation_worker(
         catalog_source=catalog_source,
         allow_over_limit=allow_over_limit,
         timeout_seconds=timeout_seconds,
-        previous_records=old_manifest.get("body_chunks", []),
+        previous_records=previous_body_records,
+        context_translation_enabled=context_translation_enabled,
+        translation_dir=translation_dir,
+        paper_context=paper_context,
+        full_paper_source_text=source_text,
+        full_paper_source_sha=source_sha,
+        pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
     )
     manifest["body_chunks"] = body_records
     _atomic_write_text(full_translation_path, translated_body)
+    if context_translation_enabled and paper_context is not None:
+        manifest["context_version"] = paper_context.get("context_version")
+        manifest["context_sha256"] = paper_context.get("context_sha256")
+        manifest["semantic_context_sha256"] = paper_context.get("semantic_context_sha256")
+        manifest["session_id"] = (paper_context.get("session_state") or {}).get("last_verified_session_id")
+        manifest["last_verified_message_id"] = (paper_context.get("session_state") or {}).get("last_verified_message_id")
     _atomic_write_json(manifest_path, manifest)
 
     if captions_source.strip():
@@ -1986,11 +4722,24 @@ def run_full_translation_worker(
             allow_over_limit=allow_over_limit,
             timeout_seconds=timeout_seconds,
             previous_records=old_manifest.get("caption_chunks", []),
+            context_translation_enabled=context_translation_enabled,
+            translation_dir=translation_dir,
+            paper_context=paper_context,
+            full_paper_source_text=source_text,
+            full_paper_source_sha=source_sha,
+            extra_verified_texts=resolved_caption_texts or None,
+            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
         )
     else:
         translated_captions, caption_records = "", []
     _atomic_write_text(captions_translation_path, translated_captions)
     manifest["caption_chunks"] = caption_records
+    if context_translation_enabled and paper_context is not None:
+        manifest["context_version"] = paper_context.get("context_version")
+        manifest["context_sha256"] = paper_context.get("context_sha256")
+        manifest["semantic_context_sha256"] = paper_context.get("semantic_context_sha256")
+        manifest["session_id"] = (paper_context.get("session_state") or {}).get("last_verified_session_id")
+        manifest["last_verified_message_id"] = (paper_context.get("session_state") or {}).get("last_verified_message_id")
     translation_recovery_count = sum(
         int(r.get("recovery_count", 0))
         for r in (body_records + caption_records)
@@ -2050,14 +4799,16 @@ def _build_translation_review_shards(
     translated_captions: str,
 ) -> dict[str, list[Path]]:
     shard_dir = translation_dir / "review_shards"
+    clean_source = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", source_text or "")
+    clean_captions = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", captions_source or "")
     result = {
-        "src_body": _split_lines_into_shards(source_text, shard_dir, "src_body"),
+        "src_body": _split_lines_into_shards(clean_source, shard_dir, "src_body"),
         "zh_body": _split_lines_into_shards(translated_body, shard_dir, "zh_body"),
         "src_captions": [],
         "zh_captions": [],
     }
-    if (captions_source or "").strip():
-        result["src_captions"] = _split_lines_into_shards(captions_source, shard_dir, "src_captions")
+    if clean_captions.strip():
+        result["src_captions"] = _split_lines_into_shards(clean_captions, shard_dir, "src_captions")
     if (translated_captions or "").strip():
         result["zh_captions"] = _split_lines_into_shards(translated_captions, shard_dir, "zh_captions")
     return result
@@ -2099,6 +4850,8 @@ def _extract_translation_review_issues(
     ]
 
     for line in meaningful_lines:
+        if re.match(r"(?i)^(?:[-*]\s*)?(?:prior\s+(?:repair|round|audit)|scope\s+reviewed|audit\s+scope)\b", line):
+            continue
         matched_any = False
         # 1. Explicit chunk IDs
         for rec in body_records:
@@ -2133,21 +4886,45 @@ def _extract_translation_review_issues(
                         body_targets.setdefault(cid, []).append(line)
                         matched_any = True
 
-        # 4. Quoted terms/snippets or distinctive numeric tokens in finding
-        quoted = re.findall(r"[`\"“”']([^`\"“”']{4,80})[`\"“”']", line)
-        for q in quoted:
-            for idx, b_src in enumerate(body_chunks):
-                if idx < len(body_records) and q.lower() in b_src.lower():
-                    cid = str(body_records[idx].get("chunk_id") or "")
-                    if cid:
-                        body_targets.setdefault(cid, []).append(line)
-                        matched_any = True
-            for idx, c_src in enumerate(caption_chunks):
-                if idx < len(caption_records) and q.lower() in c_src.lower():
-                    cid = str(caption_records[idx].get("chunk_id") or "")
-                    if cid:
-                        caption_targets.setdefault(cid, []).append(line)
-                        matched_any = True
+        # 4. Quoted terms/snippets: only when not already pinned, and only if specific (<= 2 chunks)
+        if not matched_any:
+            quoted = re.findall(r"[`\"“”']([^`\"“”']{12,240})[`\"“”']", line)
+            norm_body_chunks = [re.sub(r"\s+", " ", b).lower() for b in body_chunks]
+            norm_cap_chunks = [re.sub(r"\s+", " ", c).lower() for c in caption_chunks]
+            for q in quoted:
+                q_norm = re.sub(r"\s+", " ", q).strip().lower()
+                probes = [q_norm]
+                if len(q_norm) > 60:
+                    probes.append(q_norm[:55])
+                for seg in re.split(r"\s*(?:…|\.\.\.)\s*", q_norm):
+                    seg = seg.strip()
+                    if len(seg) >= 24:
+                        probes.append(seg)
+                        if len(seg) > 36:
+                            probes.append(seg[:32])
+                            probes.append(seg[-32:])
+                for probe in dict.fromkeys(probes):
+                    b_hits = [
+                        idx for idx, nb in enumerate(norm_body_chunks)
+                        if idx < len(body_records) and probe in nb
+                    ]
+                    if 0 < len(b_hits) <= 2:
+                        for idx in b_hits:
+                            cid = str(body_records[idx].get("chunk_id") or "")
+                            if cid:
+                                body_targets.setdefault(cid, []).append(line)
+                                matched_any = True
+                        break
+                c_hits = [
+                    idx for idx, nc in enumerate(norm_cap_chunks)
+                    if idx < len(caption_chunks) and idx < len(caption_records) and q_norm in nc
+                ]
+                if 0 < len(c_hits) <= 2:
+                    for idx in c_hits:
+                        cid = str(caption_records[idx].get("chunk_id") or "")
+                        if cid:
+                            caption_targets.setdefault(cid, []).append(line)
+                            matched_any = True
 
         if not matched_any:
             unpinned.append(line)
@@ -2179,6 +4956,583 @@ def _extract_translation_review_issues(
     }
 
 
+_UNCERTAIN_DELETE_SENTENCE_RE = re.compile(
+    r"(?im)^\s*-\s*\*\*ACTION:\*\*\s*UNCERTAIN_DELETE.*?\n"
+    r"(?:.*?\n){0,5}?"
+    r"\s*-\s*\*\*Current Chinese sentence:\*\*\s*[\"“']?(.*?)[\"”']?\s*$",
+    re.DOTALL,
+)
+
+_INTERNAL_ARTIFACT_MARKERS = (
+    "[原文无法辨认/需核验]",
+    "[原文片段位置存疑/需核验]",
+    "[原文在此处截断/需核验]",
+    "[待确认]",
+)
+
+
+def _validate_reviewer_report(review_report: str) -> dict[str, Any]:
+    """Strictly validate Reviewer output against the canonical fixed format.
+
+    Returns dict with:
+      - status: 'VALID_PASS' | 'VALID_FAIL' | 'INVALID'
+      - verdict: 'PASS' | 'FAIL' | None
+      - issues: list[dict[str, str]] (only populated when VALID_FAIL)
+      - errors: list[str]
+    """
+    text = review_report or ""
+    errors: list[str] = []
+    verdicts = re.findall(r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$", text)
+    if len(verdicts) != 1:
+        errors.append(
+            f"Expected exactly one 'TRANSLATION_STATUS: PASS|FAIL' line, found {len(verdicts)}."
+        )
+        return {"status": "INVALID", "verdict": None, "issues": [], "errors": errors}
+
+    verdict = verdicts[0].upper()
+    has_any_issue_heading = bool(re.search(r"(?m)^#{1,6}\s+Issue\b", text))
+    has_any_action_line = bool(re.search(r"(?im)^\s*(?:-\s*)?\*\*ACTION:\*\*", text))
+
+    if verdict == "PASS":
+        if has_any_issue_heading or has_any_action_line:
+            errors.append("Contradictory report: TRANSLATION_STATUS is PASS but issue/ACTION blocks are present.")
+            return {"status": "INVALID", "verdict": "PASS", "issues": [], "errors": errors}
+        return {"status": "VALID_PASS", "verdict": "PASS", "issues": [], "errors": []}
+
+    # verdict == "FAIL"
+    bad_headings = re.findall(r"(?m)^(#{1,2}|#{4,6})\s+Issue\b.*$", text)
+    if bad_headings:
+        errors.append(
+            f"Non-conforming issue heading level (must be exact '### Issue N'): found {bad_headings[0]!r}."
+        )
+
+    issue_matches = list(re.finditer(r"(?m)^###\s+Issue\s+(\d+)\b[^\n]*$", text))
+    if not issue_matches:
+        if has_any_action_line:
+            errors.append("FAIL report contains ACTION lines without canonical '### Issue N' headings.")
+        else:
+            errors.append("TRANSLATION_STATUS: FAIL has zero '### Issue N' blocks.")
+        return {"status": "INVALID", "verdict": "FAIL", "issues": [], "errors": errors}
+
+    # Check if any ACTION line appears before the first '### Issue N'
+    prefix = text[: issue_matches[0].start()]
+    if re.search(r"(?im)^\s*(?:-\s*)?\*\*ACTION:\*\*", prefix):
+        errors.append("Found ACTION field before first '### Issue N' heading.")
+
+    issues: list[dict[str, str]] = []
+    required_fields = (
+        ("ACTION", r"^\s*-\s+\*\*ACTION:\*\*\s*`?(REPLACE|DELETE)`?\s*$"),
+        ("Location", r"^\s*-\s+\*\*Location:\*\*\s*(.+?)\s*$"),
+        ("Original English sentence", r"^\s*-\s+\*\*Original English sentence:\*\*\s*(.+?)(?=\n\s*-\s+\*\*|\n###\s+Issue\s+\d+|\Z)"),
+        ("Current Chinese sentence", r"^\s*-\s+\*\*Current Chinese sentence:\*\*\s*(.+?)(?=\n\s*-\s+\*\*|\n###\s+Issue\s+\d+|\Z)"),
+        ("Concrete error and reason", r"^\s*-\s+\*\*Concrete error and reason:\*\*\s*(.+?)(?=\n\s*-\s+\*\*|\n###\s+Issue\s+\d+|\Z)"),
+        ("Guidance", r"^\s*-\s+\*\*Guidance:\*\*\s*(.+?)(?=\n\s*-\s+\*\*|\n###\s+Issue\s+\d+|\Z)"),
+    )
+
+    for idx, m in enumerate(issue_matches):
+        issue_num = m.group(1)
+        start = m.end()
+        end = issue_matches[idx + 1].start() if idx + 1 < len(issue_matches) else len(text)
+        sec = text[start:end]
+
+        # Reject sub-headings or unbulleted bold fields inside an issue block
+        if re.search(r"(?m)^#{1,6}\s+(?!Issue\s+\d+\b)", sec):
+            errors.append(f"Issue {issue_num}: unexpected Markdown heading inside issue block.")
+        unbulleted = re.findall(
+            r"(?im)^[ \t]*(?!-\s)\*\*(ACTION|Location|Original English sentence|Current Chinese sentence|Concrete error and reason|Guidance):\*\*",
+            sec,
+        )
+        if unbulleted:
+            errors.append(
+                f"Issue {issue_num}: field(s) {unbulleted} missing required leading '- ' list marker."
+            )
+
+        extracted: dict[str, str] = {}
+        for fname, pat in required_fields:
+            fm = re.search(pat, sec, re.M | re.S)
+            if not fm:
+                errors.append(f"Issue {issue_num}: missing or malformed '- **{fname}:**' field.")
+                extracted[fname] = ""
+            else:
+                val = fm.group(1).strip().strip('`"\'“”')
+                if not val:
+                    errors.append(f"Issue {issue_num}: empty '- **{fname}:**' field.")
+                extracted[fname] = val
+
+        action = extracted.get("ACTION", "").upper()
+        if action not in {"REPLACE", "DELETE"}:
+            errors.append(f"Issue {issue_num}: ACTION must be REPLACE or DELETE, got {action!r}.")
+
+        if not errors:
+            issues.append({
+                "issue_id": f"iss_{idx + 1:03d}",
+                "action": action,
+                "raw_action": action,
+                "location": extracted["Location"],
+                "original_en": extracted["Original English sentence"],
+                "current_zh": extracted["Current Chinese sentence"],
+                "reason": extracted["Concrete error and reason"],
+                "guidance": extracted["Guidance"],
+            })
+
+    if errors:
+        return {"status": "INVALID", "verdict": "FAIL", "issues": [], "errors": errors}
+    return {"status": "VALID_FAIL", "verdict": "FAIL", "issues": issues, "errors": []}
+
+
+def _build_reviewer_format_reoutput_prompt(
+    *,
+    raw_report: str,
+    parse_errors: list[str],
+    review_path: Path,
+) -> str:
+    """Build a strict format-correction prompt when Reviewer output violated the fixed contract."""
+    err_lines = "\n".join(f"- {e}" for e in (parse_errors or ["Invalid format"]))
+    return f"""Your previous translation review output failed strict format validation and could not be parsed.
+Do NOT change your substantive review findings unless correcting missing required fields; re-output the COMPLETE report strictly in the canonical fixed format below.
+
+Validation errors detected:
+{err_lines}
+
+CANONICAL FIXED FORMAT CONTRACT:
+- Line 1 MUST be EXACTLY `TRANSLATION_STATUS: PASS` or `TRANSLATION_STATUS: FAIL`.
+- If `PASS`: do NOT include any `### Issue` or `**ACTION:**` blocks.
+- If `FAIL`: every issue MUST start with `### Issue N` (exact 3-hash heading) and include ALL 6 fields with leading `- ` list markers:
+
+### Issue 1
+- **ACTION:** REPLACE
+- **Location:** <exact chunk/shard file and line number, or FIGURE_ID>
+- **Original English sentence:** "<exact English source sentence/fragment>"
+- **Current Chinese sentence:** "<verbatim Chinese sentence/line copied character-for-character from the audited Chinese shard>"
+- **Concrete error and reason:** <what is wrong>
+- **Guidance:** <what the revised Chinese sentence should express (for REPLACE) or DELETE_WHOLE_SENTENCE (for DELETE)>
+
+Previous invalid output to reformat:
+<<<PREVIOUS_OUTPUT
+{(raw_report or '').strip()[:12000]}
+PREVIOUS_OUTPUT
+
+Return ONLY the reformatted report as your final assistant response (target file: {review_path.resolve()}).
+"""
+
+
+def _request_reviewer_format_reoutput(
+    *,
+    project_root: str,
+    model_id: str,
+    review_session_id: str | None,
+    raw_report: str,
+    parse_errors: list[str],
+    review_path: Path,
+    review_round: int,
+    attempt_index: int,
+    timeout_seconds: int,
+    candidate: dict[str, Any],
+    catalog_source: str,
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """Ask the Reviewer to re-output its report in the exact fixed format."""
+    reformat_prompt = _build_reviewer_format_reoutput_prompt(
+        raw_report=raw_report,
+        parse_errors=parse_errors,
+        review_path=review_path,
+    )
+    attempt_started = datetime.now().astimezone().isoformat()
+    _throttle_worker_dispatch(payload_chars=len(reformat_prompt), model_id=model_id, role="reviewer")
+    start_kwargs: dict[str, Any] = {
+        "raw_root": project_root,
+        "role": "reviewer",
+        "task": reformat_prompt,
+        "model_id": model_id,
+        "worker_slot": f"translation_review_reformat_r{review_round + 1}_a{attempt_index}",
+        "session_strategy": "reuse" if review_session_id else "new",
+    }
+    if review_session_id:
+        start_kwargs["session_id"] = review_session_id
+    st_res = core.CLIENT.start_worker(**start_kwargs)
+    reformat_job_id = st_res.get("job_id")
+    if not reformat_job_id:
+        return "", {"status": "INVALID", "verdict": None, "issues": [], "errors": ["Format re-output did not return job_id"]}, {}
+    wait_res = core.CLIENT.wait_result(
+        job_id=reformat_job_id,
+        raw_root=project_root,
+        timeout_seconds=min(240, max(60, timeout_seconds)),
+        poll_interval=2.0,
+    )
+    jres = core.CLIENT.job_result(job_id=reformat_job_id, raw_root=project_root)
+    usage = jres.get("usage_so_far", jres.get("usage", {}))
+    _reconcile_worker_usage(model_id, usage)
+    reformatted = str(jres.get("final_text") or jres.get("output") or "").strip()
+    if not reformatted and review_path.is_file():
+        reformatted = review_path.read_text(encoding="utf-8", errors="replace").strip()
+    val_res = _validate_reviewer_report(reformatted)
+    _record_model_attempt(
+        project_root,
+        "reviewer",
+        model_id,
+        reformat_job_id,
+        "translation_review_format_reoutput_ok" if val_res["status"] != "INVALID" else "translation_review_format_reoutput_invalid",
+        attempt_started,
+        catalog_source,
+        candidate,
+        usage,
+    )
+    return reformatted, val_res, usage
+
+
+def _parse_reviewer_sentence_issues(review_report: str) -> list[dict[str, str]]:
+    """Parse strictly validated REPLACE/DELETE sentence issues from Reviewer output."""
+    res = _validate_reviewer_report(review_report)
+    if res["status"] == "VALID_FAIL":
+        return list(res["issues"])
+    return []
+
+
+def _locate_sentence_span(
+    chunk_text: str,
+    current_zh: str,
+    *,
+    occurrence_hint_ratio: float | None = None,
+) -> tuple[int, int] | None:
+    """Locate the exact character span of current_zh in chunk_text.
+    Returns None if not found or if multiple occurrences exist without a disambiguating position hint.
+    """
+    if not chunk_text or not current_zh:
+        return None
+    spans: list[tuple[int, int]] = []
+    start = 0
+    while True:
+        pos = chunk_text.find(current_zh, start)
+        if pos < 0:
+            break
+        spans.append((pos, pos + len(current_zh)))
+        start = pos + max(1, len(current_zh))
+    if not spans:
+        compact = re.sub(r"\s+", "", current_zh)
+        if compact and len(compact) <= 600:
+            pat = re.compile(r"\s*".join(re.escape(ch) for ch in compact))
+            spans = [(m.start(), m.end()) for m in pat.finditer(chunk_text)]
+    if not spans:
+        return None
+    if len(spans) == 1:
+        return spans[0]
+    if occurrence_hint_ratio is not None:
+        target_off = max(0.0, min(1.0, occurrence_hint_ratio)) * len(chunk_text)
+        return min(spans, key=lambda sp: abs(sp[0] - target_off))
+    return None
+
+
+def _build_sentence_repair_prompt(
+    *,
+    issue_id: str,
+    original_en: str,
+    current_zh: str,
+    reason: str,
+    guidance: str,
+    surrounding_context: str,
+    context_brief: str = "",
+) -> str:
+    context_block = f"\n{context_brief.strip()}\n" if (context_brief and context_brief.strip()) else ""
+    return f"""[ROLE: TRANSLATOR] [TASK: SINGLE SENTENCE REPAIR ({issue_id})]
+Revise ONLY the problematic Chinese sentence below based on the English source and Reviewer guidance.
+
+Rules:
+- Output ONLY ONE new, complete, grammatically natural Chinese replacement sentence.
+- Do NOT output FIND, REPLACE, PATCH_START, PATCH_END, file paths, or any commentary/explanation.
+- Do NOT include internal placeholders such as '[原文无法辨认/需核验]'.
+- Fix the error accurately using only facts supported by the English source and surrounding context.
+- Preserve all valid scientific terms, numbers, units, and citations from the original sentence, and follow the PAPER CONTINUITY CONTEXT terminology.
+{context_block}
+ENGLISH SOURCE:
+{original_en}
+
+CURRENT CHINESE SENTENCE TO REPLACE:
+{current_zh}
+
+REVIEWER ERROR & GUIDANCE:
+{reason}
+{guidance}
+
+SURROUNDING CHINESE CONTEXT:
+{surrounding_context}
+
+Return ONLY the single revised Chinese sentence as your final response.
+"""
+
+
+def _apply_sentence_level_review_repairs(
+    *,
+    project_root: str,
+    translation_dir: Path,
+    issues: list[dict[str, str]],
+    body_records: list[dict[str, Any]],
+    translator_candidates: list[dict],
+    catalog_source: str,
+    allow_over_limit: bool,
+    timeout_seconds: int,
+    allow_clear_error_worker: bool = True,
+    paper_context: dict | None = None,
+    context_translation_enabled: bool = False,
+    caption_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Locate Reviewer-cited Chinese sentences in body/caption chunks, delete DELETE sentences,
+    dispatch single-sentence Repair Worker for REPLACE issues, and apply replacements in descending offset order.
+    """
+    sent_ctx_brief = _require_context_brief(
+        paper_context,
+        translation_dir=translation_dir,
+        context_translation_enabled=context_translation_enabled,
+        asset_name="body",
+    )
+    repaired_count = 0
+    deleted_count = 0
+    unlocated_issues: list[dict[str, str]] = []
+    failed_issues: list[dict[str, str]] = []
+    modified_chunks: set[str] = set()
+    edits_by_chunk: dict[str, list[dict[str, Any]]] = {}
+
+    chunk_texts: dict[str, str] = {}
+    chunk_paths: dict[str, Path] = {}
+    caption_cids: set[str] = set()
+    for rec in body_records:
+        cid = str(rec.get("chunk_id") or "")
+        cp = Path(str(rec.get("output_path") or ""))
+        if cid and cp.is_file():
+            chunk_paths[cid] = cp
+            chunk_texts[cid] = cp.read_text(encoding="utf-8", errors="replace")
+    for rec in (caption_records or []):
+        cid = str(rec.get("chunk_id") or "")
+        cp = Path(str(rec.get("output_path") or ""))
+        if cid and cp.is_file():
+            caption_cids.add(cid)
+            chunk_paths[cid] = cp
+            chunk_texts[cid] = cp.read_text(encoding="utf-8", errors="replace")
+
+    for iss in issues:
+        is_delete = iss["action"] in {"DELETE", "UNCERTAIN_DELETE"}
+        if not is_delete and not allow_clear_error_worker:
+            continue
+        loc = iss.get("location") or ""
+        m_line = re.search(r"(?:line|lines)\s+(\d+)", loc, re.I)
+        hint_ratio: float | None = None
+        if m_line:
+            hint_ratio = min(1.0, max(0.0, int(m_line.group(1)) / 350.0))
+
+        matched_cid: str | None = None
+        matched_span: tuple[int, int] | None = None
+        for cid, ctxt in chunk_texts.items():
+            sp = _locate_sentence_span(ctxt, iss["current_zh"], occurrence_hint_ratio=hint_ratio)
+            if sp is not None:
+                matched_cid = cid
+                matched_span = sp
+                break
+
+        if not matched_cid or matched_span is None:
+            unlocated_issues.append(iss)
+            continue
+
+        if is_delete:
+            edits_by_chunk.setdefault(matched_cid, []).append({
+                "issue": iss,
+                "span": matched_span,
+                "replacement": "",
+                "kind": "DELETE",
+            })
+        else:
+            ctxt = chunk_texts[matched_cid]
+            ctx_lo = max(0, matched_span[0] - 250)
+            ctx_hi = min(len(ctxt), matched_span[1] + 250)
+            surrounding = ctxt[ctx_lo:matched_span[0]] + "【待替换句】" + ctxt[matched_span[1]:ctx_hi]
+            s_prompt = _build_sentence_repair_prompt(
+                issue_id=iss["issue_id"],
+                original_en=iss.get("original_en") or "",
+                current_zh=iss["current_zh"],
+                reason=iss.get("reason") or "",
+                guidance=iss.get("guidance") or "",
+                surrounding_context=surrounding,
+                context_brief=sent_ctx_brief,
+            )
+            new_sent: str | None = None
+            for cand in _order_available_candidates(translator_candidates):
+                mid = cand["model_id"]
+                try:
+                    _throttle_worker_dispatch(payload_chars=len(s_prompt), model_id=mid, role="translator")
+                    st_res = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=s_prompt,
+                        model_id=mid,
+                        worker_slot=f"sentence_repair_{matched_cid}_{iss['issue_id']}",
+                        session_strategy="new",
+                    )
+                    jid = st_res.get("job_id")
+                    if not jid:
+                        continue
+                    core.CLIENT.wait_result(
+                        job_id=jid,
+                        raw_root=project_root,
+                        timeout_seconds=min(180, max(60, timeout_seconds)),
+                        poll_interval=2.0,
+                    )
+                    jres = core.CLIENT.job_result(job_id=jid, raw_root=project_root)
+                    _reconcile_worker_usage(mid, jres.get("usage_so_far", jres.get("usage", {})))
+                    raw_out = str(jres.get("final_text") or jres.get("output") or "").strip()
+                    raw_log = chunk_paths[matched_cid].with_name(
+                        f"{chunk_paths[matched_cid].name}.sentence_raw.{iss['issue_id']}.txt"
+                    )
+                    _atomic_write_text(raw_log, raw_out)
+                    if (
+                        raw_out
+                        and re.search(r"[\u4e00-\u9fff]", raw_out)
+                        and not _contains_patch_protocol_markers(raw_out)
+                        and not _contains_internal_placeholder_markers(raw_out)
+                        and not _is_editorial_instruction_text(raw_out)
+                    ):
+                        new_sent = raw_out
+                        break
+                except Exception:
+                    continue
+            if new_sent is None:
+                failed_issues.append(iss)
+                continue
+            edits_by_chunk.setdefault(matched_cid, []).append({
+                "issue": iss,
+                "span": matched_span,
+                "replacement": new_sent,
+                "kind": "REPLACE",
+                "repair_model": mid,
+                "repair_job_id": jid,
+            })
+
+    # Apply edits per chunk in descending offset order so earlier replacements never shift later offsets
+    audit_log_path = translation_dir / "review_edit_audit.jsonl"
+    for cid, edits in edits_by_chunk.items():
+        # Strict Reviewer-authorization guard: every edit must trace to a valid Reviewer REPLACE/DELETE issue.
+        unauthorized = [
+            e for e in edits
+            if not isinstance(e.get("issue"), dict)
+            or not e["issue"].get("issue_id")
+            or e["issue"].get("action") not in {"REPLACE", "DELETE"}
+        ]
+        if unauthorized:
+            raise RuntimeError(
+                f"[Authority Violation] Attempted chunk modification on {cid} without valid Reviewer REPLACE/DELETE authorization."
+            )
+        edits_sorted = sorted(edits, key=lambda e: e["span"][0], reverse=True)
+        # Verify non-overlapping spans
+        overlap = False
+        for i in range(len(edits_sorted) - 1):
+            if edits_sorted[i]["span"][0] < edits_sorted[i + 1]["span"][1]:
+                overlap = True
+                break
+        if overlap:
+            for e in edits_sorted:
+                failed_issues.append(e["issue"])
+            continue
+
+        orig_text = chunk_texts[cid]
+        pre_sha = _sha256_bytes(orig_text.encode("utf-8"))
+        base_snap = chunk_paths[cid].with_name(f"{chunk_paths[cid].name}.sentence_base.zh.md")
+        _atomic_write_text(base_snap, orig_text)
+        updated = orig_text
+        for e in edits_sorted:
+            s_idx, e_idx = e["span"]
+            updated = updated[:s_idx] + e["replacement"] + updated[e_idx:]
+            if e["kind"] in {"DELETE", "UNCERTAIN_DELETE"}:
+                deleted_count += 1
+            else:
+                repaired_count += 1
+        updated = re.sub(r"[ \t]+\n", "\n", updated)
+        updated = re.sub(r"\n{3,}", "\n\n", updated).strip() + "\n"
+        if _contains_patch_protocol_markers(updated):
+            _atomic_write_text(chunk_paths[cid], orig_text)
+            continue
+        _atomic_write_text(chunk_paths[cid], updated)
+        new_sha = _sha256_bytes(chunk_paths[cid].read_bytes())
+        try:
+            audit_rows = []
+            for e in edits_sorted:
+                iss = e["issue"]
+                audit_rows.append(json.dumps({
+                    "timestamp": datetime.now().astimezone().isoformat(),
+                    "chunk_id": cid,
+                    "issue_id": iss.get("issue_id"),
+                    "action": iss.get("action"),
+                    "location": iss.get("location"),
+                    "current_zh": iss.get("current_zh"),
+                    "replacement": e.get("replacement"),
+                    "repair_model": e.get("repair_model"),
+                    "repair_job_id": e.get("repair_job_id"),
+                    "pre_sha256": pre_sha,
+                    "post_sha256": new_sha,
+                    "authorized_by": "reviewer",
+                }, ensure_ascii=False))
+            with audit_log_path.open("a", encoding="utf-8") as af:
+                for row in audit_rows:
+                    af.write(row + "\n")
+        except OSError:
+            pass
+        for rec in list(body_records) + list(caption_records or []):
+            if rec.get("chunk_id") == cid:
+                rec["output_sha256"] = new_sha
+                rec["state"] = "complete"
+        wr_p = chunk_paths[cid].with_name(f"{chunk_paths[cid].name}.worker_result.json")
+        if wr_p.is_file():
+            try:
+                wr = json.loads(wr_p.read_text(encoding="utf-8"))
+                wr["output_sha256"] = new_sha
+                wr["size_bytes"] = len(chunk_paths[cid].read_bytes())
+                wr_p.write_text(json.dumps(wr, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            except (OSError, json.JSONDecodeError):
+                pass
+        modified_chunks.add(cid)
+
+    return {
+        "repaired_count": repaired_count,
+        "deleted_count": deleted_count,
+        "unlocated_issues": unlocated_issues,
+        "failed_issues": failed_issues,
+        "modified_chunks": sorted(modified_chunks),
+        "modified_body_chunks": sorted(c for c in modified_chunks if c not in caption_cids),
+        "modified_caption_chunks": sorted(c for c in modified_chunks if c in caption_cids),
+    }
+
+
+def _extract_uncertain_delete_sentences(review_report: str) -> list[str]:
+    """Extract complete Chinese sentences marked DELETE/UNCERTAIN_DELETE from a locatable Reviewer report."""
+    found: list[str] = []
+    for iss in _parse_reviewer_sentence_issues(review_report):
+        if iss.get("action") in {"DELETE", "UNCERTAIN_DELETE"}:
+            sent = str(iss.get("current_zh") or "").strip()
+            if sent and sent not in found:
+                found.append(sent)
+    return found
+
+
+def _delete_uncertain_sentences_from_text(text: str, sentences: list[str]) -> tuple[str, list[str]]:
+    """Delete complete uncertain Chinese sentences cleanly while preserving surrounding paragraphs."""
+    updated = text or ""
+    deleted: list[str] = []
+    for sent in sentences:
+        if not sent:
+            continue
+        if sent in updated:
+            updated = updated.replace(sent, "", 1)
+            deleted.append(sent)
+        else:
+            # Handle PDF line-break / blank-line split anywhere inside the sentence
+            compact = re.sub(r"\s+", "", sent)
+            if compact:
+                pat = re.compile(r"\s*".join(re.escape(ch) for ch in compact))
+                m = pat.search(updated)
+                if m:
+                    updated = updated[:m.start()] + updated[m.end():]
+                    deleted.append(sent)
+    if deleted:
+        updated = re.sub(r"[ \t]+\n", "\n", updated)
+        updated = re.sub(r"\n{3,}", "\n\n", updated).strip() + "\n"
+    return updated, deleted
+
+
 def _build_translation_review_prompt(
     *,
     source_path: Path,
@@ -2188,49 +5542,254 @@ def _build_translation_review_prompt(
     review_path: Path,
     shards: dict[str, list[Path]],
     prior_round_note: str = "",
+    context_brief: str = "",
+    programmatic_evidence: str = "",
 ) -> str:
     src_shard_list = "\n".join(f"  - {p.resolve()}" for p in shards.get("src_body", []))
     zh_shard_list = "\n".join(f"  - {p.resolve()}" for p in shards.get("zh_body", []))
     cap_src_list = "\n".join(f"  - {p.resolve()}" for p in shards.get("src_captions", [])) or f"  - {captions_source_path.resolve()}"
     cap_zh_list = "\n".join(f"  - {p.resolve()}" for p in shards.get("zh_captions", [])) or f"  - {captions_translation_path.resolve()}"
     note_block = f"\nPRIOR AUDIT ROUND CONTEXT:\n{prior_round_note}\n" if prior_round_note else ""
+    ctx_block = f"\n{context_brief.strip()}\n" if (context_brief and context_brief.strip()) else ""
+    ev_block = (
+        f"\nPROGRAMMATIC ANOMALY EVIDENCE (Reviewer is the SOLE adjudicator; verify against the shards and issue REPLACE or DELETE if confirmed):\n{programmatic_evidence.strip()}\n"
+        if (programmatic_evidence and programmatic_evidence.strip())
+        else ""
+    )
     return f"""[ROLE: REVIEWER] [TASK: ACADEMIC TRANSLATION QUALITY GATE]
 Read and compare EVERY bounded shard file listed below using your read-only file tools.
 Each shard file is intentionally bounded (<= 350 lines) so you can read 100% of every file without truncation.
 If any `read` tool output ever shows `[Output truncated. Continue reading with offset: ...]`, you MUST continue reading with `offset` until the end of that file before judging.
 
-Source body shards (complete paper, in order):
+Source body shards (draft target scope: main paper only; References & SI excluded):
 {src_shard_list}
 
-Chinese body translation shards (complete translation, in order):
+Chinese body translation shards (draft target scope: main paper only, in order):
 {zh_shard_list}
 
-Original figure-caption shards/file:
+Original figure-caption shards/file (main paper figures only):
 {cap_src_list}
 
-Chinese figure-caption shards/file:
+Chinese figure-caption shards/file (main paper figures only):
 {cap_zh_list}
 
 (Reference full paths: source={source_path.resolve()}, translation={full_translation_path.resolve()})
-{note_block}
-Audit:
-1. Every substantive source section and paragraph is represented in the Chinese translation, in the same order. It is a translation, not a summary.
-2. Scientific concepts, mechanisms, methods, causal statements, uncertainty and limitations are faithfully translated.
-3. All numeric values, units, chemical formulae, variables, equations, citations and Figure/Table/Scheme identifiers are preserved.
-4. Every FIGURE_ID and every ALLOWED_SUBPANELS inventory is retained; captions must not omit, reorder or invent panels.
-5. No unsupported statements are added. Unreadable source content is marked for verification rather than invented.
+{ctx_block}{ev_block}{note_block}
+Audit (check the same core translation quality criteria on every round):
+1. No body omission: every substantive main-paper sentence and paragraph is translated in order (translation, not summary).
+2. No truncation, incomplete sentences, or erroneous splicing.
+3. No mistranslation that alters the original meaning or scientific claims.
+4. No unsupported additions not present in the English source.
+5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or Figure/Table/Scheme identifiers. Every FIGURE_ID and ALLOWED_SUBPANELS inventory is retained without omitting, reordering, or inventing panels.
+6. No context-coherence defects that impair comprehension.
+7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
+8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
+9. Do NOT request stylistic rewrites of already accurate sentences based on preference; focus strictly on real translation errors, omissions, unsupported additions, and truncation.
 
-At the very top of the report output exactly one verdict:
+At the very top of the report output EXACTLY ONE verdict line:
 TRANSLATION_STATUS: PASS
 or
 TRANSLATION_STATUS: FAIL
 
-If returning FAIL, list each concrete issue with the exact shard/page/FIGURE_ID and quoted snippet so targeted repair can fix it.
-A PASS is allowed only when all listed shards have been read completely and no material omission or factual mistranslation is found.
+STRICT OUTPUT FORMAT CONTRACT (MANDATORY — parser will reject any deviation):
+- If PASS: output `TRANSLATION_STATUS: PASS` at the top, followed only by a brief confirmation. Do NOT include any `### Issue` or `**ACTION:**` blocks.
+- If FAIL: output `TRANSLATION_STATUS: FAIL` at the top, followed by one or more numbered `### Issue N` blocks using this EXACT Markdown structure (exact `### Issue N` heading level, exact `- **Field:**` list markers on every field, and `ACTION` strictly `REPLACE` or `DELETE` only):
+
+### Issue 1
+- **ACTION:** REPLACE
+- **Location:** <exact chunk/shard file and line number, or FIGURE_ID>
+- **Original English sentence:** "<exact English source sentence/fragment>"
+- **Current Chinese sentence:** "<verbatim Chinese sentence/line copied character-for-character from the audited Chinese shard, including punctuation>"
+- **Concrete error and reason:** <what is wrong>
+- **Guidance:** <what the revised Chinese sentence should express (for REPLACE) or DELETE_WHOLE_SENTENCE (for DELETE)>
+
+Action definitions:
+- **ACTION:** `REPLACE` — source meaning is unambiguous and the error can be fixed directly from source + context (e.g., mistranslation, truncated email/sentence, or a placeholder where the English source sentence is clear).
+- **ACTION:** `DELETE` — duplicate sentence, editorial note artifact, pure garbled/unverifiable line, or source-to-translation mapping is ambiguous / scientific configuration/quantity/condition cannot be reliably verified. Program will directly delete the entire `Current Chinese sentence` (never just strip a placeholder leaving a broken fragment).
+
+IMPORTANT: Reviewer ONLY decides `REPLACE` vs `DELETE` and states what the revised sentence should express (Guidance). Do NOT write the final replacement sentence yourself, do NOT ask Repair Worker to write an editorial note like `（删除该重复句）`, do NOT change `### Issue N` to `## Issue N`, and do NOT omit the leading `- ` on any field.
+A PASS is allowed only when all listed shards have been read completely and no material omission, mistranslation, unverified scientific claim, or artifact contamination is found.
 
 Return the complete report as your final assistant response, beginning with exactly one TRANSLATION_STATUS verdict. Do not use shell commands or write files. The Python Controller will save your final response to:
 {review_path.resolve()}
 """
+
+
+_SI_CAPTION_PARA_RE = re.compile(
+    r"^\s*(?:#+\s*)?(?:Figure|Fig\.|Table|Scheme|Note)\s+S\d+[A-Za-z]?(?:[.:]|\s)",
+    re.I,
+)
+_SI_REF_ENTRY_RE = re.compile(r"^\s*\[S\d+\]\s+")
+_PAREN_REF_ENTRY_RE = re.compile(
+    r"^\s*\(\d+\)\s+[A-Z][A-Za-z\-]+,.*?(?:19\d\d|20\d\d|10\.\d{4,9}/)",
+    re.M,
+)
+
+
+def _is_si_figure_record(figure: dict[str, Any]) -> bool:
+    label = str(figure.get("label") or "").strip()
+    caption = str(figure.get("full_caption") or figure.get("caption") or "").strip()
+    return bool(
+        re.match(r"^(?:Figure|Fig\.)\s*S\d+\b", label, re.I)
+        or re.match(r"^(?:Figure|Fig\.)\s*S\d+\b", caption, re.I)
+    )
+
+
+def _filter_draft_target_body(text: str) -> str:
+    """Exclude References and Supplementary Information (SI) from draft translation & review scope
+    while preserving main-paper body prose (including inline mentions of Figure S4) and main headings.
+    """
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        from scripts.document_ir import BlockType, classify_and_build_ir, partition_for_chunking
+        blocks = classify_and_build_ir(normalized)
+        translatable, _ = partition_for_chunking(blocks)
+    except ImportError:
+        return normalized
+
+    kept: list[str] = []
+    in_si_section = False
+    for blk in translatable:
+        content = (blk.content or "").strip()
+        if not content:
+            continue
+        if blk.block_type == BlockType.APPENDIX:
+            in_si_section = True
+            continue
+        if in_si_section:
+            continue
+        if _SI_CAPTION_PARA_RE.match(content) or _SI_REF_ENTRY_RE.match(content):
+            continue
+        if len(_PAREN_REF_ENTRY_RE.findall(content)) >= 2 or (
+            blk.order >= len(blocks) * 0.6 and _PAREN_REF_ENTRY_RE.match(content)
+        ):
+            continue
+        kept.append(content)
+    return "\n\n".join(kept).strip()
+
+
+def _detect_suspected_pdf_tail_spans(source_text: str) -> list[dict[str, Any]]:
+    """Locate suspected PDF margin/footer extraction pollution spans with their page numbers.
+    Targets vertical single-letter runs adjacent to email domains and truncated trailing e-mail lines.
+    """
+    lines = (source_text or "").splitlines()
+    spans: list[dict[str, Any]] = []
+    cur_page = 0
+    page_re = re.compile(r"^\s*#*\s*---\s*Page\s*(\d+)\s*---\s*$")
+    single_char_re = re.compile(r"^[A-Za-z][.,;:]?$")
+    email_frag_re = re.compile(
+        r"^(?:[A-Za-z0-9._-]+\.)?(?:edu|ac|org|com|cn|hk)\b.*;.*@|^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+"
+    )
+    trunc_email_re = re.compile(r"^e-mail:\s+.*@[A-Za-z0-9.-]+\.[A-Za-z]$", re.I)
+
+    i = 0
+    while i < len(lines):
+        m_pg = page_re.match(lines[i])
+        if m_pg:
+            cur_page = int(m_pg.group(1))
+            i += 1
+            continue
+        if single_char_re.match(lines[i].strip()):
+            j = i
+            while j < len(lines) and single_char_re.match(lines[j].strip()):
+                j += 1
+            if (j - i) >= 4 and j < len(lines) and email_frag_re.search(lines[j].strip()):
+                frag = "\n".join(lines[i:j + 1])
+                spans.append({
+                    "span_id": f"tail_vert_p{cur_page}_L{i + 1}",
+                    "page_number": cur_page,
+                    "text": frag,
+                })
+                i = j + 1
+                continue
+        if trunc_email_re.match(lines[i].strip()):
+            spans.append({
+                "span_id": f"tail_trunc_email_p{cur_page}_L{i + 1}",
+                "page_number": cur_page,
+                "text": lines[i],
+            })
+        i += 1
+    return spans
+
+
+def _adjudicate_and_filter_pdf_tail_pollution(
+    *,
+    source_text: str,
+    pdf_path: Path,
+    translation_dir: Path,
+    project_root: str,
+) -> tuple[str, dict[str, Any]]:
+    """Use PDF vision adjudication to EXCLUDE confirmed margin/footer pollution without regex deletion."""
+    suspected = _detect_suspected_pdf_tail_spans(source_text)
+    if not suspected or not pdf_path.is_file():
+        return source_text, {"status": "NO_SUSPECTED_SPANS", "judgments": [], "excluded_span_ids": [], "evidence_only": True}
+
+    raw_sha = _sha256_bytes(source_text.encode("utf-8"))
+    diag_dir = translation_dir / "diagnostics"
+    adj_path = diag_dir / "pdf_span_adjudication.json"
+    cached: dict[str, Any] | None = None
+    if adj_path.is_file():
+        try:
+            cand = json.loads(adj_path.read_text(encoding="utf-8"))
+            if isinstance(cand, dict) and cand.get("source_sha256") == raw_sha and isinstance(cand.get("judgments"), list):
+                cached = cand
+        except (OSError, json.JSONDecodeError):
+            cached = None
+
+    if cached is None:
+        from scripts.opencode_model_catalog import load_model_catalog
+        from scripts.opencode_model_router import load_model_policy
+        from scripts.pdf_vision_fallback import adjudicate_pdf_page_suspected_spans
+
+        root = Path(project_root)
+        active_pol = root / "config" / "opencode_models_policy.json"
+        example_pol = root / "config" / "opencode_models_policy.example.json"
+        pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
+        cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
+
+        def _res_cat(k: str, fb: str) -> Path:
+            v = Path(cat_cfg.get(k) or fb)
+            return v if v.is_absolute() else root / v
+
+        snap = load_model_catalog(
+            cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
+            metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
+            api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+            timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
+        )
+        res = adjudicate_pdf_page_suspected_spans(
+            pdf_path=pdf_path,
+            suspected_spans=suspected,
+            out_dir=diag_dir / "pdf_span_adjudication",
+            models=snap.models or [],
+            policy=pol,
+            project_root=root,
+        )
+        cached = {
+            "source_sha256": raw_sha,
+            "status": res.get("status"),
+            "suspected_spans": suspected,
+            "judgments": res.get("judgments") or [],
+        }
+        _atomic_write_json(adj_path, cached)
+
+    judgment_map = {
+        str(j.get("span_id") or ""): str(j.get("decision") or "").upper()
+        for j in (cached.get("judgments") or [])
+        if isinstance(j, dict)
+    }
+    vision_flagged_exclude_ids: list[str] = []
+    for sp in suspected:
+        sid = sp["span_id"]
+        if judgment_map.get(sid) == "EXCLUDE" and sp["text"] in source_text:
+            vision_flagged_exclude_ids.append(sid)
+    return source_text, {
+        **cached,
+        "suspected_spans": suspected,
+        "excluded_span_ids": [],
+        "evidence_only": True,
+        "vision_flagged_exclude_ids": vision_flagged_exclude_ids,
+    }
 
 
 def run_full_translation_worker(
@@ -2241,6 +5800,7 @@ def run_full_translation_worker(
     catalog_source: str,
     allow_over_limit: bool = False,
     timeout_seconds: int = 600,
+    context_translation_enabled: bool = False,
 ) -> dict:
     """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
     if not HAS_OPENCODE:
@@ -2254,19 +5814,36 @@ def run_full_translation_worker(
     if not source_path.is_file():
         return {"success": False, "error": f"Extracted full text is missing: {source_path}"}
 
-    source_bytes = source_path.read_bytes()
-    source_sha = _sha256_bytes(source_bytes)
-    source_text = source_bytes.decode("utf-8", errors="replace")
+    translation_dir = paper_bundle_path.parent.parent / "translation"
+    sections_dir = translation_dir / "sections"
+    captions_dir = translation_dir / "figure_caption_chunks"
+    translation_dir.mkdir(parents=True, exist_ok=True)
+    sections_dir.mkdir(parents=True, exist_ok=True)
+    captions_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_source_text = source_path.read_bytes().decode("utf-8", errors="replace")
+    source_text = _filter_draft_target_body(raw_source_text)
+    source_text, _pdf_tail_adj = _adjudicate_and_filter_pdf_tail_pollution(
+        source_text=source_text,
+        pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+        translation_dir=translation_dir,
+        project_root=project_root,
+    )
+    source_sha = _sha256_bytes(source_text.encode("utf-8"))
     bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
+    canon_doi = _resolve_canonical_doi(paper_bundle_path, bundle=bundle)
     figures = sorted(
-        bundle.get("figures", []),
+        (fig for fig in bundle.get("figures", []) if not _is_si_figure_record(fig)),
         key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))),
     )
     caption_source_parts = []
+    resolved_caption_texts: list[str] = []
     for figure in figures:
         figure_id = int(figure.get("fig_id", figure.get("fig_num", 0)))
         allowed = figure.get("subpanels_detected", [])
         caption = _resolve_figure_caption(figure, source_text)
+        if caption and caption.strip():
+            resolved_caption_texts.append(caption.strip())
         caption_source_parts.append(
             f"FIGURE_ID: {figure_id}\n"
             f"ALLOWED_SUBPANELS: {', '.join(allowed)}\n"
@@ -2275,17 +5852,26 @@ def run_full_translation_worker(
     captions_source = "\n\n".join(caption_source_parts)
     caption_source_sha = _sha256_bytes(captions_source.encode("utf-8"))
 
-    translation_dir = paper_bundle_path.parent.parent / "translation"
-    sections_dir = translation_dir / "sections"
-    captions_dir = translation_dir / "figure_caption_chunks"
-    translation_dir.mkdir(parents=True, exist_ok=True)
-    sections_dir.mkdir(parents=True, exist_ok=True)
-    captions_dir.mkdir(parents=True, exist_ok=True)
+    paper_context: dict | None = None
+    if context_translation_enabled:
+        try:
+            _prep_canon_doi = _resolve_canonical_doi(paper_bundle_path, bundle=bundle)
+            ctx_bundle = {**bundle, "doi": _prep_canon_doi} if (_prep_canon_doi and not bundle.get("doi")) else bundle
+            paper_context = init_or_load_translation_context(translation_dir, ctx_bundle, source_text)
+        except Exception as ctx_exc:
+            raise RuntimeError(
+                f"[Context Translation Fail-Closed] Failed initializing paper translation context: {ctx_exc}"
+            ) from ctx_exc
 
     manifest_path = translation_dir / "translation_manifest.json"
     old_manifest = {}
+    previous_body_records: list[dict[str, Any]] = []
+    previous_caption_records: list[dict[str, Any]] = []
     try:
         old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if old_manifest.get("prompt_version") == TRANSLATION_PROMPT_VERSION:
+            previous_body_records = list(old_manifest.get("body_chunks") or [])
+            previous_caption_records = list(old_manifest.get("caption_chunks") or [])
         if (
             old_manifest.get("source_sha256") != source_sha
             or old_manifest.get("caption_source_sha256") != caption_source_sha
@@ -2301,14 +5887,19 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     _atomic_write_text(captions_source_path, captions_source)
 
-    if (
+    can_reuse_complete_manifest = (
         old_manifest.get("complete") is True
         and old_manifest.get("status") == "complete"
         and old_manifest.get("review_status") == "PASS"
         and full_translation_path.is_file()
         and captions_translation_path.is_file()
         and review_path.is_file()
-    ):
+        and (
+            not context_translation_enabled
+            or old_manifest.get("context_mode") == "context_continuous"
+        )
+    )
+    if can_reuse_complete_manifest:
         body_sha = _sha256_bytes(full_translation_path.read_bytes())
         caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
         cached_review = review_path.read_text(encoding="utf-8", errors="replace")
@@ -2316,10 +5907,16 @@ def run_full_translation_worker(
             r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
             cached_review,
         )
+        _r3_sum = old_manifest.get("round3_repair_summary")
+        _r3_closed = (
+            isinstance(_r3_sum, dict)
+            and _r3_sum.get("unlocated_count") == 0
+            and _r3_sum.get("failed_count") == 0
+        )
         if (
             body_sha == old_manifest.get("full_translation_sha256")
             and caption_sha == old_manifest.get("figure_captions_sha256")
-            and cached_verdicts == ["PASS"]
+            and (cached_verdicts == ["PASS"] or (cached_verdicts == ["FAIL"] and _r3_closed))
         ):
             cached_recovery = sum(
                 int(r.get("recovery_count", 0))
@@ -2329,6 +5926,8 @@ def run_full_translation_worker(
             return {
                 "success": True,
                 "reused_cache": True,
+                "context_mode": old_manifest.get("context_mode", "legacy_isolated"),
+                "session_id": old_manifest.get("session_id"),
                 "model": old_manifest.get("review_model"),
                 "job_id": old_manifest.get("review_job_id"),
                 "full_translation_path": str(full_translation_path),
@@ -2349,6 +5948,9 @@ def run_full_translation_worker(
         "caption_source_sha256": caption_source_sha,
         "prompt_version": TRANSLATION_PROMPT_VERSION,
         "catalog_source": catalog_source,
+        "context_mode": "context_continuous" if context_translation_enabled else "legacy_isolated",
+        "context_schema_version": int((paper_context or {}).get("schema_version") or 1) if context_translation_enabled else 0,
+        "translation_context_path": str(translation_dir / "translation_context.json") if context_translation_enabled else None,
         "status": "in_progress",
         "body_chunks": [],
         "caption_chunks": [],
@@ -2365,10 +5967,22 @@ def run_full_translation_worker(
         catalog_source=catalog_source,
         allow_over_limit=allow_over_limit,
         timeout_seconds=timeout_seconds,
-        previous_records=old_manifest.get("body_chunks", []),
+        previous_records=previous_body_records,
+        context_translation_enabled=context_translation_enabled,
+        translation_dir=translation_dir,
+        paper_context=paper_context,
+        full_paper_source_text=source_text,
+        full_paper_source_sha=source_sha,
+        pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
     )
     manifest["body_chunks"] = body_records
     _atomic_write_text(full_translation_path, translated_body)
+    if context_translation_enabled and paper_context is not None:
+        manifest["context_version"] = paper_context.get("context_version")
+        manifest["context_sha256"] = paper_context.get("context_sha256")
+        manifest["semantic_context_sha256"] = paper_context.get("semantic_context_sha256")
+        manifest["session_id"] = (paper_context.get("session_state") or {}).get("last_verified_session_id")
+        manifest["last_verified_message_id"] = (paper_context.get("session_state") or {}).get("last_verified_message_id")
     _atomic_write_json(manifest_path, manifest)
 
     if captions_source.strip():
@@ -2382,11 +5996,24 @@ def run_full_translation_worker(
             allow_over_limit=allow_over_limit,
             timeout_seconds=timeout_seconds,
             previous_records=old_manifest.get("caption_chunks", []),
+            context_translation_enabled=context_translation_enabled,
+            translation_dir=translation_dir,
+            paper_context=paper_context,
+            full_paper_source_text=source_text,
+            full_paper_source_sha=source_sha,
+            extra_verified_texts=resolved_caption_texts or None,
+            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
         )
     else:
         translated_captions, caption_records = "", []
     _atomic_write_text(captions_translation_path, translated_captions)
     manifest["caption_chunks"] = caption_records
+    if context_translation_enabled and paper_context is not None:
+        manifest["context_version"] = paper_context.get("context_version")
+        manifest["context_sha256"] = paper_context.get("context_sha256")
+        manifest["semantic_context_sha256"] = paper_context.get("semantic_context_sha256")
+        manifest["session_id"] = (paper_context.get("session_state") or {}).get("last_verified_session_id")
+        manifest["last_verified_message_id"] = (paper_context.get("session_state") or {}).get("last_verified_message_id")
     translation_recovery_count = sum(
         int(r.get("recovery_count", 0))
         for r in (body_records + caption_records)
@@ -2415,6 +6042,20 @@ def run_full_translation_worker(
             captions_source,
             translated_captions,
         )
+        review_ctx_brief = _require_context_brief(
+            paper_context,
+            translation_dir=translation_dir,
+            context_translation_enabled=context_translation_enabled,
+            asset_name="review",
+            include_pending_conflicts=True,
+        )
+        programmatic_evidence = _collect_translation_anomalies_evidence(
+            source_text=source_text,
+            translated_body=translated_body,
+            translated_captions=translated_captions,
+            canonical_doi=canon_doi,
+            pdf_tail_adj=_pdf_tail_adj,
+        )
         review_prompt = _build_translation_review_prompt(
             source_path=source_path,
             full_translation_path=full_translation_path,
@@ -2423,6 +6064,8 @@ def run_full_translation_worker(
             review_path=review_path,
             shards=shards,
             prior_round_note=prior_round_note,
+            context_brief=review_ctx_brief,
+            programmatic_evidence=programmatic_evidence,
         )
         review_input_signature = _sha256_bytes(json.dumps({
             "prompt_version": TRANSLATION_PROMPT_VERSION,
@@ -2473,6 +6116,9 @@ def run_full_translation_worker(
             return {
                 "success": True,
                 "reused_cache": True,
+                "context_mode": manifest.get("context_mode"),
+                "session_id": manifest.get("session_id"),
+                "context_version": manifest.get("context_version"),
                 "model": manifest.get("review_model"),
                 "job_id": manifest.get("review_job_id"),
                 "full_translation_path": str(full_translation_path),
@@ -2535,7 +6181,7 @@ def run_full_translation_worker(
                         role="reviewer",
                         task=review_prompt,
                         model_id=model_id,
-                        worker_slot=f"paper_translation_review_{review_scope}_r{review_round}",
+                        worker_slot=f"paper_translation_review_{review_scope}_r{review_round}_{review_input_signature[:8]}",
                         session_strategy="new",
                         allow_over_limit=allow_over_limit,
                         result_path=str(review_path),
@@ -2606,18 +6252,67 @@ def run_full_translation_worker(
                     if review_path.is_file()
                     else ""
                 )
-                verdicts = re.findall(
-                    r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
-                    report_text,
-                )
+                if not report_text.strip():
+                    report_text = str(terminal.get("final_text") or terminal.get("output") or "")
                 usage = terminal.get("usage_so_far", terminal.get("usage", {}))
                 _reconcile_worker_usage(model_id, usage)
-                if state == "completed" and verdicts == ["PASS"]:
+
+                if state not in ("completed", "failed", "interrupted"):
+                    _atomic_write_json(review_job_path, {
+                        "state": "outcome_unknown", "input_signature": review_input_signature,
+                        "model_id": model_id, "job_id": job_id,
+                    })
+                    raise RuntimeError(
+                        f"Translation Reviewer job {job_id} is not terminal; a later run must resume this exact job."
+                    )
+
+                val_res = _validate_reviewer_report(report_text) if state == "completed" else {
+                    "status": "INVALID", "verdict": None, "issues": [], "errors": [f"Worker state={state}"]
+                }
+                if state == "completed" and val_res["status"] == "INVALID":
+                    raw_invalid_path = translation_dir / f"translation_review_invalid_r{review_round + 1}_a{attempt_index}.md"
+                    fmt_err_path = translation_dir / f"translation_review_format_error_r{review_round + 1}_a{attempt_index}.json"
+                    _atomic_write_text(raw_invalid_path, report_text)
+                    _atomic_write_json(fmt_err_path, {
+                        "round": review_round + 1,
+                        "attempt": attempt_index,
+                        "model_id": model_id,
+                        "job_id": job_id,
+                        "errors": val_res["errors"],
+                        "raw_path": str(raw_invalid_path),
+                    })
+                    print(
+                        f"  [翻译审核格式异常] 模型 {model_id} 输出未通过固定格式校验 ({val_res['errors'][:2]})，"
+                        f"已保存原始输出至 {raw_invalid_path.name}，请求按固定格式重新输出..."
+                    )
+                    reformatted_text, reval_res, _ = _request_reviewer_format_reoutput(
+                        project_root=project_root,
+                        model_id=model_id,
+                        review_session_id=review_session_id,
+                        raw_report=report_text,
+                        parse_errors=val_res["errors"],
+                        review_path=review_path,
+                        review_round=review_round,
+                        attempt_index=attempt_index,
+                        timeout_seconds=timeout_seconds,
+                        candidate=candidate,
+                        catalog_source=catalog_source,
+                    )
+                    if reval_res["status"] != "INVALID":
+                        report_text = reformatted_text
+                        _atomic_write_text(review_path, report_text)
+                        val_res = reval_res
+                    else:
+                        re_invalid_path = translation_dir / f"translation_review_reformat_invalid_r{review_round + 1}_a{attempt_index}.md"
+                        _atomic_write_text(re_invalid_path, reformatted_text)
+                        val_res = reval_res
+
+                if state == "completed" and val_res["status"] == "VALID_PASS":
                     _atomic_write_json(review_job_path, {
                         "state": "completed", "input_signature": review_input_signature,
                         "model_id": model_id, "job_id": job_id,
                         "session_id": review_session_id,
-                        "output_sha256": _sha256_bytes(review_path.read_bytes()),
+                        "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else _sha256_bytes(report_text.encode("utf-8")),
                     })
                     _record_model_attempt(
                         project_root, "reviewer", model_id, job_id, "translation_pass",
@@ -2632,6 +6327,9 @@ def run_full_translation_worker(
                     _atomic_write_json(manifest_path, manifest)
                     return {
                         "success": True,
+                        "context_mode": manifest.get("context_mode"),
+                        "session_id": manifest.get("session_id"),
+                        "context_version": manifest.get("context_version"),
                         "model": model_id,
                         "job_id": job_id,
                         "full_translation_path": str(full_translation_path),
@@ -2644,14 +6342,6 @@ def run_full_translation_worker(
                         "usage": usage,
                     }
 
-                if state not in ("completed", "failed", "interrupted"):
-                    _atomic_write_json(review_job_path, {
-                        "state": "outcome_unknown", "input_signature": review_input_signature,
-                        "model_id": model_id, "job_id": job_id,
-                    })
-                    raise RuntimeError(
-                        f"Translation Reviewer job {job_id} is not terminal; a later run must resume this exact job."
-                    )
                 _atomic_write_json(review_job_path, {
                     "state": "completed" if state == "completed" else "failed",
                     "input_signature": review_input_signature,
@@ -2659,21 +6349,27 @@ def run_full_translation_worker(
                     "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else None,
                 })
                 _note_worker_rate_limit(terminal.get("error"), model_id=model_id)
-                last_error = (
-                    f"Reviewer state={state}; verdicts={verdicts or 'missing or malformed'}"
-                )
-                _record_model_attempt(
-                    project_root, "reviewer", model_id, job_id, "translation_review_failed",
-                    attempt_started, catalog_source, candidate, usage,
-                )
                 pending_review_job = None
-                if verdicts == ["FAIL"]:
+                if state == "completed" and val_res["status"] == "VALID_FAIL":
+                    last_error = f"Reviewer state={state}; verdict=FAIL; issues={len(val_res['issues'])}"
+                    _record_model_attempt(
+                        project_root, "reviewer", model_id, job_id, "translation_review_failed",
+                        attempt_started, catalog_source, candidate, usage,
+                    )
                     round_fail_report = report_text
                     round_had_verdict_fail = True
                     if _is_truncation_review_failure(report_text) and attempt_index < len(ordered_reviewers):
                         print(f"  [翻译审核恢复] 模型 {model_id} 发生读取截断，切换下一个已授权审核模型重审...")
                         continue
                     break
+                last_error = (
+                    f"Reviewer format/execution error (state={state}): "
+                    + "; ".join(val_res.get("errors") or ["unknown"])
+                )
+                _record_model_attempt(
+                    project_root, "reviewer", model_id, job_id, "translation_review_format_invalid",
+                    attempt_started, catalog_source, candidate, usage,
+                )
             except Exception as exc:
                 last_error = str(exc)
                 if job_id:
@@ -2700,10 +6396,169 @@ def run_full_translation_worker(
                     "Translation Reviewer dispatch raised before returning a job_id; inspect the saved local CLI job record before any retry."
                 ) from exc
 
+        if round_had_verdict_fail and review_round >= max_review_repair_rounds:
+            # Round 3 terminal closure: execute ALL Reviewer REPLACE and DELETE issues in Round 3,
+            # rebuild full_translation.md + review_shards, and complete cleanly without launching Round 4.
+            _r3_issues = _parse_reviewer_sentence_issues(round_fail_report)
+            if _r3_issues:
+                _r3_res = _apply_sentence_level_review_repairs(
+                    project_root=project_root,
+                    translation_dir=translation_dir,
+                    issues=_r3_issues,
+                    body_records=body_records,
+                    translator_candidates=translator_candidates,
+                    catalog_source=catalog_source,
+                    allow_over_limit=allow_over_limit,
+                    timeout_seconds=timeout_seconds,
+                    allow_clear_error_worker=True,
+                    paper_context=paper_context,
+                    context_translation_enabled=context_translation_enabled,
+                    caption_records=caption_records,
+                )
+                if _r3_res["modified_chunks"]:
+                    if _r3_res.get("modified_body_chunks"):
+                        _rebuilt_parts = [
+                            Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
+                            for _r in body_records
+                            if Path(str(_r.get("output_path") or "")).is_file()
+                        ]
+                        translated_body = "\n\n".join(p for p in _rebuilt_parts if p).strip() + "\n"
+                        _atomic_write_text(full_translation_path, translated_body)
+                        manifest["body_chunks"] = body_records
+                        manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
+                    if _r3_res.get("modified_caption_chunks"):
+                        _cap_parts = [
+                            Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
+                            for _r in caption_records
+                            if Path(str(_r.get("output_path") or "")).is_file()
+                        ]
+                        translated_captions = "\n\n".join(p for p in _cap_parts if p).strip() + "\n"
+                        _atomic_write_text(captions_translation_path, translated_captions)
+                        manifest["caption_chunks"] = caption_records
+                        manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
+                    _build_translation_review_shards(
+                        translation_dir,
+                        source_text,
+                        translated_body,
+                        captions_source,
+                        translated_captions,
+                    )
+                if context_translation_enabled and paper_context is not None:
+                    _b_chunks = _split_translation_chunks(source_text)
+                    _c_chunks = _split_translation_chunks(captions_source) if captions_source.strip() else []
+                    paper_context, _, _ = apply_reviewer_term_updates(
+                        translation_dir,
+                        paper_context,
+                        round_fail_report,
+                        body_chunks=_b_chunks,
+                        body_records=body_records,
+                        caption_chunks=_c_chunks,
+                        caption_records=caption_records,
+                    )
+                _r3_deleted = [
+                    iss["current_zh"]
+                    for iss in _r3_issues
+                    if iss.get("action") in {"DELETE", "UNCERTAIN_DELETE"} and iss not in _r3_res["unlocated_issues"]
+                ]
+                if _r3_deleted:
+                    manifest["uncertain_sentences_deleted"] = _r3_deleted
+                manifest["round3_repair_summary"] = {
+                    "repaired_count": _r3_res["repaired_count"],
+                    "deleted_count": _r3_res["deleted_count"],
+                    "unlocated_count": len(_r3_res["unlocated_issues"]),
+                    "failed_count": len(_r3_res["failed_issues"]),
+                }
+                if not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]:
+                    manifest["review_status"] = "PASS"
+                    manifest["review_path"] = str(review_path)
+                    manifest["status"] = "complete"
+                    manifest["complete"] = True
+                    _atomic_write_json(manifest_path, manifest)
+                    print(
+                        f"  [第3轮闭环修复完成] 已执行替换={_r3_res['repaired_count']} 句、"
+                        f"删除={_r3_res['deleted_count']} 句并重建译文与分片，直接完成（不开启第4轮）。"
+                    )
+                    return {
+                        "success": True,
+                        "context_mode": manifest.get("context_mode"),
+                        "session_id": manifest.get("session_id"),
+                        "context_version": manifest.get("context_version"),
+                        "model": manifest.get("review_model"),
+                        "job_id": manifest.get("review_job_id"),
+                        "full_translation_path": str(full_translation_path),
+                        "figure_captions_path": str(captions_translation_path),
+                        "manifest_path": str(manifest_path),
+                        "review_path": str(review_path),
+                        "body_chunks": len(body_records),
+                        "caption_chunks": len(caption_records),
+                        "recovery_count": translation_recovery_count + review_recovery_rounds,
+                        "usage": {},
+                    }
+                last_error = (
+                    f"Round 3 repair incomplete: unlocated={len(_r3_res['unlocated_issues'])}, "
+                    f"failed={len(_r3_res['failed_issues'])}"
+                )
+                _atomic_write_json(manifest_path, manifest)
+            break
+
         if not round_had_verdict_fail or review_round >= max_review_repair_rounds:
             break
 
-        # Closed-loop recovery for Reviewer FAIL: extract issues -> locate chunks -> targeted repair -> local validation -> re-audit
+        # Closed-loop recovery for Reviewer FAIL:
+        # 1) Prefer deterministic sentence-level location + single-sentence Repair Worker + UNCERTAIN_DELETE.
+        # 2) Fall back to chunk-level targeted repair only for unlocated body issues or caption targets.
+        _sentence_issues = _parse_reviewer_sentence_issues(round_fail_report)
+        _sent_res = None
+        if _sentence_issues:
+            _sent_res = _apply_sentence_level_review_repairs(
+                project_root=project_root,
+                translation_dir=translation_dir,
+                issues=_sentence_issues,
+                body_records=body_records,
+                translator_candidates=translator_candidates,
+                catalog_source=catalog_source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=timeout_seconds,
+                allow_clear_error_worker=True,
+                paper_context=paper_context,
+                context_translation_enabled=context_translation_enabled,
+                caption_records=caption_records,
+            )
+            print(
+                f"  [逐句修复] 第 {review_round + 1} 轮: 替换={_sent_res['repaired_count']} 句, "
+                f"删除不确定句={_sent_res['deleted_count']} 句, "
+                f"未定位={len(_sent_res['unlocated_issues'])} 条, "
+                f"修改分块={_sent_res['modified_chunks']}"
+            )
+            if _sent_res["modified_chunks"]:
+                if _sent_res.get("modified_body_chunks"):
+                    _rebuilt_parts = [
+                        Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
+                        for _r in body_records
+                        if Path(str(_r.get("output_path") or "")).is_file()
+                    ]
+                    translated_body = "\n\n".join(p for p in _rebuilt_parts if p).strip() + "\n"
+                    _atomic_write_text(full_translation_path, translated_body)
+                    manifest["body_chunks"] = body_records
+                    manifest["full_translation_sha256"] = _sha256_bytes(translated_body.encode("utf-8"))
+                if _sent_res.get("modified_caption_chunks"):
+                    _cap_parts = [
+                        Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
+                        for _r in caption_records
+                        if Path(str(_r.get("output_path") or "")).is_file()
+                    ]
+                    translated_captions = "\n\n".join(p for p in _cap_parts if p).strip() + "\n"
+                    _atomic_write_text(captions_translation_path, translated_captions)
+                    manifest["caption_chunks"] = caption_records
+                    manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+                _build_translation_review_shards(
+                    translation_dir,
+                    source_text,
+                    translated_body,
+                    captions_source,
+                    translated_captions,
+                )
+
         issue_map = _extract_translation_review_issues(
             round_fail_report,
             source_text,
@@ -2713,7 +6568,42 @@ def run_full_translation_worker(
         )
         body_targets = issue_map["body_targets"]
         caption_targets = issue_map["caption_targets"]
+        if context_translation_enabled and paper_context is not None:
+            _b_chunks = _split_translation_chunks(source_text)
+            _c_chunks = _split_translation_chunks(captions_source) if captions_source.strip() else []
+            paper_context, term_body_targets, term_cap_targets = apply_reviewer_term_updates(
+                translation_dir,
+                paper_context,
+                round_fail_report,
+                body_chunks=_b_chunks,
+                body_records=body_records,
+                caption_chunks=_c_chunks,
+                caption_records=caption_records,
+            )
+            for _cid, _msg in term_body_targets.items():
+                body_targets[_cid] = (body_targets.get(_cid, "") + "\n" + _msg).strip()
+            for _cid, _msg in term_cap_targets.items():
+                caption_targets[_cid] = (caption_targets.get(_cid, "") + "\n" + _msg).strip()
+        if _sent_res is not None and (_sent_res["repaired_count"] > 0 or _sent_res["deleted_count"] > 0):
+            # Only fall back to chunk-level _translate_text_asset for chunks NOT already handled at sentence level
+            _handled = set(_sent_res["modified_chunks"])
+            body_targets = {k: v for k, v in body_targets.items() if k not in _handled}
+            if not body_targets and not caption_targets:
+                review_recovery_rounds += 1
+                manifest["recovery_count"] = translation_recovery_count + review_recovery_rounds
+                _atomic_write_json(manifest_path, manifest)
+                prior_round_note = (
+                    f"Round {review_round + 1} Reviewer sentence-level issues were repaired/deleted in chunks "
+                    f"{_sent_res['modified_chunks']}; re-audit the updated shards."
+                )
+                continue
+
         if not body_targets and not caption_targets:
+            if _sent_res is not None and (_sent_res["repaired_count"] > 0 or _sent_res["deleted_count"] > 0):
+                review_recovery_rounds += 1
+                manifest["recovery_count"] = translation_recovery_count + review_recovery_rounds
+                _atomic_write_json(manifest_path, manifest)
+                continue
             if _is_truncation_review_failure(round_fail_report):
                 review_recovery_rounds += 1
                 prior_round_note = (
@@ -2742,6 +6632,12 @@ def run_full_translation_worker(
                 previous_records=body_records,
                 forced_chunk_ids=set(body_targets.keys()),
                 reviewer_feedback=body_targets,
+                context_translation_enabled=context_translation_enabled,
+                translation_dir=translation_dir,
+                paper_context=paper_context,
+                full_paper_source_text=source_text,
+                full_paper_source_sha=source_sha,
+                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
             )
             _atomic_write_text(full_translation_path, translated_body)
             manifest["body_chunks"] = body_records
@@ -2759,6 +6655,13 @@ def run_full_translation_worker(
                 previous_records=caption_records,
                 forced_chunk_ids=set(caption_targets.keys()),
                 reviewer_feedback=caption_targets,
+                context_translation_enabled=context_translation_enabled,
+                translation_dir=translation_dir,
+                paper_context=paper_context,
+                full_paper_source_text=source_text,
+                full_paper_source_sha=source_sha,
+                extra_verified_texts=resolved_caption_texts or None,
+                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
             )
             _atomic_write_text(captions_translation_path, translated_captions)
             manifest["caption_chunks"] = caption_records
@@ -2782,6 +6685,84 @@ def run_full_translation_worker(
     manifest["review_recovery_rounds"] = review_recovery_rounds
     _atomic_write_json(manifest_path, manifest)
     return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
+
+
+def build_custom_topic_prompt_block(slot_info: dict) -> str:
+    """Render custom topic metadata into a non-executable Writer prompt block."""
+    if not isinstance(slot_info, dict) or not slot_info.get("is_custom"):
+        return ""
+    keywords = ", ".join(str(k) for k in (slot_info.get("keywords") or []) if str(k).strip())
+    accounts = ", ".join(str(a) for a in (slot_info.get("account_ids") or []) if str(a).strip())
+    return (
+        "\nCUSTOM TOPIC SPECIFICATION (from weekly_topic_plan.json):\n"
+        f"- Topic ID: {slot_info.get('topic_id', '')}\n"
+        f"- Topic Name: {slot_info.get('topic_name', '')}\n"
+        f"- Target Slot: {slot_info.get('slot', '')}\n"
+        f"- Applicable Accounts: {accounts}\n"
+        f"- Description: {slot_info.get('description', '')}\n"
+        f"- Keywords: {keywords}\n"
+        f"- Generation Guidance: {slot_info.get('generation_guidance', '')}\n"
+    )
+
+
+def _extract_slot_source_metadata(slot_info: dict | None) -> dict:
+    """Return a non-fabricated source metadata dictionary from slot_info."""
+    info = slot_info or {}
+    existing = info.get("source_metadata")
+    if isinstance(existing, dict) and existing:
+        return dict(existing)
+    source_backed = bool(info.get("source_backed", False))
+    candidate_kind = str(info.get("candidate_kind") or ("source_backed" if source_backed else "taxonomy_direction"))
+    source_type = str(info.get("source_type") or ("taxonomy_direction" if not source_backed else ""))
+    return {
+        "source_backed": source_backed,
+        "candidate_kind": candidate_kind,
+        "source_type": source_type,
+        "source_name": str(info.get("source_name") or ""),
+        "source_title": str(info.get("source_title") or ""),
+        "source_url": str(info.get("source_url") or ""),
+        "doi": str(info.get("doi") or ""),
+        "published_at": str(info.get("published_at") or ""),
+        "source_id": str(info.get("source_id") or ""),
+        "source_summary": str(info.get("source_summary") or ""),
+        "source_discovery_status": str(info.get("source_discovery_status") or ""),
+        "match_score": int(info.get("source_match_score") or 0),
+        "match_terms": list(info.get("source_match_terms") or []),
+        "match_status": str(info.get("source_match_status") or ""),
+    }
+
+
+def _build_secondary_source_prompt_block(slot_info: dict | None) -> str:
+    """Build grounded source context for secondary slots without fabricating missing fields."""
+    info = slot_info or {}
+    meta = _extract_slot_source_metadata(info)
+    if meta.get("source_backed"):
+        lines = ["\nVERIFIED SECONDARY SOURCE GROUNDING (use ONLY actual provided facts; do NOT invent metrics, URLs, or DOIs):"]
+        if meta.get("source_title"):
+            lines.append(f"- Source Title: {meta['source_title']}")
+        if meta.get("source_name"):
+            lines.append(f"- Source Name: {meta['source_name']}")
+        if meta.get("source_type"):
+            lines.append(f"- Source Type: {meta['source_type']}")
+        if meta.get("source_url"):
+            lines.append(f"- Source URL: {meta['source_url']}")
+        if meta.get("doi"):
+            lines.append(f"- DOI: {meta['doi']}")
+        if meta.get("published_at"):
+            lines.append(f"- Published At: {meta['published_at']}")
+        if meta.get("match_terms"):
+            lines.append(f"- Matched Domain Terms: {', '.join(str(t) for t in meta['match_terms'])}")
+        if meta.get("source_summary"):
+            lines.append(f"- Source Abstract / Summary: {meta['source_summary']}")
+        lines.append("- Base the article directly on this source; preserve uncertainty if a field (such as DOI or URL) is absent.")
+        return "\n".join(lines) + "\n"
+    status = meta.get("source_discovery_status") or "TAXONOMY_DIRECTION_ONLY"
+    return (
+        "\nSECONDARY SLOT DIRECTIONAL CONTEXT:\n"
+        f"- Source Discovery Status: {status} (no matched external article attached).\n"
+        "- Author an original analytical/methodology article aligned strictly with the Topic & Domain above; "
+        "do NOT fabricate fake paper DOIs, fake URLs, or unverified recent paper attributions.\n"
+    )
 
 
 def run_free_writer_worker(
@@ -2867,7 +6848,13 @@ def run_free_writer_worker(
             }
     slot_type = slot_info.get("slot_type", "header")
     topic = slot_info.get("topic_name", "")
-    micro_tags = slot_info.get("micro_tags", {})
+    raw_micro = slot_info.get("micro_tags") or {}
+    micro_tags = {
+        "domain": raw_micro.get("domain") or slot_info.get("domain_tag", ""),
+        "angle": raw_micro.get("angle") or slot_info.get("angle_tag", ""),
+        "headline_syntax": raw_micro.get("headline_syntax") or slot_info.get("headline_syntax", ""),
+        "sentiment_archetype": raw_micro.get("sentiment_archetype") or slot_info.get("sentiment_archetype", ""),
+    }
     min_chars = 1500 if slot_type == "header" else 1000
     writer_artifact_paths = worker_artifact_paths(output_file)
 
@@ -2938,6 +6925,50 @@ def run_free_writer_worker(
             "<<<EXISTING_DRAFT_END>>>\n"
         )
 
+    custom_topic_block = build_custom_topic_prompt_block(slot_info)
+    secondary_source_block = _build_secondary_source_prompt_block(slot_info) if slot_num != 1 else ""
+    anti_reuse_block = ""
+    if slot_num != 1:
+        recent_titles: list[str] = []
+        try:
+            from scripts.dedup_checker import load_ledger
+            recs = load_ledger().get("records", [])
+            for rec in reversed(recs):
+                if int(rec.get("slot") or 0) in (2, 3, 4) and rec.get("title"):
+                    recent_titles.append(str(rec["title"]).strip())
+                    if len(recent_titles) >= 12:
+                        break
+        except Exception:
+            pass
+        if recent_titles:
+            anti_reuse_block = (
+                "\nANTI-DUPLICATION & FRESHNESS REQUIREMENT (MANDATORY):\n"
+                "- Write a genuinely NEW, independent article with a distinct case study, data focus, and section structure.\n"
+                "- Do NOT reuse, paraphrase, or mirror the title, outline, or core examples of these recently delivered articles:\n"
+                + "\n".join(f"  * {t}" for t in recent_titles[:8])
+                + "\n"
+            )
+    slot_source_meta = _extract_slot_source_metadata(slot_info) if slot_num != 1 else {}
+    if slot_num == 1:
+        title_rule = (
+            "2. Top-level # Title: Strictly use attractive scholar/journal syntax "
+            "`[知名学者/团队] [最新/发表] [顶刊简称]：[纯中文核心机理与突破]`. "
+            "Title must be 100% natural, complete, fluent Chinese (keep only standard chemical formulas, elements, or acronyms like DFT, XRD, CCSD(T)), "
+            "and strictly between 28 and 54 characters in length so it fits WeChat's title limit naturally without any truncation."
+        )
+    elif slot_source_meta.get("source_backed"):
+        title_rule = (
+            "2. Top-level # Title: Use a concise, natural Chinese title grounded strictly in the verified source above "
+            "(e.g. `[来源名称]：[纯中文核心进展与解析]`). Do NOT invent research teams, institutions, or journal names not present in the verified source. "
+            "Keep the title strictly between 24 and 54 characters in length without truncation."
+        )
+    else:
+        title_rule = (
+            "2. Top-level # Title: Use a clean Chinese column/topic title (e.g. `【基金指南】...`, `【方法指南】...`, `【前沿视野】...`, or a direct Chinese topic title). "
+            "Because there is NO matched external paper/news source, you are STRICTLY FORBIDDEN from inventing fake team/group attributions "
+            "(such as `[...联合团队]`, `[...课题组]`), fake publication statuses (`[最新发布]`), or fake journal/platform tags (`[arXiv]`, `[Patterns]`). "
+            "Keep the title 100% natural, complete Chinese between 20 and 54 characters."
+        )
     prompt = f"""[ROLE: WRITER] [READ-ONLY FILE REVIEW + FINAL RESPONSE]
 ZERO-SHELL / READ-ONLY INVARIANT:
 You are strictly PROHIBITED from running shell or terminal commands and from writing, editing, or patching files. Use only read-only file tools to inspect the supplied project context. Author the complete requested article in your final assistant response; the Python Controller will persist it.
@@ -2950,7 +6981,7 @@ Domain: {micro_tags.get('domain', '')}
 Angle: {micro_tags.get('angle', '')}
 Headline Syntax: {micro_tags.get('headline_syntax', '')}
 Sentiment: {micro_tags.get('sentiment_archetype', '')}
-{stage2_grounding_block}{repair_feedback_block}
+{custom_topic_block}{secondary_source_block}{anti_reuse_block}{stage2_grounding_block}{repair_feedback_block}
 Write a comprehensive, professional Chinese WeChat article in Markdown format.
 CRITICAL WORD COUNT INVARIANT:
 - This is a {slot_type.upper()} article.
@@ -2964,7 +6995,7 @@ Collection routing metadata (mandatory, machine-readable, not reader-visible):
 
 Formatting Requirements:
 1. Top column tag: `🏷️ 专栏：【文献精读】` (for Slot 1) or `🏷️ 专栏：【科技要闻】`/`🏷️ 专栏：【基金指南】`/`🏷️ 专栏：【计算实战】`/`🏷️ 专栏：【前沿视野】` (for secondary slots).
-2. Top-level # Title: Strictly use attractive scholar/journal syntax `[知名学者/团队] [最新/发表] [顶刊简称]：[纯中文核心机理与突破]`. Title must be 100% natural, complete, fluent Chinese (keep only standard chemical formulas, elements, or acronyms like DFT, XRD, CCSD(T)), and strictly between 28 and 54 characters in length so it fits WeChat's title limit naturally without any truncation.
+{title_rule}
 3. An engaging blockquote `> ...` introduction / digest summarizing core insights in natural Chinese.
 4. Structured sections with natural academic `## ` headers (e.g. `## 1. 科学背景与核心问题`, `## 2. 材料合成与微观形貌表征`, `## 3. 原位表征与反应机理揭示`, `## 4. 总结与展望`). Do NOT leak any internal workflow jargon such as '深度直译' or '原文摘录编译'. Write entirely in natural, authoritative Chinese prose without pasting raw English paragraphs into parentheses.
 5. Use standard LaTeX formulas (`$$ ... $$` for centered equations, `$ ... $` for inline math).
@@ -3564,7 +7595,7 @@ Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory
 
 1. 微信内容安全与合规词审查 (CONTENT SAFETY & COMPLIANCE)
 2. 事实忠实度与严防虚构编造 (GROUNDING & ZERO-HALLUCINATION):
-   - 核验 slot1.md 是否严格按 图 1 .. 图 N 顺序嵌入全部原图，且图注子图编号（a, b, c...）与原图注 100% 吻合，无任何虚构子图或元素错配。
+   - 核验 slot1.md 是否按升序完整嵌入了实际提取并提供的全部原图（若某图号如图 2 在 PDF 提取阶段未成功提取而未出现在可用素材/manifest 中，不得要求虚构补图或仅因原图序号跳号而判定 FAIL，但已嵌入图片的序号必须严格升序且不得遗漏任何已提取的可用原图），且图注子图编号（a, b, c...）与可用子图白名单（ALLOWED_SUBPANELS）或原图注吻合，无任何虚构子图或元素错配（注意：若某图在提取阶段仅识别到部分子图白名单如仅含 b, c, d, e 而未含 a，Author 被严格禁止编造白名单之外的子图字母，不得仅因图注起始字母不是 a 或按白名单裁剪而判定 FAIL）。
 3. 严格字数红线审查 (WORD COUNT COMPLIANCE):
    - slot1.md >= 1500 中文字符；slot2.md, slot3.md, slot4.md >= 1000 中文字符。
 4. 微信排版与格式完整性审查 (TYPOGRAPHY & FORMATTING):
@@ -3779,19 +7810,168 @@ Rules:
 
     return {"success": False, "error": f"All authorized Reviewer models exhausted. Last error: {last_error}"}
 
-def orchestrate_daily_bundle(
+def _run_single_writer_slot(
+    idx: int,
+    item: dict,
+    *,
+    project_root: str,
+    target_dir: Path,
+    routes: dict,
+    snapshot,
+    allow_over_limit: bool,
+    writer_timeout: int,
+    paper_bundle_path: Path | None = None,
+    full_translation_path: Path | None = None,
+    translated_captions_path: Path | None = None,
+    figures_cdn_map: dict[int, str] | None = None,
+    checkpoint_store=None,
+) -> dict:
+    """Execute or reuse a single isolated Writer slot (independent Job, Session, Prompt, output, manifest)."""
+    slot_file = target_dir / f"slot{idx}.md"
+    slot_manifest_path = target_dir / f"slot{idx}.manifest.json"
+    req = 1500 if idx == 1 else 1000
+    slot_bundle = paper_bundle_path if idx == 1 else None
+    slot_full_tr = full_translation_path if idx == 1 else None
+    slot_cap_tr = translated_captions_path if idx == 1 else None
+    slot_fig_cdn = figures_cdn_map if idx == 1 else None
+
+    slot_signature = _slot_cache_signature(
+        item,
+        slot_bundle,
+        slot_full_tr,
+        slot_cap_tr,
+        slot_fig_cdn,
+        [candidate["model_id"] for candidate in routes["writer"]],
+    )
+    cache_valid = False
+    slot_manifest = {}
+    cn_count = 0
+    if slot_file.is_file() and slot_manifest_path.is_file():
+        try:
+            slot_manifest = json.loads(slot_manifest_path.read_text(encoding="utf-8"))
+            content = slot_file.read_text(encoding="utf-8")
+            cn_count = count_chinese_chars(content)
+            output_hash = _sha256_bytes(slot_file.read_bytes())
+            cache_valid = (
+                slot_manifest.get("input_signature") == slot_signature
+                and slot_manifest.get("output_sha256") == output_hash
+                and cn_count >= req
+                and "# " in content
+                and slot_manifest.get("validation_status") == "WRITER_OUTPUT_VALID"
+            )
+        except (OSError, ValueError, json.JSONDecodeError):
+            cache_valid = False
+            cn_count = 0
+    if cache_valid:
+        print(f"  [Orchestrator] Slot {idx} verified cache reused ({cn_count} Chinese chars).")
+        if checkpoint_store:
+            checkpoint_store.checkpoint_article_stage(
+                idx, "WRITER", "COMPLETED", slot_signature,
+                [slot_file, slot_manifest_path],
+                {"job_id": slot_manifest.get("job_id"), "model_id": slot_manifest.get("model_id"),
+                 "reused_cache": True},
+            )
+        return {
+            "success": True,
+            "job_id": slot_manifest.get("job_id", "cached_disk"),
+            "model": slot_manifest.get("model_id"),
+            "terminal_state": "completed",
+            "output_file": str(slot_file),
+            "usage": {},
+            "reused_cache": True,
+        }
+
+    if checkpoint_store:
+        checkpoint_store.checkpoint_article_stage(
+            idx, "WRITER", "RUNNING", slot_signature,
+            details={"input_signature": slot_signature},
+        )
+    print(f"\n[Orchestrator] Dispatching Writer for Slot {idx}: {item.get('topic_name')}...")
+    started_at = time.time()
+    writer_res = run_free_writer_worker(
+        project_root, item, slot_file,
+        model_candidates=routes["writer"],
+        catalog_source=snapshot.source,
+        allow_over_limit=allow_over_limit,
+        paper_bundle_path=slot_bundle,
+        figures_cdn_map=slot_fig_cdn,
+        full_translation_path=slot_full_tr,
+        translated_captions_path=slot_cap_tr,
+        timeout_seconds=writer_timeout,
+        resume_signature=slot_signature,
+    )
+    if not writer_res.get("success"):
+        if checkpoint_store:
+            checkpoint_store.checkpoint_article_stage(
+                idx, "WRITER", "FAILED", slot_signature,
+                details={"error": writer_res.get("error", "writer failed")},
+            )
+        raise RuntimeError(
+            f"[Option A Abort] Authorized Writer models exhausted for Slot {idx}: {writer_res.get('error')}"
+        )
+    if not slot_file.is_file():
+        if checkpoint_store:
+            checkpoint_store.checkpoint_article_stage(
+                idx, "WRITER", "FAILED", slot_signature,
+                details={"error": "writer output file missing"},
+            )
+        raise RuntimeError(f"[Writer Output Missing] Slot {idx} reported success but output file is absent.")
+    output_text = slot_file.read_text(encoding="utf-8")
+    output_chars = count_chinese_chars(output_text)
+    if output_chars < req or "# " not in output_text:
+        if checkpoint_store:
+            checkpoint_store.checkpoint_article_stage(
+                idx, "WRITER", "FAILED", slot_signature,
+                details={"error": "writer output invalid"},
+            )
+        raise RuntimeError(f"[Writer Output Invalid] Slot {idx} failed deterministic structure/length validation.")
+    _atomic_write_json(
+        slot_manifest_path,
+        {
+            "slot": idx, "input_signature": slot_signature,
+            "output_sha256": _sha256_bytes(slot_file.read_bytes()),
+            "prompt_version": WRITER_PROMPT_VERSION,
+            "model_id": writer_res.get("model"), "job_id": writer_res.get("job_id"),
+            "remote_job_state": writer_res.get("terminal_state"),
+            "artifact_state": writer_res.get("artifact_state", "ARTIFACT_READY_CONFIRMED"),
+            "validation_status": "WRITER_OUTPUT_VALID", "chinese_char_count": output_chars,
+            "source_metadata": _extract_slot_source_metadata(item),
+        },
+    )
+    if writer_res.get("terminal_state") == "completed":
+        (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
+    if checkpoint_store:
+        checkpoint_store.checkpoint_article_stage(
+            idx, "WRITER", "COMPLETED", slot_signature,
+            [slot_file, slot_manifest_path],
+            {"job_id": writer_res.get("job_id"), "model_id": writer_res.get("model"),
+             "reused_cache": False},
+        )
+    if isinstance(writer_res, dict) and "started_at" not in writer_res:
+        writer_res["started_at"] = started_at
+        writer_res["finished_at"] = time.time()
+    return writer_res
+
+
+def orchestrate_writers_and_translation(
     project_root: str,
     bundle_plan: list[dict],
     target_dir: Path,
     paper_bundle_path: Path | None = None,
     figures_cdn_map: dict[int, str] | None = None,
     writer_timeout: int = 360,
-    reviewer_timeout: int = 240,
     checkpoint_store=None,
+    context_translation_enabled: bool = False,
+    dual_channel_enabled: bool = False,
 ) -> dict:
-    """Resume verified translation chunks and Writer slots; cache Reviewer PASS by exact inputs."""
+    """Execute Slot 1 translation+Writer and Slots 2-4 Writers, assembling fixed Slot 1..4 order."""
     target_dir.mkdir(parents=True, exist_ok=True)
-    results = {"slots": [], "reviewer": None}
+    results: dict = {
+        "slots": [],
+        "reviewer": None,
+        "dual_channel_enabled": bool(dual_channel_enabled),
+        "context_translation_enabled": bool(context_translation_enabled),
+    }
     try:
         snapshot, policy, routes = _load_runtime_model_routes(project_root)
     except Exception as exc:
@@ -3824,140 +8004,213 @@ def orchestrate_daily_bundle(
         },
     }
 
-    translation_result = None
-    full_translation_path = None
-    translated_captions_path = None
-    if paper_bundle_path:
-        translation_result = run_full_translation_worker(
-            project_root=project_root,
-            paper_bundle_path=paper_bundle_path,
-            translator_candidates=routes["translator"],
-            reviewer_candidates=routes["reviewer"],
-            catalog_source=snapshot.source,
-            allow_over_limit=allow_over_limit,
-            timeout_seconds=max(600, writer_timeout),
-        )
-        results["translation"] = translation_result
-        if not translation_result.get("success"):
-            raise RuntimeError(
-                "[Research Engine] Complete translation failed its required gate: "
-                + str(translation_result.get("error"))
-            )
-        full_translation_path = Path(translation_result["full_translation_path"])
-        translated_captions_path = Path(translation_result["figure_captions_path"])
-        print(
-            f"[Research Engine] Full translation PASS; "
-            f"body chunks={translation_result.get('body_chunks')}, "
-            f"caption chunks={translation_result.get('caption_chunks')}."
-        )
-
-    print(f"\n[Orchestrator] Starting resumable dual-worker generation in {target_dir}...")
     for idx, item in enumerate(bundle_plan, 1):
         raw_slot = item.get("slot") if isinstance(item, dict) else None
         if raw_slot is not None and int(raw_slot) != idx:
             raise ValueError(f"[Slot Mapping Error] Expected slot {idx}, got {raw_slot}")
         if idx in (2, 3, 4) and not str((item or {}).get("topic_name") or "").strip():
             raise ValueError(f"[Slot Mapping Error] Slot {idx} has empty/None topic_name")
-        slot_file = target_dir / f"slot{idx}.md"
-        slot_manifest_path = target_dir / f"slot{idx}.manifest.json"
-        req = 1500 if idx == 1 else 1000
-        slot_signature = _slot_cache_signature(
-            item,
-            paper_bundle_path if idx == 1 else None,
-            full_translation_path if idx == 1 else None,
-            translated_captions_path if idx == 1 else None,
-            figures_cdn_map if idx == 1 else None,
-            [candidate["model_id"] for candidate in routes["writer"]],
-        )
-        cache_valid = False
-        slot_manifest = {}
-        if slot_file.is_file() and slot_manifest_path.is_file():
-            try:
-                slot_manifest = json.loads(slot_manifest_path.read_text(encoding="utf-8"))
-                content = slot_file.read_text(encoding="utf-8")
-                cn_count = count_chinese_chars(content)
-                output_hash = _sha256_bytes(slot_file.read_bytes())
-                cache_valid = (
-                    slot_manifest.get("input_signature") == slot_signature
-                    and slot_manifest.get("output_sha256") == output_hash
-                    and cn_count >= req
-                    and "# " in content
-                    and slot_manifest.get("validation_status") == "WRITER_OUTPUT_VALID"
-                )
-            except (OSError, ValueError, json.JSONDecodeError):
-                cache_valid = False
-                cn_count = 0
-        if cache_valid:
-            print(f"  [Orchestrator] Slot {idx} verified cache reused ({cn_count} Chinese chars).")
-            results["slots"].append({
-                "success": True, "job_id": slot_manifest.get("job_id", "cached_disk"),
-                "model": slot_manifest.get("model_id"), "terminal_state": "completed",
-                "output_file": str(slot_file), "usage": {}, "reused_cache": True,
-            })
-            if checkpoint_store:
-                checkpoint_store.checkpoint_article_stage(
-                    idx, "WRITER", "COMPLETED", slot_signature,
-                    [slot_file, slot_manifest_path],
-                    {"job_id": slot_manifest.get("job_id"), "model_id": slot_manifest.get("model_id"),
-                     "reused_cache": True},
-                )
-            continue
 
-        if checkpoint_store:
-            checkpoint_store.checkpoint_article_stage(
-                idx, "WRITER", "RUNNING", slot_signature,
-                details={"input_signature": slot_signature},
-            )
-        print(f"\n[Orchestrator] Dispatching Writer for Slot {idx}: {item.get('topic_name')}...")
-        writer_res = run_free_writer_worker(
-            project_root, item, slot_file,
-            model_candidates=routes["writer"],
-            catalog_source=snapshot.source,
-            allow_over_limit=allow_over_limit,
-            paper_bundle_path=paper_bundle_path if idx == 1 else None,
-            figures_cdn_map=figures_cdn_map if idx == 1 else None,
-            full_translation_path=full_translation_path if idx == 1 else None,
-            translated_captions_path=translated_captions_path if idx == 1 else None,
-            timeout_seconds=writer_timeout,
-            resume_signature=slot_signature,
+    translation_result = None
+    full_translation_path: Path | None = None
+    translated_captions_path: Path | None = None
+
+    if dual_channel_enabled and len(bundle_plan) >= 1:
+        print(
+            f"\n[Orchestrator] Starting asymmetric dual-channel generation in {target_dir} "
+            f"(Channel A: Slot 1 | Channel B: Slot 2->3->4 | context_translation={context_translation_enabled})..."
         )
-        results["slots"].append(writer_res)
-        if not writer_res.get("success"):
-            if checkpoint_store:
-                checkpoint_store.checkpoint_article_stage(
-                    idx, "WRITER", "FAILED", slot_signature,
-                    details={"error": writer_res.get("error", "writer failed")},
+
+        def _run_channel_a() -> dict:
+            tr_res = None
+            tr_full_path: Path | None = None
+            tr_cap_path: Path | None = None
+            if paper_bundle_path:
+                tr_res = run_full_translation_worker(
+                    project_root=project_root,
+                    paper_bundle_path=paper_bundle_path,
+                    translator_candidates=routes["translator"],
+                    reviewer_candidates=routes["reviewer"],
+                    catalog_source=snapshot.source,
+                    allow_over_limit=allow_over_limit,
+                    timeout_seconds=max(600, writer_timeout),
+                    context_translation_enabled=context_translation_enabled,
                 )
-            raise RuntimeError(
-                f"[Option A Abort] Authorized Writer models exhausted for Slot {idx}: {writer_res.get('error')}"
+                if not tr_res.get("success"):
+                    raise RuntimeError(
+                        "[Research Engine] Complete translation failed its required gate: "
+                        + str(tr_res.get("error"))
+                    )
+                tr_full_path = Path(tr_res["full_translation_path"])
+                tr_cap_path = Path(tr_res["figure_captions_path"])
+                print(
+                    f"[Channel A] Full translation PASS; "
+                    f"body chunks={tr_res.get('body_chunks')}, "
+                    f"caption chunks={tr_res.get('caption_chunks')}."
+                )
+            slot1_res = _run_single_writer_slot(
+                1,
+                bundle_plan[0],
+                project_root=project_root,
+                target_dir=target_dir,
+                routes=routes,
+                snapshot=snapshot,
+                allow_over_limit=allow_over_limit,
+                writer_timeout=writer_timeout,
+                paper_bundle_path=paper_bundle_path,
+                full_translation_path=tr_full_path,
+                translated_captions_path=tr_cap_path,
+                figures_cdn_map=figures_cdn_map,
+                checkpoint_store=checkpoint_store,
             )
-        if not slot_file.is_file():
-            raise RuntimeError(f"[Writer Output Missing] Slot {idx} reported success but output file is absent.")
-        output_text = slot_file.read_text(encoding="utf-8")
-        output_chars = count_chinese_chars(output_text)
-        if output_chars < req or "# " not in output_text:
-            raise RuntimeError(f"[Writer Output Invalid] Slot {idx} failed deterministic structure/length validation.")
-        _atomic_write_json(
-            slot_manifest_path,
-            {
-                "slot": idx, "input_signature": slot_signature,
-                "output_sha256": _sha256_bytes(slot_file.read_bytes()),
-                "prompt_version": WRITER_PROMPT_VERSION,
-                "model_id": writer_res.get("model"), "job_id": writer_res.get("job_id"),
-                "remote_job_state": writer_res.get("terminal_state"),
-                "artifact_state": writer_res.get("artifact_state", "ARTIFACT_READY_CONFIRMED"),
-                "validation_status": "WRITER_OUTPUT_VALID", "chinese_char_count": output_chars,
-            },
-        )
-        if writer_res.get("terminal_state") == "completed":
-            (target_dir / f"slot{idx}.md.job.json").unlink(missing_ok=True)
-        if checkpoint_store:
-            checkpoint_store.checkpoint_article_stage(
-                idx, "WRITER", "COMPLETED", slot_signature,
-                [slot_file, slot_manifest_path],
-                {"job_id": writer_res.get("job_id"), "model_id": writer_res.get("model"),
-                 "reused_cache": False},
+            return {
+                "translation": tr_res,
+                "full_translation_path": tr_full_path,
+                "translated_captions_path": tr_cap_path,
+                "slot1_res": slot1_res,
+            }
+
+        def _run_channel_b() -> dict[int, dict]:
+            slot_results_b: dict[int, dict] = {}
+            for s_idx in range(2, len(bundle_plan) + 1):
+                slot_results_b[s_idx] = _run_single_writer_slot(
+                    s_idx,
+                    bundle_plan[s_idx - 1],
+                    project_root=project_root,
+                    target_dir=target_dir,
+                    routes=routes,
+                    snapshot=snapshot,
+                    allow_over_limit=allow_over_limit,
+                    writer_timeout=writer_timeout,
+                    paper_bundle_path=None,
+                    full_translation_path=None,
+                    translated_captions_path=None,
+                    figures_cdn_map=None,
+                    checkpoint_store=checkpoint_store,
+                )
+            return slot_results_b
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="wechat_chan") as executor:
+            fut_a = executor.submit(_run_channel_a)
+            fut_b = executor.submit(_run_channel_b)
+
+            chan_a_out = None
+            chan_b_out = None
+            err_a: BaseException | None = None
+            err_b: BaseException | None = None
+            # Wait cleanly for BOTH channels so neither's in-flight disk writes or
+            # checkpoints are orphaned when the other channel fails.
+            try:
+                chan_a_out = fut_a.result()
+            except BaseException as exc_a:
+                err_a = exc_a
+            try:
+                chan_b_out = fut_b.result()
+            except BaseException as exc_b:
+                err_b = exc_b
+
+            if err_a is not None and err_b is not None:
+                raise RuntimeError(
+                    f"[Dual-Channel Abort] Channel A failed ({err_a}) AND Channel B failed ({err_b})"
+                ) from err_a
+            if err_a is not None:
+                raise err_a
+            if err_b is not None:
+                raise err_b
+
+        translation_result = chan_a_out["translation"]
+        full_translation_path = chan_a_out["full_translation_path"]
+        translated_captions_path = chan_a_out["translated_captions_path"]
+        if translation_result is not None:
+            results["translation"] = translation_result
+        results["slots"] = [chan_a_out["slot1_res"]] + [
+            chan_b_out[s_idx] for s_idx in range(2, len(bundle_plan) + 1)
+        ]
+    else:
+        if paper_bundle_path:
+            translation_result = run_full_translation_worker(
+                project_root=project_root,
+                paper_bundle_path=paper_bundle_path,
+                translator_candidates=routes["translator"],
+                reviewer_candidates=routes["reviewer"],
+                catalog_source=snapshot.source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=max(600, writer_timeout),
+                context_translation_enabled=context_translation_enabled,
             )
+            results["translation"] = translation_result
+            if not translation_result.get("success"):
+                raise RuntimeError(
+                    "[Research Engine] Complete translation failed its required gate: "
+                    + str(translation_result.get("error"))
+                )
+            full_translation_path = Path(translation_result["full_translation_path"])
+            translated_captions_path = Path(translation_result["figure_captions_path"])
+            print(
+                f"[Research Engine] Full translation PASS; "
+                f"body chunks={translation_result.get('body_chunks')}, "
+                f"caption chunks={translation_result.get('caption_chunks')}."
+            )
+
+        print(f"\n[Orchestrator] Starting resumable sequential generation in {target_dir}...")
+        for idx, item in enumerate(bundle_plan, 1):
+            slot_res = _run_single_writer_slot(
+                idx,
+                item,
+                project_root=project_root,
+                target_dir=target_dir,
+                routes=routes,
+                snapshot=snapshot,
+                allow_over_limit=allow_over_limit,
+                writer_timeout=writer_timeout,
+                paper_bundle_path=paper_bundle_path,
+                full_translation_path=full_translation_path,
+                translated_captions_path=translated_captions_path,
+                figures_cdn_map=figures_cdn_map,
+                checkpoint_store=checkpoint_store,
+            )
+            results["slots"].append(slot_res)
+
+    results["full_translation_path"] = str(full_translation_path) if full_translation_path else None
+    results["translated_captions_path"] = str(translated_captions_path) if translated_captions_path else None
+    results["_runtime"] = {
+        "snapshot": snapshot,
+        "policy": policy,
+        "routes": routes,
+        "allow_over_limit": allow_over_limit,
+        "full_translation_path": full_translation_path,
+        "translated_captions_path": translated_captions_path,
+    }
+    return results
+
+
+def orchestrate_editor_review(
+    *,
+    project_root: str,
+    bundle_plan: list[dict],
+    target_dir: Path,
+    writer_bundle_result: dict,
+    paper_bundle_path: Path | None = None,
+    figures_cdn_map: dict[int, str] | None = None,
+    writer_timeout: int = 360,
+    reviewer_timeout: int = 240,
+    checkpoint_store=None,
+) -> dict:
+    """Execute unified Editor Reviewer quality gate & targeted repair loop across converged slots."""
+    results = dict(writer_bundle_result)
+    rt = results.pop("_runtime", None) or {}
+    snapshot = rt.get("snapshot")
+    routes = rt.get("routes")
+    allow_over_limit = rt.get("allow_over_limit")
+    if snapshot is None or routes is None:
+        snapshot, policy, routes = _load_runtime_model_routes(project_root)
+        allow_over_limit = bool(policy.get("allow_over_limit", False))
+    full_translation_path = rt.get("full_translation_path")
+    if full_translation_path is None and results.get("full_translation_path"):
+        full_translation_path = Path(results["full_translation_path"])
+    translated_captions_path = rt.get("translated_captions_path")
+    if translated_captions_path is None and results.get("translated_captions_path"):
+        translated_captions_path = Path(results["translated_captions_path"])
 
     # The Reviewer result is reusable only when every reviewed input and the
     # active Reviewer route/prompt version are identical and the exact PASS
@@ -4025,7 +8278,7 @@ def orchestrate_daily_bundle(
 
     def _compute_review_inputs_and_sig() -> tuple[dict, str]:
         inputs = {
-            "prompt_version": "wechat-review-v2",
+            "prompt_version": "wechat-review-v3",
             "reviewer_models": [item["model_id"] for item in routes["reviewer"]],
             "slot_outputs": [
                 {
@@ -4173,7 +8426,7 @@ def orchestrate_daily_bundle(
                     {
                         "input_signature": review_signature,
                         "output_sha256": _sha256_bytes(review_report.read_bytes()),
-                        "prompt_version": "wechat-review-v2",
+                        "prompt_version": "wechat-review-v3",
                         "model_id": rev_res.get("model"), "job_id": rev_res.get("job_id"),
                         "validation_status": "AUDIT_PASS",
                         "inputs": review_inputs,
@@ -4372,6 +8625,7 @@ def orchestrate_daily_bundle(
                         "validation_status": "WRITER_OUTPUT_VALID",
                         "chinese_char_count": repaired_chars,
                         "review_repair_round": writer_repair_retries,
+                        "source_metadata": _extract_slot_source_metadata(item),
                     },
                 )
                 if writer_res.get("terminal_state") == "completed":
@@ -4419,4 +8673,44 @@ def orchestrate_daily_bundle(
         "reviewer_recoveries": reviewer_rec,
     }
     return results
+
+
+def orchestrate_daily_bundle(
+    project_root: str,
+    bundle_plan: list[dict],
+    target_dir: Path,
+    paper_bundle_path: Path | None = None,
+    figures_cdn_map: dict[int, str] | None = None,
+    writer_timeout: int = 360,
+    reviewer_timeout: int = 240,
+    checkpoint_store=None,
+    context_translation_enabled: bool = False,
+    dual_channel_enabled: bool = False,
+    pre_review_validator: Callable[[dict, Path], None] | None = None,
+) -> dict:
+    """Backward-compatible full orchestrator: Writers/Translation -> optional pre-review validator -> Editor Reviewer."""
+    writer_results = orchestrate_writers_and_translation(
+        project_root=project_root,
+        bundle_plan=bundle_plan,
+        target_dir=target_dir,
+        paper_bundle_path=paper_bundle_path,
+        figures_cdn_map=figures_cdn_map,
+        writer_timeout=writer_timeout,
+        checkpoint_store=checkpoint_store,
+        context_translation_enabled=context_translation_enabled,
+        dual_channel_enabled=dual_channel_enabled,
+    )
+    if pre_review_validator is not None:
+        pre_review_validator(writer_results, target_dir)
+    return orchestrate_editor_review(
+        project_root=project_root,
+        bundle_plan=bundle_plan,
+        target_dir=target_dir,
+        writer_bundle_result=writer_results,
+        paper_bundle_path=paper_bundle_path,
+        figures_cdn_map=figures_cdn_map,
+        writer_timeout=writer_timeout,
+        reviewer_timeout=reviewer_timeout,
+        checkpoint_store=checkpoint_store,
+    )
 

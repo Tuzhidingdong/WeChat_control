@@ -23,9 +23,20 @@ from typing import Any
 
 MINIMUM_CLI_VERSION = (2, 2, 5)
 AGENT_ID = "wechat-worker"
+TRANSLATOR_AGENT_ID = "wechat-translator"
+
+
+def _agent_id_for_role(role: str | None) -> str:
+    return TRANSLATOR_AGENT_ID if (role or "").strip().lower() == "translator" else AGENT_ID
 TERMINAL_STATES = {"completed", "failed", "interrupted"}
 _JOB_ID_RE = re.compile(r"^cli-[0-9a-f]{32}$")
 _VERSION_RE = re.compile(r"(?<!\d)(\d+)\.(\d+)\.(\d+)(?!\d)")
+_EXPECTED_TRANSLATOR_RULES = (
+    ("*", "*", "deny"),
+    ("external_directory", "*", "deny"),
+    ("read", "**/translation_context.json", "allow"),
+    ("read", "translation_context.json", "allow"),
+)
 _EXPECTED_AGENT_RULES = (
     ("*", "*", "deny"),
     ("read", "*", "allow"),
@@ -115,15 +126,139 @@ def resolve_cli() -> str | None:
     return shutil.which("opencode")
 
 
-ALLOWED_FREE_MODELS: frozenset[str] = frozenset({
+def _is_zero_cost_go_model(entry: dict[str, Any]) -> bool:
+    """Return True only when an OpenCode Go catalogue entry has explicit all-zero pricing metadata."""
+    if not isinstance(entry, dict):
+        return False
+    cost = entry.get("cost")
+    if not isinstance(cost, dict) or not cost:
+        return False
+    # Real /inference/go/v1/models nested schema: cost.text.{input.price, output.price, input.cache.read}
+    text_cost = cost.get("text")
+    if isinstance(text_cost, dict):
+        inp = text_cost.get("input")
+        out = text_cost.get("output")
+        inp_price = inp.get("price") if isinstance(inp, dict) else inp
+        out_price = out.get("price") if isinstance(out, dict) else out
+        if inp_price is None or out_price is None:
+            return False
+        try:
+            if float(inp_price) != 0.0 or float(out_price) != 0.0:
+                return False
+            if isinstance(inp, dict) and isinstance(inp.get("cache"), dict):
+                for ck in ("read", "write"):
+                    cv = inp["cache"].get(ck)
+                    if cv is not None and float(cv) != 0.0:
+                        return False
+        except (TypeError, ValueError):
+            return False
+        return True
+    # Flat schema fallback
+    input_cost = cost.get("input")
+    output_cost = cost.get("output")
+    if input_cost is None or output_cost is None:
+        return False
+    try:
+        if float(input_cost) != 0.0 or float(output_cost) != 0.0:
+            return False
+        for extra_key in ("cache_read", "cache_write", "reasoning"):
+            val = cost.get(extra_key)
+            if val is not None and float(val) != 0.0:
+                return False
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+PREFERRED_FREE_MODEL_ORDER: tuple[str, ...] = (
     "iceman-contributor-free",
     "beam-free",
     "longcat-2.5-free",
-})
+)
+_DYNAMIC_AUTH_SNAPSHOT: dict[str, Any] | None = None
 
 
-def cli_model_id(model_id: str) -> str:
-    """Translate the Go catalogue ID into OpenCode's provider/model notation and enforce the free-model whitelist."""
+def _order_eligible_free_models(eligible: set[str] | frozenset[str]) -> tuple[str, ...]:
+    preferred = [m for m in PREFERRED_FREE_MODEL_ORDER if m in eligible]
+    rest = sorted(m for m in eligible if m not in PREFERRED_FREE_MODEL_ORDER)
+    return tuple(preferred + rest)
+
+
+def get_dynamic_free_model_snapshot(
+    catalog_path: Path | None = None,
+    *,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """Fetch once per process and return an immutable dynamic free-model authorization snapshot."""
+    global _DYNAMIC_AUTH_SNAPSHOT
+    if _DYNAMIC_AUTH_SNAPSHOT is not None and not force_refresh and catalog_path is None:
+        return _DYNAMIC_AUTH_SNAPSHOT
+
+    import hashlib
+    from datetime import datetime, timezone
+
+    catalog_url = "https://opencode.ai/inference/go/v1/models"
+    entries: list[Any] = []
+    source = "live"
+    raw_bytes = b""
+    if catalog_path is None:
+        try:
+            import urllib.request
+            req = urllib.request.Request(catalog_url, headers={"User-Agent": "WeChatControl/1.0"})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw_bytes = resp.read()
+                raw = json.loads(raw_bytes.decode("utf-8"))
+                entries = raw if isinstance(raw, list) else (raw.get("data") or raw.get("models") or [])
+        except Exception:
+            entries = []
+    if not entries:
+        source = "cache"
+        path = catalog_path or (Path(__file__).resolve().parent.parent / "data" / "runtime" / "opencode" / "go_models_cost.json")
+        if path.exists():
+            try:
+                raw_bytes = path.read_bytes()
+                raw = json.loads(raw_bytes.decode("utf-8"))
+                entries = raw if isinstance(raw, list) else (raw.get("data") or raw.get("models") or [])
+            except Exception:
+                entries = []
+
+    eligible_set: set[str] = set()
+    excluded: dict[str, str] = {}
+    for m in (entries if isinstance(entries, list) else []):
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id", "")).strip()
+        if not mid:
+            continue
+        if _is_zero_cost_go_model(m):
+            eligible_set.add(mid)
+        else:
+            excluded[mid] = "non_zero_or_unknown_cost"
+
+    snapshot = {
+        "provider": "opencode-go",
+        "catalog_url": catalog_url,
+        "catalog_source": source,
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "catalog_sha256": hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else "",
+        "eligible_models": _order_eligible_free_models(eligible_set),
+        "excluded_models": excluded,
+    }
+    if catalog_path is None:
+        _DYNAMIC_AUTH_SNAPSHOT = snapshot
+    return snapshot
+
+
+def _load_dynamic_free_models(catalog_path: Path | None = None) -> frozenset[str]:
+    """Return eligible zero-cost OpenCode Go model IDs from the process-wide authorization snapshot."""
+    return frozenset(get_dynamic_free_model_snapshot(catalog_path=catalog_path)["eligible_models"])
+
+
+def cli_model_id(
+    model_id: str,
+    allowed_models: set[str] | frozenset[str] | None = None,
+) -> str:
+    """Translate the Go catalogue ID into OpenCode's provider/model notation and enforce dynamic free-model eligibility."""
     value = str(model_id or "").strip()
     if not value:
         raise ValueError("Worker model_id is empty.")
@@ -137,10 +272,11 @@ def cli_model_id(model_id: str) -> str:
     else:
         bare_id = value
         qualified = f"opencode-go/{value}"
-    if bare_id not in ALLOWED_FREE_MODELS:
+    eligible = frozenset(allowed_models) if allowed_models is not None else _load_dynamic_free_models()
+    if bare_id not in eligible:
         raise ValueError(
-            f"Model '{value}' is blocked by the Dispatch free-model whitelist. "
-            f"Allowed models: {sorted(ALLOWED_FREE_MODELS)}"
+            f"Model '{value}' is blocked by dynamic free-model authorization. "
+            f"Eligible zero-cost models: {sorted(eligible)}"
         )
     return qualified
 
@@ -342,8 +478,8 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
     }
 
 
-def _validate_worker_agent(agent_path: Path) -> str:
-    """Fail closed unless the project Agent has the exact approved read-only policy."""
+def _validate_worker_agent(agent_path: Path, agent_id: str | None = None) -> str:
+    """Fail closed unless the project Agent has the exact approved policy for its role."""
     try:
         raw = agent_path.read_bytes()
         content = raw.decode("utf-8").replace(chr(13) + chr(10), chr(10))
@@ -390,11 +526,29 @@ def _validate_worker_agent(agent_path: Path) -> str:
         rules.append((current.get("action"), current.get("resource"), current.get("effect")))
     if not description_seen:
         raise OpenCodeCLIError("Restricted Worker Agent description is missing.")
-    if tuple(rules) != _EXPECTED_AGENT_RULES:
-        raise OpenCodeCLIError(
-            "Restricted Worker Agent permissions differ from the approved read/glob-only policy; "
-            "Worker dispatch is blocked."
-        )
+    expected_id = agent_id or (
+        TRANSLATOR_AGENT_ID if agent_path.name == f"{TRANSLATOR_AGENT_ID}.md" else AGENT_ID
+    )
+    if expected_id == TRANSLATOR_AGENT_ID:
+        if agent_path.name != f"{TRANSLATOR_AGENT_ID}.md":
+            raise OpenCodeCLIError(
+                f"Agent ID and path mismatch: expected {TRANSLATOR_AGENT_ID}.md, got {agent_path.name}"
+            )
+        if tuple(rules) != _EXPECTED_TRANSLATOR_RULES:
+            raise OpenCodeCLIError(
+                "Restricted Translator Agent permissions differ from the approved glossary-read-only policy; "
+                "Worker dispatch is blocked."
+            )
+    else:
+        if agent_path.name != f"{AGENT_ID}.md":
+            raise OpenCodeCLIError(
+                f"Agent ID and path mismatch: expected {AGENT_ID}.md, got {agent_path.name}"
+            )
+        if tuple(rules) != _EXPECTED_AGENT_RULES:
+            raise OpenCodeCLIError(
+                "Restricted Worker Agent permissions differ from the approved read/glob-only policy; "
+                "Worker dispatch is blocked."
+            )
     return _sha256(raw)
 
 
@@ -445,6 +599,21 @@ def _session_id(events: list[dict[str, Any]]) -> str | None:
         if isinstance(value, str) and value.startswith("ses_"):
             return value
     return None
+
+
+def _last_message_id(events: list[dict[str, Any]]) -> str | None:
+    last_id: str | None = None
+    for event in events:
+        part = event.get("part") if isinstance(event.get("part"), dict) else {}
+        cand = (
+            part.get("messageID")
+            or part.get("message_id")
+            or event.get("messageID")
+            or event.get("message_id")
+        )
+        if isinstance(cand, str) and cand.strip():
+            last_id = cand.strip()
+    return last_id
 
 
 def _final_text(events: list[dict[str, Any]]) -> str:
@@ -532,7 +701,11 @@ def _terminal_reason(events: list[dict[str, Any]]) -> str | None:
 
 
 def _session_export_summary(
-    executable: str, session_id: str | None, project_root: Path | None = None
+    executable: str,
+    session_id: str | None,
+    project_root: Path | None = None,
+    *,
+    target_message_id: str | None = None,
 ) -> dict[str, Any]:
     """Read authoritative final assistant state and session usage without persisting a transcript."""
     if not session_id or not session_id.startswith("ses_"):
@@ -562,6 +735,7 @@ def _session_export_summary(
         message_type = info.get("role") or info.get("type") or message.get("type")
         if message_type != "assistant":
             continue
+        msg_id = info.get("id") or message.get("id")
         content = message.get("content")
         parts = content if isinstance(content, list) else message.get("parts")
         if not isinstance(parts, list):
@@ -574,6 +748,7 @@ def _session_export_summary(
             and isinstance(part.get("text"), str)
         ]
         assistant_messages.append({
+            "id": msg_id if isinstance(msg_id, str) else None,
             "text": "\n".join(text_parts).strip(),
             "finish": info.get("finish"),
             "tokens": info.get("tokens") if isinstance(info.get("tokens"), dict) else {},
@@ -581,7 +756,11 @@ def _session_export_summary(
             "error": info.get("error"),
         })
 
-    last_assistant = assistant_messages[-1] if assistant_messages else {}
+    if target_message_id:
+        matching = [m for m in assistant_messages if m.get("id") == target_message_id]
+        last_assistant = matching[-1] if matching else {}
+    else:
+        last_assistant = assistant_messages[-1] if assistant_messages else {}
     usage = {}
     session_tokens = session_info.get("tokens")
     session_cache = session_tokens.get("cache") if isinstance(session_tokens, dict) else {}
@@ -642,6 +821,8 @@ def _session_export_summary(
 
     return {
         "session_id": session_id,
+        "last_message_id": last_assistant.get("id"),
+        "assistant_message_count": len(assistant_messages),
         "final_text": last_assistant.get("text") or "",
         "finish": last_assistant.get("finish"),
         "usage": usage,
@@ -822,6 +1003,7 @@ class OpenCodeCLIClient:
         agent_policy_sha256: str,
         artifact_path: str | None,
         result_path: str | None,
+        requested_session_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Reattach an orphaned dispatch instead of creating a duplicate Worker."""
         jobs_root = root / "data" / "runtime" / "opencode" / "cli_jobs"
@@ -852,6 +1034,7 @@ class OpenCodeCLIClient:
                     and record.get("agent_policy_sha256") == agent_policy_sha256
                     and record.get("artifact_path") == expected_artifact
                     and record.get("result_path") == expected_result
+                    and record.get("requested_session_id") == requested_session_id
                 )
                 if same_completed_input:
                     completed_matches.append((record_path, record))
@@ -872,6 +1055,7 @@ class OpenCodeCLIClient:
                 and record.get("agent_policy_sha256") == agent_policy_sha256
                 and record.get("artifact_path") == expected_artifact
                 and record.get("result_path") == expected_result
+                and record.get("requested_session_id") == requested_session_id
             )
             if not same_input:
                 raise OpenCodeCLIError(
@@ -886,6 +1070,10 @@ class OpenCodeCLIClient:
                 "job_id": job_id,
                 "session_id": refreshed.get("session_id"),
                 "sessionId": refreshed.get("session_id"),
+                "requested_session_id": refreshed.get("requested_session_id"),
+                "session_continued": bool(refreshed.get("session_continued", False)),
+                "session_mismatch": bool(refreshed.get("session_mismatch", False)),
+                "last_message_id": refreshed.get("last_message_id"),
                 "pid": refreshed.get("pid"),
                 "state": state,
                 "engine": "opencode_cli",
@@ -933,6 +1121,10 @@ class OpenCodeCLIClient:
                 "job_id": job_id,
                 "session_id": record.get("session_id"),
                 "sessionId": record.get("session_id"),
+                "requested_session_id": record.get("requested_session_id"),
+                "session_continued": bool(record.get("session_continued", False)),
+                "session_mismatch": bool(record.get("session_mismatch", False)),
+                "last_message_id": record.get("last_message_id"),
                 "pid": record.get("pid"),
                 "state": "completed",
                 "engine": "opencode_cli",
@@ -951,18 +1143,23 @@ class OpenCodeCLIClient:
         model_id: str,
         worker_slot: str,
         session_strategy: str = "new",
+        session_id: str | None = None,
         allow_over_limit: bool = False,
         artifact_path: str | None = None,
         input_signature: str | None = None,
         result_path: str | None = None,
         **_ignored: Any,
     ) -> dict[str, Any]:
-        # The current WeChat workflow deliberately starts fresh role-specific
-        # sessions. Never silently pretend a requested reuse/fork strategy worked.
-        if str(session_strategy or "new").casefold() != "new":
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
             raise OpenCodeCLIError(
-                f"OpenCode CLI adapter currently supports session_strategy='new' only; "
-                f"received {session_strategy!r}."
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
             )
         del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
         executable = resolve_cli()
@@ -971,7 +1168,8 @@ class OpenCodeCLIClient:
         root = Path(raw_root).resolve()
         artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
         result_target = _resolve_project_output_path(root, result_path, "result_path")
-        agent_path = root / ".opencode" / "agents" / f"{AGENT_ID}.md"
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
         if not agent_path.is_file():
             raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
         agent_policy_sha256 = _validate_worker_agent(agent_path)
@@ -989,6 +1187,7 @@ class OpenCodeCLIClient:
             agent_policy_sha256=agent_policy_sha256,
             artifact_path=artifact_target,
             result_path=result_target,
+            requested_session_id=requested_session_id,
         )
         if existing is not None:
             return existing
@@ -1016,6 +1215,10 @@ class OpenCodeCLIClient:
             "result_path": result_target,
             "pid": None,
             "session_id": None,
+            "requested_session_id": requested_session_id,
+            "session_continued": False,
+            "session_mismatch": False,
+            "last_message_id": None,
             "state": "starting",
             "created_at": _now(),
             "started_at": None,
@@ -1030,11 +1233,15 @@ class OpenCodeCLIClient:
             "run",
             "--standalone",
             "--format", "json",
-            "--agent", AGENT_ID,
+            "--agent", agent_id,
             "--model", selected_model,
+        ]
+        if requested_session_id:
+            arguments.extend(["--session", requested_session_id])
+        arguments.extend([
             "--file", str(paths["task"].resolve()),
             "Follow the attached task instructions. Return the complete deliverable as the final assistant message, without a preamble or code fence.",
-        ]
+        ])
         command = _command(executable, arguments)
         environment = os.environ.copy()
         environment["NO_COLOR"] = "1"
@@ -1054,16 +1261,18 @@ class OpenCodeCLIClient:
             separators=(",", ":"),
         )
         try:
-            with paths["events"].open("wb") as stdout_file, paths["stderr"].open("wb") as stderr_file:
-                process = subprocess.Popen(
-                    command,
-                    cwd=str(root),
-                    stdin=subprocess.DEVNULL,
-                    stdout=stdout_file,
-                    stderr=stderr_file,
-                    env=environment,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
-                )
+            sup_res = run_supervised_cli_job(
+                state_dir=paths["record"].parent,
+                attempt_id=job_id,
+                job_id=job_id,
+                output_path=paths["events"],
+                command=command,
+                stdout_path=paths["events"],
+                stderr_path=paths["stderr"],
+                cwd=str(root),
+            )
+            process = None
+            record["supervisor_pid"] = sup_res.get("supervisor_pid")
         except Exception as exc:
             record["state"] = "failed"
             record["error"] = _redact(f"OpenCode CLI process could not start: {type(exc).__name__}: {exc}")
@@ -1077,6 +1286,10 @@ class OpenCodeCLIClient:
                 "job_id": job_id,
                 "session_id": None,
                 "sessionId": None,
+                "requested_session_id": requested_session_id,
+                "session_continued": False,
+                "session_mismatch": False,
+                "last_message_id": None,
                 "pid": None,
                 "state": "failed",
                 "start_failed": True,
@@ -1084,9 +1297,15 @@ class OpenCodeCLIClient:
                 "engine": "opencode_cli",
             }
 
-        process_token = _process_start_token(int(process.pid))
-        self._processes[job_id] = process
-        record["pid"] = int(process.pid)
+        if process is not None:
+            effective_pid: int | None = int(process.pid)
+            process_token = _process_start_token(effective_pid)
+            self._processes[job_id] = process
+        else:
+            raw_sup_pid = sup_res.get("supervisor_pid")
+            effective_pid = int(raw_sup_pid) if raw_sup_pid else None
+            process_token = _process_start_token(effective_pid) if effective_pid else None
+        record["pid"] = effective_pid
         record["process_start_token"] = process_token
         record["state"] = "running"
         record["started_at"] = _now()
@@ -1096,7 +1315,12 @@ class OpenCodeCLIClient:
             "job_id": job_id,
             "session_id": None,
             "sessionId": None,
-            "pid": int(process.pid),
+            "requested_session_id": requested_session_id,
+            "session_continued": False,
+            "session_mismatch": False,
+            "last_message_id": None,
+            "pid": effective_pid,
+            "supervisor_pid": sup_res.get("supervisor_pid"),
             "state": "running",
             "engine": "opencode_cli",
         }
@@ -1155,8 +1379,36 @@ class OpenCodeCLIClient:
                 _atomic_json(paths["record"], record)
             return paths, record
 
+        sup_state: dict[str, Any] | None = None
+        sup_warning: str | None = None
+        sup_path = paths["record"].parent / f"{job_id}.supervisor.json"
+        if sup_path.is_file():
+            try:
+                cand = json.loads(sup_path.read_text(encoding="utf-8"))
+                if isinstance(cand, dict):
+                    rec_sup_pid = record.get("supervisor_pid")
+                    cand_sup_pid = cand.get("supervisor_pid")
+                    rec_created = str(record.get("created_at") or "")
+                    cand_updated = str(cand.get("updated_at") or "")
+                    rec_att = str(record.get("attempt_id") or "")
+                    cand_att = str(cand.get("attempt_id") or "")
+                    if str(cand.get("job_id") or "") != job_id:
+                        sup_warning = "supervisor_job_id_mismatch"
+                    elif rec_att and cand_att and rec_att != cand_att:
+                        sup_warning = f"stale_supervisor_attempt:{cand_att}!={rec_att}"
+                    elif rec_sup_pid and cand_sup_pid and int(rec_sup_pid) != int(cand_sup_pid):
+                        sup_warning = f"stale_supervisor_pid:{cand_sup_pid}!={rec_sup_pid}"
+                    elif rec_created and cand_updated and cand_updated < rec_created:
+                        sup_warning = f"stale_supervisor_timestamp:{cand_updated}<{rec_created}"
+                    else:
+                        sup_state = cand
+            except (OSError, json.JSONDecodeError, ValueError):
+                sup_warning = "supervisor_json_unreadable"
+
+        sup_has_exit = sup_state is not None and isinstance(sup_state.get("child_exit_code"), int)
+
         unverified_live_pid = False
-        if process is None:
+        if process is None and not sup_has_exit:
             recorded_pid = int(record.get("pid") or 0)
             if _recorded_pid_matches(record):
                 events = _read_events(paths["events"])
@@ -1193,20 +1445,46 @@ class OpenCodeCLIClient:
 
         events = _read_events(paths["events"])
         session_id = _session_id(events) or record.get("session_id")
-        exported = _session_export_summary(resolve_cli() or "", session_id, project_root=root)
-        final_text = exported.get("final_text") or _final_text(events)
-        usage = exported.get("usage") or _usage(events)
+        req_session_id = record.get("requested_session_id")
+        if req_session_id and not session_id:
+            session_id = _session_id(events)
+        last_message_id = _last_message_id(events) or record.get("last_message_id")
+        exported = _session_export_summary(
+            resolve_cli() or "",
+            session_id,
+            project_root=root,
+            target_message_id=last_message_id if req_session_id else None,
+        )
+        if not last_message_id and exported.get("last_message_id") and not req_session_id:
+            last_message_id = exported.get("last_message_id")
+        events_final_text = _final_text(events)
+        if req_session_id:
+            # On continued multi-turn sessions, prefer this Job's own event text
+            # or message-matched export so prior turns can never leak through.
+            final_text = events_final_text or (exported.get("final_text") if last_message_id else "")
+            usage = _usage(events) or exported.get("usage")
+        else:
+            final_text = exported.get("final_text") or events_final_text
+            usage = exported.get("usage") or _usage(events)
         event_error = _event_error(events) or (
             _redact(str(exported.get("error")))[:1200] if exported.get("error") else None
         )
-        terminal_reason = exported.get("finish") or _terminal_reason(events)
+        terminal_reason = (exported.get("finish") if (not req_session_id or last_message_id) else None) or _terminal_reason(events)
         recovered_without_exit_code = process is None and record.get("exit_code") is None
 
         if process is not None:
             exit_code = int(exit_code)
         else:
             saved_code = record.get("exit_code")
-            exit_code = int(saved_code) if isinstance(saved_code, int) else None
+            if isinstance(saved_code, int):
+                exit_code = int(saved_code)
+            elif sup_has_exit:
+                exit_code = int(sup_state["child_exit_code"])
+            else:
+                exit_code = None
+        if sup_warning:
+            record["supervisor_identity_warning"] = sup_warning
+            record["recovery_required"] = True
 
         if exit_code == 0:
             if final_text and terminal_reason != "error":
@@ -1248,9 +1526,15 @@ class OpenCodeCLIClient:
             if not error:
                 error = f"OpenCode CLI exited with code {exit_code}."
 
+        session_continued = bool(req_session_id and session_id == req_session_id)
+        session_mismatch = bool(req_session_id and session_id and session_id != req_session_id)
         record.update({
             "state": state,
             "session_id": session_id,
+            "requested_session_id": req_session_id,
+            "session_continued": session_continued,
+            "session_mismatch": session_mismatch,
+            "last_message_id": last_message_id,
             "exit_code": exit_code,
             "usage": usage,
             "error": error,
@@ -1281,6 +1565,10 @@ class OpenCodeCLIClient:
                 return {
                     "job_id": job_id,
                     "session_id": record.get("session_id"),
+                    "requested_session_id": record.get("requested_session_id"),
+                    "session_continued": bool(record.get("session_continued", False)),
+                    "session_mismatch": bool(record.get("session_mismatch", False)),
+                    "last_message_id": record.get("last_message_id"),
                     "state": state,
                     "terminal_state": state,
                     "exit_code": record.get("exit_code"),
@@ -1290,6 +1578,10 @@ class OpenCodeCLIClient:
                 return {
                     "job_id": job_id,
                     "session_id": record.get("session_id"),
+                    "requested_session_id": record.get("requested_session_id"),
+                    "session_continued": bool(record.get("session_continued", False)),
+                    "session_mismatch": bool(record.get("session_mismatch", False)),
+                    "last_message_id": record.get("last_message_id"),
                     "state": "running",
                     "terminal_state": "running",
                     "pid": record.get("pid"),
@@ -1323,6 +1615,10 @@ class OpenCodeCLIClient:
         return {
             "job_id": job_id,
             "session_id": record.get("session_id") or _session_id(events),
+            "requested_session_id": record.get("requested_session_id"),
+            "session_continued": bool(record.get("session_continued", False)),
+            "session_mismatch": bool(record.get("session_mismatch", False)),
+            "last_message_id": record.get("last_message_id") or _last_message_id(events),
             "state": state,
             "terminal_state": state,
             "result": result,
@@ -1402,3 +1698,49 @@ class OpenCodeCLIClient:
 
 CLIENT = OpenCodeCLIClient()
 core = type("OpenCodeCLI", (), {"CLIENT": CLIENT, "__file__": __file__})()
+
+
+def run_supervised_cli_job(
+    *,
+    state_dir: Path,
+    attempt_id: str,
+    job_id: str,
+    output_path: Path,
+    command: list[str],
+    stdout_path: Path | None = None,
+    stderr_path: Path | None = None,
+    cwd: str | None = None,
+) -> dict[str, Any]:
+    """Dispatch or reconnect to a detached LocalWorkerSupervisor owning the CLI subprocess."""
+    from scripts.local_worker_supervisor import LocalWorkerSupervisor, spawn_detached_supervisor
+
+    sup = LocalWorkerSupervisor(state_dir)
+    can, reason = sup.can_dispatch(attempt_id)
+    if not can:
+        st = sup.reconcile_on_reconnect(attempt_id)
+        return {
+            "dispatched": False,
+            "reason": reason,
+            "attempt_id": attempt_id,
+            "job_id": job_id,
+            "local_state": st.local_state if st else "unknown",
+            "remote_state": st.remote_state if st else "unknown",
+        }
+    sup_pid = spawn_detached_supervisor(
+        state_dir=state_dir,
+        chunk_id=attempt_id,
+        attempt_id=attempt_id,
+        job_id=job_id,
+        output_path=output_path,
+        child_cmd=command,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+        cwd=cwd,
+    )
+    return {
+        "dispatched": True,
+        "reason": "started",
+        "attempt_id": attempt_id,
+        "job_id": job_id,
+        "supervisor_pid": sup_pid,
+    }
