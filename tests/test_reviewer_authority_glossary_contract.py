@@ -344,6 +344,17 @@ def test_apply_sentence_repairs_writes_audit_log(tmp_path: Path, monkeypatch) ->
     monkeypatch.setattr(wo, "_throttle_worker_dispatch", lambda **kw: None)
     monkeypatch.setattr(wo, "_reconcile_worker_usage", lambda *a, **kw: None)
 
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(rev_report.encode("utf-8")),
+            "input_signature": "sig-aud-1",
+            "review_round": 0,
+            "job_id": "rev-aud-1",
+        }),
+        encoding="utf-8",
+    )
     res = wo._apply_sentence_level_review_repairs(
         project_root=str(tmp_path),
         translation_dir=tmp_path,
@@ -354,6 +365,8 @@ def test_apply_sentence_repairs_writes_audit_log(tmp_path: Path, monkeypatch) ->
         allow_over_limit=False,
         timeout_seconds=60,
         review_report=rev_report,
+        expected_review_signature="sig-aud-1",
+        expected_review_round=0,
     )
     assert res["repaired_count"] == 1
     audit_path = tmp_path / "review_edit_audit.jsonl"
@@ -718,6 +731,7 @@ def test_auth_attack_f_cross_target_or_cross_chunk_reuse_rejected(tmp_path: Path
         "- **Guidance:** Fix chunk A.\n"
     )
     issues_a = wo._parse_reviewer_sentence_issues(report_chunk_a)
+    _write_job(tmp_path, report_chunk_a, sig="sig-f", round_num=0)
     res = wo._apply_sentence_level_review_repairs(
         project_root=str(tmp_path),
         translation_dir=tmp_path,
@@ -728,6 +742,8 @@ def test_auth_attack_f_cross_target_or_cross_chunk_reuse_rejected(tmp_path: Path
         allow_over_limit=False,
         timeout_seconds=60,
         review_report=report_chunk_a,
+        expected_review_signature="sig-f",
+        expected_review_round=0,
     )
     assert res["repaired_count"] == 0
     assert len(res["unlocated_issues"]) == 1
@@ -747,6 +763,17 @@ def test_auth_g_valid_replace_and_h_valid_delete_behavior(tmp_path: Path, monkey
 
     report = _sample_valid_fail_report()
     issues = wo._parse_reviewer_sentence_issues(report)
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+            "input_signature": "sig-gh-1",
+            "review_round": 0,
+            "job_id": "rev-gh-1",
+        }),
+        encoding="utf-8",
+    )
     res = wo._apply_sentence_level_review_repairs(
         project_root=str(tmp_path),
         translation_dir=tmp_path,
@@ -757,6 +784,8 @@ def test_auth_g_valid_replace_and_h_valid_delete_behavior(tmp_path: Path, monkey
         allow_over_limit=False,
         timeout_seconds=60,
         review_report=report,
+        expected_review_signature="sig-gh-1",
+        expected_review_round=0,
     )
     assert res["repaired_count"] == 1
     assert res["deleted_count"] == 1
@@ -788,6 +817,17 @@ def test_gap_a_partial_issue_subset_rejected_and_reordered_complete_allowed(tmp_
     report = _sample_valid_fail_report()
     issues = wo._parse_reviewer_sentence_issues(report)
     assert len(issues) == 2
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+            "input_signature": "sig-gap-a",
+            "review_round": 0,
+            "job_id": "rev-gap-a",
+        }),
+        encoding="utf-8",
+    )
 
     # Only first issue supplied -> rejected
     with pytest.raises(RuntimeError, match="Partial issue execution is forbidden"):
@@ -801,6 +841,8 @@ def test_gap_a_partial_issue_subset_rejected_and_reordered_complete_allowed(tmp_
             allow_over_limit=False,
             timeout_seconds=60,
             review_report=report,
+            expected_review_signature="sig-gap-a",
+            expected_review_round=0,
         )
 
     # Only second issue supplied -> rejected
@@ -815,6 +857,8 @@ def test_gap_a_partial_issue_subset_rejected_and_reordered_complete_allowed(tmp_
             allow_over_limit=False,
             timeout_seconds=60,
             review_report=report,
+            expected_review_signature="sig-gap-a",
+            expected_review_round=0,
         )
 
     assert len(worker_calls) == 0
@@ -832,6 +876,8 @@ def test_gap_a_partial_issue_subset_rejected_and_reordered_complete_allowed(tmp_
         allow_over_limit=False,
         timeout_seconds=60,
         review_report=report,
+        expected_review_signature="sig-gap-a",
+        expected_review_round=0,
     )
     assert res["repaired_count"] == 1
     assert res["deleted_count"] == 1
@@ -868,6 +914,17 @@ def test_gap_b_shard_replay_to_wrong_body_chunk_rejected(tmp_path: Path, monkeyp
         "- **Guidance:** Fix sentence.\n"
     )
     issues = wo._parse_reviewer_sentence_issues(report)
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+            "input_signature": "sig-gap-b1",
+            "review_round": 0,
+            "job_id": "rev-gap-b1",
+        }),
+        encoding="utf-8",
+    )
 
     # Replay zh_body_01.md against body_0002 only (which has identical text!) -> must NOT match body_0002
     res = wo._apply_sentence_level_review_repairs(
@@ -880,6 +937,8 @@ def test_gap_b_shard_replay_to_wrong_body_chunk_rejected(tmp_path: Path, monkeyp
         allow_over_limit=False,
         timeout_seconds=60,
         review_report=report,
+        expected_review_signature="sig-gap-b1",
+        expected_review_round=0,
     )
     assert res["repaired_count"] == 0
     assert len(res["unlocated_issues"]) == 1
@@ -907,6 +966,17 @@ def test_gap_b_body_report_replayed_to_captions_rejected(tmp_path: Path, monkeyp
         "- **Guidance:** Fix.\n"
     )
     issues = wo._parse_reviewer_sentence_issues(report)
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+            "input_signature": "sig-gap-b2",
+            "review_round": 0,
+            "job_id": "rev-gap-b2",
+        }),
+        encoding="utf-8",
+    )
     res = wo._apply_sentence_level_review_repairs(
         project_root=str(tmp_path),
         translation_dir=tmp_path,
@@ -918,6 +988,8 @@ def test_gap_b_body_report_replayed_to_captions_rejected(tmp_path: Path, monkeyp
         allow_over_limit=False,
         timeout_seconds=60,
         review_report=report,
+        expected_review_signature="sig-gap-b2",
+        expected_review_round=0,
     )
     assert res["repaired_count"] == 0
     assert len(res["unlocated_issues"]) == 1
@@ -963,6 +1035,7 @@ def test_gap_b_cross_article_and_cross_round_replay_rejected(tmp_path: Path, mon
             "review_round": 1,
             "input_signature": "sig_b_r2",
             "report_sha256": wo._sha256_bytes(report_b_r2.encode("utf-8")),
+            "job_id": "rev-b-r2",
         }),
         encoding="utf-8",
     )
@@ -1005,6 +1078,227 @@ def test_gap_b_cross_article_and_cross_round_replay_rejected(tmp_path: Path, mon
     assert len(worker_calls) == 0
     assert wo._sha256_bytes(chunk_b.read_bytes()) == b_sha
     assert not (dir_b / "review_edit_audit.jsonl").exists()
+
+
+# ---------------------------------------------------------------------------
+# G. Fail-Closed translation_review_job.json Validation Tests
+# ---------------------------------------------------------------------------
+
+def _write_job(
+    tr_dir: Path,
+    report: str,
+    *,
+    state: str = "completed",
+    sig: str = "sig-fc",
+    round_num: int = 0,
+    job_id: str = "job-fc-1",
+    dir_override: Path | None = None,
+    drop_field: str | None = None,
+) -> None:
+    payload: dict[str, object] = {
+        "state": state,
+        "translation_dir": str((dir_override or tr_dir).resolve()),
+        "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+        "input_signature": sig,
+        "review_round": round_num,
+        "job_id": job_id,
+    }
+    if drop_field is not None:
+        payload.pop(drop_field, None)
+    (tr_dir / "translation_review_job.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_job_fail_closed_missing_file_and_missing_expected_params(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+
+    # 1. Missing translation_review_job.json
+    with pytest.raises(RuntimeError, match="Missing required translation_review_job.json"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+            expected_review_signature="sig-fc",
+            expected_review_round=0,
+        )
+
+    # 2. Missing expected_review_signature or expected_review_round even when job file exists
+    _write_job(tmp_path, report)
+    with pytest.raises(RuntimeError, match="expected_review_signature"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+            expected_review_signature=None,
+            expected_review_round=0,
+        )
+    with pytest.raises(RuntimeError, match="expected_review_round"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+            expected_review_signature="sig-fc",
+            expected_review_round=None,
+        )
+
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "drop_field",
+    ["state", "translation_dir", "report_sha256", "input_signature", "review_round", "job_id"],
+)
+def test_job_fail_closed_missing_each_required_field(tmp_path: Path, monkeypatch, drop_field: str) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+    _write_job(tmp_path, report, drop_field=drop_field)
+
+    with pytest.raises(RuntimeError, match="missing required field"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+            expected_review_signature="sig-fc",
+            expected_review_round=0,
+        )
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_job_fail_closed_state_mismatches_and_cross_article_job_copy(tmp_path: Path, monkeypatch) -> None:
+    dir_a = tmp_path / "article_a" / "translation"
+    dir_b = tmp_path / "article_b" / "translation"
+    dir_a.mkdir(parents=True)
+    dir_b.mkdir(parents=True)
+
+    chunk_b = dir_b / "body_0001.zh.md"
+    chunk_b.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_b.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+    monkeypatch.setattr(wo, "_throttle_worker_dispatch", lambda **kw: None)
+    monkeypatch.setattr(wo, "_reconcile_worker_usage", lambda *a, **kw: None)
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+
+    # 1. Non-completed state
+    _write_job(dir_b, report, state="running")
+    with pytest.raises(RuntimeError, match="state must be 'completed'"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path), translation_dir=dir_b, issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}], catalog_source="test",
+            allow_over_limit=False, timeout_seconds=60, review_report=report,
+            expected_review_signature="sig-fc", expected_review_round=0,
+        )
+
+    # 2. Cross-article Job copy: copy Article A's valid job metadata into Article B's dir_b
+    _write_job(dir_a, report, dir_override=dir_a)
+    (dir_b / "translation_review_job.json").write_text(
+        (dir_a / "translation_review_job.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="different translation_dir"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path), translation_dir=dir_b, issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}], catalog_source="test",
+            allow_over_limit=False, timeout_seconds=60, review_report=report,
+            expected_review_signature="sig-fc", expected_review_round=0,
+        )
+
+    # 3. report_sha256 mismatch
+    _write_job(dir_b, report + "\n")
+    with pytest.raises(RuntimeError, match="report SHA256"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path), translation_dir=dir_b, issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}], catalog_source="test",
+            allow_over_limit=False, timeout_seconds=60, review_report=report,
+            expected_review_signature="sig-fc", expected_review_round=0,
+        )
+
+    # 4. input_signature mismatch
+    _write_job(dir_b, report, sig="sig-other")
+    with pytest.raises(RuntimeError, match="input_signature mismatch"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path), translation_dir=dir_b, issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}], catalog_source="test",
+            allow_over_limit=False, timeout_seconds=60, review_report=report,
+            expected_review_signature="sig-fc", expected_review_round=0,
+        )
+
+    # 5. review_round mismatch
+    _write_job(dir_b, report, round_num=1)
+    with pytest.raises(RuntimeError, match="round mismatch"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path), translation_dir=dir_b, issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+            translator_candidates=[{"model_id": "m1"}], catalog_source="test",
+            allow_over_limit=False, timeout_seconds=60, review_report=report,
+            expected_review_signature="sig-fc", expected_review_round=0,
+        )
+
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_b.read_bytes()) == orig_sha
+    assert not (dir_b / "review_edit_audit.jsonl").exists()
+
+    # 6. Valid current Job -> passes!
+    _write_job(dir_b, report, sig="sig-fc", round_num=0)
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path), translation_dir=dir_b, issues=issues,
+        body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_b)}],
+        translator_candidates=[{"model_id": "m1"}], catalog_source="test",
+        allow_over_limit=False, timeout_seconds=60, review_report=report,
+        expected_review_signature="sig-fc", expected_review_round=0,
+    )
+    assert res["repaired_count"] == 1
+    assert res["deleted_count"] == 1
+    assert len(worker_calls) == 1
 
 
 # ---------------------------------------------------------------------------

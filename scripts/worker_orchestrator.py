@@ -5331,35 +5331,61 @@ def _apply_sentence_level_review_repairs(
             f"of {len(canonical_by_key)} canonical Reviewer issues."
         )
 
-    # Gap B: Enforce target/run/round binding against translation_review_job.json when present
+    # Gap B: Strictly Fail-Closed target/run/round binding against translation_review_job.json
+    if not isinstance(expected_review_signature, str) or not expected_review_signature.strip():
+        raise RuntimeError(
+            "[Authority Violation] Missing or empty expected_review_signature; unbound repair execution is forbidden."
+        )
+    if expected_review_round is None or isinstance(expected_review_round, bool) or not isinstance(expected_review_round, int) or expected_review_round < 0:
+        raise RuntimeError(
+            "[Authority Violation] Missing or invalid expected_review_round; unbound repair execution is forbidden."
+        )
+
     review_job_path = Path(translation_dir) / "translation_review_job.json"
-    if review_job_path.is_file():
-        try:
-            _rjob = json.loads(review_job_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+    if not review_job_path.is_file():
+        raise RuntimeError(
+            f"[Authority Violation] Missing required translation_review_job.json at {review_job_path}."
+        )
+    try:
+        _rjob = json.loads(review_job_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            f"[Authority Violation] Unreadable translation_review_job.json at {review_job_path}: {exc}"
+        ) from exc
+    if not isinstance(_rjob, dict):
+        raise RuntimeError(f"[Authority Violation] Invalid translation_review_job.json at {review_job_path}.")
+
+    _required_job_fields = ("state", "translation_dir", "report_sha256", "input_signature", "review_round", "job_id")
+    for _rf in _required_job_fields:
+        if _rf not in _rjob or _rjob[_rf] is None or (isinstance(_rjob[_rf], str) and not _rjob[_rf].strip()):
             raise RuntimeError(
-                f"[Authority Violation] Unreadable translation_review_job.json at {review_job_path}: {exc}"
-            ) from exc
-        if not isinstance(_rjob, dict):
-            raise RuntimeError(f"[Authority Violation] Invalid translation_review_job.json at {review_job_path}.")
-        if _rjob.get("translation_dir") and Path(str(_rjob["translation_dir"])).resolve() != Path(translation_dir).resolve():
-            raise RuntimeError(
-                "[Authority Violation] Reviewer report belongs to a different translation_dir (cross-article replay rejected)."
+                f"[Authority Violation] translation_review_job.json missing required field {_rf!r}."
             )
-        _report_sha = _sha256_bytes(review_report.encode("utf-8"))
-        if _rjob.get("report_sha256") and _rjob["report_sha256"] != _report_sha:
-            raise RuntimeError(
-                "[Authority Violation] Reviewer report SHA256 does not match the active review job (cross-round or cross-article replay rejected)."
-            )
-        if expected_review_signature and _rjob.get("input_signature") and _rjob["input_signature"] != expected_review_signature:
-            raise RuntimeError(
-                "[Authority Violation] Reviewer input_signature mismatch (stale round or modified article rejected)."
-            )
-        if expected_review_round is not None and _rjob.get("review_round") is not None:
-            if int(_rjob["review_round"]) != int(expected_review_round):
-                raise RuntimeError(
-                    f"[Authority Violation] Reviewer round mismatch: report round={_rjob['review_round']} != expected={expected_review_round}."
-                )
+    if _rjob["state"] != "completed":
+        raise RuntimeError(
+            f"[Authority Violation] translation_review_job.json state must be 'completed', got {_rjob['state']!r}."
+        )
+    if isinstance(_rjob["review_round"], bool) or not isinstance(_rjob["review_round"], int) or _rjob["review_round"] < 0:
+        raise RuntimeError(
+            f"[Authority Violation] translation_review_job.json has invalid review_round: {_rjob['review_round']!r}."
+        )
+    if Path(str(_rjob["translation_dir"])).resolve() != Path(translation_dir).resolve():
+        raise RuntimeError(
+            "[Authority Violation] Reviewer report belongs to a different translation_dir (cross-article replay rejected)."
+        )
+    _report_sha = _sha256_bytes(review_report.encode("utf-8"))
+    if _rjob["report_sha256"] != _report_sha:
+        raise RuntimeError(
+            "[Authority Violation] Reviewer report SHA256 does not match the active review job (cross-round or cross-article replay rejected)."
+        )
+    if _rjob["input_signature"] != expected_review_signature:
+        raise RuntimeError(
+            "[Authority Violation] Reviewer input_signature mismatch (stale round or modified article rejected)."
+        )
+    if _rjob["review_round"] != expected_review_round:
+        raise RuntimeError(
+            f"[Authority Violation] Reviewer round mismatch: report round={_rjob['review_round']} != expected={expected_review_round}."
+        )
 
     sent_ctx_brief = _require_context_brief(
         paper_context,

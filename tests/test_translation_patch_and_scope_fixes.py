@@ -221,6 +221,17 @@ def test_sentence_level_repair_duplicate_disambiguation_and_mixed_actions(tmp_pa
         wait_result=lambda **kwargs: {"state": "completed"},
         job_result=lambda **kwargs: {"state": "completed", "final_text": "已精确替换的第二句。", "usage": {}},
     )
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+            "input_signature": "sig-patch-1",
+            "review_round": 0,
+            "job_id": "job-rev-patch-1",
+        }),
+        encoding="utf-8",
+    )
     with (
         patch.object(wo.core, "CLIENT", fake_client),
         patch.object(wo, "_reconcile_worker_usage"),
@@ -236,6 +247,8 @@ def test_sentence_level_repair_duplicate_disambiguation_and_mixed_actions(tmp_pa
             allow_over_limit=False,
             timeout_seconds=60,
             review_report=report,
+            expected_review_signature="sig-patch-1",
+            expected_review_round=0,
         )
 
     assert res["repaired_count"] == 1
@@ -404,6 +417,17 @@ def test_replace_delete_and_editorial_note_rejection(tmp_path: Path, monkeypatch
     monkeypatch.setattr(wo, "_throttle_worker_dispatch", lambda **kw: None)
     monkeypatch.setattr(wo, "_reconcile_worker_usage", lambda *a, **kw: None)
 
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(review_md.encode("utf-8")),
+            "input_signature": "sig-patch-2",
+            "review_round": 0,
+            "job_id": "job-rev-patch-2",
+        }),
+        encoding="utf-8",
+    )
     res = wo._apply_sentence_level_review_repairs(
         project_root=str(tmp_path),
         translation_dir=tmp_path,
@@ -414,6 +438,8 @@ def test_replace_delete_and_editorial_note_rejection(tmp_path: Path, monkeypatch
         allow_over_limit=False,
         timeout_seconds=30,
         review_report=review_md,
+        expected_review_signature="sig-patch-2",
+        expected_review_round=0,
     )
     # DELETE did NOT call Repair Worker; REPLACE called m1 (rejected editorial note) then m2 (accepted)
     assert len(worker_calls) == 2
