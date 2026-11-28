@@ -1301,6 +1301,80 @@ def test_job_fail_closed_state_mismatches_and_cross_article_job_copy(tmp_path: P
     assert len(worker_calls) == 1
 
 
+@pytest.mark.parametrize("bad_job_id", [123, {"id": "j1"}, ["j1"], "", "   "])
+def test_job_fail_closed_invalid_job_id_types(tmp_path: Path, monkeypatch, bad_job_id) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+    (tmp_path / "translation_review_job.json").write_text(
+        json.dumps({
+            "state": "completed",
+            "translation_dir": str(tmp_path.resolve()),
+            "report_sha256": wo._sha256_bytes(report.encode("utf-8")),
+            "input_signature": "sig-jid",
+            "review_round": 0,
+            "job_id": bad_job_id,
+        }),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=issues,
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+            expected_review_signature="sig-jid",
+            expected_review_round=0,
+        )
+
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_job_fail_closed_valid_nonempty_job_id_passes(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+    monkeypatch.setattr(wo, "_throttle_worker_dispatch", lambda **kw: None)
+    monkeypatch.setattr(wo, "_reconcile_worker_usage", lambda *a, **kw: None)
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+    _write_job(tmp_path, report, sig="sig-jid-ok", round_num=0, job_id="job-valid-1")
+
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path),
+        translation_dir=tmp_path,
+        issues=issues,
+        body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+        translator_candidates=[{"model_id": "m1"}],
+        catalog_source="test",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        review_report=report,
+        expected_review_signature="sig-jid-ok",
+        expected_review_round=0,
+    )
+    assert res["repaired_count"] == 1
+    assert res["deleted_count"] == 1
+    assert len(worker_calls) == 1
+
+
 # ---------------------------------------------------------------------------
 # C. Glossary file-path-only & OpenCode permission verification
 # ---------------------------------------------------------------------------

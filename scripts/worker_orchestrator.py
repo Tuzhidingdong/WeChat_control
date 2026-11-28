@@ -5365,6 +5365,10 @@ def _apply_sentence_level_review_repairs(
         raise RuntimeError(
             f"[Authority Violation] translation_review_job.json state must be 'completed', got {_rjob['state']!r}."
         )
+    if not isinstance(_rjob["job_id"], str) or not _rjob["job_id"].strip():
+        raise RuntimeError(
+            f"[Authority Violation] translation_review_job.json field 'job_id' must be a non-empty string, got {type(_rjob['job_id']).__name__}."
+        )
     if isinstance(_rjob["review_round"], bool) or not isinstance(_rjob["review_round"], int) or _rjob["review_round"] < 0:
         raise RuntimeError(
             f"[Authority Violation] translation_review_job.json has invalid review_round: {_rjob['review_round']!r}."
