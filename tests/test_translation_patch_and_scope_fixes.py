@@ -235,6 +235,7 @@ def test_sentence_level_repair_duplicate_disambiguation_and_mixed_actions(tmp_pa
             catalog_source="test",
             allow_over_limit=False,
             timeout_seconds=60,
+            review_report=report,
         )
 
     assert res["repaired_count"] == 1
@@ -412,6 +413,7 @@ def test_replace_delete_and_editorial_note_rejection(tmp_path: Path, monkeypatch
         catalog_source="test",
         allow_over_limit=False,
         timeout_seconds=30,
+        review_report=review_md,
     )
     # DELETE did NOT call Repair Worker; REPLACE called m1 (rejected editorial note) then m2 (accepted)
     assert len(worker_calls) == 2

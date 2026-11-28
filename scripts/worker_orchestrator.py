@@ -5073,7 +5073,6 @@ def _validate_reviewer_report(review_report: str) -> dict[str, Any]:
                 "current_zh": extracted["Current Chinese sentence"],
                 "reason": extracted["Concrete error and reason"],
                 "guidance": extracted["Guidance"],
-                "_reviewer_validated": True,
             })
 
     if errors:
@@ -5278,26 +5277,51 @@ def _apply_sentence_level_review_repairs(
 ) -> dict[str, Any]:
     """Locate Reviewer-cited Chinese sentences in body/caption chunks, delete DELETE sentences,
     and invoke single-sentence Repair Worker for REPLACE sentences."""
-    if review_report is not None:
-        _vr = _validate_reviewer_report(review_report)
-        if _vr["status"] != "VALID_FAIL":
+    if not isinstance(review_report, str) or not review_report.strip():
+        raise RuntimeError(
+            "[Authority Violation] Missing or empty review_report; Reviewer authorization is mandatory."
+        )
+    _vr = _validate_reviewer_report(review_report)
+    if _vr["status"] != "VALID_FAIL" or not _vr["issues"]:
+        raise RuntimeError(
+            f"[Authority Violation] Cannot apply repairs from non-VALID_FAIL Reviewer report ({_vr['status']})."
+        )
+
+    def _issue_auth_key(iss: dict[str, Any]) -> tuple[str, str, str, str, str, str, str]:
+        return (
+            str(iss.get("issue_id") or "").strip(),
+            str(iss.get("action") or "").strip(),
+            str(iss.get("location") or "").strip(),
+            str(iss.get("original_en") or "").strip(),
+            str(iss.get("current_zh") or "").strip(),
+            str(iss.get("reason") or "").strip(),
+            str(iss.get("guidance") or "").strip(),
+        )
+
+    if not issues:
+        raise RuntimeError("[Authority Violation] Empty issues list; nothing authorized.")
+
+    canonical_by_key: dict[tuple[str, str, str, str, str, str, str], dict[str, str]] = {
+        _issue_auth_key(c): c for c in _vr["issues"]
+    }
+    consumed_keys: set[tuple[str, str, str, str, str, str, str]] = set()
+    authorized_issues: list[dict[str, str]] = []
+    for _iss in issues:
+        if not isinstance(_iss, dict):
+            raise RuntimeError("[Authority Violation] Malformed issue entry.")
+        _k = _issue_auth_key(_iss)
+        if _k not in canonical_by_key:
             raise RuntimeError(
-                f"[Authority Violation] Cannot apply repairs from non-VALID_FAIL Reviewer report ({_vr['status']})."
+                f"[Authority Violation] Issue {_k[0]!r} does not match all fields of any canonical issue in the validated Reviewer report."
             )
-        _authorized_keys = {
-            (i["issue_id"], i["action"], i["current_zh"])
-            for i in _vr["issues"]
-        }
-        for _iss in issues:
-            _key = (
-                str(_iss.get("issue_id") or ""),
-                str(_iss.get("action") or ""),
-                str(_iss.get("current_zh") or ""),
+        if _k in consumed_keys:
+            raise RuntimeError(
+                f"[Authority Violation] Duplicate submission of Reviewer issue {_k[0]!r}."
             )
-            if _key not in _authorized_keys:
-                raise RuntimeError(
-                    f"[Authority Violation] Issue {_key[0]!r} does not match any validated issue in the supplied Reviewer report."
-                )
+        consumed_keys.add(_k)
+        # Always use the canonical issue parsed internally from review_report, never caller dict fields.
+        authorized_issues.append(dict(canonical_by_key[_k]))
+
     sent_ctx_brief = _require_context_brief(
         paper_context,
         translation_dir=translation_dir,
@@ -5328,11 +5352,18 @@ def _apply_sentence_level_review_repairs(
             chunk_paths[cid] = cp
             chunk_texts[cid] = cp.read_text(encoding="utf-8", errors="replace")
 
-    for iss in issues:
-        is_delete = iss["action"] in {"DELETE", "UNCERTAIN_DELETE"}
+    located_items: list[tuple[dict[str, str], str, tuple[int, int], bool]] = []
+    for iss in authorized_issues:
+        is_delete = iss["action"] == "DELETE"
         if not is_delete and not allow_clear_error_worker:
             continue
         loc = iss.get("location") or ""
+        # Cross-target / cross-chunk binding checks before any Repair Worker or file write
+        m_explicit_cid = re.search(r"\b((?:body|figure_captions)_\d{4}(?:_[0-9a-f]{6,12})?)\b", loc)
+        loc_lower = loc.lower()
+        expects_caption = "zh_captions" in loc_lower or "src_captions" in loc_lower or "figure_captions" in loc_lower
+        expects_body = "zh_body" in loc_lower or "src_body" in loc_lower
+
         m_line = re.search(r"(?:line|lines)\s+(\d+)", loc, re.I)
         hint_ratio: float | None = None
         if m_line:
@@ -5341,6 +5372,12 @@ def _apply_sentence_level_review_repairs(
         matched_cid: str | None = None
         matched_span: tuple[int, int] | None = None
         for cid, ctxt in chunk_texts.items():
+            if m_explicit_cid and not cid.startswith(m_explicit_cid.group(1)):
+                continue
+            if expects_caption and cid not in caption_cids:
+                continue
+            if expects_body and cid in caption_cids:
+                continue
             sp = _locate_sentence_span(ctxt, iss["current_zh"], occurrence_hint_ratio=hint_ratio)
             if sp is not None:
                 matched_cid = cid
@@ -5350,6 +5387,9 @@ def _apply_sentence_level_review_repairs(
         if not matched_cid or matched_span is None:
             unlocated_issues.append(iss)
             continue
+        located_items.append((iss, matched_cid, matched_span, is_delete))
+
+    for iss, matched_cid, matched_span, is_delete in located_items:
 
         if is_delete:
             edits_by_chunk.setdefault(matched_cid, []).append({
@@ -5427,12 +5467,11 @@ def _apply_sentence_level_review_repairs(
     # Apply edits per chunk in descending offset order so earlier replacements never shift later offsets
     audit_log_path = translation_dir / "review_edit_audit.jsonl"
     for cid, edits in edits_by_chunk.items():
-        # Strict Reviewer-authorization guard: every edit must trace to a validated Reviewer REPLACE/DELETE issue.
+        # Strict Reviewer-authorization guard: every edit must trace to a canonical issue parsed from review_report.
         unauthorized = [
             e for e in edits
             if not isinstance(e.get("issue"), dict)
-            or not e["issue"].get("_reviewer_validated")
-            or not e["issue"].get("issue_id")
+            or _issue_auth_key(e["issue"]) not in canonical_by_key
             or e["issue"].get("action") not in {"REPLACE", "DELETE"}
         ]
         if unauthorized:

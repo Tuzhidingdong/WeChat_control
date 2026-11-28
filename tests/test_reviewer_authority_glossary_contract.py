@@ -324,7 +324,7 @@ def test_provenance_gate_never_mutates_body_file_and_records_evidence(tmp_path: 
 def test_apply_sentence_repairs_writes_audit_log(tmp_path: Path, monkeypatch) -> None:
     chunk_p = tmp_path / "body_0001.zh.md"
     chunk_p.write_text("第一句正确。第二句有误。", encoding="utf-8")
-    issues = wo._parse_reviewer_sentence_issues(
+    rev_report = (
         "TRANSLATION_STATUS: FAIL\n\n"
         "### Issue 1\n"
         "- **ACTION:** REPLACE\n"
@@ -334,6 +334,7 @@ def test_apply_sentence_repairs_writes_audit_log(tmp_path: Path, monkeypatch) ->
         "- **Concrete error and reason:** Mistranslation.\n"
         "- **Guidance:** Translate as 第二句正确。\n"
     )
+    issues = wo._parse_reviewer_sentence_issues(rev_report)
     fake_client = SimpleNamespace(
         start_worker=lambda **kw: {"job_id": "job-aud-1"},
         wait_result=lambda **kw: {"state": "completed"},
@@ -352,6 +353,7 @@ def test_apply_sentence_repairs_writes_audit_log(tmp_path: Path, monkeypatch) ->
         catalog_source="test",
         allow_over_limit=False,
         timeout_seconds=60,
+        review_report=rev_report,
     )
     assert res["repaired_count"] == 1
     audit_path = tmp_path / "review_edit_audit.jsonl"
@@ -488,6 +490,284 @@ def test_invoke_vision_model_allows_glossary_read_and_uses_translator_agent(tmp_
     assert ("external_directory", "*", "deny") in perms
     assert ("read", "**/translation_context.json", "allow") in perms
     assert ("read", "translation_context.json", "allow") in perms
+
+
+# ---------------------------------------------------------------------------
+# E. Unforgeable Reviewer Authorization & Full-Issue Binding Attack Tests (A-J)
+# ---------------------------------------------------------------------------
+
+def _sample_valid_fail_report() -> str:
+    return (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** REPLACE\n"
+        "- **Location:** zh_body_01.md line 1\n"
+        "- **Original English sentence:** \"First sentence accurate.\"\n"
+        "- **Current Chinese sentence:** \"第一句有误。\"\n"
+        "- **Concrete error and reason:** Mistranslation.\n"
+        "- **Guidance:** 第一句准确。\n\n"
+        "### Issue 2\n"
+        "- **ACTION:** DELETE\n"
+        "- **Location:** zh_body_01.md line 2\n"
+        "- **Original English sentence:** \"N/A\"\n"
+        "- **Current Chinese sentence:** \"多余重复句。\"\n"
+        "- **Concrete error and reason:** Duplicate artifact.\n"
+        "- **Guidance:** DELETE_WHOLE_SENTENCE\n"
+    )
+
+
+def _spy_worker_client(worker_calls: list[dict]) -> SimpleNamespace:
+    def _start(**kw):
+        worker_calls.append(kw)
+        return {"job_id": f"spy-{len(worker_calls)}"}
+
+    return SimpleNamespace(
+        start_worker=_start,
+        wait_result=lambda **kw: {"state": "completed"},
+        job_result=lambda **kw: {"state": "completed", "final_text": "第一句准确。", "usage": {}},
+    )
+
+
+def test_auth_attack_a_forged_boolean_without_report(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    orig = "第一句有误。\n多余重复句。\n"
+    chunk_p.write_text(orig, encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    forged_issue = {
+        "issue_id": "iss_001",
+        "action": "REPLACE",
+        "location": "zh_body_01.md line 1",
+        "original_en": "First sentence accurate.",
+        "current_zh": "第一句有误。",
+        "reason": "Mistranslation.",
+        "guidance": "第一句准确。",
+        "_reviewer_validated": True,
+    }
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=[forged_issue],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=None,
+        )
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "bad_report",
+    [
+        "",
+        "   \n",
+        "VALID_FAIL",
+        "TRANSLATION_STATUS: PASS\n",
+        "TRANSLATION_STATUS: FAIL\n\n## Issue 1\n- **ACTION:** DELETE\n",
+    ],
+)
+def test_auth_attack_b_invalid_or_fake_status_reports(tmp_path: Path, monkeypatch, bad_report: str) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    issues = wo._parse_reviewer_sentence_issues(_sample_valid_fail_report())
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=issues[:1],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=bad_report,
+        )
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "field,tampered_val",
+    [
+        ("issue_id", "iss_999"),
+        ("action", "DELETE"),
+        ("location", "zh_body_02.md line 99"),
+        ("original_en", "Tampered English source."),
+        ("current_zh", "多余重复句。"),
+        ("reason", "Tampered reason."),
+        ("guidance", "Tampered guidance."),
+    ],
+)
+def test_auth_attack_c_tampering_any_of_seven_fields(
+    tmp_path: Path, monkeypatch, field: str, tampered_val: str
+) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+    tampered = dict(issues[0])
+    tampered[field] = tampered_val
+
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=[tampered],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+        )
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_auth_attack_d_duplicate_issue_and_e_extra_issue_rejected(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_p.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+
+    # D. Duplicate submission of the same canonical issue
+    with pytest.raises(RuntimeError, match="Duplicate"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=[issues[0], dict(issues[0])],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+        )
+
+    # E. Extra unlisted issue appended
+    extra_issue = {
+        "issue_id": "iss_003",
+        "action": "DELETE",
+        "location": "zh_body_01.md line 1",
+        "original_en": "Extra.",
+        "current_zh": "第一句有误。",
+        "reason": "Extra",
+        "guidance": "DELETE_WHOLE_SENTENCE",
+    }
+    with pytest.raises(RuntimeError, match="Authority Violation"):
+        wo._apply_sentence_level_review_repairs(
+            project_root=str(tmp_path),
+            translation_dir=tmp_path,
+            issues=[issues[0], extra_issue],
+            body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+            translator_candidates=[{"model_id": "m1"}],
+            catalog_source="test",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            review_report=report,
+        )
+
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_p.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_auth_attack_f_cross_target_or_cross_chunk_reuse_rejected(tmp_path: Path, monkeypatch) -> None:
+    chunk_b = tmp_path / "body_0002.zh.md"
+    orig_b = "第一句有误。\n"
+    chunk_b.write_text(orig_b, encoding="utf-8")
+    orig_sha = wo._sha256_bytes(chunk_b.read_bytes())
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+
+    # Report explicitly targets body_0001 (or zh_captions_01.md), reused against body_0002
+    report_chunk_a = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** REPLACE\n"
+        "- **Location:** body_0001 line 1\n"
+        "- **Original English sentence:** \"First.\"\n"
+        "- **Current Chinese sentence:** \"第一句有误。\"\n"
+        "- **Concrete error and reason:** Error in chunk A.\n"
+        "- **Guidance:** Fix chunk A.\n"
+    )
+    issues_a = wo._parse_reviewer_sentence_issues(report_chunk_a)
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path),
+        translation_dir=tmp_path,
+        issues=issues_a,
+        body_records=[{"chunk_id": "body_0002", "output_path": str(chunk_b)}],
+        translator_candidates=[{"model_id": "m1"}],
+        catalog_source="test",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        review_report=report_chunk_a,
+    )
+    assert res["repaired_count"] == 0
+    assert len(res["unlocated_issues"]) == 1
+    assert len(worker_calls) == 0
+    assert wo._sha256_bytes(chunk_b.read_bytes()) == orig_sha
+    assert not (tmp_path / "review_edit_audit.jsonl").exists()
+
+
+def test_auth_g_valid_replace_and_h_valid_delete_behavior(tmp_path: Path, monkeypatch) -> None:
+    chunk_p = tmp_path / "body_0001.zh.md"
+    chunk_p.write_text("第一句有误。\n多余重复句。\n", encoding="utf-8")
+
+    worker_calls: list[dict] = []
+    monkeypatch.setattr(wo.core, "CLIENT", _spy_worker_client(worker_calls))
+    monkeypatch.setattr(wo, "_throttle_worker_dispatch", lambda **kw: None)
+    monkeypatch.setattr(wo, "_reconcile_worker_usage", lambda *a, **kw: None)
+
+    report = _sample_valid_fail_report()
+    issues = wo._parse_reviewer_sentence_issues(report)
+    res = wo._apply_sentence_level_review_repairs(
+        project_root=str(tmp_path),
+        translation_dir=tmp_path,
+        issues=issues,
+        body_records=[{"chunk_id": "body_0001", "output_path": str(chunk_p)}],
+        translator_candidates=[{"model_id": "m1"}],
+        catalog_source="test",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        review_report=report,
+    )
+    assert res["repaired_count"] == 1
+    assert res["deleted_count"] == 1
+    # Only REPLACE calls Repair Worker (1 call); DELETE does NOT call Repair Worker
+    assert len(worker_calls) == 1
+    final_txt = chunk_p.read_text(encoding="utf-8")
+    assert "第一句准确。" in final_txt
+    assert "第一句有误。" not in final_txt
+    assert "多余重复句。" not in final_txt
+    audit_lines = (tmp_path / "review_edit_audit.jsonl").read_text(encoding="utf-8").strip().splitlines()
+    assert len(audit_lines) == 2
 
 
 # ---------------------------------------------------------------------------
