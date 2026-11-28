@@ -81,22 +81,44 @@ def test_backup_and_restore_any_slot_artifacts_on_failure(tmp_path: Path, target
 
 
 def test_prepare_slot_literature_and_translation_for_new_doi(tmp_path: Path, monkeypatch):
-    harvest_calls: list[str] = []
-    translate_calls: list[str] = []
+    harvest_calls: list[tuple[str, str, str]] = []
+    translate_calls: list[tuple[str, Path]] = []
 
     class DummyHarvester:
-        def __init__(self, project_root: str):
-            self.project_root = project_root
+        def __init__(self, cache_dir: str = "", ledger_path: str = ""):
+            self.cache_dir = cache_dir
+            self.ledger_path = ledger_path
+
+        @staticmethod
+        def safe_doi_slug(doi: str) -> str:
+            import re
+            clean = doi.replace("https://doi.org/", "").strip()
+            return re.sub(r"[^a-zA-Z0-9_-]", "_", clean).strip("_")
 
         def harvest_by_doi(self, doi: str):
-            harvest_calls.append(doi)
+            harvest_calls.append((doi, self.cache_dir, self.ledger_path))
+            slug = self.safe_doi_slug(doi)
+            pdir = Path(self.cache_dir) / slug
+            ext = pdir / f"pdf_extracted_v{run_daily_draft.EXTRACTOR_VERSION}"
+            ext.mkdir(parents=True, exist_ok=True)
+            (pdir / "paper.pdf").write_bytes(b"%PDF-1.4\n" + b"0" * 1024)
+            (ext / "full_paper_bundle.json").write_text('{"doi": "' + doi + '"}', encoding="utf-8")
+            (ext / "full_text_extracted.md").write_text("Sample text.", encoding="utf-8")
+            return {"doi": doi, "title": "Paper B"}
 
+    import types
     import scripts.worker_orchestrator as wo
 
-    def fake_translate(*, project_root: str, paper_dir: Path, doi: str, **kwargs):
-        translate_calls.append(doi)
+    def fake_routes(project_root: str, *, force_refresh: bool = False):
+        snap = types.SimpleNamespace(source="live")
+        return snap, {}, {"translator": [{"model_id": "m-free"}], "reviewer": [{"model_id": "m-free"}]}
+
+    def fake_translate(*, project_root: str, paper_bundle_path: Path, **kwargs):
+        translate_calls.append((project_root, paper_bundle_path))
+        return {"success": True}
 
     monkeypatch.setattr(run_daily_draft, "LiteratureHarvester", DummyHarvester)
+    monkeypatch.setattr(wo, "_load_runtime_model_routes", fake_routes)
     monkeypatch.setattr(wo, "run_full_translation_worker", fake_translate)
 
     # Same DOI -> 0 harvest, 0 translate
@@ -106,12 +128,16 @@ def test_prepare_slot_literature_and_translation_for_new_doi(tmp_path: Path, mon
     assert harvest_calls == []
     assert translate_calls == []
 
-    # New DOI -> triggers both harvest_by_doi and orchestrate_paper_translation
+    # New DOI -> triggers both harvest_by_doi (with project_root-scoped cache/ledger) and run_full_translation_worker
     run_daily_draft._prepare_slot_literature_if_needed(
         old_doi="10.1038/a", new_doi="10.1038/b", slot=2, project_root=str(tmp_path), paper_dir=tmp_path
     )
-    assert harvest_calls == ["10.1038/b"]
-    assert translate_calls == ["10.1038/b"]
+    assert len(harvest_calls) == 1
+    assert harvest_calls[0][0] == "10.1038/b"
+    assert Path(harvest_calls[0][1]) == tmp_path.resolve() / "data" / "literature_cache"
+    assert Path(harvest_calls[0][2]) == tmp_path.resolve() / "data" / "editorial" / "history_ledger.json"
+    assert len(translate_calls) == 1
+    assert translate_calls[0][1].name == "full_paper_bundle.json"
 
 
 def _make_stage6_fixtures(tmp_path: Path, monkeypatch):

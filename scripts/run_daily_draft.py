@@ -11,6 +11,7 @@ Chains:
 Internal per-account pipeline component. The supported dual-account entry point is `scripts/run_autonomous.py`; this module is not registered with an external scheduler.
 """
 from __future__ import annotations
+import inspect
 import re
 import sys
 import os
@@ -26,9 +27,14 @@ sys.stdout.reconfigure(encoding="utf-8")
 from scripts.topic_rotator import select_daily_bundle
 from scripts.render_wechat import render
 from scripts.multi_draft_builder import build_multi_article_draft
-from scripts.worker_orchestrator import orchestrate_daily_bundle, HAS_OPENCODE
+from scripts.worker_orchestrator import (
+    HAS_OPENCODE,
+    orchestrate_daily_bundle,
+    orchestrate_editor_review,
+    orchestrate_writers_and_translation,
+)
 from scripts.literature_harvester import LiteratureHarvester, is_whitelisted_journal
-from scripts.literature_pdf_extractor import LiteraturePdfExtractor
+from scripts.literature_pdf_extractor import EXTRACTOR_VERSION, LiteraturePdfExtractor
 from scripts.literature_typesetter import (
     account_short_key,
     make_head_cover,
@@ -38,9 +44,72 @@ from scripts.literature_typesetter import (
     synthesize_pure_zh_headline,
     truncate_wechat_title,
 )
-from scripts.dedup_checker import check_duplicate, check_upstream_candidate_duplicate, load_ledger
+from scripts.dedup_checker import (
+    check_batch_content_duplicates,
+    check_duplicate,
+    check_upstream_candidate_duplicate,
+    get_active_reserved_dois,
+    load_ledger,
+    release_candidate_reservations,
+    renew_candidate_reservations,
+    reserve_bundle_candidates,
+)
 from scripts.delivery_safety import DeliverySafetyError, build_delivery_fingerprint
 from scripts.pipeline_resume import PipelineRunStore, ResumeError, file_sha256, resolve_run_dir
+
+PIPELINE_FEATURES_PATH = Path(__file__).resolve().parent.parent / "config" / "pipeline_features.json"
+
+
+def _call_upstream_dedup(
+    candidate: dict,
+    account_name: str,
+    *,
+    batch_candidates: Optional[list[dict]] = None,
+    run_id: Optional[str] = None,
+):
+    """Call check_upstream_candidate_duplicate while staying compatible with legacy mock signatures."""
+    kwargs: dict = {}
+    try:
+        params = inspect.signature(check_upstream_candidate_duplicate).parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if batch_candidates is not None and (has_varkw or "batch_candidates" in params):
+            kwargs["batch_candidates"] = batch_candidates
+        if run_id is not None and (has_varkw or "run_id" in params):
+            kwargs["run_id"] = run_id
+    except (ValueError, TypeError):
+        pass
+    return check_upstream_candidate_duplicate(candidate, account_name, **kwargs)
+
+
+def load_account_pipeline_features(
+    account_name: str,
+    config_path: Path | None = None,
+) -> dict[str, bool]:
+    """Load per-account scheduling/context feature flags, safely defaulting all flags to False."""
+    defaults = {
+        "context_translation_enabled": False,
+        "dual_channel_enabled": False,
+    }
+    target = Path(config_path) if config_path is not None else PIPELINE_FEATURES_PATH
+    if not target.is_file():
+        return dict(defaults)
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return dict(defaults)
+    if not isinstance(payload, dict):
+        return dict(defaults)
+    cfg_defaults = payload.get("defaults") if isinstance(payload.get("defaults"), dict) else {}
+    accounts_map = payload.get("accounts") if isinstance(payload.get("accounts"), dict) else {}
+    acc_cfg = accounts_map.get(account_name) if isinstance(accounts_map.get(account_name), dict) else {}
+    return {
+        "context_translation_enabled": bool(
+            acc_cfg.get("context_translation_enabled", cfg_defaults.get("context_translation_enabled", False))
+        ),
+        "dual_channel_enabled": bool(
+            acc_cfg.get("dual_channel_enabled", cfg_defaults.get("dual_channel_enabled", False))
+        ),
+    }
 
 
 def slugify(text: str) -> str:
@@ -108,11 +177,28 @@ def resolve_stage1_paper(
     account_name: str,
     preferred_domain_tag: Optional[str] = None,
     force_fresh_harvest: bool = True,
+    *,
+    run_id: str | None = None,
+    extra_excluded_dois: set[str] | None = None,
 ) -> tuple[str, Path, dict]:
     """Resolves or harvests a brand-new Stage 1 research paper (Subscription via WebVPN or OA)
-    sorted by publication_date:desc and strictly absent from history_ledger.json.
+    sorted by publication_date:desc and strictly absent from history_ledger.json and active reservations.
     """
     harvester = LiteratureHarvester()
+    reserved_dois = get_active_reserved_dois(exclude_run_id=run_id)
+    combined_extra = set(reserved_dois) | {str(d).strip().lower() for d in (extra_excluded_dois or set()) if str(d).strip()}
+    if combined_extra:
+        orig_get_excluded = harvester.get_excluded_dois
+
+        def _excluded_with_reservations() -> set[str]:
+            ex = set(orig_get_excluded())
+            for d in combined_extra:
+                ex.add(d)
+                ex.add(harvester.safe_doi_slug(d).lower())
+            return ex
+
+        harvester.get_excluded_dois = _excluded_with_reservations  # type: ignore[method-assign]
+
     rec = harvester.discover_and_download_fresh_paper(
         account_key=account_name,
         preferred_domain_tag=preferred_domain_tag,
@@ -176,11 +262,77 @@ def _run_daily_pipeline_impl(
     run_meta = run_store.manifest().get("metadata", {})
     today_str = run_meta.get("run_date") or datetime.now().strftime("%Y-%m-%d")
     date_compact = run_meta.get("date_compact") or today_str.replace("-", "")
+    features = load_account_pipeline_features(account_name)
     print(f"\n========================================================")
     print(f"  STARTING RESUMABLE WECHAT PIPELINE [{today_str}]")
     print(f"  Run ID: {run_store.run_id}")
     print(f"  Target Account: {account_name}")
+    print(
+        f"  Features: context_translation={features['context_translation_enabled']}, "
+        f"dual_channel={features['dual_channel_enabled']}"
+    )
     print(f"========================================================\n")
+
+    lease_file = run_dir / ".run-lease.json"
+
+    def _reserve_or_resolve_stage3(
+        cand_bundle: list[dict],
+        slot1_doi: str,
+        slot1_dir: Path,
+        slot1_meta: dict,
+        *,
+        allow_slot1_reacquire: bool = True,
+    ) -> tuple[list[dict], str, Path, dict]:
+        working_bundle = [dict(item) for item in cand_bundle]
+        cur_doi = slot1_doi
+        cur_dir = slot1_dir
+        cur_meta = slot1_meta
+        excluded_topics_res = {str(item.get("topic_name") or "") for item in working_bundle if item.get("topic_name")}
+        excluded_slot1_dois: set[str] = set()
+        for _attempt in range(5):
+            reserve_payload = [dict(item) for item in working_bundle]
+            if reserve_payload and cur_doi:
+                reserve_payload[0]["doi"] = cur_doi
+            ok, conflicts = reserve_bundle_candidates(
+                reserve_payload,
+                account_name,
+                run_store.run_id,
+                lease_path=lease_file,
+            )
+            if ok:
+                return working_bundle, cur_doi, cur_dir, cur_meta
+            conflicting_slots = {int(c.get("slot") or 0) for c in conflicts}
+            if 1 in conflicting_slots:
+                if not allow_slot1_reacquire:
+                    raise RuntimeError(
+                        f"NO_UNIQUE_CONTENT: Saved Slot 1 DOI '{cur_doi}' conflicts with global history/reservation: "
+                        f"{conflicts[0].get('reason')}"
+                    )
+                if cur_doi:
+                    excluded_slot1_dois.add(cur_doi.lower())
+                pref_dom = working_bundle[0].get("domain_tag") if working_bundle else None
+                try:
+                    cur_doi, cur_dir, cur_meta = resolve_stage1_paper(
+                        account_name,
+                        preferred_domain_tag=pref_dom,
+                        force_fresh_harvest=force_fresh_harvest,
+                        run_id=run_store.run_id,
+                        extra_excluded_dois=excluded_slot1_dois,
+                    )
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"NO_UNIQUE_CONTENT: No unique non-conflicting Stage 1 paper remains: {exc}"
+                    ) from exc
+            for s_idx in sorted(s for s in conflicting_slots if s in (2, 3, 4)):
+                replacement = _select_candidate_for_slot(
+                    s_idx, account_name, excluded_topics_res, run_id=run_store.run_id
+                )
+                working_bundle[s_idx - 1] = replacement
+                if replacement.get("topic_name"):
+                    excluded_topics_res.add(str(replacement["topic_name"]))
+        raise RuntimeError(
+            f"NO_UNIQUE_CONTENT: Candidate reservation failed after conflict resolution ({conflicts[0].get('reason') if conflicts else 'unknown'})"
+        )
 
     # Stage 3/8 (overall): topic selection and authentic paper acquisition.
     print(f"[阶段 3/8] 文章任务生成 | 当前账号: {account_name} | 目标文章数: 4 篇")
@@ -194,6 +346,13 @@ def _run_daily_pipeline_impl(
 
     if run_store.can_reuse_stage("SOURCE_ACQUISITION", source_signature):
         source_context = _load_run_json(source_context_path)
+        _reserve_or_resolve_stage3(
+            source_context.get("bundle_plan", []),
+            str(source_context.get("doi") or ""),
+            Path(source_context["paper_dir"]),
+            source_context.get("paper_meta", {}),
+            allow_slot1_reacquire=False,
+        )
         print("  [Resume] Reusing verified source-acquisition checkpoint.")
     else:
         run_store.start_stage("SOURCE_ACQUISITION", source_signature, {"account": account_name})
@@ -225,6 +384,13 @@ def _run_daily_pipeline_impl(
             else:
                 _write_run_json(plan_path, saved_plan)
             source_context = candidate
+            _reserve_or_resolve_stage3(
+                source_context.get("bundle_plan", []),
+                str(source_context.get("doi") or ""),
+                Path(source_context["paper_dir"]),
+                source_context.get("paper_meta", {}),
+                allow_slot1_reacquire=False,
+            )
             print("  [Resume] Recovered source artifact saved before prior process stopped.")
 
         if source_context is None:
@@ -236,13 +402,45 @@ def _run_daily_pipeline_impl(
             else:
                 bundle_plan = select_daily_bundle(k_sub=3, account_key=account_name)
                 if len(bundle_plan) != 4:
-                    raise RuntimeError(f"Topic selector returned {len(bundle_plan)} slots; exactly four are required.")
-                _write_run_json(plan_path, bundle_plan)
+                    raise RuntimeError(
+                        f"NO_UNIQUE_CONTENT: Topic selector returned {len(bundle_plan)} slots; exactly four are required."
+                    )
+                # Enrich secondary slots (Slots 2-4) with real source candidates when available,
+                # and enforce upstream uniqueness before confirming bundle_plan
+                rss_cache: dict = {}
+                used_topics_up = {str(bundle_plan[0].get("topic_name") or "")}
+                for s_idx in (2, 3, 4):
+                    cand_s = _enrich_secondary_slot_with_source(
+                        bundle_plan[s_idx - 1],
+                        account_name,
+                        batch_candidates=bundle_plan[: s_idx - 1],
+                        rss_cache=rss_cache,
+                        run_id=run_store.run_id,
+                    )
+                    bundle_plan[s_idx - 1] = cand_s
+                    is_dup_up, _, _ = _call_upstream_dedup(
+                        cand_s, account_name, batch_candidates=bundle_plan[: s_idx - 1], run_id=run_store.run_id
+                    )
+                    if is_dup_up:
+                        bundle_plan[s_idx - 1] = _select_candidate_for_slot(
+                            s_idx,
+                            account_name,
+                            used_topics_up,
+                            batch_candidates=bundle_plan[: s_idx - 1],
+                            rss_cache=rss_cache,
+                            run_id=run_store.run_id,
+                        )
+                    used_topics_up.add(str(bundle_plan[s_idx - 1].get("topic_name") or ""))
             pref_domain = bundle_plan[0].get("domain_tag") if bundle_plan else None
             doi, paper_dir, paper_meta = resolve_stage1_paper(
                 account_name, preferred_domain_tag=pref_domain,
                 force_fresh_harvest=force_fresh_harvest,
+                run_id=run_store.run_id,
             )
+            bundle_plan, doi, paper_dir, paper_meta = _reserve_or_resolve_stage3(
+                bundle_plan, doi, paper_dir, paper_meta, allow_slot1_reacquire=True,
+            )
+            _write_run_json(plan_path, bundle_plan)
             pdf_path = paper_dir / "paper.pdf"
             if not pdf_path.is_file() or pdf_path.read_bytes()[:5] != b"%PDF-":
                 raise RuntimeError(f"[Stage 1 Error] Missing or invalid PDF header at {pdf_path}")
@@ -279,17 +477,46 @@ def _run_daily_pipeline_impl(
 
     # Stage 4/8 (overall): deterministic PDF extraction and local cover asset generation.
     print(f"\n[阶段 4/8] PDF 和图片素材处理 | 当前账号: {account_name} | 处理文章数: {len(bundle_plan)} 篇")
-    extracted_dir = paper_dir / "pdf_extracted"
-    bundle_json_path = extracted_dir / "full_paper_bundle.json"
-    extracted_text_path = extracted_dir / "full_text_extracted.md"
+    versioned_extracted_dir = paper_dir / f"pdf_extracted_v{EXTRACTOR_VERSION}"
+    legacy_extracted_dir = paper_dir / "pdf_extracted"
     extraction_manifest_path = run_dir / "pdf_extraction_manifest.json"
     extraction_signature = run_store.signature({
         "contract": "pdf-extraction-v2", "pdf_sha256": source_context["pdf_sha256"],
-        "extractor": "LiteraturePdfExtractor", "dpi": 250,
+        "extractor": "LiteraturePdfExtractor", "extractor_version": EXTRACTOR_VERSION, "dpi": 250,
     })
-    if run_store.can_reuse_stage("PDF_EXTRACTION", extraction_signature):
+
+    def _can_reuse_legacy_verified_extraction() -> bool:
+        if (versioned_extracted_dir / "full_paper_bundle.json").is_file():
+            return False
+        if not run_store.can_reuse_stage("PDF_EXTRACTION", extraction_signature):
+            return False
+        if not extraction_manifest_path.is_file():
+            return False
+        leg_bundle = legacy_extracted_dir / "full_paper_bundle.json"
+        leg_text = legacy_extracted_dir / "full_text_extracted.md"
+        if not leg_bundle.is_file() or not leg_text.is_file():
+            return False
+        try:
+            manifest = _load_run_json(extraction_manifest_path)
+        except Exception:
+            return False
+        return (
+            manifest.get("input_signature") == extraction_signature
+            and manifest.get("pdf_sha256") == source_context.get("pdf_sha256")
+            and manifest.get("bundle_sha256") == file_sha256(leg_bundle)
+            and manifest.get("full_text_sha256") == file_sha256(leg_text)
+        )
+
+    extracted_dir = legacy_extracted_dir if _can_reuse_legacy_verified_extraction() else versioned_extracted_dir
+    bundle_json_path = extracted_dir / "full_paper_bundle.json"
+    extracted_text_path = extracted_dir / "full_text_extracted.md"
+    if (
+        run_store.can_reuse_stage("PDF_EXTRACTION", extraction_signature)
+        and bundle_json_path.is_file()
+        and extracted_text_path.is_file()
+    ):
         bundle = _load_run_json(bundle_json_path)
-        print("  [Resume] Reusing hash-verified PDF extraction.")
+        print(f"  [Resume] Reusing hash-verified PDF extraction ({extracted_dir.name}).")
     else:
         run_store.start_stage("PDF_EXTRACTION", extraction_signature, {"pdf_path": str(pdf_path)})
         extractor = LiteraturePdfExtractor(dpi=250)
@@ -463,7 +690,8 @@ def _run_daily_pipeline_impl(
         print(f"[阶段 5/8] 素材上传 -> 成功 | 当前账号: {account_name} | 已上传/校验素材: {len(assets_manifest.get('all_assets', {}))} 项")
     fig_cdn_map = {int(key): value for key, value in assets_manifest["figures_cdn"].items()}
 
-    # Stage 6/8 (overall): translation, Writer, Reviewer, HTML assembly and triple dedup.
+    renew_candidate_reservations(run_store.run_id)
+    # Stage 6/8 (overall): translation, Writer, pre-review content dedup, Reviewer, HTML assembly.
     articles_data, worker_summary = _run_stage6_dedup_cycle(
         run_dir=run_dir,
         run_id=run_store.run_id,
@@ -479,10 +707,13 @@ def _run_daily_pipeline_impl(
         update_appmsgid=update_appmsgid,
         run_store=run_store,
         use_workers=use_workers,
+        context_translation_enabled=features["context_translation_enabled"],
+        dual_channel_enabled=features["dual_channel_enabled"],
     )
     print(f"[阶段 6/8] 文章审核与排版 -> 成功 | 当前账号: {account_name} | 审核与去重通过: {len(articles_data)}/{len(articles_data)} 篇")
 
     # Stage 7/8 & 8/8: remote draft creation and post-save read-back verification.
+    renew_candidate_reservations(run_store.run_id)
     print(f"\n[阶段 7/8] 微信草稿创建 | 当前账号: {account_name} | 待创建文章数: {len(articles_data)} 篇")
     delivery_result_path = run_dir / "delivery_result.json"
     delivery_signature = build_delivery_fingerprint(account_name, articles_data, update_appmsgid)
@@ -495,6 +726,7 @@ def _run_daily_pipeline_impl(
             run_store.finish("COMPLETED", {"appmsgid": str(cached_result.get("appmsgid")),
                                            "delivery_state": cached_result.get("delivery_state"),
                                            "collection_state": cached_result.get("collection_state")})
+            release_candidate_reservations(run_store.run_id)
             return cached_result
         print("  [Resume] Existing draft is preserved; retrying only the pending post-save operation.")
     run_store.start_stage("DRAFT_DELIVERY", delivery_signature, {"article_count": len(articles_data)})
@@ -506,6 +738,7 @@ def _run_daily_pipeline_impl(
         use_api_draft=bool(use_api_draft),
         allow_update=bool(allow_draft_update and update_appmsgid is not None),
     )
+    release_candidate_reservations(run_store.run_id)
     titles = [article["title"] for article in articles_data]
     result.setdefault("titles", titles)
     _write_run_json(delivery_result_path, result)
@@ -634,6 +867,13 @@ def run_daily_pipeline(
             )
         except Exception as exc:
             try:
+                err_msg = str(exc).lower()
+                is_resumable_pause = any(
+                    tok in err_msg
+                    for tok in ("non-terminal", "may still be active", "outcome_unknown", "resume this exact job")
+                )
+                if not is_resumable_pause:
+                    release_candidate_reservations(run_store.run_id)
                 state = json.loads(run_store.state_path.read_text(encoding="utf-8"))
                 current = state.get("current_stage")
                 if current:
@@ -717,19 +957,81 @@ def _prepare_slot_literature_if_needed(
     slot: int,
     project_root: str,
     paper_dir: Path,
+    account_name: str = "",
 ) -> None:
     if not new_doi or new_doi == old_doi:
         return
-    harvester = LiteratureHarvester(project_root=project_root)
-    harvester.harvest_by_doi(new_doi)
-    new_paper_dir = Path(project_root) / "data" / "literature_cache" / new_doi.replace("/", "_").replace(".", "_")
+    root_path = Path(project_root).resolve()
+    harvester = LiteratureHarvester(
+        cache_dir=str(root_path / "data" / "literature_cache"),
+        ledger_path=str(root_path / "data" / "editorial" / "history_ledger.json"),
+    )
+    paper_meta = harvester.harvest_by_doi(new_doi)
+    doi_slug = LiteratureHarvester.safe_doi_slug(new_doi)
+    new_paper_dir = root_path / "data" / "literature_cache" / doi_slug
     trans_dir = new_paper_dir / "translation"
-    if not (trans_dir / "full_translation.md").is_file() or not (trans_dir / "translation_manifest.json").is_file():
-        from scripts.worker_orchestrator import run_full_translation_worker
-        run_full_translation_worker(
-            project_root=project_root,
-            paper_dir=new_paper_dir,
-            doi=new_doi,
+    full_trans_path = trans_dir / "full_translation.md"
+    trans_manifest_path = trans_dir / "translation_manifest.json"
+    has_valid_translation = False
+    if full_trans_path.is_file() and full_trans_path.read_text(encoding="utf-8", errors="replace").strip() and trans_manifest_path.is_file():
+        try:
+            tm = json.loads(trans_manifest_path.read_text(encoding="utf-8"))
+            if isinstance(tm, dict) and tm.get("review_status") != "FAIL":
+                has_valid_translation = True
+        except Exception:
+            has_valid_translation = False
+    if has_valid_translation:
+        return
+
+    extracted_dir = new_paper_dir / f"pdf_extracted_v{EXTRACTOR_VERSION}"
+    bundle_json_path = extracted_dir / "full_paper_bundle.json"
+    extracted_text_path = extracted_dir / "full_text_extracted.md"
+    if not bundle_json_path.is_file() or not extracted_text_path.is_file():
+        pdf_path = new_paper_dir / "paper.pdf"
+        if not pdf_path.is_file() or not pdf_path.read_bytes().startswith(b"%PDF-"):
+            raise RuntimeError(f"Valid PDF is missing for newly selected DOI '{new_doi}': {pdf_path}")
+        extractor = LiteraturePdfExtractor(dpi=250)
+        extractor.extract(
+            pdf_path=pdf_path,
+            output_dir=extracted_dir,
+            meta={
+                "title": paper_meta.get("title", ""),
+                "doi": new_doi,
+                "journal": paper_meta.get("journal", "Nature Communications"),
+                "publication_year": paper_meta.get("publication_year", paper_meta.get("year", 2025)),
+                "authors": paper_meta.get("authors", []),
+                "institutions": paper_meta.get("institutions", []),
+                "source_url": f"https://doi.org/{new_doi}",
+            },
+        )
+        if not bundle_json_path.is_file() or not extracted_text_path.is_file():
+            raise RuntimeError(f"PDF extractor did not produce required bundle/full-text for DOI '{new_doi}'.")
+
+    from scripts.worker_orchestrator import (
+        _load_runtime_model_routes,
+        run_full_translation_worker,
+    )
+    snapshot, _policy, routes = _load_runtime_model_routes(str(root_path))
+    ctx_enabled = (
+        load_account_pipeline_features(
+            account_name,
+            config_path=root_path / "config" / "pipeline_features.json",
+        )["context_translation_enabled"]
+        if account_name
+        else False
+    )
+    tr_res = run_full_translation_worker(
+        project_root=str(root_path),
+        paper_bundle_path=bundle_json_path,
+        translator_candidates=routes["translator"],
+        reviewer_candidates=routes["reviewer"],
+        catalog_source=snapshot.source,
+        context_translation_enabled=ctx_enabled,
+    )
+    if not isinstance(tr_res, dict) or not tr_res.get("success"):
+        raise RuntimeError(
+            f"Translation preparation failed for newly selected DOI '{new_doi}': "
+            f"{(tr_res or {}).get('error', 'unknown error')}"
         )
 
 
@@ -745,12 +1047,346 @@ def _call_select_daily_bundle(account_name: str, rank_offset: int) -> list[dict]
     return select_daily_bundle(k_sub=3, account_key=account_name)
 
 
+_PILLAR_RSS_CATEGORIES = {
+    "global_tech_news": {"ai", "technology", "community"},
+    "github_opensource": {"ai", "technology", "community", "research"},
+    "domestic_science_news": {"research"},
+    "academic_gossip_trends": {"research"},
+}
+
+_OPENSOURCE_KEYWORDS = ("github", "open source", "open-source", "opensource", "repo", "repository", "release", "开源", "代码")
+
+
+def _fetch_rss_source_pool(rss_cache: Optional[dict] = None) -> list[dict]:
+    """Fetch RSS/Atom items once per run using existing scripts/collect_sources.py and config/sources.json."""
+    if rss_cache is not None and "records" in rss_cache:
+        return rss_cache["records"]
+    records: list[dict] = []
+    sources_cfg_path = Path("config/sources.json")
+    if not sources_cfg_path.is_file():
+        if rss_cache is not None:
+            rss_cache["records"] = records
+        return records
+    try:
+        from scripts.collect_sources import collect_one
+        cfg = json.loads(sources_cfg_path.read_text(encoding="utf-8"))
+        timeout = min(int(cfg.get("request_timeout_seconds", 15)), 15)
+        ua = str(cfg.get("user_agent") or "WeChat-control/0.1")
+        max_items = min(int(cfg.get("max_items_per_source", 20)), 20)
+        for src in cfg.get("sources", []):
+            if not src.get("enabled", True):
+                continue
+            items, _ = collect_one(src, timeout=timeout, user_agent=ua, max_items=max_items)
+            for item in items:
+                if not item.get("record_id"):
+                    import hashlib
+                    item["record_id"] = hashlib.sha256(
+                        f"{item.get('url', '')}\n{item.get('title', '')}".encode("utf-8")
+                    ).hexdigest()[:16]
+                if not item.get("source_type"):
+                    item["source_type"] = "rss"
+                records.append(item)
+    except Exception:
+        pass
+    if rss_cache is not None:
+        rss_cache["records"] = records
+    return records
+
+
+def _fetch_openalex_secondary_items(domain_tag: str, account_name: str, limit: int = 8) -> list[dict]:
+    """Fetch recent real research works from public OpenAlex API for a secondary domain_tag."""
+    items: list[dict] = []
+    try:
+        import requests
+        # Extract ASCII technical terms from domain_tag if present, else use domain_tag or account fallback
+        ascii_terms = re.findall(r"[A-Za-z0-9\-\+/]{2,}", domain_tag or "")
+        fallback_q = (
+            "electrocatalysis hydrogen CO2 reduction single-atom catalysis"
+            if "guoke" in account_name
+            else "crystal nucleation solid-state electrolyte transmission electron microscopy"
+        )
+        query = " ".join(ascii_terms) if ascii_terms else fallback_q
+        resp = requests.get(
+            "https://api.openalex.org/works",
+            params={
+                "search": query,
+                "filter": "from_publication_date:2025-01-01,type:article",
+                "sort": "publication_date:desc",
+                "per_page": min(max(limit * 2, 10), 25),
+            },
+            headers={"User-Agent": "WeChat-Automated-Publisher/3.1 (mailto:research@ucas.ac.cn)"},
+            timeout=10,
+        )
+        if resp.status_code != 200:
+            return items
+        for w in resp.json().get("results", []):
+            title = str(w.get("title") or "").strip()
+            doi = str(w.get("doi") or "").replace("https://doi.org/", "").strip()
+            if not title or not doi:
+                continue
+            src = (w.get("primary_location") or {}).get("source") or {}
+            items.append({
+                "title": title,
+                "url": f"https://doi.org/{doi}",
+                "doi": doi,
+                "source_name": src.get("display_name") or "OpenAlex",
+                "published_at": w.get("publication_date") or "",
+                "summary": "",
+                "record_id": f"oa_{doi.lower()}",
+                "category": "research",
+                "source_type": "openalex",
+            })
+            if len(items) >= limit:
+                break
+    except Exception:
+        pass
+    return items
+
+
+_CN_SCIENTIFIC_CONCEPT_MAP: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("氢", ("hydrogen", "electrolyzer", "electrolysis", "pem", "aem", "h2", "catalyst", "iridium")),
+    ("绿氢", ("hydrogen", "electrolyzer", "electrolysis", "green hydrogen", "catalyst", "iridium")),
+    ("电池", ("battery", "batteries", "electrolyte", "solid-state", "lithium", "sodium", "cathode", "anode", "cell")),
+    ("固态", ("solid-state", "solid electrolyte", "garnet", "sulfide", "interface", "stack pressure")),
+    ("储能", ("energy storage", "battery", "grid", "long-life", "electrochemical")),
+    ("催化", ("catalysis", "catalyst", "electrocatalysis", "co2", "reduction", "orr", "oer", "her")),
+    ("电镜", ("microscopy", "tem", "sem", "stem", "tomography", "spectroscopy", "diffraction", "xrd", "xps")),
+    ("显微", ("microscopy", "tem", "sem", "imaging", "tomography")),
+    ("表征", ("characterization", "spectroscopy", "diffraction", "xrd", "xps", "tomography", "operando", "in situ")),
+    ("晶体", ("crystal", "nucleation", "growth", "phase", "lattice", "epitaxy")),
+    ("成核", ("nucleation", "growth", "plating", "interfacial", "crystal")),
+    ("相变", ("phase", "transition", "transformation", "nucleation")),
+    ("模拟", ("simulation", "molecular dynamics", "dft", "ab initio", "computational", "modeling")),
+    ("计算", ("computational", "simulation", "dft", "ab initio", "quantum", "machine learning")),
+    ("分子动力学", ("molecular dynamics", "md", "lammps", "gromacs", "force field")),
+    ("开源", ("open source", "open-source", "github", "repository", "code", "software")),
+    ("代码", ("code", "github", "repository", "software", "open source")),
+    ("基金", ("funding", "grant", "policy", "subsidy", "program")),
+    ("政策", ("policy", "subsidy", "guideline", "regulation", "funding")),
+)
+
+
+_GENERIC_WEAK_TERMS: frozenset[str] = frozenset({
+    "interface", "growth", "phase", "cell", "code", "software", "model",
+    "system", "policy", "program", "analysis", "method", "design", "data",
+    "research", "study", "material", "materials", "review",
+})
+
+
+def _term_in_text(tok: str, text_lower: str) -> bool:
+    if not tok or not text_lower:
+        return False
+    if tok.isascii():
+        return bool(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", text_lower))
+    return tok in text_lower
+
+
+def _score_source_relevance_details(item: dict, domain_tag: str) -> tuple[int, list[str]]:
+    """Rank real source items by bilingual keyword/concept overlap with domain_tag."""
+    hay = f"{item.get('title', '')} {item.get('summary', '')}".lower()
+    raw_tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9\-\+]{2,}|[\u4e00-\u9fff]{2,4}", domain_tag or "")]
+    expanded: list[str] = list(raw_tokens)
+    domain_lower = (domain_tag or "").lower()
+    for zh_key, en_stems in _CN_SCIENTIFIC_CONCEPT_MAP:
+        if zh_key in domain_lower:
+            expanded.extend(en_stems)
+    seen: set[str] = set()
+    matched: list[str] = []
+    for tok in expanded:
+        if not tok or tok in seen:
+            continue
+        seen.add(tok)
+        if _term_in_text(tok, hay):
+            matched.append(tok)
+    matched.sort()
+    return len(matched), matched
+
+
+def _is_strong_source_match(item: dict, domain_tag: str, score: int, matched_terms: list[str]) -> bool:
+    """Require specific domain alignment rather than a lone generic word match."""
+    if not (domain_tag or "").strip():
+        return True
+    if score <= 0:
+        return False
+    strong_terms = [t for t in matched_terms if t not in _GENERIC_WEAK_TERMS]
+    if not strong_terms:
+        return False
+    if len(strong_terms) >= 2 or score >= 2:
+        return True
+    title_lower = str(item.get("title") or "").lower()
+    return _term_in_text(strong_terms[0], title_lower)
+
+
+def _score_source_relevance(item: dict, domain_tag: str) -> int:
+    """Rank real source items by keyword overlap with domain_tag."""
+    score, _ = _score_source_relevance_details(item, domain_tag)
+    return score
+
+
+def _build_slot_source_metadata(slot_cand: dict) -> dict:
+    """Construct a structured, non-fabricated metadata snapshot for bundle_plan and slot manifests."""
+    source_backed = bool(slot_cand.get("source_backed", False))
+    candidate_kind = str(slot_cand.get("candidate_kind") or ("source_backed" if source_backed else "taxonomy_direction"))
+    source_type = str(slot_cand.get("source_type") or ("taxonomy_direction" if not source_backed else ""))
+    return {
+        "source_backed": source_backed,
+        "candidate_kind": candidate_kind,
+        "source_type": source_type,
+        "source_name": str(slot_cand.get("source_name") or ""),
+        "source_title": str(slot_cand.get("source_title") or ""),
+        "source_url": str(slot_cand.get("source_url") or ""),
+        "doi": str(slot_cand.get("doi") or ""),
+        "published_at": str(slot_cand.get("published_at") or ""),
+        "source_id": str(slot_cand.get("source_id") or ""),
+        "source_summary": str(slot_cand.get("source_summary") or ""),
+        "source_discovery_status": str(slot_cand.get("source_discovery_status") or ""),
+        "match_score": int(slot_cand.get("source_match_score") or 0),
+        "match_terms": list(slot_cand.get("source_match_terms") or []),
+        "match_status": str(slot_cand.get("source_match_status") or ""),
+    }
+
+
+def discover_secondary_source_candidates(
+    slot_cand: dict,
+    account_name: str,
+    rss_cache: Optional[dict] = None,
+) -> tuple[list[dict], str]:
+    """Discover real, source-backed candidates for a secondary slot's pillar and domain_tag.
+
+    Returns (items, status) where status is one of:
+    - 'SOURCE_CANDIDATES_FOUND'
+    - 'NO_SOURCE_CAPABILITY' (e.g. policy_interpretation lacking live feed)
+    - 'NO_SOURCE_FOUND'
+    """
+    pillar_id = str(slot_cand.get("pillar_id") or "").strip()
+    domain_tag = str(slot_cand.get("domain_tag") or "").strip()
+
+    if pillar_id == "policy_interpretation":
+        return [], "NO_SOURCE_CAPABILITY"
+
+    if pillar_id not in _PILLAR_RSS_CATEGORIES:
+        return [], "NO_SOURCE_CAPABILITY"
+
+    allowed_cats = _PILLAR_RSS_CATEGORIES[pillar_id]
+    rss_items = [
+        item for item in _fetch_rss_source_pool(rss_cache=rss_cache)
+        if item.get("category") in allowed_cats
+    ]
+
+    if pillar_id == "github_opensource":
+        rss_items = [
+            item for item in rss_items
+            if any(kw in f"{item.get('url', '')} {item.get('title', '')} {item.get('summary', '')}".lower() for kw in _OPENSOURCE_KEYWORDS)
+        ]
+
+    candidates = list(rss_items)
+    if pillar_id in ("academic_gossip_trends", "domestic_science_news") and len(candidates) < 5:
+        candidates.extend(_fetch_openalex_secondary_items(domain_tag, account_name, limit=8))
+
+    if not candidates:
+        return [], "NO_SOURCE_FOUND"
+
+    candidates.sort(
+        key=lambda it: (_score_source_relevance(it, domain_tag), str(it.get("published_at") or "")),
+        reverse=True,
+    )
+    return candidates, "SOURCE_CANDIDATES_FOUND"
+
+
+def _enrich_secondary_slot_with_source(
+    slot_cand: dict,
+    account_name: str,
+    batch_candidates: Optional[list[dict]] = None,
+    rss_cache: Optional[dict] = None,
+    *,
+    run_id: str | None = None,
+) -> dict:
+    """Attach the best non-duplicate, semantically matched source candidate to a secondary slot."""
+    enriched_base = dict(slot_cand)
+    for stale_key in (
+        "source_title", "source_url", "source_name", "source_type", "published_at",
+        "source_summary", "source_id", "doi", "source_match_score", "source_match_terms",
+        "source_match_status", "source_discovery_status", "source_metadata",
+    ):
+        enriched_base.pop(stale_key, None)
+    enriched_base["source_backed"] = False
+    enriched_base["candidate_kind"] = "taxonomy_direction"
+    items, status = discover_secondary_source_candidates(enriched_base, account_name, rss_cache=rss_cache)
+    if not items:
+        enriched_base["source_discovery_status"] = status
+        enriched_base["source_match_status"] = status
+        enriched_base["source_metadata"] = _build_slot_source_metadata(enriched_base)
+        return enriched_base
+
+    pillar_name = str(slot_cand.get("pillar_name") or "").strip()
+    domain_tag = str(slot_cand.get("domain_tag") or "").strip()
+    dup_count = 0
+    irrelevant_count = 0
+
+    for item in items:
+        match_score, match_terms = _score_source_relevance_details(item, domain_tag)
+        strong_match = _is_strong_source_match(item, domain_tag, match_score, match_terms)
+        cand = dict(enriched_base)
+        source_title = str(item.get("title") or "").strip()
+        cand.update({
+            "source_title": source_title,
+            "source_url": str(item.get("url") or "").strip(),
+            "source_name": str(item.get("source_name") or "").strip(),
+            "source_type": str(item.get("source_type") or "rss").strip(),
+            "published_at": str(item.get("published_at") or "").strip(),
+            "source_summary": str(item.get("summary") or "").strip()[:800],
+            "source_id": str(item.get("record_id") or "").strip(),
+            "doi": str(item.get("doi") or cand.get("doi") or "").strip(),
+            "candidate_kind": "source_backed",
+            "source_backed": True,
+            "source_match_score": match_score,
+            "source_match_terms": match_terms,
+            "source_match_status": "MATCHED" if strong_match else "NO_SEMANTIC_MATCH",
+            "topic_name": f"{pillar_name} — {source_title}".strip(" —") if pillar_name else source_title,
+        })
+        is_dup, _, _ = _call_upstream_dedup(
+            cand, account_name, batch_candidates=batch_candidates, run_id=run_id
+        )
+        if is_dup:
+            dup_count += 1
+            continue
+        if not strong_match:
+            irrelevant_count += 1
+            continue
+        cand["source_discovery_status"] = "SOURCE_DISCOVERED"
+        cand["source_metadata"] = _build_slot_source_metadata(cand)
+        return cand
+
+    if dup_count > 0 and irrelevant_count == 0:
+        enriched_base["source_discovery_status"] = "ALL_DISCOVERED_DUPLICATE"
+        enriched_base["source_match_status"] = "DUPLICATE_REJECTED"
+        print(
+            f"  [SourceDiscovery] Slot {slot_cand.get('slot')} ({slot_cand.get('pillar_id')}/{domain_tag}): "
+            f"discovered {len(items)} source items, all collided with history/batch (ALL_DISCOVERED_DUPLICATE); retaining taxonomy direction."
+        )
+    else:
+        enriched_base["source_discovery_status"] = "NO_RELEVANT_SOURCE_FOUND"
+        enriched_base["source_match_status"] = "NO_SEMANTIC_MATCH"
+        print(
+            f"  [SourceDiscovery] Slot {slot_cand.get('slot')} ({slot_cand.get('pillar_id')}/{domain_tag}): "
+            f"discovered {len(items)} source items (irrelevant={irrelevant_count}, duplicate={dup_count}); retaining taxonomy direction without mismatched source."
+        )
+    enriched_base["source_backed"] = False
+    enriched_base["candidate_kind"] = "taxonomy_direction"
+    enriched_base["source_metadata"] = _build_slot_source_metadata(enriched_base)
+    return enriched_base
+
+
 def _select_candidate_for_slot(
     target_slot: int,
     account_name: str,
     excluded_topics: set[str],
     slot_entry: dict | None = None,
     max_rank_offsets: int = 8,
+    *,
+    batch_candidates: Optional[list[dict]] = None,
+    rss_cache: Optional[dict] = None,
+    run_id: str | None = None,
 ) -> dict:
     """Select a single validated candidate matching target_slot with rank_offset replenishment and explainable stats."""
     import hashlib
@@ -857,7 +1493,18 @@ def _select_candidate_for_slot(
                     })
                 continue
 
-            is_dup_up, dup_reason_up, dup_details_up = check_upstream_candidate_duplicate(validated, account_name)
+            if target_slot in (2, 3, 4):
+                validated = _enrich_secondary_slot_with_source(
+                    validated,
+                    account_name,
+                    batch_candidates=batch_candidates,
+                    rss_cache=rss_cache,
+                    run_id=run_id,
+                )
+
+            is_dup_up, dup_reason_up, dup_details_up = _call_upstream_dedup(
+                validated, account_name, batch_candidates=batch_candidates, run_id=run_id
+            )
             if is_dup_up:
                 reject_counts["REJECTED_DUPLICATE"] = reject_counts.get("REJECTED_DUPLICATE", 0) + 1
                 if slot_entry is not None:
@@ -886,6 +1533,66 @@ def _select_candidate_for_slot(
                 f"accepted=1, rejects={reject_counts}"
             )
             return validated
+
+    # Full-taxonomy enumeration fallback: rank_offset only rotates top-3 pillars;
+    # scan all pillars and account domain_tags before declaring NO_UNIQUE_CONTENT.
+    try:
+        from scripts.topic_rotator import load_taxonomy, get_account_domain_tags, COLLECTION_PILLAR_MAP
+        taxonomy = load_taxonomy()
+        for pillar in taxonomy.get("pillars", []):
+            is_header_pillar = pillar.get("slot_preference") == "header_only" or pillar.get("id") == "literature_translation"
+            if target_slot == 1 and not is_header_pillar:
+                continue
+            if target_slot in (2, 3, 4) and is_header_pillar:
+                continue
+            for dom in get_account_domain_tags(pillar, account_name):
+                topic_str = f"{pillar.get('name', '')} — {dom}".strip(" —")
+                if topic_str in excluded_topics:
+                    reject_counts["ALREADY_USED"] = reject_counts.get("ALREADY_USED", 0) + 1
+                    continue
+                angles = pillar.get("angle_tags") or [""]
+                syntaxes = pillar.get("headline_syntaxes") or [""]
+                sentiments = pillar.get("sentiment_archetypes") or [""]
+                cand = {
+                    "slot": target_slot,
+                    "type": "header" if target_slot == 1 else "secondary",
+                    "pillar_id": pillar.get("id"),
+                    "collection_pillar_id": COLLECTION_PILLAR_MAP.get(pillar.get("id", ""), "research_data"),
+                    "pillar_name": pillar.get("name", ""),
+                    "topic_name": topic_str,
+                    "domain_tag": dom,
+                    "angle_tag": angles[0],
+                    "headline_syntax": syntaxes[0],
+                    "sentiment_archetype": sentiments[0],
+                    "target_word_count": 1800 if target_slot == 1 else 1350,
+                    "cover_ratio": "2.35:1" if target_slot == 1 else "1:1",
+                }
+                try:
+                    validated = _validate_slot_candidate(target_slot, cand)
+                except ValueError:
+                    reject_counts["INVALID_CANDIDATE"] = reject_counts.get("INVALID_CANDIDATE", 0) + 1
+                    continue
+                if target_slot in (2, 3, 4):
+                    validated = _enrich_secondary_slot_with_source(
+                        validated,
+                        account_name,
+                        batch_candidates=batch_candidates,
+                        rss_cache=rss_cache,
+                        run_id=run_id,
+                    )
+                is_dup, _, _ = _call_upstream_dedup(
+                    validated, account_name, batch_candidates=batch_candidates, run_id=run_id
+                )
+                if is_dup:
+                    reject_counts["REJECTED_DUPLICATE"] = reject_counts.get("REJECTED_DUPLICATE", 0) + 1
+                    continue
+                if slot_entry is not None:
+                    slot_entry["recovery_state"] = "CANDIDATE_REPLACED"
+                print(f"  [Candidate Pool Stats] Slot {target_slot} (full-taxonomy fallback): accepted=1, topic={topic_str}")
+                return validated
+    except Exception as exc:
+        reject_counts["TAXONOMY_FALLBACK_ERROR"] = reject_counts.get("TAXONOMY_FALLBACK_ERROR", 0) + 1
+        print(f"  [Candidate Pool Stats] Full-taxonomy fallback error: {exc}")
 
     if slot_entry is not None:
         slot_entry["recovery_state"] = "RECOVERY_REQUIRED"
@@ -1010,7 +1717,14 @@ def _reconcile_or_repair_bundle_plan(
             if src_f.is_file():
                 src_f.unlink()
 
-        repaired = _select_candidate_for_slot(idx, account_name, excluded_topics, slot_entry=slot_entry)
+        repaired = _select_candidate_for_slot(
+            idx,
+            account_name,
+            excluded_topics,
+            slot_entry=slot_entry,
+            batch_candidates=[b for i_b, b in enumerate(reconciled) if i_b != idx - 1],
+            run_id=run_id,
+        )
         t = str(repaired.get("topic_name") or "").strip()
         if t:
             excluded_topics.add(t)
@@ -1061,6 +1775,99 @@ def _validate_slot_candidate(slot: int, item: dict) -> dict:
     return validated
 
 
+def _build_writer_dedup_proxies(
+    run_dir: Path,
+    bundle_plan: list[dict],
+    doi: str,
+    bundle_json_path: Path,
+) -> list[dict]:
+    """Extract metadata/content proxies directly from slot1..slot4 markdown without HTML rendering."""
+    proxies: list[dict] = []
+    for slot in range(1, 5):
+        slot_file = run_dir / f"slot{slot}.md"
+        if not slot_file.is_file() or slot_file.stat().st_size < 50:
+            raise RuntimeError(f"[Option A Abort] Slot {slot} markdown missing or empty: {slot_file}")
+        markdown = slot_file.read_text(encoding="utf-8")
+        plan_item = bundle_plan[slot - 1]
+        title, digest, _body_md = extract_meta_from_markdown(markdown, plan_item.get("topic_name", f"Slot {slot}"))
+        article_doi = doi if slot == 1 else plan_item.get("doi", "")
+        proxies.append({
+            "slot": slot,
+            "type": "header" if slot == 1 else "secondary",
+            "title": title,
+            "digest": digest,
+            "doi": article_doi,
+            "source_url": plan_item.get("source_url", ""),
+            "source_id": plan_item.get("source_id", ""),
+            "source_title": plan_item.get("source_title", ""),
+            "topic_name": plan_item.get("topic_name", ""),
+            "raw_markdown": markdown,
+            "md_body": markdown,
+            "bundle_path": str(bundle_json_path) if slot == 1 else "",
+        })
+    return proxies
+
+
+def _evaluate_writer_dedup(
+    article_proxies: list[dict],
+    account_name: str,
+) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """Check each slot against history_ledger.json AND intra-batch content overlap."""
+    preflight: list[dict] = []
+    dup_by_slot: dict[int, tuple[dict, str]] = {}
+    proxy_by_slot = {int(a["slot"]): a for a in article_proxies}
+
+    for article in article_proxies:
+        is_dup, dup_reason = check_duplicate(article, account_name)
+        preflight.append({
+            "slot": article["slot"],
+            "title": article["title"],
+            "duplicate": is_dup,
+            "reason": dup_reason,
+        })
+        if is_dup:
+            dup_by_slot[int(article["slot"])] = (article, dup_reason)
+
+    use_batch_content_check = bool(getattr(check_duplicate, "_is_real_check_duplicate", False))
+    if use_batch_content_check:
+        batch_conflicts = check_batch_content_duplicates(article_proxies)
+        for bc in batch_conflicts:
+            s = int(bc["slot"])
+            b_reason = str(bc["reason"])
+            if s not in dup_by_slot and s in proxy_by_slot:
+                dup_by_slot[s] = (proxy_by_slot[s], b_reason)
+                for item in preflight:
+                    if int(item["slot"]) == s:
+                        item["duplicate"] = True
+                        item["reason"] = b_reason
+                        break
+
+    dup_articles = [dup_by_slot[s] for s in sorted(dup_by_slot.keys())]
+    return preflight, dup_articles
+
+
+class _PreReviewDedupRequired(Exception):
+    """Internal control-flow signal when post-Writer dedup blocks before Editor Reviewer."""
+
+    def __init__(self, preflight: list[dict], dup_articles: list[tuple[dict, str]]):
+        super().__init__("PRE_REVIEW_DEDUP_REQUIRED")
+        self.preflight = preflight
+        self.dup_articles = dup_articles
+
+
+def _call_orchestrate_daily_bundle_compat(**kwargs):
+    fn = orchestrate_daily_bundle
+    call_kwargs = dict(kwargs)
+    try:
+        params = inspect.signature(fn).parameters
+        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if not has_varkw:
+            call_kwargs = {k: v for k, v in call_kwargs.items() if k in params}
+    except (ValueError, TypeError):
+        pass
+    return fn(**call_kwargs)
+
+
 def _run_stage6_dedup_cycle(
     *,
     run_dir: Path,
@@ -1077,7 +1884,16 @@ def _run_stage6_dedup_cycle(
     update_appmsgid: str | None,
     run_store,
     use_workers: bool,
+    context_translation_enabled: bool | None = None,
+    dual_channel_enabled: bool | None = None,
 ) -> tuple[list[dict], dict]:
+    if context_translation_enabled is None or dual_channel_enabled is None:
+        _feats = load_account_pipeline_features(account_name)
+        if context_translation_enabled is None:
+            context_translation_enabled = _feats["context_translation_enabled"]
+        if dual_channel_enabled is None:
+            dual_channel_enabled = _feats["dual_channel_enabled"]
+
     dedup_state = _load_dedup_state(run_dir, run_id, account_name)
     rejected_topics: set[str] = {
         str(c.get("topic_name", ""))
@@ -1085,35 +1901,201 @@ def _run_stage6_dedup_cycle(
         for c in slot_entry.get("rejected_candidates", [])
         if c.get("topic_name")
     }
+    lease_file = run_dir / ".run-lease.json"
     articles_data = []
+    worker_summary = {}
     max_loop_rounds = (dedup_state.get("max_retries", 2) + 1) * 4
+
+    def _replace_duplicate_slots(
+        *,
+        dup_articles: list[tuple[dict, str]],
+        preflight: list[dict],
+        preflight_path: Path,
+        dedup_round: int,
+    ) -> None:
+        _write_run_json(preflight_path, {"status": "FAIL", "articles": preflight})
+        max_r = int(dedup_state.get("max_retries", 2))
+        exhausted = [
+            (art, reason) for art, reason in dup_articles
+            if int(dedup_state["slots"][str(art["slot"])]["retry_count"]) >= max_r
+        ]
+        if exhausted:
+            dedup_state["status"] = "NO_UNIQUE_CONTENT"
+            for art, reason in exhausted:
+                dedup_state["slots"][str(art["slot"])]["status"] = "NO_UNIQUE_CONTENT"
+                dedup_state["slots"][str(art["slot"])]["last_failure_reason"] = reason
+            _save_dedup_state(run_dir, dedup_state)
+            _write_run_json(preflight_path, {"status": "NO_UNIQUE_CONTENT", "articles": preflight})
+            first_art, first_reason = exhausted[0]
+            raise RuntimeError(
+                f"NO_UNIQUE_CONTENT: Slot {first_art['slot']} '{first_art['title']}' failed dedup after {max_r + 1} attempts:\n{first_reason}"
+            )
+
+        used_topics = {str(item.get("topic_name", "")) for item in bundle_plan} | rejected_topics
+        for dup_art, dup_reason in dup_articles:
+            s = int(dup_art["slot"])
+            slot_entry = dedup_state["slots"][str(s)]
+            s_retry = int(slot_entry["retry_count"])
+            print(f"  [Dedup 重选] Slot {s} 命中去重，保留其余 Slot 并重新选题 (第 {s_retry + 1}/{max_r} 次重选)...")
+            old_topic = str(bundle_plan[s - 1].get("topic_name", ""))
+            old_doi = str(bundle_plan[s - 1].get("doi", ""))
+            rejected_topics.add(old_topic)
+            slot_entry["rejected_candidates"].append({
+                "title": dup_art["title"],
+                "topic_name": old_topic,
+                "doi": old_doi,
+            })
+            slot_entry["last_failure_reason"] = dup_reason
+            _backup_slot_artifacts(run_dir, s, s_retry)
+            for ext in ("md", "manifest.json"):
+                src_f = run_dir / f"slot{s}.{ext}"
+                if src_f.is_file():
+                    src_f.unlink()
+            try:
+                replacement = _select_candidate_for_slot(
+                    s,
+                    account_name,
+                    used_topics,
+                    batch_candidates=[b for i_b, b in enumerate(bundle_plan) if i_b != s - 1],
+                    run_id=run_id,
+                )
+            except RuntimeError:
+                _restore_slot_artifacts(run_dir, s, s_retry)
+                raise
+            new_doi = str(replacement.get("doi", ""))
+            try:
+                _prepare_slot_literature_if_needed(
+                    old_doi=old_doi, new_doi=new_doi, slot=s,
+                    project_root=os.path.abspath("."), paper_dir=paper_dir,
+                    account_name=account_name,
+                )
+            except Exception:
+                _restore_slot_artifacts(run_dir, s, s_retry)
+                raise
+            bundle_plan[s - 1] = replacement
+            used_topics.add(str(replacement.get("topic_name", "")))
+            slot_entry["retry_count"] = s_retry + 1
+            slot_entry["active_candidate"] = replacement
+            slot_entry["active_doi"] = new_doi
+            slot_entry["status"] = "RESELECTED"
+            if lease_file.is_file():
+                release_candidate_reservations(run_id, slot=s)
+
+        if lease_file.is_file():
+            reserve_payload = [dict(item) for item in bundle_plan]
+            if reserve_payload and doi:
+                reserve_payload[0]["doi"] = doi
+            reserve_bundle_candidates(reserve_payload, account_name, run_id, lease_path=lease_file)
+        dedup_state["status"] = "RESELECTED"
+        _save_dedup_state(run_dir, dedup_state)
+        _write_run_json(plan_path, bundle_plan)
+        for rev_name in ("review_report.md", "review_report.manifest.json"):
+            rev_f = run_dir / rev_name
+            if rev_f.is_file():
+                (run_dir / f"{rev_f.stem}.dedup_r{dedup_round}{rev_f.suffix}").write_bytes(rev_f.read_bytes())
+                rev_f.unlink()
+
     for dedup_round in range(max_loop_rounds):
         worker_summary_path = run_dir / "worker_summary.json"
         worker_signature = run_store.signature({
-            "contract": "writer-review-stage-v2", "account": account_name,
-            "bundle_plan": bundle_plan, "bundle_sha256": file_sha256(bundle_json_path),
+            "contract": "writer-review-stage-v3",
+            "account": account_name,
+            "context_translation_enabled": bool(context_translation_enabled),
+            "dual_channel_enabled": bool(dual_channel_enabled),
+            "bundle_plan": bundle_plan,
+            "bundle_sha256": file_sha256(bundle_json_path),
             "assets_manifest_sha256": file_sha256(assets_manifest_path),
         })
-        # Always re-enter the orchestrator on resume. It validates current model routes,
-        # prompt versions and exact per-slot/job manifests before reusing any Worker result.
-        # A coarse run-level cache here would bypass those freshness checks.
-        run_store.start_stage("WRITER_AND_REVIEW", worker_signature, {"slot_count": len(bundle_plan), "dedup_round": dedup_round})
+        run_store.start_stage(
+            "WRITER_AND_REVIEW",
+            worker_signature,
+            {
+                "slot_count": len(bundle_plan),
+                "dedup_round": dedup_round,
+                "dual_channel_enabled": bool(dual_channel_enabled),
+                "context_translation_enabled": bool(context_translation_enabled),
+            },
+        )
         if not use_workers or not HAS_OPENCODE:
             raise RuntimeError("Governed OpenCode Writer/Reviewer workers are required; no degraded draft is permitted.")
+        preflight_path = run_dir / "preflight_report.json"
+        hook_state: dict = {"ran": False, "preflight": [], "pre_review_sig": None, "pre_review_hashes": {}}
+
+        def _pre_review_dedup_hook(_writer_res: dict, _target_dir: Path) -> None:
+            print("  [Writer 后去重校验] 在总编 Reviewer 与 HTML 排版之前执行正文/同批次去重校验...")
+            pre_review_proxies = _build_writer_dedup_proxies(run_dir, bundle_plan, doi, bundle_json_path)
+            pre_review_sig = run_store.signature({
+                "dedup_contract": "post-writer-pre-review-dedup-v3",
+                "slot_hashes": [file_sha256(run_dir / f"slot{i}.md") for i in range(1, 5)],
+            })
+            run_store.start_stage(
+                "DEDUPE_AND_PREFLIGHT",
+                pre_review_sig,
+                {"article_count": len(pre_review_proxies), "dedup_round": dedup_round, "phase": "pre_review"},
+            )
+            pf, dups = _evaluate_writer_dedup(pre_review_proxies, account_name)
+            hook_state["ran"] = True
+            hook_state["preflight"] = pf
+            hook_state["pre_review_sig"] = pre_review_sig
+            hook_state["pre_review_hashes"] = {i: file_sha256(run_dir / f"slot{i}.md") for i in range(1, 5)}
+            if dups:
+                raise _PreReviewDedupRequired(pf, dups)
+
         try:
             for idx in range(len(bundle_plan)):
                 bundle_plan[idx] = _validate_slot_candidate(idx + 1, bundle_plan[idx])
-            worker_summary = orchestrate_daily_bundle(
-                project_root=os.path.abspath("."), bundle_plan=bundle_plan,
-                target_dir=run_dir, paper_bundle_path=bundle_json_path,
-                figures_cdn_map=fig_cdn_map, writer_timeout=360, reviewer_timeout=240,
+            worker_summary = _call_orchestrate_daily_bundle_compat(
+                project_root=os.path.abspath("."),
+                bundle_plan=bundle_plan,
+                target_dir=run_dir,
+                paper_bundle_path=bundle_json_path,
+                figures_cdn_map=fig_cdn_map,
+                writer_timeout=360,
+                reviewer_timeout=240,
                 checkpoint_store=run_store,
+                context_translation_enabled=bool(context_translation_enabled),
+                dual_channel_enabled=bool(dual_channel_enabled),
+                pre_review_validator=_pre_review_dedup_hook,
             )
+        except _PreReviewDedupRequired as dedup_hit:
+            _replace_duplicate_slots(
+                dup_articles=dedup_hit.dup_articles,
+                preflight=dedup_hit.preflight,
+                preflight_path=preflight_path,
+                dedup_round=dedup_round,
+            )
+            continue
         except Exception:
             for slot_key, slot_entry in dedup_state.get("slots", {}).items():
                 if slot_entry.get("status") == "RESELECTED":
                     _restore_slot_artifacts(run_dir, int(slot_key), max(0, slot_entry.get("retry_count", 1) - 1))
             raise
+
+        if not hook_state["ran"]:
+            pre_review_proxies = _build_writer_dedup_proxies(run_dir, bundle_plan, doi, bundle_json_path)
+            pre_review_sig = run_store.signature({
+                "dedup_contract": "post-writer-pre-review-dedup-v3",
+                "slot_hashes": [file_sha256(run_dir / f"slot{i}.md") for i in range(1, 5)],
+            })
+            run_store.start_stage(
+                "DEDUPE_AND_PREFLIGHT",
+                pre_review_sig,
+                {"article_count": len(pre_review_proxies), "dedup_round": dedup_round, "phase": "post_writer_fallback"},
+            )
+            preflight, dup_articles = _evaluate_writer_dedup(pre_review_proxies, account_name)
+            if dup_articles:
+                _replace_duplicate_slots(
+                    dup_articles=dup_articles,
+                    preflight=preflight,
+                    preflight_path=preflight_path,
+                    dedup_round=dedup_round,
+                )
+                continue
+            pre_review_hashes = {i: file_sha256(run_dir / f"slot{i}.md") for i in range(1, 5)}
+        else:
+            preflight = hook_state["preflight"]
+            pre_review_sig = hook_state["pre_review_sig"]
+            pre_review_hashes = hook_state["pre_review_hashes"]
         _write_run_json(worker_summary_path, worker_summary)
 
         report_file = run_dir / "review_report.md"
@@ -1174,7 +2156,35 @@ def _run_stage6_dedup_cycle(
                 "WRITER_AND_REVIEW", worker_signature, worker_outputs,
                 {"review_report": str(report_file), "audit_status": "PASS", "writer_slots": 4},
             )
-        print("  [审核通过] 已确认唯一显式 AUDIT_STATUS: PASS (4 篇待排版)。")
+        print("  [审核通过] 已确认唯一显式 AUDIT_STATUS: PASS (4 篇待终检及排版)。")
+
+        # Lightweight post-Reviewer guard BEFORE HTML rendering ONLY if Reviewer repair changed any slot text.
+        post_review_hashes = {i: file_sha256(run_dir / f"slot{i}.md") for i in range(1, 5)}
+        changed_slots = [i for i in range(1, 5) if post_review_hashes[i] != pre_review_hashes[i]]
+        if changed_slots:
+            print(f"  [审后轻量终检] 检测到 Reviewer 修复修改了 Slot {changed_slots}，在 HTML 排版前复核正文去重...")
+            post_proxies = _build_writer_dedup_proxies(run_dir, bundle_plan, doi, bundle_json_path)
+            preflight, dup_articles = _evaluate_writer_dedup(post_proxies, account_name)
+            if dup_articles:
+                _replace_duplicate_slots(
+                    dup_articles=dup_articles,
+                    preflight=preflight,
+                    preflight_path=preflight_path,
+                    dedup_round=dedup_round,
+                )
+                continue
+
+        dedup_state["status"] = "PASS"
+        for slot_entry in dedup_state.get("slots", {}).values():
+            slot_entry["status"] = "PASS"
+        _save_dedup_state(run_dir, dedup_state)
+        _write_run_json(preflight_path, {"status": "PASS", "articles": preflight})
+        run_store.complete_stage(
+            "DEDUPE_AND_PREFLIGHT",
+            pre_review_sig,
+            [preflight_path],
+            {"articles": 4, "status": "PASS", "changed_after_review": changed_slots},
+        )
 
         # Render once and persist the exact HTML payload for subsequent stages.
         print("  [排版渲染] 正在渲染微信图文 HTML 载荷 (4 篇)...")
@@ -1222,8 +2232,9 @@ def _run_stage6_dedup_cycle(
                 articles_data.append({
                     "slot": slot, "type": "header" if slot == 1 else "secondary",
                     "pillar_id": pillar_id, "taxonomy_pillar_id": taxonomy_pillar,
+                    "topic_name": plan_item.get("topic_name", ""),
                     "micro_tags": tags, "title": title, "digest": digest, "doi": article_doi,
-                    "md_body": markdown, "bundle_path": bundle_ref, "html_body": html_body,
+                    "md_body": markdown, "raw_markdown": markdown, "bundle_path": bundle_ref, "html_body": html_body,
                     "file_id": cover["file_id"], "cdn_url": cover["cdn_url"],
                     "cover_name": cover["cover_name"], "strict_zero_reuse": not bool(update_appmsgid),
                 })
@@ -1243,94 +2254,7 @@ def _run_stage6_dedup_cycle(
                 "ARTICLE_ASSEMBLY", assembly_signature, [prepared_path],
                 {"article_count": len(articles_data), "payload_sha256": file_sha256(prepared_path)},
             )
-
-        # Downstream Stage 6 no longer vetoes topics for historical duplication;
-        # topic uniqueness is verified and locked upstream before Writer dispatch.
-        print("  [去重核验] 上游选题锁定已生效，跳过下游历史选题否决...")
-        preflight_path = run_dir / "preflight_report.json"
-        dedup_signature = run_store.signature({
-            "prepared_articles_sha256": file_sha256(prepared_path),
-            "dedup_contract": "upstream-topic-lock-v1",
-        })
-        run_store.start_stage("DEDUPE_AND_PREFLIGHT", dedup_signature, {"article_count": len(articles_data), "dedup_round": dedup_round})
-        preflight = [
-            {"slot": article["slot"], "title": article["title"], "duplicate": False, "reason": "UPSTREAM_TOPIC_LOCKED"}
-            for article in articles_data
-        ]
-        dedup_state["status"] = "PASS"
-        for slot_entry in dedup_state.get("slots", {}).values():
-            slot_entry["status"] = "PASS"
-        _save_dedup_state(run_dir, dedup_state)
-        _write_run_json(preflight_path, {"status": "PASS", "articles": preflight})
-        run_store.complete_stage("DEDUPE_AND_PREFLIGHT", dedup_signature, [preflight_path],
-                                 {"articles": len(articles_data), "status": "PASS"})
         break
-
-        max_r = int(dedup_state.get("max_retries", 2))
-        exhausted = [
-            (art, reason) for art, reason in dup_articles
-            if int(dedup_state["slots"][str(art["slot"])]["retry_count"]) >= max_r
-        ]
-        if exhausted:
-            dedup_state["status"] = "NO_UNIQUE_CONTENT"
-            for art, reason in exhausted:
-                dedup_state["slots"][str(art["slot"])]["status"] = "NO_UNIQUE_CONTENT"
-                dedup_state["slots"][str(art["slot"])]["last_failure_reason"] = reason
-            _save_dedup_state(run_dir, dedup_state)
-            _write_run_json(preflight_path, {"status": "NO_UNIQUE_CONTENT", "articles": preflight})
-            first_art, first_reason = exhausted[0]
-            raise RuntimeError(
-                f"NO_UNIQUE_CONTENT: Slot {first_art['slot']} '{first_art['title']}' failed dedup after {max_r + 1} attempts:\n{first_reason}"
-            )
-
-        used_topics = {str(item.get("topic_name", "")) for item in bundle_plan} | rejected_topics
-        for dup_art, dup_reason in dup_articles:
-            s = dup_art["slot"]
-            slot_entry = dedup_state["slots"][str(s)]
-            s_retry = int(slot_entry["retry_count"])
-            print(f"  [Dedup 重选] Slot {s} 命中去重，备份原产物并重新选题 (第 {s_retry + 1}/{max_r} 次重选)...")
-            old_topic = str(bundle_plan[s - 1].get("topic_name", ""))
-            old_doi = str(bundle_plan[s - 1].get("doi", ""))
-            rejected_topics.add(old_topic)
-            slot_entry["rejected_candidates"].append({
-                "title": dup_art["title"],
-                "topic_name": old_topic,
-                "doi": old_doi,
-            })
-            slot_entry["last_failure_reason"] = dup_reason
-            _backup_slot_artifacts(run_dir, s, s_retry)
-            for ext in ("md", "manifest.json"):
-                src_f = run_dir / f"slot{s}.{ext}"
-                if src_f.is_file():
-                    src_f.unlink()
-            try:
-                replacement = _select_candidate_for_slot(s, account_name, used_topics)
-            except RuntimeError:
-                _restore_slot_artifacts(run_dir, s, s_retry)
-                raise
-            new_doi = str(replacement.get("doi", ""))
-            try:
-                _prepare_slot_literature_if_needed(
-                    old_doi=old_doi, new_doi=new_doi, slot=s,
-                    project_root=os.path.abspath("."), paper_dir=paper_dir,
-                )
-            except Exception:
-                _restore_slot_artifacts(run_dir, s, s_retry)
-                raise
-            bundle_plan[s - 1] = replacement
-            used_topics.add(str(replacement.get("topic_name", "")))
-            slot_entry["retry_count"] = s_retry + 1
-            slot_entry["active_candidate"] = replacement
-            slot_entry["active_doi"] = new_doi
-            slot_entry["status"] = "RESELECTED"
-        dedup_state["status"] = "RESELECTED"
-        _save_dedup_state(run_dir, dedup_state)
-        _write_run_json(plan_path, bundle_plan)
-        for rev_name in ("review_report.md", "review_report.manifest.json"):
-            rev_f = run_dir / rev_name
-            if rev_f.is_file():
-                (run_dir / f"{rev_f.stem}.dedup_r{dedup_round}{rev_f.suffix}").write_bytes(rev_f.read_bytes())
-                rev_f.unlink()
     return articles_data, worker_summary
 
 if __name__ == "__main__":
