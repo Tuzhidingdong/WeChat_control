@@ -1091,22 +1091,38 @@ def _attempt_chunk_pdf_vision_recovery(
         return None, None, None
 
     root = Path(project_root)
-    active_pol = root / "config" / "opencode_models_policy.json"
-    example_pol = root / "config" / "opencode_models_policy.example.json"
-    pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
-    cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
-
-    def _res_cat(k: str, fb: str) -> Path:
-        v = Path(cat_cfg.get(k) or fb)
-        return v if v.is_absolute() else root / v
-
-    snap = load_model_catalog(
-        cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
-        metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
-        api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
-        timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
-    )
     local_failure: dict[str, Any] = {}
+    try:
+        active_pol = root / "config" / "opencode_models_policy.json"
+        example_pol = root / "config" / "opencode_models_policy.example.json"
+        pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
+        cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
+
+        def _res_cat(k: str, fb: str) -> Path:
+            v = Path(cat_cfg.get(k) or fb)
+            return v if v.is_absolute() else root / v
+
+        snap = load_model_catalog(
+            cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
+            metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
+            api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+            timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
+        )
+    except Exception as exc:
+        try:
+            pdf_digest = _sha256_file(pdf_path)
+        except OSError:
+            pdf_digest = None
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": f"VISION_SETUP_FAILED:{type(exc).__name__}",
+                "error": str(exc),
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": pdf_digest,
+                "page_numbers": [],
+                "attempts": [],
+            })
+        return None, None, None
     try:
         vis_ev = recover_subchunk_via_pdf_vision(
             pdf_path=pdf_path,
@@ -1959,9 +1975,15 @@ def _recover_chunk_fine_grained(
         effective_sub_src = sub_text
         used_vision_ev = False
         vis_saved: dict | None = None
-        if vision_ev_path.is_file():
+        old_sub = existing_sub_map.get(sub_id)
+        current_pdf_sha = _sha256_file(pdf_path) if pdf_path.is_file() else None
+        if vision_ev_path.is_file() and old_sub and old_sub.get("state") == "complete":
             try:
-                vis_cand = json.loads(vision_ev_path.read_text(encoding="utf-8"))
+                ev_bytes = vision_ev_path.read_bytes()
+                expected_ev_sha = str(old_sub.get("vision_evidence_sha256") or "")
+                expected_output_sha = str(old_sub.get("output_sha256") or "")
+                current_output_sha = _sha256_file(sub_out_path) if sub_out_path.is_file() else None
+                vis_cand = json.loads(ev_bytes.decode("utf-8"))
                 vis_src_cand = str(vis_cand.get("visual_source_transcription") or "").strip()
                 _vis_headers = list(((vis_cand.get("region") or {}).get("filtered_headers") or []))
                 _vis_comp_ok, _ = (
@@ -1975,8 +1997,16 @@ def _recover_chunk_fine_grained(
                     else (False, {})
                 )
                 if (
-                    vis_cand.get("original_pymupdf_sha256") == sub_sha
+                    expected_ev_sha
+                    and _sha256_bytes(ev_bytes) == expected_ev_sha
+                    and expected_output_sha
+                    and current_output_sha == expected_output_sha
+                    and vis_cand.get("final_translation_sha256") == expected_output_sha
+                    and vis_cand.get("pdf_sha256") == current_pdf_sha
+                    and current_pdf_sha
+                    and vis_cand.get("original_pymupdf_sha256") == sub_sha
                     and vis_src_cand
+                    and vis_cand.get("visual_source_sha256") == _sha256_bytes(vis_src_cand.encode("utf-8"))
                     and _vis_comp_ok
                 ):
                     effective_sub_src = vis_src_cand
@@ -1984,8 +2014,6 @@ def _recover_chunk_fine_grained(
                     vis_saved = vis_cand
             except Exception:
                 pass
-
-        old_sub = existing_sub_map.get(sub_id)
         if (
             old_sub
             and old_sub.get("state") == "complete"
@@ -2476,6 +2504,7 @@ def _resolve_chunk_validation_source(
     old_record: dict | None,
     chunk_diag_dir: Path,
     chunk_id: str,
+    pdf_path: Path | None = None,
 ) -> dict:
     """Resolve and verify the exact source text for chunk validation without ever conflating output hashes."""
     if not old_record or old_record.get("input_sha256") != input_sha:
@@ -2509,7 +2538,7 @@ def _resolve_chunk_validation_source(
         try:
             ev_bytes = ev_path.read_bytes()
             expected_ev_sha = old_record.get("vision_evidence_sha256")
-            if expected_ev_sha and _sha256_bytes(ev_bytes) != expected_ev_sha:
+            if not expected_ev_sha or _sha256_bytes(ev_bytes) != expected_ev_sha:
                 return {
                     "source_text": source_chunk,
                     "source_sha256": input_sha,
@@ -2522,6 +2551,28 @@ def _resolve_chunk_validation_source(
             vis_ev = json.loads(ev_bytes.decode("utf-8"))
             vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
             vis_src_sha = _sha256_bytes(vis_src.encode("utf-8")) if vis_src else ""
+            current_pdf_sha = _sha256_file(pdf_path) if pdf_path is not None and pdf_path.is_file() else None
+            expected_output_sha = str(old_record.get("output_sha256") or "")
+            if not current_pdf_sha or not vis_ev.get("pdf_sha256") or vis_ev.get("pdf_sha256") != current_pdf_sha:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_changed_chunk_pdf",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "CHUNK_VISION_PDF_SHA_MISMATCH",
+                }
+            if not expected_output_sha or vis_ev.get("final_translation_sha256") != expected_output_sha:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_chunk_output_evidence_mismatch",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "CHUNK_VISION_OUTPUT_SHA_MISMATCH",
+                }
             if (
                 not vis_src
                 or vis_ev.get("original_pymupdf_sha256") != input_sha
@@ -2615,6 +2666,7 @@ def _resolve_chunk_validation_source(
 
     effective_sources: list[str] = []
     any_vision = False
+    current_pdf_sha = _sha256_file(pdf_path) if pdf_path is not None and pdf_path.is_file() else None
     seen_sub_ids: set[str] = set()
     for sub_idx, (sub_text, saved_sub) in enumerate(zip(sub_chunks, saved_subs), start=1):
         sub_sha = _sha256_bytes(sub_text.encode("utf-8"))
@@ -2655,8 +2707,20 @@ def _resolve_chunk_validation_source(
                     "reason": "MISSING_VISION_EVIDENCE_FILE",
                 }
             try:
-                vis_ev = json.loads(ev_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                ev_bytes = ev_path.read_bytes()
+                expected_ev_sha = str(saved_sub.get("vision_evidence_sha256") or "")
+                if not expected_ev_sha or _sha256_bytes(ev_bytes) != expected_ev_sha:
+                    return {
+                        "source_text": source_chunk,
+                        "source_sha256": input_sha,
+                        "mode": "original_pymupdf",
+                        "provenance": "unrecoverable_tampered_vision_evidence",
+                        "validation_source_path": str(ev_path),
+                        "usable": False,
+                        "reason": "VISION_EVIDENCE_SHA_MISMATCH",
+                    }
+                vis_ev = json.loads(ev_bytes.decode("utf-8"))
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError, ValueError):
                 return {
                     "source_text": source_chunk,
                     "source_sha256": input_sha,
@@ -2667,6 +2731,27 @@ def _resolve_chunk_validation_source(
                     "reason": "CORRUPT_VISION_EVIDENCE_FILE",
                 }
             vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
+            saved_output_sha = str(saved_sub.get("output_sha256") or "")
+            if not current_pdf_sha or not vis_ev.get("pdf_sha256") or vis_ev.get("pdf_sha256") != current_pdf_sha:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_changed_subchunk_pdf",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "SUBCHUNK_VISION_PDF_SHA_MISMATCH",
+                }
+            if not saved_output_sha or vis_ev.get("final_translation_sha256") != saved_output_sha:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_subchunk_output_evidence_mismatch",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "SUBCHUNK_VISION_OUTPUT_SHA_MISMATCH",
+                }
             if (
                 not vis_src
                 or vis_ev.get("original_pymupdf_sha256") != sub_sha
@@ -3516,6 +3601,7 @@ def _translate_text_asset(
     consumed_historical_candidates: set[tuple[str, str]] = set()
     new_records: list[dict] = []
     translated_parts: list[str] = []
+    source_recovery_required_chunks: list[dict[str, Any]] = []
     total_chunks = len(chunks)
     slot_scope = _sha256_bytes(str(output_dir.resolve()).encode("utf-8"))[:8]
     max_repairs_per_chunk = min(3, max(2, len(model_candidates)))
@@ -3740,6 +3826,7 @@ def _translate_text_asset(
                 old_record=old,
                 chunk_diag_dir=diagnostics_root / chunk_id,
                 chunk_id=chunk_id,
+                pdf_path=eff_pdf_path,
             )
             eff_validation_source = val_src_info["source_text"]
             context_compatible = True
@@ -4780,10 +4867,33 @@ def _translate_text_asset(
                         "attempts_history": attempt_history,
                     }],
                 })
-                raise SourceRecoveryRequiredError(
-                    f"SOURCE_RECOVERY_REQUIRED for chunk {chunk_id}: mandatory PDF vision recovery could not resolve numeric validation failure (diagnostics={srr_path})",
-                    details=srr_payload,
+                pending_record = {
+                    "chunk_id": chunk_id,
+                    "input_sha256": input_sha,
+                    "output_path": str(output_path),
+                    "state": "SOURCE_RECOVERY_REQUIRED",
+                    "artifact_state": "SOURCE_RECOVERY_REQUIRED",
+                    "source_recovery_required_path": str(srr_path),
+                    "original_validation_failure": srr_payload["original_validation_failure"],
+                    "chunk_vision_failure": chunk_vision_failure,
+                    "recovery_count": len(attempt_history),
+                    "repair_count": repair_count,
+                    "diagnostic_dir": str(chunk_diag_dir),
+                    "attempts_history": attempt_history,
+                }
+                new_records.append(pending_record)
+                source_recovery_required_chunks.append(srr_payload)
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1,
+                    "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records,
+                })
+                print(
+                    f"  [待恢复] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) "
+                    "已保存 SOURCE_RECOVERY_REQUIRED；继续处理后续块。"
                 )
+                continue
             _atomic_write_json(progress_path, {
                 "schema_version": 1,
                 "asset_name": asset_name,
@@ -4920,6 +5030,24 @@ def _translate_text_asset(
                 "asset_name": asset_name,
                 "prompt_version": TRANSLATION_PROMPT_VERSION,
                 "chunks": new_records,
+            },
+        )
+
+    if source_recovery_required_chunks:
+        raise SourceRecoveryRequiredError(
+            f"{len(source_recovery_required_chunks)} translation chunk(s) require PDF source recovery; "
+            "all remaining chunks were processed and their checkpoints were preserved.",
+            details={
+                **source_recovery_required_chunks[0],
+                "schema_version": 1,
+                "status": "SOURCE_RECOVERY_REQUIRED",
+                "asset_name": asset_name,
+                "pending_chunks": source_recovery_required_chunks,
+                "completed_chunk_ids": [
+                    str(rec.get("chunk_id"))
+                    for rec in new_records
+                    if rec.get("state") == "complete"
+                ],
             },
         )
 

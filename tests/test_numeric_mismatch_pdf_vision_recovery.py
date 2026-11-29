@@ -648,3 +648,176 @@ def test_8_strict_numeric_validator_rules_remain_intact() -> None:
         == "SCIENTIFIC_NOTATION_MISMATCH"
     )
     assert validate_translation_chunk("Loading is 5 mg.", "负载量为5 g。").reason_code == "UNIT_MISMATCH"
+
+
+def test_9_numeric_pending_chunk_does_not_prevent_later_chunk_processing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unresolved numeric recovery is checkpointed, then sibling chunks continue before the asset is held."""
+    first = "The first paragraph reports 120 mA cm−2.20."
+    second = "The second paragraph reports 222 nm."
+    pdf_path = _make_fake_pdf(tmp_path)
+    output_dir = tmp_path / "translation" / "sections"
+    output_dir.mkdir(parents=True)
+    chunks_called: list[str] = []
+
+    monkeypatch.setattr(wo, "_split_translation_chunks", lambda *_a, **_kw: [first, second])
+
+    def _vision_failure(**kwargs: Any) -> tuple[None, None, None]:
+        kwargs["failure_out"].update({
+            "reason": "VISION_MODELS_FAILED",
+            "pdf_path": str(pdf_path),
+            "pdf_sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+            "page_numbers": [1],
+            "attempts": [],
+        })
+        return None, None, None
+
+    monkeypatch.setattr(wo, "_attempt_chunk_pdf_vision_recovery", _vision_failure)
+
+    def _attempt(**kwargs: Any) -> dict[str, Any]:
+        source = kwargs["source_chunk"]
+        chunks_called.append(source)
+        if source == first:
+            return {
+                "valid": False,
+                "model_id": kwargs["candidate"]["model_id"],
+                "job_id": "job-numeric-" + kwargs["candidate"]["model_id"],
+                "session_id": "sess-numeric",
+                "remote_state": "completed",
+                "candidate_text": "第一段电流密度为125 mA cm^-2。",
+                "validation": TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="NUMERIC_MISMATCH",
+                    summary="numeric mismatch",
+                    missing_numbers={"120": 1},
+                    extra_numbers={"125": 1},
+                ),
+                "usage": {},
+            }
+        out_path = Path(kwargs["output_path"])
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        text = "第二段参数为222 nm。"
+        out_path.write_text(text + "\n", encoding="utf-8")
+        return {
+            "valid": True,
+            "model_id": kwargs["candidate"]["model_id"],
+            "job_id": "job-second",
+            "session_id": "sess-second",
+            "remote_state": "completed",
+            "candidate_text": text,
+            "validation": TranslationValidationResult(is_valid=True, reason_code="PASS", summary="ok"),
+            "record": {
+                "chunk_id": kwargs["chunk_id"],
+                "input_sha256": kwargs["source_input_sha"],
+                "output_path": str(out_path),
+                "output_sha256": hashlib.sha256(out_path.read_bytes()).hexdigest(),
+                "model_id": kwargs["candidate"]["model_id"],
+                "state": "complete",
+                "remote_job_state": "completed",
+            },
+            "usage": {},
+        }
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _attempt)
+    candidates = [
+        {"model_id": "mock-free-1"},
+        {"model_id": "mock-free-2"},
+    ]
+
+    with pytest.raises(wo.SourceRecoveryRequiredError) as exc_info:
+        wo._translate_text_asset(
+            project_root=tmp_path,
+            asset_name="body",
+            source_text=first + "\n\n" + second,
+            output_dir=output_dir,
+            model_candidates=candidates,
+            catalog_source="mock",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            pdf_path=pdf_path,
+        )
+
+    assert second in chunks_called
+    assert first in chunks_called
+    assert exc_info.value.details["status"] == "SOURCE_RECOVERY_REQUIRED"
+    assert len(exc_info.value.details["pending_chunks"]) == 1
+    progress = json.loads((output_dir / "chunks_manifest.json").read_text(encoding="utf-8"))
+    assert progress["chunks"][0]["state"] == "SOURCE_RECOVERY_REQUIRED"
+    assert progress["chunks"][1]["state"] == "complete"
+
+
+def test_10_chunk_vision_resume_rejects_evidence_from_a_different_pdf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A matching extracted text is not enough: the exact PDF and output hashes must also match."""
+    original_source = "The current density reached 120 mA cm−2.20."
+    visual_source = "The current density reached 120 mA cm^-2 [20]."
+    visual_zh = "电流密度达到120 mA cm^-2 [20]。"
+    pdf_path = _make_fake_pdf(tmp_path)
+    output_path = tmp_path / "chunk.zh.md"
+    output_path.write_text(visual_zh + "\n", encoding="utf-8")
+    output_sha = hashlib.sha256(output_path.read_bytes()).hexdigest()
+    evidence_path = tmp_path / "chunk.vision_recovery.json"
+    evidence = {
+        "original_pymupdf_sha256": _sha256(original_source),
+        "visual_source_transcription": visual_source,
+        "visual_source_sha256": _sha256(visual_source),
+        "pdf_sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+        "final_translation_sha256": output_sha,
+        "region": {"filtered_headers": []},
+    }
+    evidence_path.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
+    evidence_sha = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+    monkeypatch.setattr(pvf, "verify_vision_transcription_completeness", lambda *_a, **_kw: (True, {}))
+
+    record = {
+        "input_sha256": _sha256(original_source),
+        "recovery_mode": "PDF_VISION_FALLBACK",
+        "vision_evidence_path": str(evidence_path),
+        "vision_evidence_sha256": evidence_sha,
+        "visual_source_sha256": _sha256(visual_source),
+        "output_sha256": output_sha,
+    }
+    good = wo._resolve_chunk_validation_source(
+        source_chunk=original_source,
+        input_sha=_sha256(original_source),
+        old_record=record,
+        chunk_diag_dir=tmp_path,
+        chunk_id="chunk",
+        pdf_path=pdf_path,
+    )
+    assert good["usable"] is True
+    assert good["source_text"] == visual_source
+
+    pdf_path.write_bytes(b"%PDF changed after the vision evidence was recorded")
+    stale = wo._resolve_chunk_validation_source(
+        source_chunk=original_source,
+        input_sha=_sha256(original_source),
+        old_record=record,
+        chunk_diag_dir=tmp_path,
+        chunk_id="chunk",
+        pdf_path=pdf_path,
+    )
+    assert stale["usable"] is False
+    assert stale["reason"] == "CHUNK_VISION_PDF_SHA_MISMATCH"
+
+
+def test_11_vision_policy_or_catalog_failure_is_persisted_not_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = _make_fake_pdf(tmp_path)
+    monkeypatch.setattr(wo, "load_model_policy", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("catalog config failed")))
+    failure: dict[str, Any] = {}
+    rec, zh, src = wo._attempt_chunk_pdf_vision_recovery(
+        project_root=tmp_path,
+        pdf_path=pdf_path,
+        target_id="chunk",
+        source_text="Current density was 120 mA cm−2.20.",
+        input_sha=_sha256("Current density was 120 mA cm−2.20."),
+        out_path=tmp_path / "chunk.zh.md",
+        evidence_dir=tmp_path / "vision",
+        failure_out=failure,
+    )
+    assert (rec, zh, src) == (None, None, None)
+    assert failure["reason"] == "VISION_SETUP_FAILED:RuntimeError"
