@@ -160,6 +160,11 @@ def test_1_guoke_sticky_citation_numeric_mismatch_triggers_vision_without_corrup
         }
 
     monkeypatch.setattr(wo, "_execute_translation_attempt", _fake_attempt)
+    monkeypatch.setattr(
+        wo,
+        "_attempt_deterministic_local_repair",
+        lambda *_a, **_kw: pytest.fail("numeric mismatch must enter PDF vision before deterministic repair"),
+    )
 
     translated, records = wo._translate_text_asset(
         project_root=tmp_path,
@@ -312,6 +317,12 @@ def test_2_repair_and_subchunk_paths_trigger_mandatory_vision_recovery(
         lambda src, zh, **_kw: TranslationValidationResult(is_valid=True, reason_code="PASS", summary="ok")
         if ("cm^-2 [20]" in src or "300 K" in src and "Paragraph two" not in src)
         else TranslationValidationResult(is_valid=False, reason_code="NUMERIC_MISMATCH", summary="mismatch"),
+    )
+
+    monkeypatch.setattr(
+        wo,
+        "_attempt_deterministic_local_repair",
+        lambda *_a, **_kw: pytest.fail("subchunk numeric mismatch must enter PDF vision before deterministic repair"),
     )
 
     rec_sub = wo._recover_chunk_fine_grained(
@@ -660,6 +671,7 @@ def test_9_numeric_pending_chunk_does_not_prevent_later_chunk_processing(
     output_dir = tmp_path / "translation" / "sections"
     output_dir.mkdir(parents=True)
     chunks_called: list[str] = []
+    first_chunk_models: list[str] = []
 
     monkeypatch.setattr(wo, "_split_translation_chunks", lambda *_a, **_kw: [first, second])
 
@@ -679,6 +691,8 @@ def test_9_numeric_pending_chunk_does_not_prevent_later_chunk_processing(
         source = kwargs["source_chunk"]
         chunks_called.append(source)
         if source == first:
+            first_chunk_models.append(kwargs["candidate"]["model_id"])
+        if source == first and kwargs["candidate"]["model_id"] == "mock-free-1":
             return {
                 "valid": False,
                 "model_id": kwargs["candidate"]["model_id"],
@@ -740,6 +754,7 @@ def test_9_numeric_pending_chunk_does_not_prevent_later_chunk_processing(
 
     assert second in chunks_called
     assert first in chunks_called
+    assert first_chunk_models == ["mock-free-1"]
     assert exc_info.value.details["status"] == "SOURCE_RECOVERY_REQUIRED"
     assert len(exc_info.value.details["pending_chunks"]) == 1
     progress = json.loads((output_dir / "chunks_manifest.json").read_text(encoding="utf-8"))

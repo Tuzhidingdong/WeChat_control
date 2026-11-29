@@ -2049,6 +2049,7 @@ def _recover_chunk_fine_grained(
         best_sub_manifest: dict | None = None
         sub_numeric_failure: Any = None
         sub_vision_failure: dict[str, Any] = {}
+        sub_vision_attempted = False
 
         is_corrupt_src, _ = detect_pdf_extraction_corruption(sub_text)
         if is_corrupt_src or used_vision_ev:
@@ -2135,6 +2136,24 @@ def _recover_chunk_fine_grained(
             )
             cand_zh = (outcome.get("candidate_text") or "").strip()
             val = outcome.get("validation")
+            if _is_numeric_validation_failure(val):
+                sub_numeric_failure = val
+                sub_vision_attempted = True
+                vis_rec, vis_zh, vis_src = _try_vision_recovery(
+                    sub_id,
+                    sub_text,
+                    sub_sha,
+                    sub_out_path,
+                    original_validation=val,
+                    failure_out=sub_vision_failure,
+                )
+                if vis_rec and vis_zh and vis_src:
+                    sub_success = vis_rec
+                    sub_zh_text = vis_zh
+                    effective_sub_src = vis_src
+                    any_vision_recovered = True
+                # Once numerical validation fails, this subchunk cannot fall back to text-only repair.
+                break
             if outcome.get("valid") and sub_out_path.is_file():
                 sub_zh_text = sub_out_path.read_text(encoding="utf-8", errors="replace").strip()
                 sub_success = {
@@ -2165,8 +2184,23 @@ def _recover_chunk_fine_grained(
                         break
                     cand_zh = rep_zh
                     val = recheck_rep
-                if _is_numeric_validation_failure(val) and sub_numeric_failure is None:
+                if _is_numeric_validation_failure(val):
                     sub_numeric_failure = val
+                    sub_vision_attempted = True
+                    vis_rec, vis_zh, vis_src = _try_vision_recovery(
+                        sub_id,
+                        sub_text,
+                        sub_sha,
+                        sub_out_path,
+                        original_validation=val,
+                        failure_out=sub_vision_failure,
+                    )
+                    if vis_rec and vis_zh and vis_src:
+                        sub_success = vis_rec
+                        sub_zh_text = vis_zh
+                        effective_sub_src = vis_src
+                        any_vision_recovered = True
+                    break
                 if best_sub_zh is None:
                     best_sub_cand = cand
                     best_sub_zh = cand_zh
@@ -2175,7 +2209,7 @@ def _recover_chunk_fine_grained(
             elif _is_numeric_validation_failure(val) and sub_numeric_failure is None:
                 sub_numeric_failure = val
 
-        if sub_success is None and best_sub_zh and best_sub_val is not None:
+        if sub_success is None and sub_numeric_failure is None and best_sub_zh and best_sub_val is not None:
             repair_cands = [c for c in ordered_candidates if not _is_model_temporarily_unavailable(c["model_id"])[0]][:2]
             for rep_idx, rep_cand in enumerate(repair_cands, start=1):
                 rep_model_id = rep_cand["model_id"]
@@ -2222,6 +2256,24 @@ def _recover_chunk_fine_grained(
                     base_draft_for_patch=best_sub_zh,
                     protection_manifest=sub_manifest,
                 )
+                rep_val = rep_outcome.get("validation")
+                if _is_numeric_validation_failure(rep_val):
+                    sub_numeric_failure = rep_val
+                    sub_vision_attempted = True
+                    vis_rec, vis_zh, vis_src = _try_vision_recovery(
+                        sub_id,
+                        sub_text,
+                        sub_sha,
+                        sub_out_path,
+                        original_validation=rep_val,
+                        failure_out=sub_vision_failure,
+                    )
+                    if vis_rec and vis_zh and vis_src:
+                        sub_success = vis_rec
+                        sub_zh_text = vis_zh
+                        effective_sub_src = vis_src
+                        any_vision_recovered = True
+                    break
                 if rep_outcome.get("valid") and sub_out_path.is_file():
                     sub_zh_text = sub_out_path.read_text(encoding="utf-8", errors="replace").strip()
                     sub_success = {
@@ -2239,7 +2291,25 @@ def _recover_chunk_fine_grained(
                     det_fixed, det_rep = _attempt_deterministic_local_repair(
                         sub_text, rep_cand_zh, rep_outcome.get("validation"), sub_manifest
                     )
-                    if det_rep and _is_validation_valid(validate_translation_chunk(sub_text, det_fixed)):
+                    det_recheck = validate_translation_chunk(sub_text, det_fixed) if det_rep else None
+                    if det_rep and _is_numeric_validation_failure(det_recheck):
+                        sub_numeric_failure = det_recheck
+                        sub_vision_attempted = True
+                        vis_rec, vis_zh, vis_src = _try_vision_recovery(
+                            sub_id,
+                            sub_text,
+                            sub_sha,
+                            sub_out_path,
+                            original_validation=det_recheck,
+                            failure_out=sub_vision_failure,
+                        )
+                        if vis_rec and vis_zh and vis_src:
+                            sub_success = vis_rec
+                            sub_zh_text = vis_zh
+                            effective_sub_src = vis_src
+                            any_vision_recovered = True
+                        break
+                    if det_rep and _is_validation_valid(det_recheck):
                         _atomic_write_text(sub_out_path, det_fixed.strip() + "\n")
                         sub_zh_text = det_fixed.strip()
                         sub_success = {
@@ -2257,7 +2327,7 @@ def _recover_chunk_fine_grained(
                 if _is_numeric_validation_failure(rep_val):
                     sub_numeric_failure = rep_val
 
-        if sub_success is None:
+        if sub_success is None and not sub_vision_attempted:
             is_corrupt_fb, _ = detect_pdf_extraction_corruption(sub_text, best_sub_zh or "")
             if is_corrupt_fb or sub_numeric_failure is not None:
                 vis_rec, vis_zh, vis_src = _try_vision_recovery(
@@ -2322,7 +2392,60 @@ def _recover_chunk_fine_grained(
 
     full_zh = "\n\n".join(sub_outputs).strip() + "\n"
     validation_source = "\n\n".join(effective_sources).strip() if any_vision_recovered else source_chunk
+
+    def _try_parent_numeric_vision_recovery(validation: Any) -> dict | None:
+        failure: dict[str, Any] = {}
+        vis_rec, vis_zh, vis_src = _attempt_chunk_pdf_vision_recovery(
+            project_root=Path(project_root),
+            pdf_path=pdf_path,
+            target_id=chunk_id,
+            source_text=source_chunk,
+            input_sha=input_sha,
+            out_path=output_path,
+            evidence_dir=chunk_diag_dir,
+            context_brief=sub_ctx_brief,
+            original_validation=validation,
+            failure_out=failure,
+        )
+        if vis_rec and vis_zh and vis_src:
+            source_path = chunk_diag_dir / "validation_source.md"
+            _atomic_write_text(source_path, vis_src.strip() + "\n")
+            vis_rec.update({
+                "chunk_id": chunk_id,
+                "input_sha256": input_sha,
+                "validation_source_mode": "chunk_vision_recovery",
+                "validation_source_path": str(source_path),
+                "validation_source_sha256": _sha256_bytes(source_path.read_text(encoding="utf-8").strip().encode("utf-8")),
+                "validation_result_summary": {
+                    "is_valid": True,
+                    "reason_code": "PASS",
+                    "validated_against_source_sha256": _sha256_bytes(vis_src.encode("utf-8")),
+                    "validated_output_sha256": vis_rec.get("output_sha256"),
+                },
+                "recovery_count": len(attempt_history),
+                "repair_count": repair_count,
+                "attempts_history": attempt_history,
+            })
+            return vis_rec
+        srr_payload = {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": chunk_id,
+            "input_sha256": input_sha,
+            "pdf_path": str(pdf_path),
+            "pdf_sha256": _sha256_file(pdf_path) if pdf_path.is_file() else None,
+            "original_validation_failure": _serialize_validation_failure(validation),
+            "vision_failure": failure,
+            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        _atomic_write_json(chunk_diag_dir / "source_recovery_required.json", srr_payload)
+        if isinstance(source_recovery_required_out, list):
+            source_recovery_required_out.append(srr_payload)
+        return None
+
     full_val = validate_translation_chunk(validation_source, full_zh)
+    if _is_numeric_validation_failure(full_val):
+        return _try_parent_numeric_vision_recovery(full_val)
     if not _is_validation_valid(full_val):
         _, full_manifest = protect_high_risk_identifiers(
             validation_source, chunk_id=chunk_id, attempt_id=f"{input_sha}:submerge", canonical_doi=canon_doi
@@ -2404,6 +2527,9 @@ def _recover_chunk_fine_grained(
                         s_val = c_val
         full_zh = "\n\n".join(sub_outputs).strip() + "\n"
         full_val = validate_translation_chunk(validation_source, full_zh)
+
+    if _is_numeric_validation_failure(full_val):
+        return _try_parent_numeric_vision_recovery(full_val)
 
     if not _is_validation_valid(full_val):
         print(f"  [细粒度拼接校验未通过] {chunk_id}: {getattr(full_val, 'summary', '')}")
@@ -4290,6 +4416,7 @@ def _translate_text_asset(
                     and best_candidate_draft
                     and best_validation is not None
                     and not best_validation.is_valid
+                    and chunk_numeric_failure is None
                     and repair_count < max_repairs_per_chunk
                 ):
                     outcome = None
@@ -4313,6 +4440,12 @@ def _translate_text_asset(
                             if _ph_chk.ok:
                                 saved_for_check = _restored_saved
                         recheck = validate_translation_chunk(source_chunk, saved_for_check)
+                        if _is_numeric_validation_failure(recheck):
+                            chunk_numeric_failure = recheck
+                            if _try_chunk_numeric_vision_recovery(recheck, phase_label="resumed_candidate"):
+                                break
+                            # Do not try another text model against the same suspect extracted source.
+                            break
                         if not _is_validation_valid(recheck) and not best_candidate_draft:
                             best_candidate_draft = saved_for_check
                             best_validation = recheck
@@ -4468,7 +4601,11 @@ def _translate_text_asset(
 
                         validation = outcome["validation"]
                         candidate_text = outcome["candidate_text"]
-                        if outcome.get("remote_state") == "completed" and candidate_text:
+                        numeric_failure_requires_vision = _is_numeric_validation_failure(validation)
+                        if numeric_failure_requires_vision:
+                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial"):
+                                break
+                        if outcome.get("remote_state") == "completed" and candidate_text and not numeric_failure_requires_vision:
                             repaired_text, det_repairs = _attempt_deterministic_local_repair(
                                 source_chunk, candidate_text, validation, _protection_manifest
                             )
@@ -4496,8 +4633,10 @@ def _translate_text_asset(
                                         f"模型={model_id} | 修复={det_repairs}"
                                     )
                                     break
-                        if _try_chunk_numeric_vision_recovery(validation, phase_label="initial"):
-                            break
+                        if not numeric_failure_requires_vision and _is_numeric_validation_failure(validation):
+                            numeric_failure_requires_vision = True
+                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial_deterministic_recheck"):
+                                break
                         quality_status = getattr(
                             validation,
                             "quality_status",
@@ -4587,7 +4726,7 @@ def _translate_text_asset(
                             best_candidate_draft = candidate_text
                             best_validation = validation
                             last_validation_hint = validation.format_repair_instructions() if validation is not None else ""
-                        if err_info.get("category") == "AGENT_POLICY_MISMATCH":
+                        if err_info.get("category") == "AGENT_POLICY_MISMATCH" or numeric_failure_requires_vision:
                             break
 
                 # Bounded targeted repair if we have a substantive candidate draft that failed validation or Reviewer audit.
@@ -4597,6 +4736,7 @@ def _translate_text_asset(
                     and best_candidate_draft
                     and best_validation is not None
                     and not best_validation.is_valid
+                    and chunk_numeric_failure is None
                     and repair_count < max_repairs_per_chunk
                     and total_attempts < max_total_attempts_per_chunk
                     and time.monotonic() < chunk_deadline
@@ -4685,6 +4825,9 @@ def _translate_text_asset(
 
                     r_val = repair_outcome["validation"]
                     if _try_chunk_numeric_vision_recovery(r_val, phase_label="repair", ctx_brief=_r_ctx_brief):
+                        break
+                    if _is_numeric_validation_failure(r_val):
+                        # Vision failed for this source; do not accept another textual repair against it.
                         break
                     if (
                         _validation_reason_code(r_val) == _validation_reason_code(best_validation)
@@ -4794,6 +4937,7 @@ def _translate_text_asset(
             and best_candidate_draft
             and best_validation is not None
             and not best_validation.is_valid
+            and chunk_numeric_failure is None
             and getattr(best_validation, "quality_status", "TRANSLATION_ERROR") != "SOURCE_UNCERTAIN"
             and len(_content_failed_models) < 2
             and repair_count < max_repairs_per_chunk
@@ -4805,6 +4949,7 @@ def _translate_text_asset(
         if (
             success_record is None
             and transient_retry_pool
+            and chunk_numeric_failure is None
             and total_attempts < max_total_attempts_per_chunk
             and time.monotonic() < chunk_deadline
         ):
