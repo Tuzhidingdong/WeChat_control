@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import Any
 
 from scripts.opencode_model_router import rank_models
-from scripts.translation_validator import validate_translation_chunk
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_VISION_REGISTRY_PATH = ROOT / "data" / "runtime" / "opencode" / "vision_capability_registry.json"
@@ -1079,14 +1078,9 @@ def recover_subchunk_via_pdf_vision(
                         filtered_headers=filtered_headers,
                         min_len_ratio=0.50,
                     )
-                    from scripts.provenance_gate import is_provenance_gate_enabled
-
-                    val = (
-                        validate_translation_chunk(vis_src, vis_zh, provenance_mode=True)
-                        if is_provenance_gate_enabled()
-                        else validate_translation_chunk(vis_src, vis_zh)
-                    )
-                    if val.is_valid:
+                    # User policy: accept the visual model's Chinese translation without content validation.
+                    val_reason = "SKIPPED_BY_USER_REQUEST"
+                    if True:
                         res = dict(last_res)
                         res["elapsed_s"] = round(total_elapsed, 2)
                         record_vision_outcome(
@@ -1094,7 +1088,7 @@ def recover_subchunk_via_pdf_vision(
                             success=True,
                             actual_image_support=True,
                             elapsed_s=res["elapsed_s"],
-                            quality_note="VALIDATOR_PASS_MULTIPAGE",
+                            quality_note="VISION_TRANSLATION_ACCEPTED",
                             registry_path=registry_path,
                         )
                         evidence = {
@@ -1120,13 +1114,13 @@ def recover_subchunk_via_pdf_vision(
                             "called_at": last_res.get("called_at"),
                             "elapsed_s": res["elapsed_s"],
                             "usage": last_res.get("usage"),
-                            "validator_reason": val.reason_code,
-                            "attempts": attempts + [{"model_id": mid, "status": "PASS", "elapsed_s": res["elapsed_s"]}],
+                            "validator_reason": val_reason,
+                            "attempts": attempts + [{"model_id": mid, "status": "ACCEPTED_UNVALIDATED", "elapsed_s": res["elapsed_s"]}],
                         }
                         ev_path = out_dir / f"{sub_id}.vision_recovery.json"
                         ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
                         return evidence
-                    err_cls = f"VALIDATOR_{val.reason_code}"
+                    err_cls = "VISION_TRANSLATION_ACCEPTED"
             res = dict(last_res)
             res["elapsed_s"] = round(total_elapsed, 2)
         else:
@@ -1160,20 +1154,15 @@ def recover_subchunk_via_pdf_vision(
                         filtered_headers=filtered_headers,
                         min_len_ratio=0.50,
                     )
-                    from scripts.provenance_gate import is_provenance_gate_enabled
-
-                    val = (
-                        validate_translation_chunk(vis_src, vis_zh, provenance_mode=True)
-                        if is_provenance_gate_enabled()
-                        else validate_translation_chunk(vis_src, vis_zh)
-                    )
-                    if val.is_valid:
+                    # User policy: accept the visual model's Chinese translation without content validation.
+                    val_reason = "SKIPPED_BY_USER_REQUEST"
+                    if True:
                         record_vision_outcome(
                             model_id=mid,
                             success=True,
                             actual_image_support=True,
                             elapsed_s=res["elapsed_s"],
-                            quality_note="VALIDATOR_PASS",
+                            quality_note="VISION_TRANSLATION_ACCEPTED",
                             registry_path=registry_path,
                         )
                         evidence = {
@@ -1198,13 +1187,13 @@ def recover_subchunk_via_pdf_vision(
                             "called_at": res["called_at"],
                             "elapsed_s": res["elapsed_s"],
                             "usage": res["usage"],
-                            "validator_reason": val.reason_code,
-                            "attempts": attempts + [{"model_id": mid, "status": "PASS", "elapsed_s": res["elapsed_s"]}],
+                            "validator_reason": val_reason,
+                            "attempts": attempts + [{"model_id": mid, "status": "ACCEPTED_UNVALIDATED", "elapsed_s": res["elapsed_s"]}],
                         }
                         ev_path = out_dir / f"{sub_id}.vision_recovery.json"
                         ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
                         return evidence
-                    err_cls = f"VALIDATOR_{val.reason_code}"
+                    err_cls = "VISION_TRANSLATION_ACCEPTED"
                 else:
                     err_cls = _classify_cli_failure(
                         res["returncode"], res["timeout_hit"], res["errors"], res["assistant_text"], res["stderr_tail"]
