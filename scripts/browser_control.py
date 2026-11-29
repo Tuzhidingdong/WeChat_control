@@ -138,23 +138,30 @@ def needs_human(snapshot: dict) -> bool:
 
 
 def _read_configured_account_identity(page, selector: str) -> tuple[str | None, str | None]:
-    """Read the one configured account-name element; never guess a selector."""
+    """Read the one visible configured account-name element; never guess with .first."""
     if not isinstance(selector, str) or not selector.strip():
         return None, "account_name_selector_not_configured"
     try:
         locator = page.locator(selector)
         count = locator.count()
-        if count != 1:
-            return None, "account_name_selector_not_unique"
-        if not locator.is_visible():
+        if count == 0:
+            return None, "account_name_selector_not_found"
+        visible_values: list[str] = []
+        for idx in range(count):
+            item = locator.nth(idx)
+            if not item.is_visible():
+                continue
+            value = item.evaluate(
+                "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+            )
+            observed = normalize_text(str(value or ""))
+            if observed:
+                visible_values.append(observed)
+        if len(visible_values) == 0:
             return None, "account_name_selector_not_visible"
-        value = locator.evaluate(
-            "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
-        )
-        observed = normalize_text(str(value or ""))
-        if not observed:
-            return None, "account_name_selector_empty"
-        return observed, None
+        if len(visible_values) > 1:
+            return None, "account_name_selector_not_unique"
+        return visible_values[0], None
     except Exception:
         return None, "account_name_selector_invalid_or_unreadable"
 
@@ -487,7 +494,7 @@ def _upload_image_at_caret(page, body_selector: str, file_selector: str, image_p
           hosts.some(h => host===h || host.endsWith('.'+h)) &&
           img.complete && img.naturalWidth > 0;
       });
-    }""", {"selector": body_selector, "before": before, "hosts": list(allowed_image_hosts)}, timeout=30000)
+    }""", arg={"selector": body_selector, "before": before, "hosts": list(allowed_image_hosts)}, timeout=30000)
     after = page.evaluate("""(selector) => {
       const root=document.querySelector(selector);
       return root ? [...root.querySelectorAll('img')].map(img=>({src:img.currentSrc||img.src||'',width:img.naturalWidth||0})) : [];
@@ -979,7 +986,7 @@ def run_draft(account_key: str, accounts_config: Path | None, browser_config: Pa
             try:
                 page.wait_for_function(
                     "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
-                    markers, timeout=int(cfg.get("save_timeout_ms", 20000))
+                    arg=markers, timeout=int(cfg.get("save_timeout_ms", 20000))
                 )
             except Exception as exc:
                 raise BrowserStageError("save_draft_confirmation", selectors["save_draft"], 1,

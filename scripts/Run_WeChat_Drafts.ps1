@@ -1,6 +1,8 @@
-param(
+﻿param(
     [ValidateSet("manual", "scheduled", "preflight", "collect")]
     [string]$Mode = "manual",
+    [ValidateSet("all", "guoke_lowcarbon", "research_subscription")]
+    [string]$Account = "all",
     [switch]$SkipCollections
 )
 
@@ -52,6 +54,12 @@ try {
             $env:OPENCODE_CLI_PATH = $OpenCode
         }
 
+        if ($Account -eq "research_subscription" -and -not $env:WECHAT_PROVENANCE_GATE_V1) {
+            $env:WECHAT_PROVENANCE_GATE_V1 = "1"
+        }
+        $provVal = if ($env:WECHAT_PROVENANCE_GATE_V1) { $env:WECHAT_PROVENANCE_GATE_V1 } else { "0" }
+        Write-Host ("[Config] Account={0} | WECHAT_PROVENANCE_GATE_V1={1}" -f $Account, $provVal)
+
         $ErrorActionPreference = "Continue"
         if ($Mode -eq "preflight") {
             $StartTime = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss zzz")
@@ -61,19 +69,19 @@ try {
             Write-Host "启动时间: $StartTime"
             Write-Host "运行模式: preflight (Headless Edge 会话检查 | 跳过合集: $ColText)"
             Write-Host "============================================================"
-            Write-Host "[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：开始执行..."
-            $pfArgs = @("--preflight-only")
+            Write-Host "[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：开始执行 ($Account)..."
+            $pfArgs = @("--preflight-only", "--accounts", $Account)
             if ($SkipCollections) { $pfArgs += "--skip-collections" }
             & $Python -X utf8 (Join-Path $PSScriptRoot "run_autonomous.py") @pfArgs
             $Code = $LASTEXITCODE
             if ($null -eq $Code) { $Code = 2 }
             $LauncherPath = Join-Path $PSScriptRoot "windows_launcher.py"
             if (Test-Path -LiteralPath $LauncherPath -PathType Leaf) {
-                & $Python -X utf8 $LauncherPath --print-preflight-summary
+                & $Python -X utf8 $LauncherPath --print-preflight-summary --account $Account
             }
             exit [int]$Code
         } else {
-            $launchArgs = @("--mode", $Mode)
+            $launchArgs = @("--mode", $Mode, "--account", $Account)
             if ($SkipCollections) { $launchArgs += "--skip-collections" }
             & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") @launchArgs
         }
@@ -85,8 +93,8 @@ try {
 catch {
     $Message = "[Bootstrap] " + $_.Exception.Message
     $Timestamp = Get-Date -Format o
-    $Path = Join-Path $LogRoot "bootstrap-error.txt"
-    $LatestErr = Join-Path $LogRoot "latest_error.txt"
+    $Path = if ($Account -eq "all") { Join-Path $LogRoot "bootstrap-error.txt" } else { Join-Path $LogRoot "bootstrap-error.$Account.txt" }
+    $LatestErr = if ($Account -eq "all") { Join-Path $LogRoot "latest_error.txt" } else { Join-Path $LogRoot "latest_error.$Account.txt" }
     Add-Content -LiteralPath $Path -Value ("[{0}] {1}" -f $Timestamp, $Message) -Encoding UTF8
     Set-Content -LiteralPath $LatestErr -Value (
         @(

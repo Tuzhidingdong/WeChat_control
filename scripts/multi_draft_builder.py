@@ -262,8 +262,9 @@ def build_multi_article_draft(
             cover_cdn_url=cdn,
             article_html=content_html,
         )
-        # Stage 7 no longer performs historical title/content deduplication;
-        # historical uniqueness is decided exclusively upstream before topic lock.
+        is_dup, dup_reason = check_duplicate(art, account_name)
+        if is_dup:
+            raise AssertionError(f"[DUPLICATE / HISTORICAL DATA REUSE VIOLATION] Slot {idx+1} rejected:\n{dup_reason}")
         topic_lock = art.get("topic_lock")
         if isinstance(topic_lock, dict):
             locked_doi = str(topic_lock.get("source_reference") or "").strip()
@@ -402,6 +403,7 @@ def build_multi_article_draft(
                 "native_album_membership": record.get("native_album_membership", "PENDING_PUBLICATION"),
                 "collection_targets": record.get("collection_targets", collection_targets),
                 "reused_delivery_record": True,
+                "collection_error": None if configured else record.get("collection_error"),
                 "screenshot": record.get("screenshot"),
             }
         unknown_outcome = state in {"SUBMITTING", "OUTCOME_UNKNOWN"}
