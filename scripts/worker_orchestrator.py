@@ -1065,7 +1065,7 @@ def _serialize_validation_failure(val: Any) -> dict[str, Any] | None:
 def _split_recovery_paragraphs(text: str) -> list[tuple[int, int]]:
     """Return absolute spans for non-empty paragraphs, preserving offsets into the original text."""
     spans: list[tuple[int, int]] = []
-    for match in re.finditer(r"\S.*?(?=\n[ \t]*\n|\Z)", text or "", re.DOTALL):
+    for match in re.finditer(r"\S.*?(?=\r?\n[ \t]*\r?\n|\Z)", text or "", re.DOTALL):
         start, end = match.span()
         while end > start and text[end - 1].isspace():
             end -= 1
