@@ -603,28 +603,43 @@ def _locate_mismatches(
     def scan_side(text: str, tokens: dict[str, int], side: str) -> None:
         if not tokens:
             return
-        lines = (text or "").replace("\r\n", "\n").splitlines()
-        for tok in tokens:
-            pat = re.compile(rf"(?<![0-9_.]){re.escape(tok)}(?![0-9.])")
-            hits = 0
-            for lineno, line in enumerate(lines, 1):
-                if SCAFFOLDING_LINE_RE.match(line.strip()):
+        raw_text = text or ""
+        lines = raw_text.splitlines(keepends=True)
+        line_offset = 0
+        for lineno, raw_line in enumerate(lines, 1):
+            line = raw_line.rstrip("\r\n")
+            if SCAFFOLDING_LINE_RE.match(line.strip()):
+                line_offset += len(raw_line)
+                continue
+            for tok in tokens:
+                pat = re.compile(rf"(?<![0-9_.]){re.escape(tok)}(?![0-9.])")
+                hits = sum(1 for item in locations if item.get("side") == side and item.get("token") == tok)
+                if hits >= 2:
                     continue
-                if pat.search(line):
+                for match in pat.finditer(line):
+                    if hits >= 2:
+                        break
                     cat = _classify_number_context(line, tok)
                     classification.setdefault(cat, [])
                     if tok not in classification[cat]:
                         classification[cat].append(tok)
+                    char_start = line_offset + match.start()
+                    char_end = line_offset + match.end()
+                    paragraph_index = len(re.findall(r"\r?\n[ \t]*\r?\n", raw_text[:char_start]))
                     locations.append({
                         "side": side,
                         "line": lineno,
                         "token": tok,
                         "category": cat,
                         "snippet": line.strip()[:180],
+                        "char_start": char_start,
+                        "char_end": char_end,
+                        "line_start_offset": line_offset,
+                        "line_end_offset": line_offset + len(line),
+                        "paragraph_index": paragraph_index,
                     })
                     hits += 1
-                    if hits >= 2:
-                        break
+            line_offset += len(raw_line)
 
     scan_side(source_text, missing_numbers, "source")
     scan_side(translated_text, extra_numbers, "translation")
