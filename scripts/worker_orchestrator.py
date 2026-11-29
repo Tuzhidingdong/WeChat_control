@@ -1187,19 +1187,6 @@ def _attempt_chunk_pdf_vision_recovery(
             })
         return None, None, None
 
-    post_val = validate_translation_chunk(vis_src, vis_zh)
-    if not _is_validation_valid(post_val):
-        if isinstance(failure_out, dict):
-            failure_out.update({
-                "reason": f"POST_RECOVERY_{_validation_reason_code(post_val)}",
-                "pdf_path": str(pdf_path),
-                "pdf_sha256": vis_ev.get("pdf_sha256") or _sha256_file(pdf_path),
-                "page_numbers": list(vis_ev.get("page_numbers") or []),
-                "post_recovery_validation": _serialize_validation_failure(post_val),
-                "attempts": list(vis_ev.get("attempts") or []),
-            })
-        return None, None, None
-
     _atomic_write_text(out_path, vis_zh + "\n")
     final_out_sha = _sha256_bytes(out_path.read_bytes())
     _ev_file = evidence_dir / f"{target_id}.vision_recovery.json"
@@ -1218,10 +1205,11 @@ def _attempt_chunk_pdf_vision_recovery(
         "final_translation_sha256": final_out_sha,
         "original_validation_failure": _serialize_validation_failure(original_validation),
         "post_recovery_validation": {
-            "is_valid": True,
-            "reason_code": _validation_reason_code(post_val),
-            "summary": _validation_summary(post_val),
+            "is_valid": None,
+            "reason_code": "SKIPPED_BY_USER_REQUEST",
+            "summary": "Visual-model Chinese translation was accepted without translation content validation.",
         },
+        "vision_translation_unvalidated": True,
         "recovered_at": vis_ev.get("called_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     })
     _atomic_write_json(_ev_file, enriched_ev)
@@ -1243,6 +1231,7 @@ def _attempt_chunk_pdf_vision_recovery(
         "vision_schema_version": int(enriched_ev.get("schema_version") or 1),
         "original_validation_failure": enriched_ev.get("original_validation_failure"),
         "post_recovery_validation": enriched_ev.get("post_recovery_validation"),
+        "vision_translation_unvalidated": True,
         "output_path": str(out_path),
         "output_sha256": final_out_sha,
     }
