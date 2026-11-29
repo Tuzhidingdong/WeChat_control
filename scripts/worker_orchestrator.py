@@ -2227,7 +2227,7 @@ def _recover_chunk_fine_grained(
                     and vis_src_cand
                     and vis_cand.get("visual_source_sha256") == _sha256_bytes(vis_src_cand.encode("utf-8"))
                 ):
-                    effective_sub_src = vis_src_cand
+                    effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src_cand
                     used_vision_ev = True
                     vis_saved = vis_cand
             except Exception:
@@ -2313,7 +2313,7 @@ def _recover_chunk_fine_grained(
             if vis_rec and vis_zh and vis_src:
                 sub_success = vis_rec
                 sub_zh_text = vis_zh
-                effective_sub_src = vis_src
+                effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
                 any_vision_recovered = True
 
         for cand_idx, cand in ([] if sub_success is not None or force_pdf_vision else enumerate(ordered_candidates, start=1)):
@@ -2380,7 +2380,7 @@ def _recover_chunk_fine_grained(
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
-                    effective_sub_src = vis_src
+                    effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
                     any_vision_recovered = True
                 # Once numerical validation fails, this subchunk cannot fall back to text-only repair.
                 break
@@ -2429,7 +2429,7 @@ def _recover_chunk_fine_grained(
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
                         sub_zh_text = vis_zh
-                        effective_sub_src = vis_src
+                        effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
                         any_vision_recovered = True
                     break
                 if best_sub_zh is None:
@@ -2503,7 +2503,7 @@ def _recover_chunk_fine_grained(
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
                         sub_zh_text = vis_zh
-                        effective_sub_src = vis_src
+                        effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
                         any_vision_recovered = True
                     break
                 if rep_outcome.get("valid") and sub_out_path.is_file():
@@ -2539,7 +2539,7 @@ def _recover_chunk_fine_grained(
                         if vis_rec and vis_zh and vis_src:
                             sub_success = vis_rec
                             sub_zh_text = vis_zh
-                            effective_sub_src = vis_src
+                            effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
                             any_vision_recovered = True
                         break
                     if det_rep and _is_validation_valid(det_recheck):
@@ -2575,7 +2575,7 @@ def _recover_chunk_fine_grained(
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
-                    effective_sub_src = vis_src
+                    effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
                     any_vision_recovered = True
 
         if sub_success is None or not sub_zh_text:
@@ -2644,7 +2644,8 @@ def _recover_chunk_fine_grained(
         )
         if vis_rec and vis_zh and vis_src:
             source_path = chunk_diag_dir / "validation_source.md"
-            _atomic_write_text(source_path, vis_src.strip() + "\n")
+            validation_source_text = source_chunk if vis_rec.get("mismatch_recovery_scope") else vis_src
+            _atomic_write_text(source_path, validation_source_text.strip() + "\n")
             vis_rec.update({
                 "chunk_id": chunk_id,
                 "input_sha256": input_sha,
@@ -2652,9 +2653,9 @@ def _recover_chunk_fine_grained(
                 "validation_source_path": str(source_path),
                 "validation_source_sha256": _sha256_bytes(source_path.read_text(encoding="utf-8").strip().encode("utf-8")),
                 "validation_result_summary": {
-                    "is_valid": True,
-                    "reason_code": "PASS",
-                    "validated_against_source_sha256": _sha256_bytes(vis_src.encode("utf-8")),
+                    "is_valid": None,
+                    "reason_code": "SKIPPED_BY_USER_REQUEST",
+                    "validated_against_source_sha256": None,
                     "validated_output_sha256": vis_rec.get("output_sha256"),
                 },
                 "recovery_count": len(attempt_history),
