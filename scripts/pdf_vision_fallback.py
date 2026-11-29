@@ -1079,8 +1079,7 @@ def recover_subchunk_via_pdf_vision(
                         filtered_headers=filtered_headers,
                         min_len_ratio=0.50,
                     )
-                    if comp_ok:
-                        from scripts.provenance_gate import is_provenance_gate_enabled
+                    from scripts.provenance_gate import is_provenance_gate_enabled
 
                         val = (
                             validate_translation_chunk(vis_src, vis_zh, provenance_mode=True)
@@ -1128,8 +1127,6 @@ def recover_subchunk_via_pdf_vision(
                             ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
                             return evidence
                         err_cls = f"VALIDATOR_{val.reason_code}"
-                    else:
-                        err_cls = f"INCOMPLETE_TRANSCRIPTION_{comp_report.get('reason')}"
             res = dict(last_res)
             res["elapsed_s"] = round(total_elapsed, 2)
         else:
@@ -1163,9 +1160,6 @@ def recover_subchunk_via_pdf_vision(
                         filtered_headers=filtered_headers,
                         min_len_ratio=0.50,
                     )
-                    if not comp_ok:
-                        err_cls = f"INCOMPLETE_TRANSCRIPTION_{comp_report.get('reason')}"
-                        continue
                     from scripts.provenance_gate import is_provenance_gate_enabled
 
                     val = (
