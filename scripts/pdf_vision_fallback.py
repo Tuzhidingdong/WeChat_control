@@ -1127,7 +1127,7 @@ def recover_subchunk_via_pdf_vision(
                         "visual_translation_zh": vis_zh,
                         "visual_translation_sha256": _sha256_text(vis_zh),
                         "completeness_check": comp_report,
-                            "page_quality_checks": page_quality_checks,
+                        "page_quality_checks": page_quality_checks,
                         "region": region,
                         "used_png": used_pngs[0],
                         "used_pngs": used_pngs,
