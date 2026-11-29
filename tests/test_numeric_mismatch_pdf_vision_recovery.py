@@ -594,6 +594,27 @@ def test_mismatch_scope_uses_five_lines_sentence_context_and_whole_formula() -> 
     assert "这一独立段落" not in scope["translation_target_text"]
 
 
+def test_validator_mismatch_locations_include_absolute_character_offsets() -> None:
+    source = "The active area is 120 cm2."
+    translated = "活性面积为121 cm2。"
+
+    validation = wo.validate_translation_chunk(source, translated)
+
+    source_location = next(
+        item for item in validation.mismatch_locations
+        if item.get("side") == "source" and item.get("token") == "120"
+    )
+    translation_location = next(
+        item for item in validation.mismatch_locations
+        if item.get("side") == "translation" and item.get("token") == "121"
+    )
+    assert source_location["char_start"] == source.index("120")
+    assert source_location["char_end"] == source.index("120") + 3
+    assert source_location["paragraph_index"] == 0
+    assert translation_location["char_start"] == translated.index("121")
+    assert translation_location["char_end"] == translated.index("121") + 3
+
+
 def test_sentence_local_vision_patch_preserves_other_translated_sentences(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
