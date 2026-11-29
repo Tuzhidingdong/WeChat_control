@@ -2732,6 +2732,20 @@ def _resolve_chunk_validation_source(
                 }
             vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
             saved_output_sha = str(saved_sub.get("output_sha256") or "")
+            saved_output_path = Path(str(saved_sub.get("output_path") or ""))
+            actual_saved_output_sha = (
+                _sha256_file(saved_output_path) if saved_output_path.is_file() else None
+            )
+            if not saved_output_sha or actual_saved_output_sha != saved_output_sha:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_changed_subchunk_output",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "SUBCHUNK_VISION_OUTPUT_SHA_MISMATCH",
+                }
             if not current_pdf_sha or not vis_ev.get("pdf_sha256") or vis_ev.get("pdf_sha256") != current_pdf_sha:
                 return {
                     "source_text": source_chunk,
