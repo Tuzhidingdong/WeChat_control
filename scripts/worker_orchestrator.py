@@ -1278,8 +1278,9 @@ def _attempt_chunk_pdf_vision_recovery(
     context_brief: str = "",
     original_validation: Any = None,
     failure_out: dict[str, Any] | None = None,
+    candidate_translation: str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None, str | None]:
-    """Run mandatory PDF vision recovery for a chunk or sub-chunk and verify strict post-recovery validation."""
+    """Run PDF vision recovery and replace only the mismatched translated sentence when it can be aligned safely."""
     from scripts.pdf_vision_fallback import recover_subchunk_via_pdf_vision, strip_vision_markers
 
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -1327,6 +1328,18 @@ def _attempt_chunk_pdf_vision_recovery(
                 "attempts": [],
             })
         return None, None, None
+    scope = _build_mismatch_recovery_scope(
+        source_text, candidate_translation or "", original_validation
+    )
+    vision_scope_kwargs = (
+        {
+            "vision_scope_text": scope["source_context_text"],
+            "vision_target_text": scope["source_target_text"],
+            "mismatch_locations": scope["mismatch_locations"],
+        }
+        if scope
+        else {}
+    )
     try:
         vis_ev = recover_subchunk_via_pdf_vision(
             pdf_path=pdf_path,
@@ -1338,6 +1351,7 @@ def _attempt_chunk_pdf_vision_recovery(
             project_root=root,
             context_brief=context_brief,
             failure_out=local_failure,
+            **vision_scope_kwargs,
         )
     except Exception as exc:
         if isinstance(failure_out, dict):
@@ -1391,7 +1405,25 @@ def _attempt_chunk_pdf_vision_recovery(
             })
         return None, None, None
 
-    _atomic_write_text(out_path, vis_zh + "\n")
+    final_translation = vis_zh
+    if scope and candidate_translation is not None:
+        trans_start, trans_end = scope["translation_target_span"]
+        replacement_text = vis_zh
+        returned_sentence_count = len(_split_recovery_sentences(vis_src))
+        target_indices = scope["target_sentence_indices_in_context"]
+        target_first, target_last = int(target_indices[0]), int(target_indices[1])
+        if returned_sentence_count > target_last:
+            recovered_sentences = _split_recovery_sentences(vis_zh)
+            if len(recovered_sentences) > target_last:
+                replacement_text = vis_zh[
+                    recovered_sentences[target_first][0]:recovered_sentences[target_last][1]
+                ]
+        final_translation = (
+            candidate_translation[:trans_start]
+            + replacement_text
+            + candidate_translation[trans_end:]
+        )
+    _atomic_write_text(out_path, final_translation.rstrip() + "\n")
     final_out_sha = _sha256_bytes(out_path.read_bytes())
     _ev_file = evidence_dir / f"{target_id}.vision_recovery.json"
     _ev_pages = list(vis_ev.get("page_numbers") or [])
@@ -1408,6 +1440,7 @@ def _attempt_chunk_pdf_vision_recovery(
         "visual_source_sha256": vis_ev.get("visual_source_sha256") or _sha256_bytes(vis_src.encode("utf-8")),
         "final_translation_sha256": final_out_sha,
         "original_validation_failure": _serialize_validation_failure(original_validation),
+        "mismatch_recovery_scope": scope,
         "post_recovery_validation": {
             "is_valid": None,
             "reason_code": "SKIPPED_BY_USER_REQUEST",
@@ -1439,7 +1472,7 @@ def _attempt_chunk_pdf_vision_recovery(
         "output_path": str(out_path),
         "output_sha256": final_out_sha,
     }
-    return rec, vis_zh, vis_src
+    return rec, final_translation, vis_src
 
 
 _UNCERTAIN_SEGMENTS_BLOCK_RE = re.compile(
