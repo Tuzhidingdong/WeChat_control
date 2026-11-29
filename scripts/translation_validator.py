@@ -409,7 +409,7 @@ def _locate_mismatches(
                         classification[cat].append(tok)
                     char_start = line_offset + match.start()
                     char_end = line_offset + match.end()
-                    paragraph_index = len(re.findall(r"\n[ \t]*\n", raw_text[:char_start]))
+                    paragraph_index = len(re.findall(r"\r?\n[ \t]*\r?\n", raw_text[:char_start]))
                     locations.append({
                         "side": side,
                         "line": lineno,
