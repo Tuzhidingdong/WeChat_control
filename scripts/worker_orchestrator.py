@@ -1011,6 +1011,228 @@ def _validation_summary(val: Any) -> str:
     return str(getattr(val, "summary", "") or "")
 
 
+def _sha256_file(path: Path) -> str:
+    return _sha256_bytes(path.read_bytes())
+
+
+NUMERIC_VISION_RECOVERY_REASON_CODES = frozenset({
+    "NUMERIC_MISMATCH",
+    "PERCENTAGE_MISMATCH",
+    "SCIENTIFIC_NOTATION_MISMATCH",
+    "UNIT_MISMATCH",
+})
+
+
+class SourceRecoveryRequiredError(RuntimeError):
+    """Raised when a numeric validation failure could not be resolved by mandatory PDF vision recovery."""
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.status = "SOURCE_RECOVERY_REQUIRED"
+        self.details = dict(details or {})
+
+
+def _is_numeric_validation_failure(val: Any) -> bool:
+    """Return True when validation failed due to any numeric, percentage, scientific-notation, or unit mismatch."""
+    if val is None or _is_validation_valid(val):
+        return False
+    reason = _validation_reason_code(val)
+    if reason in NUMERIC_VISION_RECOVERY_REASON_CODES:
+        return True
+    for err in getattr(val, "blocking_errors", None) or []:
+        err_s = str(err or "")
+        if any(err_s.startswith(f"{code}:") or err_s == code for code in NUMERIC_VISION_RECOVERY_REASON_CODES):
+            return True
+    return False
+
+
+def _serialize_validation_failure(val: Any) -> dict[str, Any] | None:
+    if val is None:
+        return None
+    return {
+        "is_valid": bool(getattr(val, "is_valid", False)),
+        "reason_code": _validation_reason_code(val),
+        "summary": _validation_summary(val),
+        "missing_numbers": dict(getattr(val, "missing_numbers", None) or {}),
+        "extra_numbers": dict(getattr(val, "extra_numbers", None) or {}),
+        "unit_mismatches": list(getattr(val, "unit_mismatches", None) or []),
+        "percentage_mismatches": dict(getattr(val, "percentage_mismatches", None) or {}),
+        "scientific_notation_mismatches": dict(getattr(val, "scientific_notation_mismatches", None) or {}),
+        "blocking_errors": list(getattr(val, "blocking_errors", None) or []),
+    }
+
+
+def _attempt_chunk_pdf_vision_recovery(
+    *,
+    project_root: Path,
+    pdf_path: Path,
+    target_id: str,
+    source_text: str,
+    input_sha: str,
+    out_path: Path,
+    evidence_dir: Path,
+    context_brief: str = "",
+    original_validation: Any = None,
+    failure_out: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    """Run mandatory PDF vision recovery for a chunk or sub-chunk and verify strict post-recovery validation."""
+    from scripts.pdf_vision_fallback import recover_subchunk_via_pdf_vision, strip_vision_markers
+
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    if not pdf_path.is_file():
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": "PDF_MISSING",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": None,
+                "page_numbers": [],
+                "attempts": [],
+            })
+        return None, None, None
+
+    root = Path(project_root)
+    active_pol = root / "config" / "opencode_models_policy.json"
+    example_pol = root / "config" / "opencode_models_policy.example.json"
+    pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
+    cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
+
+    def _res_cat(k: str, fb: str) -> Path:
+        v = Path(cat_cfg.get(k) or fb)
+        return v if v.is_absolute() else root / v
+
+    snap = load_model_catalog(
+        cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
+        metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
+        api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+        timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
+    )
+    local_failure: dict[str, Any] = {}
+    try:
+        vis_ev = recover_subchunk_via_pdf_vision(
+            pdf_path=pdf_path,
+            sub_id=target_id,
+            sub_text=source_text,
+            out_dir=evidence_dir,
+            models=snap.models or [],
+            policy=pol,
+            project_root=root,
+            context_brief=context_brief,
+            failure_out=local_failure,
+        )
+    except Exception as exc:
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": f"VISION_EXCEPTION:{type(exc).__name__}",
+                "error": str(exc),
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": _sha256_file(pdf_path),
+                "page_numbers": [],
+                "attempts": [],
+            })
+        return None, None, None
+
+    if not vis_ev:
+        if isinstance(failure_out, dict):
+            failure_out.update(local_failure or {
+                "reason": "VISION_RECOVERY_FAILED",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": _sha256_file(pdf_path),
+                "page_numbers": [],
+                "attempts": [],
+            })
+        return None, None, None
+
+    vis_zh = strip_vision_markers(str(vis_ev.get("visual_translation_zh") or ""))
+    vis_zh, _ = _split_translation_and_uncertain_segments(vis_zh)
+    vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
+    if not vis_zh or not vis_src:
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": "EMPTY_VISION_OUTPUT",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": vis_ev.get("pdf_sha256") or _sha256_file(pdf_path),
+                "page_numbers": list(vis_ev.get("page_numbers") or []),
+                "attempts": list(vis_ev.get("attempts") or []),
+            })
+        return None, None, None
+
+    if (
+        "原文在此处截断" in vis_zh
+        or vis_zh.rstrip().endswith(("……", "..."))
+        or _contains_internal_placeholder_markers(vis_zh)
+    ):
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": "TRUNCATED_OR_CONTAMINATED_VISION_OUTPUT",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": vis_ev.get("pdf_sha256") or _sha256_file(pdf_path),
+                "page_numbers": list(vis_ev.get("page_numbers") or []),
+                "attempts": list(vis_ev.get("attempts") or []),
+            })
+        return None, None, None
+
+    post_val = validate_translation_chunk(vis_src, vis_zh)
+    if not _is_validation_valid(post_val):
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": f"POST_RECOVERY_{_validation_reason_code(post_val)}",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": vis_ev.get("pdf_sha256") or _sha256_file(pdf_path),
+                "page_numbers": list(vis_ev.get("page_numbers") or []),
+                "post_recovery_validation": _serialize_validation_failure(post_val),
+                "attempts": list(vis_ev.get("attempts") or []),
+            })
+        return None, None, None
+
+    _atomic_write_text(out_path, vis_zh + "\n")
+    final_out_sha = _sha256_bytes(out_path.read_bytes())
+    _ev_file = evidence_dir / f"{target_id}.vision_recovery.json"
+    _ev_pages = list(vis_ev.get("page_numbers") or [])
+    if not _ev_pages and isinstance(vis_ev.get("region"), dict) and vis_ev["region"].get("page_number"):
+        _ev_pages = [int(vis_ev["region"]["page_number"])]
+    _pdf_sha = vis_ev.get("pdf_sha256") or _sha256_file(pdf_path)
+
+    enriched_ev = dict(vis_ev)
+    enriched_ev.update({
+        "pdf_path": str(pdf_path),
+        "pdf_sha256": _pdf_sha,
+        "page_numbers": _ev_pages,
+        "original_pymupdf_sha256": input_sha,
+        "visual_source_sha256": vis_ev.get("visual_source_sha256") or _sha256_bytes(vis_src.encode("utf-8")),
+        "final_translation_sha256": final_out_sha,
+        "original_validation_failure": _serialize_validation_failure(original_validation),
+        "post_recovery_validation": {
+            "is_valid": True,
+            "reason_code": _validation_reason_code(post_val),
+            "summary": _validation_summary(post_val),
+        },
+        "recovered_at": vis_ev.get("called_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    })
+    _atomic_write_json(_ev_file, enriched_ev)
+    _ev_sha = _sha256_bytes(_ev_file.read_bytes())
+
+    rec = {
+        "sub_id": target_id,
+        "chunk_id": target_id,
+        "state": "complete",
+        "model_id": enriched_ev.get("model_id"),
+        "recovery_mode": "PDF_VISION_FALLBACK",
+        "pdf_path": str(pdf_path),
+        "pdf_sha256": _pdf_sha,
+        "input_sha256": input_sha,
+        "visual_source_sha256": enriched_ev["visual_source_sha256"],
+        "vision_evidence_path": str(_ev_file),
+        "vision_evidence_sha256": _ev_sha,
+        "page_numbers": _ev_pages,
+        "vision_schema_version": int(enriched_ev.get("schema_version") or 1),
+        "original_validation_failure": enriched_ev.get("original_validation_failure"),
+        "post_recovery_validation": enriched_ev.get("post_recovery_validation"),
+        "output_path": str(out_path),
+        "output_sha256": final_out_sha,
+    }
+    return rec, vis_zh, vis_src
+
+
 _UNCERTAIN_SEGMENTS_BLOCK_RE = re.compile(
     r"<<<UNCERTAIN_SEGMENTS_JSON>>>\s*(.*?)\s*<<<END_UNCERTAIN_SEGMENTS_JSON>>>",
     re.DOTALL,
@@ -1652,6 +1874,7 @@ def _recover_chunk_fine_grained(
     context_translation_enabled: bool = False,
     translation_dir: Path | None = None,
     canonical_doi: str | None = None,
+    source_recovery_required_out: list[dict] | None = None,
 ) -> dict | None:
     """Recover a failed chunk by splitting into semantic sub-chunks, reusing completed ones, and validating the reassembly."""
     sub_chunks = _split_chunk_semantically(source_chunk, max_chars=1800)
@@ -1698,70 +1921,33 @@ def _recover_chunk_fine_grained(
         verify_vision_transcription_completeness,
     )
 
-    def _try_vision_recovery(cur_sub_id: str, cur_sub_text: str, cur_sub_sha: str, cur_out_path: Path) -> tuple[dict | None, str | None, str | None]:
-        if not pdf_path.is_file():
-            return None, None, None
-        print(f"    [视觉回退] {cur_sub_id} 检测到局部 PDF 提取异常，启动免费视觉模型恢复...")
-        root = Path(project_root)
-        active_pol = root / "config" / "opencode_models_policy.json"
-        example_pol = root / "config" / "opencode_models_policy.example.json"
-        pol = load_model_policy(active_pol if active_pol.is_file() else example_pol)
-        cat_cfg = pol.get("catalog") if isinstance(pol.get("catalog"), dict) else {}
-        def _res_cat(k: str, fb: str) -> Path:
-            v = Path(cat_cfg.get(k) or fb)
-            return v if v.is_absolute() else root / v
-        snap = load_model_catalog(
-            cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
-            metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
-            api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
-            timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
+    def _try_vision_recovery(
+        cur_sub_id: str,
+        cur_sub_text: str,
+        cur_sub_sha: str,
+        cur_out_path: Path,
+        *,
+        original_validation: Any = None,
+        failure_out: dict[str, Any] | None = None,
+    ) -> tuple[dict | None, str | None, str | None]:
+        trigger_reason = (
+            f"数值校验失败 ({_validation_reason_code(original_validation)})"
+            if original_validation is not None
+            else "局部 PDF 提取异常"
         )
-        vis_ev = recover_subchunk_via_pdf_vision(
+        print(f"    [视觉回退] {cur_sub_id} {trigger_reason}，启动强制 PDF 视觉恢复...")
+        return _attempt_chunk_pdf_vision_recovery(
+            project_root=Path(project_root),
             pdf_path=pdf_path,
-            sub_id=cur_sub_id,
-            sub_text=cur_sub_text,
-            out_dir=sub_dir,
-            models=snap.models or [],
-            policy=pol,
-            project_root=root,
+            target_id=cur_sub_id,
+            source_text=cur_sub_text,
+            input_sha=cur_sub_sha,
+            out_path=cur_out_path,
+            evidence_dir=sub_dir,
             context_brief=sub_ctx_brief,
+            original_validation=original_validation,
+            failure_out=failure_out,
         )
-        if not vis_ev:
-            return None, None, None
-        from scripts.pdf_vision_fallback import strip_vision_markers
-        vis_zh = strip_vision_markers(str(vis_ev.get("visual_translation_zh") or ""))
-        vis_zh, _ = _split_translation_and_uncertain_segments(vis_zh)
-        vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
-        if not vis_zh or not vis_src:
-            return None, None, None
-        # Reject truncated vision translations or internal placeholder contamination
-        if (
-            "原文在此处截断" in vis_zh
-            or vis_zh.rstrip().endswith(("……", "..."))
-            or _contains_internal_placeholder_markers(vis_zh)
-        ):
-            return None, None, None
-        _atomic_write_text(cur_out_path, vis_zh + "\n")
-        _ev_file = sub_dir / f"{cur_sub_id}.vision_recovery.json"
-        _ev_sha = _sha256_bytes(_ev_file.read_bytes()) if _ev_file.is_file() else None
-        _ev_pages = list(vis_ev.get("page_numbers") or [])
-        if not _ev_pages and isinstance(vis_ev.get("region"), dict) and vis_ev["region"].get("page_number"):
-            _ev_pages = [int(vis_ev["region"]["page_number"])]
-        rec = {
-            "sub_id": cur_sub_id,
-            "state": "complete",
-            "model_id": vis_ev.get("model_id"),
-            "recovery_mode": "PDF_VISION_FALLBACK",
-            "input_sha256": cur_sub_sha,
-            "visual_source_sha256": vis_ev.get("visual_source_sha256"),
-            "vision_evidence_path": str(_ev_file),
-            "vision_evidence_sha256": _ev_sha,
-            "page_numbers": _ev_pages,
-            "vision_schema_version": int(vis_ev.get("schema_version") or 1),
-            "output_path": str(cur_out_path),
-            "output_sha256": _sha256_bytes(cur_out_path.read_bytes()),
-        }
-        return rec, vis_zh, vis_src
 
     for sub_idx, sub_text in enumerate(sub_chunks, start=1):
         sub_sha = _sha256_bytes(sub_text.encode("utf-8"))
@@ -1833,6 +2019,8 @@ def _recover_chunk_fine_grained(
         best_sub_zh: str | None = None
         best_sub_val: Any = None
         best_sub_manifest: dict | None = None
+        sub_numeric_failure: Any = None
+        sub_vision_failure: dict[str, Any] = {}
 
         is_corrupt_src, _ = detect_pdf_extraction_corruption(sub_text)
         if is_corrupt_src or used_vision_ev:
@@ -1949,11 +2137,15 @@ def _recover_chunk_fine_grained(
                         break
                     cand_zh = rep_zh
                     val = recheck_rep
+                if _is_numeric_validation_failure(val) and sub_numeric_failure is None:
+                    sub_numeric_failure = val
                 if best_sub_zh is None:
                     best_sub_cand = cand
                     best_sub_zh = cand_zh
                     best_sub_val = val
                     best_sub_manifest = sub_manifest
+            elif _is_numeric_validation_failure(val) and sub_numeric_failure is None:
+                sub_numeric_failure = val
 
         if sub_success is None and best_sub_zh and best_sub_val is not None:
             repair_cands = [c for c in ordered_candidates if not _is_model_temporarily_unavailable(c["model_id"])[0]][:2]
@@ -2033,11 +2225,21 @@ def _recover_chunk_fine_grained(
                             "deterministic_repairs": det_rep,
                         }
                         break
+                rep_val = rep_outcome.get("validation")
+                if _is_numeric_validation_failure(rep_val):
+                    sub_numeric_failure = rep_val
 
-        if sub_success is None and pdf_path.is_file():
+        if sub_success is None:
             is_corrupt_fb, _ = detect_pdf_extraction_corruption(sub_text, best_sub_zh or "")
-            if is_corrupt_fb:
-                vis_rec, vis_zh, vis_src = _try_vision_recovery(sub_id, sub_text, sub_sha, sub_out_path)
+            if is_corrupt_fb or sub_numeric_failure is not None:
+                vis_rec, vis_zh, vis_src = _try_vision_recovery(
+                    sub_id,
+                    sub_text,
+                    sub_sha,
+                    sub_out_path,
+                    original_validation=sub_numeric_failure,
+                    failure_out=sub_vision_failure,
+                )
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
@@ -2045,13 +2247,39 @@ def _recover_chunk_fine_grained(
                     any_vision_recovered = True
 
         if sub_success is None or not sub_zh_text:
+            fail_state = "SOURCE_RECOVERY_REQUIRED" if sub_numeric_failure is not None else "failed"
+            fail_rec: dict[str, Any] = {
+                "sub_id": sub_id,
+                "state": fail_state,
+                "input_sha256": sub_sha,
+            }
+            if sub_numeric_failure is not None:
+                srr_payload = {
+                    "schema_version": 1,
+                    "status": "SOURCE_RECOVERY_REQUIRED",
+                    "chunk_id": chunk_id,
+                    "sub_id": sub_id,
+                    "input_sha256": sub_sha,
+                    "pdf_path": str(pdf_path),
+                    "pdf_sha256": _sha256_file(pdf_path) if pdf_path.is_file() else None,
+                    "original_validation_failure": _serialize_validation_failure(sub_numeric_failure),
+                    "vision_failure": sub_vision_failure,
+                    "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+                srr_path = sub_dir / f"{sub_id}.source_recovery_required.json"
+                _atomic_write_json(srr_path, srr_payload)
+                fail_rec["source_recovery_required_path"] = str(srr_path)
+                fail_rec["original_validation_failure"] = srr_payload["original_validation_failure"]
+                fail_rec["vision_failure"] = sub_vision_failure
+                if isinstance(source_recovery_required_out, list):
+                    source_recovery_required_out.append(srr_payload)
             _atomic_write_json(sub_progress_path, {
                 "schema_version": 1,
                 "parent_chunk_id": chunk_id,
                 "input_sha256": input_sha,
-                "subchunks": sub_records + [{"sub_id": sub_id, "state": "failed", "input_sha256": sub_sha}],
+                "subchunks": sub_records + [fail_rec],
             })
-            print(f"    [子块失败] {sub_id} ({sub_idx}/{len(sub_chunks)}) 所有授权免费模型均未通过。")
+            print(f"    [子块失败] {sub_id} ({sub_idx}/{len(sub_chunks)}) 状态={fail_state}。")
             return None
 
         sub_records.append(sub_success)
@@ -2260,6 +2488,89 @@ def _resolve_chunk_validation_source(
             "usable": True,
             "reason": "ORIGINAL_SOURCE",
         }
+
+    is_chunk_vision = (
+        old_record.get("recovery_mode") == "PDF_VISION_FALLBACK"
+        or old_record.get("validation_source_mode") == "chunk_vision_recovery"
+    )
+    if is_chunk_vision:
+        ev_path_raw = old_record.get("vision_evidence_path")
+        ev_path = Path(ev_path_raw) if ev_path_raw else (chunk_diag_dir / f"{chunk_id}.vision_recovery.json")
+        if not ev_path.is_file():
+            return {
+                "source_text": source_chunk,
+                "source_sha256": input_sha,
+                "mode": "original_pymupdf",
+                "provenance": "unrecoverable_missing_chunk_vision_evidence",
+                "validation_source_path": str(ev_path),
+                "usable": False,
+                "reason": "CHUNK_VISION_EVIDENCE_MISSING",
+            }
+        try:
+            ev_bytes = ev_path.read_bytes()
+            expected_ev_sha = old_record.get("vision_evidence_sha256")
+            if expected_ev_sha and _sha256_bytes(ev_bytes) != expected_ev_sha:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_tampered_chunk_vision_evidence",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "CHUNK_VISION_EVIDENCE_SHA_MISMATCH",
+                }
+            vis_ev = json.loads(ev_bytes.decode("utf-8"))
+            vis_src = str(vis_ev.get("visual_source_transcription") or "").strip()
+            vis_src_sha = _sha256_bytes(vis_src.encode("utf-8")) if vis_src else ""
+            if (
+                not vis_src
+                or vis_ev.get("original_pymupdf_sha256") != input_sha
+                or (vis_ev.get("visual_source_sha256") and vis_ev.get("visual_source_sha256") != vis_src_sha)
+                or (old_record.get("visual_source_sha256") and old_record.get("visual_source_sha256") != vis_src_sha)
+            ):
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_invalid_chunk_vision_evidence",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "CHUNK_VISION_EVIDENCE_HASH_MISMATCH",
+                }
+            from scripts.pdf_vision_fallback import verify_vision_transcription_completeness
+            vis_headers = list(((vis_ev.get("region") or {}).get("filtered_headers") or []))
+            comp_ok, _ = verify_vision_transcription_completeness(
+                source_chunk, vis_src, filtered_headers=vis_headers, min_len_ratio=0.45
+            )
+            if not comp_ok:
+                return {
+                    "source_text": source_chunk,
+                    "source_sha256": input_sha,
+                    "mode": "original_pymupdf",
+                    "provenance": "unrecoverable_incomplete_chunk_vision_evidence",
+                    "validation_source_path": str(ev_path),
+                    "usable": False,
+                    "reason": "CHUNK_VISION_EVIDENCE_INCOMPLETE",
+                }
+            return {
+                "source_text": vis_src,
+                "source_sha256": vis_src_sha,
+                "mode": "chunk_vision_recovery",
+                "provenance": "chunk_vision_evidence_verified",
+                "validation_source_path": str(ev_path),
+                "usable": True,
+                "reason": "CHUNK_VISION_EVIDENCE_VERIFIED",
+            }
+        except (OSError, json.JSONDecodeError):
+            return {
+                "source_text": source_chunk,
+                "source_sha256": input_sha,
+                "mode": "original_pymupdf",
+                "provenance": "unrecoverable_corrupt_chunk_vision_evidence",
+                "validation_source_path": str(ev_path),
+                "usable": False,
+                "reason": "CHUNK_VISION_EVIDENCE_CORRUPT",
+            }
 
     is_subchunk_composite = (
         old_record.get("recovery_mode") == "fine_grained_subchunk"
@@ -3796,10 +4107,56 @@ def _translate_text_asset(
             else _order_available_candidates(model_candidates)
         )
         transient_retry_pool: list[dict] = []
+        eff_pdf_path = pdf_path or (output_path.parent.parent.parent / "paper.pdf")
+        chunk_numeric_failure: Any = None
+        chunk_vision_attempted = False
+        chunk_vision_failure: dict[str, Any] = {}
+        subchunk_srr_list: list[dict[str, Any]] = []
+
+        def _try_chunk_numeric_vision_recovery(
+            trigger_val: Any, *, phase_label: str, ctx_brief: str = ""
+        ) -> bool:
+            nonlocal chunk_vision_attempted, chunk_numeric_failure, success_record
+            if not _is_numeric_validation_failure(trigger_val):
+                return False
+            chunk_numeric_failure = trigger_val
+            if chunk_vision_attempted:
+                return False
+            chunk_vision_attempted = True
+            print(
+                f"  [强制视觉恢复] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) "
+                f"{phase_label}阶段触发数值校验失败 ({_validation_reason_code(trigger_val)})，调用 PDF 视觉恢复..."
+            )
+            vis_rec, _vis_zh, vis_src = _attempt_chunk_pdf_vision_recovery(
+                project_root=project_root,
+                pdf_path=eff_pdf_path,
+                target_id=chunk_id,
+                source_text=source_chunk,
+                input_sha=input_sha,
+                out_path=output_path,
+                evidence_dir=diagnostics_root / chunk_id,
+                context_brief=ctx_brief,
+                original_validation=trigger_val,
+                failure_out=chunk_vision_failure,
+            )
+            if vis_rec and vis_src:
+                val_src_path = diagnostics_root / chunk_id / "validation_source.md"
+                _atomic_write_text(val_src_path, vis_src.strip() + "\n")
+                vis_rec["validation_source_mode"] = "chunk_vision_recovery"
+                vis_rec["validation_source_sha256"] = vis_rec["visual_source_sha256"]
+                vis_rec["input_contract_sha256"] = input_contract_sha
+                vis_rec["agent_policy_sha256"] = agent_policy_sha256
+                vis_rec["recovery_count"] = len(attempt_history)
+                vis_rec["repair_count"] = repair_count
+                vis_rec["attempts_history"] = attempt_history
+                success_record = vis_rec
+                return True
+            return False
 
         def _run_candidate_pass(candidate_list: list[dict], *, pass_num: int) -> None:
             nonlocal active_resume, repair_count, total_attempts, success_record
             nonlocal last_validation_hint, best_candidate_draft, best_validation
+            nonlocal chunk_numeric_failure
             for attempt_index, candidate in enumerate(candidate_list, 1):
                 if success_record is not None or total_attempts >= max_total_attempts_per_chunk or time.monotonic() >= chunk_deadline:
                     break
@@ -4038,6 +4395,8 @@ def _translate_text_asset(
                                         f"模型={model_id} | 修复={det_repairs}"
                                     )
                                     break
+                        if _try_chunk_numeric_vision_recovery(validation, phase_label="initial"):
+                            break
                         quality_status = getattr(
                             validation,
                             "quality_status",
@@ -4224,6 +4583,8 @@ def _translate_text_asset(
                         break
 
                     r_val = repair_outcome["validation"]
+                    if _try_chunk_numeric_vision_recovery(r_val, phase_label="repair", ctx_brief=_r_ctx_brief):
+                        break
                     if (
                         _validation_reason_code(r_val) == _validation_reason_code(best_validation)
                         and r_val.missing_numbers == best_validation.missing_numbers
@@ -4378,10 +4739,51 @@ def _translate_text_asset(
                 paper_context=paper_context,
                 context_translation_enabled=context_translation_enabled,
                 translation_dir=translation_dir,
+                source_recovery_required_out=subchunk_srr_list,
             )
 
         if success_record is None:
             chunk_diag_dir = diagnostics_root / chunk_id
+            if chunk_numeric_failure is not None or subchunk_srr_list:
+                srr_payload = {
+                    "schema_version": 1,
+                    "status": "SOURCE_RECOVERY_REQUIRED",
+                    "asset_name": asset_name,
+                    "chunk_id": chunk_id,
+                    "input_sha256": input_sha,
+                    "pdf_path": str(eff_pdf_path),
+                    "pdf_sha256": _sha256_file(eff_pdf_path) if eff_pdf_path.is_file() else None,
+                    "original_validation_failure": _serialize_validation_failure(chunk_numeric_failure),
+                    "chunk_vision_failure": chunk_vision_failure,
+                    "subchunk_source_recovery_required": subchunk_srr_list,
+                    "attempts_history": attempt_history,
+                    "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                }
+                srr_path = chunk_diag_dir / "source_recovery_required.json"
+                _atomic_write_json(srr_path, srr_payload)
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1,
+                    "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [{
+                        "chunk_id": chunk_id,
+                        "input_sha256": input_sha,
+                        "output_path": str(output_path),
+                        "state": "SOURCE_RECOVERY_REQUIRED",
+                        "artifact_state": "SOURCE_RECOVERY_REQUIRED",
+                        "source_recovery_required_path": str(srr_path),
+                        "original_validation_failure": srr_payload["original_validation_failure"],
+                        "chunk_vision_failure": chunk_vision_failure,
+                        "recovery_count": len(attempt_history),
+                        "repair_count": repair_count,
+                        "diagnostic_dir": str(chunk_diag_dir),
+                        "attempts_history": attempt_history,
+                    }],
+                })
+                raise SourceRecoveryRequiredError(
+                    f"SOURCE_RECOVERY_REQUIRED for chunk {chunk_id}: mandatory PDF vision recovery could not resolve numeric validation failure (diagnostics={srr_path})",
+                    details=srr_payload,
+                )
             _atomic_write_json(progress_path, {
                 "schema_version": 1,
                 "asset_name": asset_name,
@@ -4423,7 +4825,19 @@ def _translate_text_asset(
                 f"(recovery_attempts={len(attempt_history)}, repairs_attempted={repair_count}, diagnostics={chunk_diag_dir}): {attempt_summaries}"
             )
         if provenance_gate_enabled:
-            _run_chunk_provenance_gate(chunk_id, source_chunk, output_path, success_record)
+            eff_source_for_gate = source_chunk
+            if (
+                success_record.get("recovery_mode") == "PDF_VISION_FALLBACK"
+                and success_record.get("vision_evidence_path")
+                and Path(success_record["vision_evidence_path"]).is_file()
+            ):
+                try:
+                    _ev_data = json.loads(Path(success_record["vision_evidence_path"]).read_text(encoding="utf-8"))
+                    if _ev_data.get("visual_source_transcription"):
+                        eff_source_for_gate = str(_ev_data["visual_source_transcription"])
+                except Exception:
+                    pass
+            _run_chunk_provenance_gate(chunk_id, eff_source_for_gate, output_path, success_record)
         if context_translation_enabled and paper_context is not None:
             from scripts.translation_context import CONTEXT_SCHEMA_VERSION
             _verified_zh_text = output_path.read_text(encoding="utf-8", errors="replace")
@@ -4684,23 +5098,38 @@ def run_full_translation_worker(
     }
     _atomic_write_json(manifest_path, manifest)
 
-    translated_body, body_records = _translate_text_asset(
-        project_root=project_root,
-        asset_name="body",
-        source_text=source_text,
-        output_dir=sections_dir,
-        model_candidates=translator_candidates,
-        catalog_source=catalog_source,
-        allow_over_limit=allow_over_limit,
-        timeout_seconds=timeout_seconds,
-        previous_records=previous_body_records,
-        context_translation_enabled=context_translation_enabled,
-        translation_dir=translation_dir,
-        paper_context=paper_context,
-        full_paper_source_text=source_text,
-        full_paper_source_sha=source_sha,
-        pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-    )
+    try:
+        translated_body, body_records = _translate_text_asset(
+            project_root=project_root,
+            asset_name="body",
+            source_text=source_text,
+            output_dir=sections_dir,
+            model_candidates=translator_candidates,
+            catalog_source=catalog_source,
+            allow_over_limit=allow_over_limit,
+            timeout_seconds=timeout_seconds,
+            previous_records=previous_body_records,
+            context_translation_enabled=context_translation_enabled,
+            translation_dir=translation_dir,
+            paper_context=paper_context,
+            full_paper_source_text=source_text,
+            full_paper_source_sha=source_sha,
+            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+        )
+    except SourceRecoveryRequiredError as exc:
+        manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
+        manifest["complete"] = False
+        manifest["review_status"] = "BLOCKED"
+        manifest["error"] = str(exc)
+        manifest["source_recovery_required"] = exc.details
+        _atomic_write_json(manifest_path, manifest)
+        return {
+            "success": False,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "error": str(exc),
+            "manifest_path": str(manifest_path),
+            "details": exc.details,
+        }
     manifest["body_chunks"] = body_records
     _atomic_write_text(full_translation_path, translated_body)
     if context_translation_enabled and paper_context is not None:
@@ -4712,24 +5141,39 @@ def run_full_translation_worker(
     _atomic_write_json(manifest_path, manifest)
 
     if captions_source.strip():
-        translated_captions, caption_records = _translate_text_asset(
-            project_root=project_root,
-            asset_name="figure_captions",
-            source_text=captions_source,
-            output_dir=captions_dir,
-            model_candidates=translator_candidates,
-            catalog_source=catalog_source,
-            allow_over_limit=allow_over_limit,
-            timeout_seconds=timeout_seconds,
-            previous_records=old_manifest.get("caption_chunks", []),
-            context_translation_enabled=context_translation_enabled,
-            translation_dir=translation_dir,
-            paper_context=paper_context,
-            full_paper_source_text=source_text,
-            full_paper_source_sha=source_sha,
-            extra_verified_texts=resolved_caption_texts or None,
-            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-        )
+        try:
+            translated_captions, caption_records = _translate_text_asset(
+                project_root=project_root,
+                asset_name="figure_captions",
+                source_text=captions_source,
+                output_dir=captions_dir,
+                model_candidates=translator_candidates,
+                catalog_source=catalog_source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=timeout_seconds,
+                previous_records=old_manifest.get("caption_chunks", []),
+                context_translation_enabled=context_translation_enabled,
+                translation_dir=translation_dir,
+                paper_context=paper_context,
+                full_paper_source_text=source_text,
+                full_paper_source_sha=source_sha,
+                extra_verified_texts=resolved_caption_texts or None,
+                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+            )
+        except SourceRecoveryRequiredError as exc:
+            manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
+            manifest["complete"] = False
+            manifest["review_status"] = "BLOCKED"
+            manifest["error"] = str(exc)
+            manifest["source_recovery_required"] = exc.details
+            _atomic_write_json(manifest_path, manifest)
+            return {
+                "success": False,
+                "status": "SOURCE_RECOVERY_REQUIRED",
+                "error": str(exc),
+                "manifest_path": str(manifest_path),
+                "details": exc.details,
+            }
     else:
         translated_captions, caption_records = "", []
     _atomic_write_text(captions_translation_path, translated_captions)
@@ -6141,23 +6585,38 @@ def run_full_translation_worker(
     }
     _atomic_write_json(manifest_path, manifest)
 
-    translated_body, body_records = _translate_text_asset(
-        project_root=project_root,
-        asset_name="body",
-        source_text=source_text,
-        output_dir=sections_dir,
-        model_candidates=translator_candidates,
-        catalog_source=catalog_source,
-        allow_over_limit=allow_over_limit,
-        timeout_seconds=timeout_seconds,
-        previous_records=previous_body_records,
-        context_translation_enabled=context_translation_enabled,
-        translation_dir=translation_dir,
-        paper_context=paper_context,
-        full_paper_source_text=source_text,
-        full_paper_source_sha=source_sha,
-        pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-    )
+    try:
+        translated_body, body_records = _translate_text_asset(
+            project_root=project_root,
+            asset_name="body",
+            source_text=source_text,
+            output_dir=sections_dir,
+            model_candidates=translator_candidates,
+            catalog_source=catalog_source,
+            allow_over_limit=allow_over_limit,
+            timeout_seconds=timeout_seconds,
+            previous_records=previous_body_records,
+            context_translation_enabled=context_translation_enabled,
+            translation_dir=translation_dir,
+            paper_context=paper_context,
+            full_paper_source_text=source_text,
+            full_paper_source_sha=source_sha,
+            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+        )
+    except SourceRecoveryRequiredError as exc:
+        manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
+        manifest["complete"] = False
+        manifest["review_status"] = "BLOCKED"
+        manifest["error"] = str(exc)
+        manifest["source_recovery_required"] = exc.details
+        _atomic_write_json(manifest_path, manifest)
+        return {
+            "success": False,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "error": str(exc),
+            "manifest_path": str(manifest_path),
+            "details": exc.details,
+        }
     manifest["body_chunks"] = body_records
     _atomic_write_text(full_translation_path, translated_body)
     if context_translation_enabled and paper_context is not None:
@@ -6169,24 +6628,39 @@ def run_full_translation_worker(
     _atomic_write_json(manifest_path, manifest)
 
     if captions_source.strip():
-        translated_captions, caption_records = _translate_text_asset(
-            project_root=project_root,
-            asset_name="figure_captions",
-            source_text=captions_source,
-            output_dir=captions_dir,
-            model_candidates=translator_candidates,
-            catalog_source=catalog_source,
-            allow_over_limit=allow_over_limit,
-            timeout_seconds=timeout_seconds,
-            previous_records=old_manifest.get("caption_chunks", []),
-            context_translation_enabled=context_translation_enabled,
-            translation_dir=translation_dir,
-            paper_context=paper_context,
-            full_paper_source_text=source_text,
-            full_paper_source_sha=source_sha,
-            extra_verified_texts=resolved_caption_texts or None,
-            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-        )
+        try:
+            translated_captions, caption_records = _translate_text_asset(
+                project_root=project_root,
+                asset_name="figure_captions",
+                source_text=captions_source,
+                output_dir=captions_dir,
+                model_candidates=translator_candidates,
+                catalog_source=catalog_source,
+                allow_over_limit=allow_over_limit,
+                timeout_seconds=timeout_seconds,
+                previous_records=old_manifest.get("caption_chunks", []),
+                context_translation_enabled=context_translation_enabled,
+                translation_dir=translation_dir,
+                paper_context=paper_context,
+                full_paper_source_text=source_text,
+                full_paper_source_sha=source_sha,
+                extra_verified_texts=resolved_caption_texts or None,
+                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+            )
+        except SourceRecoveryRequiredError as exc:
+            manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
+            manifest["complete"] = False
+            manifest["review_status"] = "BLOCKED"
+            manifest["error"] = str(exc)
+            manifest["source_recovery_required"] = exc.details
+            _atomic_write_json(manifest_path, manifest)
+            return {
+                "success": False,
+                "status": "SOURCE_RECOVERY_REQUIRED",
+                "error": str(exc),
+                "manifest_path": str(manifest_path),
+                "details": exc.details,
+            }
     else:
         translated_captions, caption_records = "", []
     _atomic_write_text(captions_translation_path, translated_captions)
@@ -6811,53 +7285,68 @@ def run_full_translation_worker(
             f"  [翻译审核闭环] 第 {review_round + 1} 轮发现具体问题，"
             f"定位到正文分块={list(body_targets.keys())} 图注分块={list(caption_targets.keys())}，开始定向修复..."
         )
-        if body_targets:
-            translated_body, body_records = _translate_text_asset(
-                project_root=project_root,
-                asset_name="body",
-                source_text=source_text,
-                output_dir=sections_dir,
-                model_candidates=translator_candidates,
-                catalog_source=catalog_source,
-                allow_over_limit=allow_over_limit,
-                timeout_seconds=timeout_seconds,
-                previous_records=body_records,
-                forced_chunk_ids=set(body_targets.keys()),
-                reviewer_feedback=body_targets,
-                context_translation_enabled=context_translation_enabled,
-                translation_dir=translation_dir,
-                paper_context=paper_context,
-                full_paper_source_text=source_text,
-                full_paper_source_sha=source_sha,
-                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-            )
-            _atomic_write_text(full_translation_path, translated_body)
-            manifest["body_chunks"] = body_records
-            manifest["full_translation_sha256"] = _sha256_bytes(translated_body.encode("utf-8"))
-        if caption_targets and captions_source.strip():
-            translated_captions, caption_records = _translate_text_asset(
-                project_root=project_root,
-                asset_name="figure_captions",
-                source_text=captions_source,
-                output_dir=captions_dir,
-                model_candidates=translator_candidates,
-                catalog_source=catalog_source,
-                allow_over_limit=allow_over_limit,
-                timeout_seconds=timeout_seconds,
-                previous_records=caption_records,
-                forced_chunk_ids=set(caption_targets.keys()),
-                reviewer_feedback=caption_targets,
-                context_translation_enabled=context_translation_enabled,
-                translation_dir=translation_dir,
-                paper_context=paper_context,
-                full_paper_source_text=source_text,
-                full_paper_source_sha=source_sha,
-                extra_verified_texts=resolved_caption_texts or None,
-                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-            )
-            _atomic_write_text(captions_translation_path, translated_captions)
-            manifest["caption_chunks"] = caption_records
-            manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+        try:
+            if body_targets:
+                translated_body, body_records = _translate_text_asset(
+                    project_root=project_root,
+                    asset_name="body",
+                    source_text=source_text,
+                    output_dir=sections_dir,
+                    model_candidates=translator_candidates,
+                    catalog_source=catalog_source,
+                    allow_over_limit=allow_over_limit,
+                    timeout_seconds=timeout_seconds,
+                    previous_records=body_records,
+                    forced_chunk_ids=set(body_targets.keys()),
+                    reviewer_feedback=body_targets,
+                    context_translation_enabled=context_translation_enabled,
+                    translation_dir=translation_dir,
+                    paper_context=paper_context,
+                    full_paper_source_text=source_text,
+                    full_paper_source_sha=source_sha,
+                    pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+                )
+                _atomic_write_text(full_translation_path, translated_body)
+                manifest["body_chunks"] = body_records
+                manifest["full_translation_sha256"] = _sha256_bytes(translated_body.encode("utf-8"))
+            if caption_targets and captions_source.strip():
+                translated_captions, caption_records = _translate_text_asset(
+                    project_root=project_root,
+                    asset_name="figure_captions",
+                    source_text=captions_source,
+                    output_dir=captions_dir,
+                    model_candidates=translator_candidates,
+                    catalog_source=catalog_source,
+                    allow_over_limit=allow_over_limit,
+                    timeout_seconds=timeout_seconds,
+                    previous_records=caption_records,
+                    forced_chunk_ids=set(caption_targets.keys()),
+                    reviewer_feedback=caption_targets,
+                    context_translation_enabled=context_translation_enabled,
+                    translation_dir=translation_dir,
+                    paper_context=paper_context,
+                    full_paper_source_text=source_text,
+                    full_paper_source_sha=source_sha,
+                    extra_verified_texts=resolved_caption_texts or None,
+                    pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+                )
+                _atomic_write_text(captions_translation_path, translated_captions)
+                manifest["caption_chunks"] = caption_records
+                manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+        except SourceRecoveryRequiredError as exc:
+            manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
+            manifest["complete"] = False
+            manifest["review_status"] = "BLOCKED"
+            manifest["error"] = str(exc)
+            manifest["source_recovery_required"] = exc.details
+            _atomic_write_json(manifest_path, manifest)
+            return {
+                "success": False,
+                "status": "SOURCE_RECOVERY_REQUIRED",
+                "error": str(exc),
+                "manifest_path": str(manifest_path),
+                "details": exc.details,
+            }
         translation_recovery_count = sum(
             int(r.get("recovery_count", 0))
             for r in (body_records + caption_records)

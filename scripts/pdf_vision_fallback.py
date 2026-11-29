@@ -922,11 +922,21 @@ def recover_subchunk_via_pdf_vision(
     max_candidates: int = 4,
     timeout_seconds: int = 120,
     context_brief: str = "",
+    failure_out: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Render corrupted PDF region and rotate eligible free vision models until Validator passes."""
     if not pdf_path.is_file():
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": "PDF_MISSING",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": None,
+                "page_numbers": [],
+                "attempts": [],
+            })
         return None
 
+    pdf_sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
     region = locate_and_render_pdf_region(
         pdf_path=pdf_path, sub_text=sub_text, out_dir=out_dir, sub_id=sub_id
     )
@@ -934,6 +944,9 @@ def recover_subchunk_via_pdf_vision(
         list(region.get("page_regions") or []),
         key=lambda item: int(item.get("page_number") or 0),
     )
+    page_numbers = [int(pr.get("page_number") or 0) for pr in page_regions if pr.get("page_number")]
+    if not page_numbers and region.get("page_number"):
+        page_numbers = [int(region["page_number"])]
     filtered_headers = list(region.get("filtered_headers") or [])
     is_multipage = len(page_regions) > 1
     anchors = _extract_clean_anchors(sub_text, extra_headers=filtered_headers)
@@ -944,6 +957,16 @@ def recover_subchunk_via_pdf_vision(
     candidates = select_vision_candidates(
         models=models, policy=policy, role="translator", registry_path=registry_path
     )[:max_candidates]
+    if not candidates:
+        if isinstance(failure_out, dict):
+            failure_out.update({
+                "reason": "NO_VISION_MODELS_AVAILABLE",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": pdf_sha256,
+                "page_numbers": page_numbers,
+                "attempts": [],
+            })
+        return None
 
     attempts: list[dict[str, Any]] = []
     for cand in candidates:
@@ -1079,6 +1102,8 @@ def recover_subchunk_via_pdf_vision(
                                 "schema_version": 2,
                                 "sub_id": sub_id,
                                 "recovery_mode": "PDF_VISION_FALLBACK",
+                                "pdf_path": str(pdf_path),
+                                "pdf_sha256": pdf_sha256,
                                 "original_pymupdf_text": sub_text,
                                 "original_pymupdf_sha256": _sha256_text(sub_text),
                                 "visual_source_transcription": vis_src,
@@ -1089,7 +1114,7 @@ def recover_subchunk_via_pdf_vision(
                                 "region": region,
                                 "used_png": used_pngs[0],
                                 "used_pngs": used_pngs,
-                                "page_numbers": [int(pr.get("page_number") or 0) for pr in page_regions],
+                                "page_numbers": page_numbers,
                                 "provider": last_res.get("provider"),
                                 "model_id": mid,
                                 "session_id": last_res.get("session_id"),
@@ -1161,6 +1186,8 @@ def recover_subchunk_via_pdf_vision(
                             "schema_version": 2,
                             "sub_id": sub_id,
                             "recovery_mode": "PDF_VISION_FALLBACK",
+                            "pdf_path": str(pdf_path),
+                            "pdf_sha256": pdf_sha256,
                             "original_pymupdf_text": sub_text,
                             "original_pymupdf_sha256": _sha256_text(sub_text),
                             "visual_source_transcription": vis_src,
@@ -1170,6 +1197,7 @@ def recover_subchunk_via_pdf_vision(
                             "completeness_check": comp_report,
                             "region": region,
                             "used_png": str(png_path),
+                            "page_numbers": page_numbers,
                             "provider": res["provider"],
                             "model_id": mid,
                             "session_id": res["session_id"],
@@ -1200,6 +1228,14 @@ def recover_subchunk_via_pdf_vision(
         )
         attempts.append({"model_id": mid, "status": err_cls, "elapsed_s": res["elapsed_s"]})
 
+    if isinstance(failure_out, dict):
+        failure_out.update({
+            "reason": str(attempts[-1].get("status") if attempts else "VISION_RECOVERY_FAILED"),
+            "pdf_path": str(pdf_path),
+            "pdf_sha256": pdf_sha256,
+            "page_numbers": page_numbers,
+            "attempts": attempts,
+        })
     return None
 
 

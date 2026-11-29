@@ -1,0 +1,650 @@
+"""Automated tests for mandatory PDF vision recovery on numeric translation validation failures."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts import pdf_vision_fallback as pvf
+from scripts import worker_orchestrator as wo
+from scripts.translation_validator import TranslationValidationResult, validate_translation_chunk
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _make_candidates() -> list[dict[str, Any]]:
+    return [
+        {
+            "model_id": "opencode-go/mock-free-text",
+            "free": True,
+            "is_free": True,
+            "cost_usd": 0.0,
+            "estimated_cost_usd": 0.0,
+        }
+    ]
+
+
+def _setup_fake_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        wo,
+        "load_model_policy",
+        lambda *_a, **_kw: {"catalog": {}, "roles": {"translator": {"allow_paid": False}}},
+    )
+    monkeypatch.setattr(
+        wo,
+        "load_model_catalog",
+        lambda **_kw: SimpleNamespace(
+            models=[{"id": "opencode-go/mock-vision", "modalities": {"input": ["image", "text"]}, "free": True}],
+            source="mock",
+        ),
+    )
+
+
+def _make_fake_pdf(tmp_path: Path) -> Path:
+    pdf_path = tmp_path / "paper.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n%fake-pdf-content\n")
+    return pdf_path
+
+
+def _install_vision_success_mock(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    visual_source: str,
+    visual_zh: str,
+    calls: list[dict[str, Any]],
+) -> None:
+    def _fake_recover(
+        *,
+        pdf_path: Path,
+        sub_id: str,
+        sub_text: str,
+        out_dir: Path,
+        models: list[dict[str, Any]],
+        policy: dict[str, Any],
+        project_root: Path = ROOT,
+        registry_path: Path | None = None,
+        max_candidates: int = 4,
+        timeout_seconds: int = 120,
+        context_brief: str = "",
+        failure_out: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        calls.append({"sub_id": sub_id, "sub_text": sub_text, "pdf_path": str(pdf_path)})
+        pdf_sha = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+        ev = {
+            "schema_version": 2,
+            "sub_id": sub_id,
+            "recovery_mode": "PDF_VISION_FALLBACK",
+            "pdf_path": str(pdf_path),
+            "pdf_sha256": pdf_sha,
+            "original_pymupdf_text": sub_text,
+            "original_pymupdf_sha256": _sha256(sub_text),
+            "visual_source_transcription": visual_source,
+            "visual_source_sha256": _sha256(visual_source),
+            "visual_translation_zh": visual_zh,
+            "visual_translation_sha256": _sha256(visual_zh),
+            "completeness_check": {"ok": True, "reason": "OK", "len_ratio": 1.0},
+            "region": {"page_number": 3, "filtered_headers": []},
+            "page_numbers": [3],
+            "used_png": str(out_dir / f"{sub_id}_p03.png"),
+            "provider": "opencode-go",
+            "model_id": "opencode-go/mock-vision",
+            "session_id": "sess-vision-1",
+            "called_at": "2026-11-29T03:00:00Z",
+            "elapsed_s": 1.2,
+            "usage": {"input_tokens": 100, "output_tokens": 50},
+            "validator_reason": "PASS",
+            "attempts": [{"model_id": "opencode-go/mock-vision", "status": "PASS", "elapsed_s": 1.2}],
+        }
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{sub_id}.vision_recovery.json").write_text(
+            json.dumps(ev, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return ev
+
+    monkeypatch.setattr(pvf, "recover_subchunk_via_pdf_vision", _fake_recover)
+
+
+def test_1_guoke_sticky_citation_numeric_mismatch_triggers_vision_without_corruption_hit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 1: Guoke sticky citation cm−2.20 / water.21 where detect_pdf_extraction_corruption is False."""
+    pymupdf_src = (
+        "The current density reached 120 mA cm−2.20 during electrocatalysis in pure water.21 "
+        "under ambient pressure at 25 °C."
+    )
+    corrupt_hit, _ = pvf.detect_pdf_extraction_corruption(pymupdf_src)
+    assert corrupt_hit is False
+
+    visual_src = (
+        "The current density reached 120 mA cm^-2 [20] during electrocatalysis in pure water [21] "
+        "under ambient pressure at 25 °C."
+    )
+    visual_zh = "在25 °C和常压下，纯水[21]中的电催化过程电流密度达到120 mA cm^-2 [20]。"
+
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / "translation" / "sections"
+    out_dir.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+    vision_calls: list[dict[str, Any]] = []
+    _install_vision_success_mock(monkeypatch, visual_source=visual_src, visual_zh=visual_zh, calls=vision_calls)
+
+    def _fake_attempt(**kwargs: Any) -> dict[str, Any]:
+        val = validate_translation_chunk(
+            pymupdf_src,
+            "在25 °C和常压下，纯水[21]中的电催化过程电流密度达到120 mA cm^-2 [20]。",
+        )
+        assert val.is_valid is False
+        assert val.reason_code == "NUMERIC_MISMATCH"
+        return {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-init-1",
+            "session_id": "sess-1",
+            "remote_state": "completed",
+            "remote_error": None,
+            "candidate_text": "在25 °C和常压下，纯水[21]中的电催化过程电流密度达到120 mA cm^-2 [20]。",
+            "validation": val,
+            "usage": {},
+        }
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _fake_attempt)
+
+    translated, records = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="body",
+        source_text=pymupdf_src,
+        output_dir=out_dir,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        pdf_path=pdf_path,
+    )
+
+    assert len(vision_calls) == 1
+    assert "120 mA cm^-2 [20]" in translated
+    rec = records[0]
+    assert rec["recovery_mode"] == "PDF_VISION_FALLBACK"
+    assert rec["validation_source_mode"] == "chunk_vision_recovery"
+    assert rec["visual_source_sha256"] == _sha256(visual_src)
+    assert rec["pdf_sha256"] == hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    assert rec["page_numbers"] == [3]
+    ev_path = Path(rec["vision_evidence_path"])
+    assert ev_path.is_file()
+    ev_data = json.loads(ev_path.read_text(encoding="utf-8"))
+    assert ev_data["original_validation_failure"]["reason_code"] == "NUMERIC_MISMATCH"
+    assert ev_data["post_recovery_validation"]["is_valid"] is True
+
+
+def test_2_repair_and_subchunk_paths_trigger_mandatory_vision_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 2: Both repair-phase numeric mismatch and sub-chunk numeric mismatch trigger vision recovery."""
+    # Subtest 2A: Repair path triggers vision recovery when initial failed non-numeric and repair fails numeric
+    pymupdf_src = "The Faradaic efficiency reached 95% at 1.5 V with 10 mg catalyst."
+    visual_src = "The Faradaic efficiency reached 95% at 1.5 V with 10 mg catalyst."
+    visual_zh = "在1.5 V电压和10 mg催化剂条件下，法拉第效率达到95%。"
+
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir_rep = tmp_path / "repair_run" / "translation" / "sections"
+    out_dir_rep.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+    vision_calls_rep: list[dict[str, Any]] = []
+    _install_vision_success_mock(monkeypatch, visual_source=visual_src, visual_zh=visual_zh, calls=vision_calls_rep)
+
+    def _fake_attempt_repair_trigger(**kwargs: Any) -> dict[str, Any]:
+        kind = kwargs.get("attempt_kind")
+        if kind == "initial":
+            return {
+                "valid": False,
+                "model_id": "opencode-go/mock-free-text",
+                "job_id": "job-init",
+                "session_id": "sess-init",
+                "remote_state": "completed",
+                "remote_error": None,
+                "candidate_text": "部分译文...",
+                "validation": TranslationValidationResult(
+                    is_valid=False, reason_code="TRUNCATED_OUTPUT", summary="truncated"
+                ),
+                "usage": {},
+            }
+        return {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-rep",
+            "session_id": "sess-rep",
+            "remote_state": "completed",
+            "remote_error": None,
+            "candidate_text": "法拉第效率达到98%。",
+            "validation": TranslationValidationResult(
+                is_valid=False,
+                reason_code="PERCENTAGE_MISMATCH",
+                summary="percentage mismatch",
+                percentage_mismatches={"missing": ["95%"], "extra": ["98%"]},
+            ),
+            "usage": {},
+        }
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _fake_attempt_repair_trigger)
+    monkeypatch.setattr(wo, "_decide_translation_recovery_action", lambda **_kw: "TARGETED_PATCH_REPAIR")
+
+    translated_rep, records_rep = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="body",
+        source_text=pymupdf_src,
+        output_dir=out_dir_rep,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        pdf_path=pdf_path,
+    )
+    assert len(vision_calls_rep) == 1
+    assert "95%" in translated_rep
+    assert records_rep[0]["recovery_mode"] == "PDF_VISION_FALLBACK"
+
+    # Subtest 2B: Sub-chunk path in _recover_chunk_fine_grained triggers vision recovery on numeric failure
+    sub_dir_root = tmp_path / "sub_run" / "translation" / "sections"
+    diag_root = sub_dir_root.parent / "diagnostics"
+    sub_dir_root.mkdir(parents=True)
+    _make_fake_pdf(tmp_path / "sub_run")
+    para1 = "Paragraph one explains synthesis at 300 K for 2 h. " * 25
+    para2 = "Paragraph two reports 120 mA cm−2.20 in water.21 at 25 °C. " * 25
+    long_chunk = para1.strip() + "\n\n" + para2.strip()
+
+    vision_calls_sub: list[dict[str, Any]] = []
+    _install_vision_success_mock(
+        monkeypatch,
+        visual_source="Paragraph reported 120 mA cm^-2 [20] in water [21] at 25 °C.",
+        visual_zh="该段报道在25 °C纯水[21]中电流密度为120 mA cm^-2 [20]。",
+        calls=vision_calls_sub,
+    )
+
+    def _fake_sub_attempt(**kwargs: Any) -> dict[str, Any]:
+        cid = str(kwargs.get("chunk_id") or "")
+        out_p = Path(kwargs["output_path"])
+        if cid.endswith("_01_" + _sha256(para1.strip())[:8]) or "sub_01" in cid:
+            zh = "第一段描述在300 K下合成2小时。"
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(zh, encoding="utf-8")
+            return {
+                "valid": True,
+                "model_id": "opencode-go/mock-free-text",
+                "job_id": "job-sub1",
+                "session_id": "sess-sub1",
+                "remote_state": "completed",
+                "candidate_text": zh,
+                "validation": TranslationValidationResult(is_valid=True, reason_code="PASS", summary="ok"),
+                "usage": {},
+            }
+        return {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-sub2",
+            "session_id": "sess-sub2",
+            "remote_state": "completed",
+            "candidate_text": "该段报道在25 °C纯水[21]中电流密度为120 mA cm^-2 [20]。",
+            "validation": TranslationValidationResult(
+                is_valid=False,
+                reason_code="NUMERIC_MISMATCH",
+                summary="sticky citation numeric mismatch",
+                missing_numbers={"2.2": 1},
+            ),
+            "usage": {},
+        }
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _fake_sub_attempt)
+    monkeypatch.setattr(
+        wo,
+        "validate_translation_chunk",
+        lambda src, zh, **_kw: TranslationValidationResult(is_valid=True, reason_code="PASS", summary="ok")
+        if ("cm^-2 [20]" in src or "300 K" in src and "Paragraph two" not in src)
+        else TranslationValidationResult(is_valid=False, reason_code="NUMERIC_MISMATCH", summary="mismatch"),
+    )
+
+    rec_sub = wo._recover_chunk_fine_grained(
+        project_root=tmp_path,
+        asset_name="body",
+        chunk_id="body_0002_test",
+        source_chunk=long_chunk,
+        input_sha=_sha256(long_chunk),
+        output_path=sub_dir_root / "body_0002_test.zh.md",
+        diagnostics_root=diag_root,
+        ordered_candidates=_make_candidates(),
+        slot_scope="test",
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        attempt_history=[],
+        repair_count=0,
+    )
+    assert rec_sub is not None
+    assert rec_sub["validation_source_mode"] == "subchunk_vision_composite"
+    assert len(vision_calls_sub) == 1
+
+
+@pytest.mark.parametrize(
+    "reason_code",
+    [
+        "NUMERIC_MISMATCH",
+        "PERCENTAGE_MISMATCH",
+        "SCIENTIFIC_NOTATION_MISMATCH",
+        "UNIT_MISMATCH",
+    ],
+)
+def test_3_all_numeric_error_codes_trigger_vision_recovery(
+    reason_code: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 3: NUMERIC_MISMATCH, PERCENTAGE_MISMATCH, SCIENTIFIC_NOTATION_MISMATCH, UNIT_MISMATCH all trigger."""
+    src = "The yield was 85% at 1.2e-3 mol/L and 50 mV."
+    vis_zh = "产率为85%，浓度为1.2×10^-3 mol/L，电位为50 mV。"
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / reason_code / "translation" / "sections"
+    out_dir.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+    vision_calls: list[dict[str, Any]] = []
+    _install_vision_success_mock(monkeypatch, visual_source=src, visual_zh=vis_zh, calls=vision_calls)
+
+    def _fake_attempt(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": f"job-{reason_code}",
+            "session_id": "sess-1",
+            "remote_state": "completed",
+            "candidate_text": "产率为80%。",
+            "validation": TranslationValidationResult(
+                is_valid=False,
+                reason_code=reason_code,
+                summary=f"simulated {reason_code}",
+            ),
+            "usage": {},
+        }
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _fake_attempt)
+
+    _, records = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="body",
+        source_text=src,
+        output_dir=out_dir,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        pdf_path=pdf_path,
+    )
+    assert len(vision_calls) == 1
+    assert records[0]["recovery_mode"] == "PDF_VISION_FALLBACK"
+    assert records[0]["original_validation_failure"]["reason_code"] == reason_code
+
+
+def test_4_visual_source_used_for_validation_and_provenance_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 4: Subsequent validation and provenance gate use corrected visual source, not broken PyMuPDF source."""
+    broken_src = "Density was 120 mA cm−2.20."
+    fixed_src = "Density was 120 mA cm^-2 [20]."
+    vis_zh = "电流密度为120 mA cm^-2 [20]。"
+
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / "translation" / "sections"
+    out_dir.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+    _install_vision_success_mock(monkeypatch, visual_source=fixed_src, visual_zh=vis_zh, calls=[])
+
+    val_calls: list[tuple[str, str]] = []
+    orig_val = wo.validate_translation_chunk
+
+    def _spy_val(src_t: str, zh_t: str, **kw: Any) -> Any:
+        val_calls.append((src_t, zh_t))
+        return orig_val(src_t, zh_t, **kw)
+
+    monkeypatch.setattr(wo, "validate_translation_chunk", _spy_val)
+    monkeypatch.setattr(
+        wo,
+        "_execute_translation_attempt",
+        lambda **_kw: {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-1",
+            "session_id": "sess-1",
+            "remote_state": "completed",
+            "candidate_text": vis_zh,
+            "validation": orig_val(broken_src, vis_zh),
+            "usage": {},
+        },
+    )
+
+    _, records = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="body",
+        source_text=broken_src,
+        output_dir=out_dir,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        pdf_path=pdf_path,
+    )
+    assert any(src_t == fixed_src and zh_t == vis_zh for src_t, zh_t in val_calls)
+    val_src_file = out_dir.parent / "diagnostics" / records[0]["chunk_id"] / "validation_source.md"
+    assert val_src_file.is_file()
+    assert val_src_file.read_text(encoding="utf-8").strip() == fixed_src
+    assert records[0]["validation_source_sha256"] == _sha256(fixed_src)
+    assert records[0]["validation_source_sha256"] != _sha256(broken_src)
+
+
+def test_5_incomplete_or_failing_vision_never_passes_and_persists_source_recovery_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 5: Incomplete vision transcription or post-recovery validation failure raises SourceRecoveryRequiredError."""
+    src = "Current density reached 120 mA cm−2.20."
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / "translation" / "sections"
+    out_dir.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+
+    def _failing_recover(**kwargs: Any) -> None:
+        if isinstance(kwargs.get("failure_out"), dict):
+            kwargs["failure_out"].update({
+                "reason": "VALIDATOR_NUMERIC_MISMATCH",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+                "page_numbers": [3],
+                "attempts": [{"model_id": "opencode-go/mock-vision", "status": "VALIDATOR_NUMERIC_MISMATCH"}],
+            })
+        return None
+
+    monkeypatch.setattr(pvf, "recover_subchunk_via_pdf_vision", _failing_recover)
+    monkeypatch.setattr(
+        wo,
+        "_execute_translation_attempt",
+        lambda **_kw: {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-1",
+            "session_id": "sess-1",
+            "remote_state": "completed",
+            "candidate_text": "电流密度为999。",
+            "validation": TranslationValidationResult(
+                is_valid=False, reason_code="NUMERIC_MISMATCH", summary="mismatch"
+            ),
+            "usage": {},
+        },
+    )
+
+    with pytest.raises(wo.SourceRecoveryRequiredError) as exc_info:
+        wo._translate_text_asset(
+            project_root=tmp_path,
+            asset_name="body",
+            source_text=src,
+            output_dir=out_dir,
+            model_candidates=_make_candidates(),
+            catalog_source="mock",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            pdf_path=pdf_path,
+        )
+    assert exc_info.value.status == "SOURCE_RECOVERY_REQUIRED"
+    progress = json.loads((out_dir / "chunks_manifest.json").read_text(encoding="utf-8"))
+    assert progress["chunks"][0]["state"] == "SOURCE_RECOVERY_REQUIRED"
+    srr_path = Path(progress["chunks"][0]["source_recovery_required_path"])
+    assert srr_path.is_file()
+    assert json.loads(srr_path.read_text(encoding="utf-8"))["status"] == "SOURCE_RECOVERY_REQUIRED"
+
+
+def test_6_missing_pdf_fails_closed_with_structured_source_recovery_required_in_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 6: Missing PDF or unavailable vision does not crash unhandled; persists SOURCE_RECOVERY_REQUIRED."""
+    paper_dir = tmp_path / "data" / "literature_cache" / "demo_paper"
+    extracted_dir = paper_dir / "extracted"
+    extracted_dir.mkdir(parents=True)
+    # Intentionally do NOT create paper_dir / "paper.pdf"
+    bundle_path = extracted_dir / "full_paper_bundle.json"
+    source_path = extracted_dir / "full_text_extracted.md"
+    source_text = "Current density reached 120 mA cm−2.20."
+    source_path.write_text(source_text, encoding="utf-8")
+    bundle_path.write_text(
+        json.dumps(
+            {
+                "doi": "10.1021/demo.001",
+                "title": "Demo Paper",
+                "full_text_path": str(source_path),
+                "figures": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    _setup_fake_catalog(monkeypatch)
+    monkeypatch.setattr(wo, "HAS_OPENCODE", True)
+    monkeypatch.setattr(
+        wo,
+        "_adjudicate_and_filter_pdf_tail_pollution",
+        lambda *, source_text, **_kw: (source_text, {}),
+    )
+    monkeypatch.setattr(
+        wo,
+        "_execute_translation_attempt",
+        lambda **_kw: {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-1",
+            "session_id": "sess-1",
+            "remote_state": "completed",
+            "candidate_text": "电流密度为999。",
+            "validation": TranslationValidationResult(
+                is_valid=False, reason_code="NUMERIC_MISMATCH", summary="mismatch"
+            ),
+            "usage": {},
+        },
+    )
+
+    res = wo.run_full_translation_worker(
+        project_root=str(tmp_path),
+        paper_bundle_path=bundle_path,
+        translator_candidates=_make_candidates(),
+        reviewer_candidates=_make_candidates(),
+        catalog_source="mock",
+    )
+    assert res["success"] is False
+    assert res["status"] == "SOURCE_RECOVERY_REQUIRED"
+    manifest = json.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
+    assert manifest["status"] == "SOURCE_RECOVERY_REQUIRED"
+    assert manifest["complete"] is False
+    assert manifest["review_status"] == "BLOCKED"
+    assert manifest["source_recovery_required"]["chunk_vision_failure"]["reason"] == "PDF_MISSING"
+
+
+def test_7_resume_reuses_vision_recovered_chunk_against_visual_source_without_model_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario 7: Resume validates cached translation against visual_source_transcription, with 0 model/vision calls."""
+    broken_src = "Current density reached 120 mA cm−2.20."
+    fixed_src = "Current density reached 120 mA cm^-2 [20]."
+    vis_zh = "电流密度达到120 mA cm^-2 [20]。"
+
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / "translation" / "sections"
+    out_dir.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+    vision_calls: list[dict[str, Any]] = []
+    _install_vision_success_mock(monkeypatch, visual_source=fixed_src, visual_zh=vis_zh, calls=vision_calls)
+
+    worker_calls = 0
+
+    def _first_run_attempt(**kwargs: Any) -> dict[str, Any]:
+        nonlocal worker_calls
+        worker_calls += 1
+        return {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-1",
+            "session_id": "sess-1",
+            "remote_state": "completed",
+            "candidate_text": vis_zh,
+            "validation": validate_translation_chunk(broken_src, vis_zh),
+            "usage": {},
+        }
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _first_run_attempt)
+    _, records_1 = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="body",
+        source_text=broken_src,
+        output_dir=out_dir,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        pdf_path=pdf_path,
+    )
+    assert worker_calls >= 1
+    assert len(vision_calls) == 1
+
+    # Second run (resume): forbid any text worker or vision call!
+    def _no_call(**_kw: Any) -> Any:
+        raise AssertionError("Model/vision call must not happen on verified vision-recovered resume")
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _no_call)
+    monkeypatch.setattr(pvf, "recover_subchunk_via_pdf_vision", _no_call)
+
+    translated_2, records_2 = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="body",
+        source_text=broken_src,
+        output_dir=out_dir,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        previous_records=records_1,
+        pdf_path=pdf_path,
+    )
+    assert "120 mA cm^-2 [20]" in translated_2
+    assert records_2[0]["output_sha256"] == records_1[0]["output_sha256"]
+
+
+def test_8_strict_numeric_validator_rules_remain_intact() -> None:
+    """Scenario 8: Strict validator still blocks numeric, percentage, scientific-notation, and unit mismatches."""
+    assert validate_translation_chunk("Density is 120 mA.", "密度为125 mA。").reason_code == "NUMERIC_MISMATCH"
+    assert validate_translation_chunk("Yield is 95%.", "产率为85%。").reason_code == "PERCENTAGE_MISMATCH"
+    assert (
+        validate_translation_chunk("Rate is 1.2 × 10^-3 s^-1.", "速率为2.5 × 10^-3 s^-1。").reason_code
+        == "SCIENTIFIC_NOTATION_MISMATCH"
+    )
+    assert validate_translation_chunk("Loading is 5 mg.", "负载量为5 g。").reason_code == "UNIT_MISMATCH"
