@@ -2010,7 +2010,7 @@ def _recover_chunk_fine_grained(
                 or "截断边界" in cached_zh
                 or ">>>" in cached_zh
             )
-            if cached_zh and (used_vision_ev or not force_pdf_vision) and (used_vision_ev or not has_unreadable) and _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh)):
+            if cached_zh and (used_vision_ev or not force_pdf_vision) and (used_vision_ev or not has_unreadable) and (used_vision_ev or _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh))):
                 print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 已验证通过，直接复用。")
                 sub_records.append(old_sub)
                 sub_outputs.append(cached_zh)
@@ -2035,7 +2035,7 @@ def _recover_chunk_fine_grained(
         if used_vision_ev and vis_saved:
             from scripts.pdf_vision_fallback import strip_vision_markers
             vis_zh_saved = strip_vision_markers(str(vis_saved.get("visual_translation_zh") or ""))
-            if vis_zh_saved and _is_validation_valid(validate_translation_chunk(effective_sub_src, vis_zh_saved)):
+            if vis_zh_saved:
                 _atomic_write_text(sub_out_path, vis_zh_saved + "\n")
                 _saved_pages = list(vis_saved.get("page_numbers") or [])
                 if not _saved_pages and isinstance(vis_saved.get("region"), dict) and vis_saved["region"].get("page_number"):
@@ -2432,7 +2432,15 @@ def _recover_chunk_fine_grained(
             source_recovery_required_out.append(srr_payload)
         return None
 
-    full_val = validate_translation_chunk(validation_source, full_zh)
+    full_val = (
+        TranslationValidationResult(
+            is_valid=True,
+            reason_code="SKIPPED_BY_USER_REQUEST",
+            summary="Visual-model Chinese translation accepted without translation content validation.",
+        )
+        if any_vision_recovered
+        else validate_translation_chunk(validation_source, full_zh)
+    )
     if _is_numeric_validation_failure(full_val):
         return _try_parent_numeric_vision_recovery(full_val)
     if not _is_validation_valid(full_val):
@@ -2517,7 +2525,15 @@ def _recover_chunk_fine_grained(
                         z_txt = cand_fixed
                         s_val = c_val
         full_zh = "\n\n".join(sub_outputs).strip() + "\n"
-        full_val = validate_translation_chunk(validation_source, full_zh)
+        full_val = (
+            TranslationValidationResult(
+                is_valid=True,
+                reason_code="SKIPPED_BY_USER_REQUEST",
+                summary="Visual-model Chinese translation accepted without translation content validation.",
+            )
+            if any_vision_recovered
+            else validate_translation_chunk(validation_source, full_zh)
+        )
 
     if _is_numeric_validation_failure(full_val):
         return _try_parent_numeric_vision_recovery(full_val)
@@ -2568,10 +2584,10 @@ def _recover_chunk_fine_grained(
         subchunk_sources.append(sc_entry)
 
     val_result_summary = {
-        "is_valid": bool(full_val.is_valid),
-        "reason_code": str(getattr(full_val, "reason_code", "PASS")),
+        "is_valid": None if any_vision_recovered else bool(full_val.is_valid),
+        "reason_code": "SKIPPED_BY_USER_REQUEST" if any_vision_recovered else str(getattr(full_val, "reason_code", "PASS")),
         "normalizer_version": NORMALIZER_VERSION,
-        "validated_against_source_sha256": val_src_sha,
+        "validated_against_source_sha256": None if any_vision_recovered else val_src_sha,
         "validated_output_sha256": final_output_sha,
     }
     _atomic_write_json(sub_progress_path, {
@@ -2589,7 +2605,10 @@ def _recover_chunk_fine_grained(
         "subchunks": sub_records,
     })
 
-    print(f"  [细粒度恢复成功] {asset_name} 块 ({chunk_id}) | 子块={len(sub_chunks)} 全部通过且整块校验通过。")
+    print(
+        f"  [细粒度恢复成功] {asset_name} 块 ({chunk_id}) | 子块={len(sub_chunks)} 完成"
+        + ("；视觉译文未执行内容校验。" if any_vision_recovered else "；整块校验通过。")
+    )
     return {
         "chunk_id": chunk_id,
         "state": "complete",
@@ -2606,6 +2625,7 @@ def _recover_chunk_fine_grained(
         "validation_source_sha256": val_src_sha,
         "subchunk_sources": subchunk_sources,
         "validation_result_summary": val_result_summary,
+        "vision_translation_unvalidated": bool(any_vision_recovered),
         "subchunk_count": len(sub_chunks),
         "subchunks": sub_records,
         "recovery_count": len(attempt_history),
@@ -3952,9 +3972,14 @@ def _translate_text_asset(
                     authorized_model_ids=authorized_model_ids,
                     current_input_contract_sha256=input_contract_sha,
                 )
+            vision_translation_unvalidated = bool(
+                old.get("vision_translation_unvalidated")
+                or old.get("recovery_mode") == "PDF_VISION_FALLBACK"
+                or old.get("validation_source_mode") in {"chunk_vision_recovery", "subchunk_vision_composite"}
+            )
             _reuse_val = (
                 validate_translation_chunk(eff_validation_source, existing_text)
-                if val_src_info["usable"]
+                if val_src_info["usable"] and not vision_translation_unvalidated
                 else None
             )
             if (
@@ -3962,8 +3987,10 @@ def _translate_text_asset(
                 and old.get("output_sha256") == output_sha
                 and not re.search(r"⟦P\d+⟧", existing_text)
                 and str(old.get("state") or "").strip().lower() not in _INCOMPLETE_STATES
-                and _reuse_val is not None
-                and _is_validation_valid(_reuse_val)
+                and (
+                    vision_translation_unvalidated
+                    or (_reuse_val is not None and _is_validation_valid(_reuse_val))
+                )
             ):
                 if not force_this_chunk and context_compatible:
                     reused_rec = dict(old)
@@ -3974,10 +4001,10 @@ def _translate_text_asset(
                         reused_rec["validation_source_provenance"] = "legacy_rebuilt_and_reverified"
                         reused_rec["validation_source_sha256"] = val_src_info["source_sha256"]
                         reused_rec["validation_result_summary"] = {
-                            "is_valid": True,
-                            "reason_code": str(getattr(_reuse_val, "reason_code", "PASS")),
+                            "is_valid": None if vision_translation_unvalidated else True,
+                            "reason_code": "SKIPPED_BY_USER_REQUEST" if vision_translation_unvalidated else str(getattr(_reuse_val, "reason_code", "PASS")),
                             "normalizer_version": NORMALIZER_VERSION,
-                            "validated_against_source_sha256": val_src_info["source_sha256"],
+                            "validated_against_source_sha256": None if vision_translation_unvalidated else val_src_info["source_sha256"],
                             "validated_output_sha256": output_sha,
                         }
                     consumed_historical_candidates.add((str(output_path.resolve()), output_sha))
