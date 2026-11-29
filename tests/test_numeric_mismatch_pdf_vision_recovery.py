@@ -836,3 +836,72 @@ def test_11_vision_policy_or_catalog_failure_is_persisted_not_raised(
     )
     assert (rec, zh, src) == (None, None, None)
     assert failure["reason"] == "VISION_SETUP_FAILED:RuntimeError"
+
+def test_12_parent_numeric_failure_cannot_fall_back_to_text_only_subchunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed parent vision attempt must force every fine-grained child through PDF vision."""
+    para1 = "Paragraph one reports 300 K for 2 h. " * 25
+    para2 = "Paragraph two reports 120 mA cm−2 at 25 °C. " * 25
+    long_chunk = para1.strip() + "\\n\\n" + para2.strip()
+    pdf_path = _make_fake_pdf(tmp_path)
+    output_path = tmp_path / "translation" / "sections" / "body_0001.zh.md"
+    output_path.parent.mkdir(parents=True)
+    diagnostics_root = output_path.parent.parent / "diagnostics"
+    vision_calls: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    parent_failure = TranslationValidationResult(
+        is_valid=False,
+        reason_code="NUMERIC_MISMATCH",
+        summary="parent chunk numeric mismatch",
+        missing_numbers={"120": 1},
+    )
+
+    def _vision_failure(**kwargs: Any) -> tuple[None, None, None]:
+        vision_calls.append(kwargs)
+        kwargs["failure_out"].update(
+            {
+                "reason": "VISION_MODELS_FAILED",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+                "page_numbers": [1],
+                "attempts": [],
+            }
+        )
+        return None, None, None
+
+    monkeypatch.setattr(wo, "_attempt_chunk_pdf_vision_recovery", _vision_failure)
+
+    def _text_must_not_run(**_kwargs: Any) -> dict[str, Any]:
+        pytest.fail("parent numeric failure must not be cleared by text-only subchunk translation")
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _text_must_not_run)
+
+    recovered = wo._recover_chunk_fine_grained(
+        project_root=tmp_path,
+        asset_name="body",
+        chunk_id="body_0001_parent_numeric",
+        source_chunk=long_chunk,
+        input_sha=_sha256(long_chunk),
+        output_path=output_path,
+        diagnostics_root=diagnostics_root,
+        ordered_candidates=_make_candidates(),
+        slot_scope="test",
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        attempt_history=[],
+        repair_count=0,
+        force_pdf_vision=True,
+        force_vision_validation=parent_failure,
+        source_recovery_required_out=pending,
+    )
+
+    assert recovered is None
+    assert len(vision_calls) == 1
+    assert len(pending) == 1
+    assert pending[0]["status"] == "SOURCE_RECOVERY_REQUIRED"
+    sub_progress = diagnostics_root / "body_0001_parent_numeric" / "subchunks_progress.json"
+    progress = json.loads(sub_progress.read_text(encoding="utf-8"))
+    assert progress["subchunks"][0]["state"] == "SOURCE_RECOVERY_REQUIRED"
+
