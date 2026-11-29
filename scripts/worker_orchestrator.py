@@ -1216,13 +1216,17 @@ def _build_mismatch_recovery_scope(
             if formula_sentence is not None:
                 context_last = max(context_last, formula_sentence)
 
-    # Prefer the translated-side mismatch position when available; otherwise align by sentence order.
+    # Prefer the translated-side mismatch position when available. If it points to
+    # another paragraph, do not guess which translated sentence corresponds to this source.
+    if any(
+        int(item.get("paragraph_index", -1)) != paragraph_index
+        or not (trans_para_start <= int(item["char_start"]) < trans_para_end)
+        for item in translation_locations
+    ):
+        return None
     translated_sentence_indices: list[int] = []
     for item in translation_locations:
-        item_para = int(item.get("paragraph_index", -1))
         absolute = int(item["char_start"])
-        if item_para != paragraph_index or not (trans_para_start <= absolute < trans_para_end):
-            continue
         idx = _sentence_index(translated_sentences, absolute - trans_para_start)
         if idx is not None:
             translated_sentence_indices.append(idx)
