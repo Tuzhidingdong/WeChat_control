@@ -1468,6 +1468,7 @@ def _attempt_chunk_pdf_vision_recovery(
         "vision_schema_version": int(enriched_ev.get("schema_version") or 1),
         "original_validation_failure": enriched_ev.get("original_validation_failure"),
         "post_recovery_validation": enriched_ev.get("post_recovery_validation"),
+        "mismatch_recovery_scope": scope,
         "vision_translation_unvalidated": True,
         "output_path": str(out_path),
         "output_sha256": final_out_sha,
@@ -2172,6 +2173,7 @@ def _recover_chunk_fine_grained(
         *,
         original_validation: Any = None,
         failure_out: dict[str, Any] | None = None,
+        candidate_translation: str | None = None,
     ) -> tuple[dict | None, str | None, str | None]:
         trigger_reason = (
             f"数值校验失败 ({_validation_reason_code(original_validation)})"
@@ -2190,6 +2192,7 @@ def _recover_chunk_fine_grained(
             context_brief=sub_ctx_brief,
             original_validation=original_validation,
             failure_out=failure_out,
+            candidate_translation=candidate_translation or best_sub_zh,
         )
 
     for sub_idx, sub_text in enumerate(sub_chunks, start=1):
@@ -2372,6 +2375,7 @@ def _recover_chunk_fine_grained(
                     sub_out_path,
                     original_validation=val,
                     failure_out=sub_vision_failure,
+                    candidate_translation=cand_zh,
                 )
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
@@ -2420,6 +2424,7 @@ def _recover_chunk_fine_grained(
                         sub_out_path,
                         original_validation=val,
                         failure_out=sub_vision_failure,
+                        candidate_translation=rep_zh,
                     )
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
@@ -2493,6 +2498,7 @@ def _recover_chunk_fine_grained(
                         sub_out_path,
                         original_validation=rep_val,
                         failure_out=sub_vision_failure,
+                        candidate_translation=rep_outcome.get("candidate_text") or best_sub_zh,
                     )
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
@@ -2528,6 +2534,7 @@ def _recover_chunk_fine_grained(
                             sub_out_path,
                             original_validation=det_recheck,
                             failure_out=sub_vision_failure,
+                            candidate_translation=det_fixed,
                         )
                         if vis_rec and vis_zh and vis_src:
                             sub_success = vis_rec
@@ -2563,6 +2570,7 @@ def _recover_chunk_fine_grained(
                     sub_out_path,
                     original_validation=sub_numeric_failure,
                     failure_out=sub_vision_failure,
+                    candidate_translation=best_sub_zh,
                 )
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
@@ -2632,6 +2640,7 @@ def _recover_chunk_fine_grained(
             context_brief=sub_ctx_brief,
             original_validation=validation,
             failure_out=failure,
+            candidate_translation=full_zh,
         )
         if vis_rec and vis_zh and vis_src:
             source_path = chunk_diag_dir / "validation_source.md"
