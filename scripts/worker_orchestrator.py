@@ -1257,6 +1257,10 @@ def _build_mismatch_recovery_scope(
         ],
         "initial_nonempty_line_window": [first_line + 1, last_line + 1],
         "source_sentence_indices": source_sentence_indices,
+        "target_sentence_indices_in_context": [
+            target_first - context_first,
+            target_last - context_first,
+        ],
         "translation_granularity": translation_granularity,
         "mismatch_locations": locations,
     }
