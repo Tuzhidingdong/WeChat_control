@@ -2192,7 +2192,9 @@ def _recover_chunk_fine_grained(
             context_brief=sub_ctx_brief,
             original_validation=original_validation,
             failure_out=failure_out,
-            candidate_translation=candidate_translation or best_sub_zh,
+            candidate_translation=(
+                candidate_translation if candidate_translation is not None else best_sub_zh
+            ),
         )
 
     for sub_idx, sub_text in enumerate(sub_chunks, start=1):
@@ -4660,7 +4662,7 @@ def _translate_text_asset(
                 context_brief=ctx_brief,
                 original_validation=trigger_val,
                 failure_out=chunk_vision_failure,
-                candidate_translation=candidate_translation or best_candidate_draft,
+                candidate_translation=candidate_translation,
             )
             if vis_rec and vis_src:
                 val_src_path = diagnostics_root / chunk_id / "validation_source.md"
