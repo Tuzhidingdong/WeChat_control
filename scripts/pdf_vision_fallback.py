@@ -1088,45 +1088,45 @@ def recover_subchunk_via_pdf_vision(
                     )
                     if val.is_valid:
                         res = dict(last_res)
-                            res["elapsed_s"] = round(total_elapsed, 2)
-                            record_vision_outcome(
-                                model_id=mid,
-                                success=True,
-                                actual_image_support=True,
-                                elapsed_s=res["elapsed_s"],
-                                quality_note="VALIDATOR_PASS_MULTIPAGE",
-                                registry_path=registry_path,
-                            )
-                            evidence = {
-                                "schema_version": 2,
-                                "sub_id": sub_id,
-                                "recovery_mode": "PDF_VISION_FALLBACK",
-                                "pdf_path": str(pdf_path),
-                                "pdf_sha256": pdf_sha256,
-                                "original_pymupdf_text": sub_text,
-                                "original_pymupdf_sha256": _sha256_text(sub_text),
-                                "visual_source_transcription": vis_src,
-                                "visual_source_sha256": _sha256_text(vis_src),
-                                "visual_translation_zh": vis_zh,
-                                "visual_translation_sha256": _sha256_text(vis_zh),
-                                "completeness_check": comp_report,
-                                "region": region,
-                                "used_png": used_pngs[0],
-                                "used_pngs": used_pngs,
-                                "page_numbers": page_numbers,
-                                "provider": last_res.get("provider"),
-                                "model_id": mid,
-                                "session_id": last_res.get("session_id"),
-                                "called_at": last_res.get("called_at"),
-                                "elapsed_s": res["elapsed_s"],
-                                "usage": last_res.get("usage"),
-                                "validator_reason": val.reason_code,
-                                "attempts": attempts + [{"model_id": mid, "status": "PASS", "elapsed_s": res["elapsed_s"]}],
-                            }
-                            ev_path = out_dir / f"{sub_id}.vision_recovery.json"
-                            ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
-                            return evidence
-                        err_cls = f"VALIDATOR_{val.reason_code}"
+                        res["elapsed_s"] = round(total_elapsed, 2)
+                        record_vision_outcome(
+                            model_id=mid,
+                            success=True,
+                            actual_image_support=True,
+                            elapsed_s=res["elapsed_s"],
+                            quality_note="VALIDATOR_PASS_MULTIPAGE",
+                            registry_path=registry_path,
+                        )
+                        evidence = {
+                            "schema_version": 2,
+                            "sub_id": sub_id,
+                            "recovery_mode": "PDF_VISION_FALLBACK",
+                            "pdf_path": str(pdf_path),
+                            "pdf_sha256": pdf_sha256,
+                            "original_pymupdf_text": sub_text,
+                            "original_pymupdf_sha256": _sha256_text(sub_text),
+                            "visual_source_transcription": vis_src,
+                            "visual_source_sha256": _sha256_text(vis_src),
+                            "visual_translation_zh": vis_zh,
+                            "visual_translation_sha256": _sha256_text(vis_zh),
+                            "completeness_check": comp_report,
+                            "region": region,
+                            "used_png": used_pngs[0],
+                            "used_pngs": used_pngs,
+                            "page_numbers": page_numbers,
+                            "provider": last_res.get("provider"),
+                            "model_id": mid,
+                            "session_id": last_res.get("session_id"),
+                            "called_at": last_res.get("called_at"),
+                            "elapsed_s": res["elapsed_s"],
+                            "usage": last_res.get("usage"),
+                            "validator_reason": val.reason_code,
+                            "attempts": attempts + [{"model_id": mid, "status": "PASS", "elapsed_s": res["elapsed_s"]}],
+                        }
+                        ev_path = out_dir / f"{sub_id}.vision_recovery.json"
+                        ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                        return evidence
+                    err_cls = f"VALIDATOR_{val.reason_code}"
             res = dict(last_res)
             res["elapsed_s"] = round(total_elapsed, 2)
         else:
