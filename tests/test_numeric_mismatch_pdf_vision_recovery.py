@@ -594,6 +594,253 @@ def test_mismatch_scope_uses_five_lines_sentence_context_and_whole_formula() -> 
     assert "这一独立段落" not in scope["translation_target_text"]
 
 
+def test_mismatch_scope_falls_back_to_paragraph_when_sentence_alignment_is_not_proven() -> None:
+    source = "The first sentence reports 120 mA. The second sentence reports 25 °C."
+    translated = "第一句报告120 mA。第二句前半部分。第二句后半部分报告999 °C。"
+    source_start = source.index("120")
+    translation_start = translated.index("999")
+    validation = TranslationValidationResult(
+        is_valid=False,
+        reason_code="NUMERIC_MISMATCH",
+        summary="sentence segmentation differs",
+        mismatch_locations=[
+            {
+                "side": "source", "line": 1, "token": "120",
+                "char_start": source_start, "char_end": source_start + 3,
+                "paragraph_index": 0,
+            },
+            {
+                "side": "translation", "line": 1, "token": "999",
+                "char_start": translation_start, "char_end": translation_start + 3,
+                "paragraph_index": 0,
+            },
+        ],
+    )
+
+    scope = wo._build_mismatch_recovery_scope(source, translated, validation)
+
+    assert scope is not None
+    assert scope["translation_granularity"] == "paragraph_fallback"
+    assert scope["source_target_span"] == [0, len(source)]
+    assert scope["translation_target_span"] == [0, len(translated)]
+    assert scope["source_target_text"] == source
+    assert scope["translation_target_text"] == translated
+
+
+def test_mismatch_scope_without_translation_side_location_never_guesses_sentence_index() -> None:
+    source = "First sentence has 120 mA. Second sentence has 25 °C."
+    translated = "第一句有120 mA。第二句有25 °C。"
+    source_start = source.index("120")
+    validation = TranslationValidationResult(
+        is_valid=False,
+        reason_code="NUMERIC_MISMATCH",
+        summary="translation side has no located extra token",
+        mismatch_locations=[{
+            "side": "source", "line": 1, "token": "120",
+            "char_start": source_start, "char_end": source_start + 3,
+            "paragraph_index": 0,
+        }],
+    )
+
+    scope = wo._build_mismatch_recovery_scope(source, translated, validation)
+
+    assert scope is not None
+    assert scope["translation_granularity"] == "paragraph_fallback"
+    assert scope["translation_target_span"] == [0, len(translated)]
+
+
+def test_visual_recovery_scope_controls_provenance_gate_source_and_cache_reuse() -> None:
+    source = "First sentence. Second sentence."
+    localized_evidence = {
+        "visual_source_transcription": "Recovered first sentence.",
+        "mismatch_recovery_scope": {"source_target_span": [0, len("First sentence.")]},
+    }
+    full_evidence = {
+        "visual_source_transcription": "Full OCR transcript with PDF typography normalized.",
+        "mismatch_recovery_scope": {"source_target_span": [0, len(source)]},
+    }
+
+    assert wo._select_provenance_gate_source(source, localized_evidence) == source
+    assert wo._select_provenance_gate_source(source, full_evidence) == "Full OCR transcript with PDF typography normalized."
+    assert wo._scope_covers_entire_source(full_evidence["mismatch_recovery_scope"], source)
+    assert not wo._scope_covers_entire_source(localized_evidence["mismatch_recovery_scope"], source)
+
+
+def test_single_page_visual_recovery_tries_full_page_after_poor_crop_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / "vision"
+    out_dir.mkdir()
+    crop_png = tmp_path / "crop.png"
+    full_png = tmp_path / "full.png"
+    crop_png.write_bytes(b"crop")
+    full_png.write_bytes(b"full")
+    monkeypatch.setattr(
+        pvf,
+        "locate_and_render_pdf_region",
+        lambda **_kwargs: {
+            "primary_png": str(crop_png),
+            "full_png": str(full_png),
+            "page_number": 3,
+            "filtered_headers": [],
+        },
+    )
+    monkeypatch.setattr(
+        pvf, "select_vision_candidates",
+        lambda **_kwargs: [{"model_id": "mock-vision"}],
+    )
+    calls: list[str] = []
+    answers = [
+        ("The target sentence is incomplete.", "目标句不完整。"),
+        ("The target sentence is complete.", "目标句完整。"),
+    ]
+
+    def _invoke(**kwargs: Any) -> dict[str, Any]:
+        calls.append(str(kwargs["png_path"]))
+        source, translation = answers[len(calls) - 1]
+        return {
+            "assistant_text": (
+                "<<<VISUAL_SOURCE_TRANSCRIPTION>>>\n"
+                + source
+                + "\n<<<VISUAL_TRANSLATION_ZH>>>\n"
+                + translation
+            ),
+            "elapsed_s": 0.2,
+            "returncode": 0,
+            "timeout_hit": False,
+            "errors": [],
+            "stderr_tail": "",
+            "provider": "mock-provider",
+            "session_id": "mock-session",
+            "called_at": "2026-11-29T00:00:00Z",
+            "usage": {},
+        }
+
+    quality = iter([
+        (False, {"ok": False, "reason": "CROP_INCOMPLETE"}),
+        (True, {"ok": True, "reason": "FULL_PAGE_COMPLETE"}),
+    ])
+    monkeypatch.setattr(pvf, "invoke_vision_model", _invoke)
+    monkeypatch.setattr(pvf, "verify_vision_transcription_completeness", lambda *_a, **_kw: next(quality))
+    monkeypatch.setattr(pvf, "record_vision_outcome", lambda **_kwargs: None)
+
+    evidence = pvf.recover_subchunk_via_pdf_vision(
+        pdf_path=pdf_path,
+        sub_id="demo",
+        sub_text="The target sentence is complete.",
+        out_dir=out_dir,
+        models=[],
+        policy={},
+    )
+
+    assert calls == [str(crop_png), str(full_png)]
+    assert evidence is not None
+    assert evidence["used_png"] == str(full_png)
+    assert evidence["visual_translation_zh"] == "目标句完整。"
+
+
+
+
+def test_multipage_visual_recovery_retries_full_page_for_a_poor_page_crop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = _make_fake_pdf(tmp_path)
+    out_dir = tmp_path / "vision"
+    out_dir.mkdir()
+    page_images: dict[str, Path] = {}
+    for name in ("p1_crop", "p1_full", "p2_crop", "p2_full"):
+        page_images[name] = tmp_path / f"{name}.png"
+        page_images[name].write_bytes(name.encode("ascii"))
+    page_regions = [
+        {
+            "page_number": 1,
+            "primary_png": str(page_images["p1_crop"]),
+            "full_png": str(page_images["p1_full"]),
+            "anchors": ["first page opening", "first page closing"],
+        },
+        {
+            "page_number": 2,
+            "primary_png": str(page_images["p2_crop"]),
+            "full_png": str(page_images["p2_full"]),
+            "anchors": ["second page opening", "second page closing"],
+        },
+    ]
+    monkeypatch.setattr(
+        pvf, "locate_and_render_pdf_region",
+        lambda **_kwargs: {"page_regions": page_regions, "filtered_headers": []},
+    )
+    monkeypatch.setattr(
+        pvf, "select_vision_candidates",
+        lambda **_kwargs: [{"model_id": "mock-vision"}],
+    )
+    calls: list[str] = []
+    answers = [
+        ("First page crop excerpt.", "第一页裁剪片段。"),
+        ("First page full text.", "第一页完整内容。"),
+        ("Second page full text.", "第二页完整内容。"),
+    ]
+
+    def _invoke(**kwargs: Any) -> dict[str, Any]:
+        calls.append(str(kwargs["png_path"]))
+        source, translation = answers[len(calls) - 1]
+        return {
+            "assistant_text": (
+                "<<<VISUAL_SOURCE_TRANSCRIPTION>>>\n"
+                + source
+                + "\n<<<VISUAL_TRANSLATION_ZH>>>\n"
+                + translation
+            ),
+            "elapsed_s": 0.2,
+            "returncode": 0,
+            "timeout_hit": False,
+            "errors": [],
+            "stderr_tail": "",
+            "provider": "mock-provider",
+            "session_id": "mock-session",
+            "called_at": "2026-11-29T00:00:00Z",
+            "usage": {},
+        }
+
+    page_quality = iter([
+        (False, "CROP_INCOMPLETE"),
+        (True, "FULL_PAGE_COMPLETE"),
+        (True, "PAGE_COMPLETE"),
+    ])
+    monkeypatch.setattr(pvf, "invoke_vision_model", _invoke)
+    monkeypatch.setattr(
+        pvf, "_check_page_transcription_quality",
+        lambda **_kwargs: next(page_quality),
+    )
+    monkeypatch.setattr(
+        pvf,
+        "verify_vision_transcription_completeness",
+        lambda *_a, **_kw: (True, {"ok": True, "reason": "MULTIPAGE_COMPLETE"}),
+    )
+    monkeypatch.setattr(pvf, "record_vision_outcome", lambda **_kwargs: None)
+
+    evidence = pvf.recover_subchunk_via_pdf_vision(
+        pdf_path=pdf_path,
+        sub_id="multipage-demo",
+        sub_text="A source passage crossing two pages.",
+        out_dir=out_dir,
+        models=[],
+        policy={},
+    )
+
+    assert calls == [
+        str(page_images["p1_crop"]),
+        str(page_images["p1_full"]),
+        str(page_images["p2_crop"]),
+    ]
+    assert evidence is not None
+    assert evidence["used_pngs"] == [
+        str(page_images["p1_full"]),
+        str(page_images["p2_crop"]),
+    ]
+    assert evidence["visual_translation_zh"] == "第一页完整内容。\n\n第二页完整内容。"
+
+
 def test_validator_mismatch_locations_include_absolute_character_offsets() -> None:
     source = "The active area is 120 cm2."
     translated = "活性面积为121 cm2。"

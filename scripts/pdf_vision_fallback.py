@@ -997,11 +997,11 @@ def recover_subchunk_via_pdf_vision(
             last_res: dict[str, Any] = {"elapsed_s": 0.0}
             total_elapsed = 0.0
 
+            page_quality_checks: list[dict[str, Any]] = []
             for use_full_only in ((False, True) if has_distinct_full else (False,)):
                 page_src_parts: list[str] = []
                 page_zh_parts: list[str] = []
                 used_pngs: list[str] = []
-                page_quality_checks: list[dict[str, Any]] = []
                 multipage_ok = True
 
                 for idx_pr, pr in enumerate(page_regions):
@@ -1015,7 +1015,8 @@ def recover_subchunk_via_pdf_vision(
                             pr_pngs.append(Path(pr_primary))
                         if pr_full and Path(pr_full) not in pr_pngs:
                             pr_pngs.append(Path(pr_full))
-                    if not pr_pngs or not all(p.is_file() for p in pr_pngs):
+                    pr_pngs = [p_png for p_png in pr_pngs if p_png.is_file()]
+                    if not pr_pngs:
                         err_cls = "MISSING_PAGE_IMAGE"
                         multipage_ok = False
                         break
@@ -1031,9 +1032,10 @@ def recover_subchunk_via_pdf_vision(
                         context_brief=context_brief,
                         target_text=vision_target_text,
                     )
-                    page_passed = False
+                    page_selected = None
+                    page_fallback = None
                     for p_png in pr_pngs:
-                        last_res = invoke_vision_model(
+                        page_res = invoke_vision_model(
                             model_id=mid,
                             png_path=p_png,
                             project_root=project_root,
@@ -1042,8 +1044,8 @@ def recover_subchunk_via_pdf_vision(
                             prompt=p_prompt,
                             timeout_seconds=timeout_seconds,
                         )
-                        total_elapsed += float(last_res.get("elapsed_s") or 0.0)
-                        p_src, p_zh = _parse_vision_sections(last_res["assistant_text"])
+                        total_elapsed += float(page_res.get("elapsed_s") or 0.0)
+                        p_src, p_zh = _parse_vision_sections(page_res["assistant_text"])
                         if (
                             p_src
                             and p_zh
@@ -1060,25 +1062,43 @@ def recover_subchunk_via_pdf_vision(
                             )
                             page_quality_checks.append({
                                 "page_number": int(pr.get("page_number") or 0),
+                                "image_path": str(p_png),
                                 "ok": bool(ok_page),
                                 "reason": str(rsn_page),
                             })
-                            page_src_parts.append(p_src)
-                            page_zh_parts.append(p_zh)
-                            used_pngs.append(str(p_png))
-                            page_passed = True
-                            # Page completeness is retained as diagnostic only; it does not reject
-                            # the visual model's Chinese translation.
-                            break
+                            page_candidate = {
+                                "source": p_src,
+                                "translation": p_zh,
+                                "image": str(p_png),
+                                "result": page_res,
+                            }
+                            if page_fallback is None:
+                                page_fallback = page_candidate
+                            if ok_page:
+                                page_selected = page_candidate
+                                break
+                            # A weak crop result triggers the full-page alternative. If no
+                            # candidate is diagnostic-pass, retain the first readable response.
+                            continue
+
                         err_cls = _classify_cli_failure(
-                            last_res["returncode"],
-                            last_res["timeout_hit"],
-                            last_res["errors"],
-                            last_res["assistant_text"],
-                            last_res["stderr_tail"],
+                            page_res["returncode"],
+                            page_res["timeout_hit"],
+                            page_res["errors"],
+                            page_res["assistant_text"],
+                            page_res["stderr_tail"],
                         )
                         if err_cls in {"IMAGE_REJECTED", "RATE_LIMIT_429", "SERVICE_503", "NETWORK_ERROR"}:
                             break
+
+                    if page_selected is None:
+                        page_selected = page_fallback
+                    page_passed = page_selected is not None
+                    if page_passed:
+                        page_src_parts.append(page_selected["source"])
+                        page_zh_parts.append(page_selected["translation"])
+                        used_pngs.append(page_selected["image"])
+                        last_res = page_selected["result"]
                     if not page_passed:
                         multipage_ok = False
                         break
@@ -1155,8 +1175,11 @@ def recover_subchunk_via_pdf_vision(
                 if full_png.is_file() and full_png != primary_png:
                     png_candidates.append(full_png)
 
+            selected_visual = None
+            fallback_visual = None
+            image_quality_checks: list[dict[str, Any]] = []
             for png_path in png_candidates:
-                res = invoke_vision_model(
+                image_res = invoke_vision_model(
                     model_id=mid,
                     png_path=png_path,
                     project_root=project_root,
@@ -1165,7 +1188,8 @@ def recover_subchunk_via_pdf_vision(
                     prompt=prompt,
                     timeout_seconds=timeout_seconds,
                 )
-                vis_src, vis_zh = _parse_vision_sections(res["assistant_text"])
+                res = dict(image_res)
+                vis_src, vis_zh = _parse_vision_sections(image_res["assistant_text"])
                 if (
                     vis_src
                     and vis_zh
@@ -1178,54 +1202,90 @@ def recover_subchunk_via_pdf_vision(
                         filtered_headers=filtered_headers,
                         min_len_ratio=0.50,
                     )
-                    # User policy: accept the visual model's Chinese translation without content validation.
-                    val_reason = "SKIPPED_BY_USER_REQUEST"
-                    record_vision_outcome(
-                        model_id=mid,
-                        success=True,
-                        actual_image_support=True,
-                        elapsed_s=res["elapsed_s"],
-                        quality_note="VISION_TRANSLATION_ACCEPTED",
-                        registry_path=registry_path,
-                    )
-                    evidence = {
-                        "schema_version": 2,
-                        "sub_id": sub_id,
-                        "recovery_mode": "PDF_VISION_FALLBACK",
-                        "pdf_path": str(pdf_path),
-                        "pdf_sha256": pdf_sha256,
-                        "original_pymupdf_text": sub_text,
-                        "original_pymupdf_sha256": _sha256_text(sub_text),
-                        "vision_scope_text": scope_text,
-                        "vision_target_text": vision_target_text,
-                        "mismatch_locations": list(mismatch_locations or []),
-                        "visual_source_transcription": vis_src,
-                        "visual_source_sha256": _sha256_text(vis_src),
-                        "visual_translation_zh": vis_zh,
-                        "visual_translation_sha256": _sha256_text(vis_zh),
-                        "completeness_check": comp_report,
-                        "region": region,
-                        "used_png": str(png_path),
-                        "page_numbers": page_numbers,
-                        "provider": res["provider"],
-                        "model_id": mid,
-                        "session_id": res["session_id"],
-                        "called_at": res["called_at"],
-                        "elapsed_s": res["elapsed_s"],
-                        "usage": res["usage"],
-                        "validator_reason": val_reason,
-                        "attempts": attempts + [{"model_id": mid, "status": "ACCEPTED_UNVALIDATED", "elapsed_s": res["elapsed_s"]}],
+                    image_quality_checks.append({
+                        "image_path": str(png_path),
+                        "ok": bool(comp_ok),
+                        "reason": str(comp_report.get("reason") or ""),
+                    })
+                    image_candidate = {
+                        "result": dict(image_res),
+                        "source": vis_src,
+                        "translation": vis_zh,
+                        "completeness": comp_report,
+                        "image": str(png_path),
                     }
-                    ev_path = out_dir / f"{sub_id}.vision_recovery.json"
-                    ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
-                    return evidence
-
-                else:
-                    err_cls = _classify_cli_failure(
-                        res["returncode"], res["timeout_hit"], res["errors"], res["assistant_text"], res["stderr_tail"]
-                    )
-                    if err_cls in {"IMAGE_REJECTED", "RATE_LIMIT_429", "SERVICE_503", "NETWORK_ERROR"}:
+                    if fallback_visual is None:
+                        fallback_visual = image_candidate
+                    if comp_ok:
+                        selected_visual = image_candidate
                         break
+                    # A poor crop diagnostic triggers the full-page alternative before fallback.
+                    continue
+
+                err_cls = _classify_cli_failure(
+                    image_res["returncode"],
+                    image_res["timeout_hit"],
+                    image_res["errors"],
+                    image_res["assistant_text"],
+                    image_res["stderr_tail"],
+                )
+                if err_cls in {"IMAGE_REJECTED", "RATE_LIMIT_429", "SERVICE_503", "NETWORK_ERROR"}:
+                    break
+
+            if selected_visual is None:
+                selected_visual = fallback_visual
+            if selected_visual is not None:
+                res = dict(selected_visual["result"])
+                vis_src = selected_visual["source"]
+                vis_zh = selected_visual["translation"]
+                comp_report = selected_visual["completeness"]
+                png_path = selected_visual["image"]
+                # User policy: accept the visual model's Chinese translation without content validation.
+                val_reason = "SKIPPED_BY_USER_REQUEST"
+                record_vision_outcome(
+                    model_id=mid,
+                    success=True,
+                    actual_image_support=True,
+                    elapsed_s=res["elapsed_s"],
+                    quality_note="VISION_TRANSLATION_ACCEPTED",
+                    registry_path=registry_path,
+                )
+                evidence = {
+                    "schema_version": 2,
+                    "sub_id": sub_id,
+                    "recovery_mode": "PDF_VISION_FALLBACK",
+                    "pdf_path": str(pdf_path),
+                    "pdf_sha256": pdf_sha256,
+                    "original_pymupdf_text": sub_text,
+                    "original_pymupdf_sha256": _sha256_text(sub_text),
+                    "vision_scope_text": scope_text,
+                    "vision_target_text": vision_target_text,
+                    "mismatch_locations": list(mismatch_locations or []),
+                    "visual_source_transcription": vis_src,
+                    "visual_source_sha256": _sha256_text(vis_src),
+                    "visual_translation_zh": vis_zh,
+                    "visual_translation_sha256": _sha256_text(vis_zh),
+                    "completeness_check": comp_report,
+                    "image_quality_checks": image_quality_checks,
+                    "region": region,
+                    "used_png": png_path,
+                    "page_numbers": page_numbers,
+                    "provider": res.get("provider"),
+                    "model_id": mid,
+                    "session_id": res.get("session_id"),
+                    "called_at": res.get("called_at"),
+                    "elapsed_s": res["elapsed_s"],
+                    "usage": res.get("usage"),
+                    "validator_reason": val_reason,
+                    "attempts": attempts + [{
+                        "model_id": mid,
+                        "status": "ACCEPTED_UNVALIDATED",
+                        "elapsed_s": res["elapsed_s"],
+                    }],
+                }
+                ev_path = out_dir / f"{sub_id}.vision_recovery.json"
+                ev_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+                return evidence
 
         record_vision_outcome(
             model_id=mid,

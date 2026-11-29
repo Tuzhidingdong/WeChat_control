@@ -1103,6 +1103,35 @@ def _split_recovery_sentences(text: str) -> list[tuple[int, int]]:
     return spans or ([(0, len(text))] if (text or "").strip() else [])
 
 
+def _scope_covers_entire_source(scope: Any, source_text: str) -> bool:
+    """Return True only when a saved recovery target explicitly spans the complete source block."""
+    if not isinstance(scope, dict):
+        return False
+    span = scope.get("source_target_span")
+    if (
+        not isinstance(span, (list, tuple))
+        or len(span) != 2
+        or not all(isinstance(value, int) for value in span)
+    ):
+        return False
+    source_start = len(source_text) - len(source_text.lstrip())
+    source_end = len(source_text.rstrip())
+    return span[0] <= source_start and span[1] >= source_end
+
+
+def _select_provenance_gate_source(source_text: str, vision_evidence: Any) -> str:
+    """Use visual OCR as gate source only when it covers the complete translated source block."""
+    if not isinstance(vision_evidence, dict):
+        return source_text
+    visual_source = str(vision_evidence.get("visual_source_transcription") or "").strip()
+    if not visual_source:
+        return source_text
+    scope = vision_evidence.get("mismatch_recovery_scope")
+    if scope is None or _scope_covers_entire_source(scope, source_text):
+        return visual_source
+    return source_text
+
+
 def _build_mismatch_recovery_scope(
     source_text: str,
     candidate_translation: str,
@@ -1230,19 +1259,29 @@ def _build_mismatch_recovery_scope(
         idx = _sentence_index(translated_sentences, absolute - trans_para_start)
         if idx is not None:
             translated_sentence_indices.append(idx)
-    if not translated_sentence_indices:
-        translated_sentence_indices = source_sentence_indices
-    if not translated_sentence_indices or max(translated_sentence_indices) >= len(translated_sentences):
-        # If sentence segmentation differs, use the whole paragraph on both sides;
-        # never replace a whole translated paragraph with only one recovered sentence.
+
+    # Character offsets locate mismatches independently on each side; they do not by
+    # themselves prove sentence-to-sentence correspondence. Do not reuse an English
+    # sentence index for Chinese when one side has no located mismatch or segmentation differs.
+    source_mismatch_indices = sorted(set(source_sentence_indices))
+    translated_mismatch_indices = sorted(set(translated_sentence_indices))
+    sentence_alignment_proven = (
+        bool(translation_locations)
+        and len(source_sentence_indices) == len(source_locations)
+        and len(translated_sentence_indices) == len(translation_locations)
+        and len(source_sentences) == len(translated_sentences)
+        and bool(translated_mismatch_indices)
+        and source_mismatch_indices == translated_mismatch_indices
+    )
+    if not sentence_alignment_proven:
         source_target_start, source_target_end = 0, len(source_para)
         translated_target_start, translated_target_end = 0, len(translated_para)
         context_first, context_last = 0, len(source_sentences) - 1
         target_indices_in_context = [0, len(source_sentences) - 1]
         translation_granularity = "paragraph_fallback"
     else:
-        translated_target_start = translated_sentences[min(translated_sentence_indices)][0]
-        translated_target_end = translated_sentences[max(translated_sentence_indices)][1]
+        translated_target_start = translated_sentences[min(translated_mismatch_indices)][0]
+        translated_target_end = translated_sentences[max(translated_mismatch_indices)][1]
         target_indices_in_context = [
             target_first - context_first,
             target_last - context_first,
@@ -1420,7 +1459,7 @@ def _attempt_chunk_pdf_vision_recovery(
         returned_sentence_count = len(_split_recovery_sentences(vis_src))
         target_indices = scope["target_sentence_indices_in_context"]
         target_first, target_last = int(target_indices[0]), int(target_indices[1])
-        if returned_sentence_count > target_last:
+        if scope.get("translation_granularity") == "sentence" and returned_sentence_count > target_last:
             recovered_sentences = _split_recovery_sentences(vis_zh)
             if len(recovered_sentences) > target_last:
                 replacement_text = vis_zh[
@@ -2290,9 +2329,10 @@ def _recover_chunk_fine_grained(
         if used_vision_ev and vis_saved:
             from scripts.pdf_vision_fallback import strip_vision_markers
             vis_zh_saved = strip_vision_markers(str(vis_saved.get("visual_translation_zh") or ""))
-            if vis_saved.get("mismatch_recovery_scope"):
-                # A localized visual translation cannot reconstruct the untouched sentences
-                # when the full patched output file is missing; rerun instead of saving a fragment.
+            saved_scope = vis_saved.get("mismatch_recovery_scope")
+            if saved_scope is not None and not _scope_covers_entire_source(saved_scope, sub_text):
+                # A localized visual translation cannot reconstruct untouched text when the full
+                # patched output file is missing; a whole-subchunk span is safe to reuse.
                 used_vision_ev = False
                 vis_saved = None
             elif vis_zh_saved:
@@ -5410,8 +5450,7 @@ def _translate_text_asset(
             ):
                 try:
                     _ev_data = json.loads(Path(success_record["vision_evidence_path"]).read_text(encoding="utf-8"))
-                    if _ev_data.get("visual_source_transcription"):
-                        eff_source_for_gate = str(_ev_data["visual_source_transcription"])
+                    eff_source_for_gate = _select_provenance_gate_source(source_chunk, _ev_data)
                 except Exception:
                     pass
             _run_chunk_provenance_gate(chunk_id, eff_source_for_gate, output_path, success_record)
@@ -5459,7 +5498,11 @@ def _translate_text_asset(
                 "semantic_context_sha256": sem_context_sha,
                 "pre_context_snapshot": str(snap_path) if snap_path else None,
                 "last_verified_message_id": _verified_msg_id,
-                "validation_status": "PASS",
+                "validation_status": (
+                    "SKIPPED_BY_USER_REQUEST"
+                    if success_record.get("vision_translation_unvalidated")
+                    else "PASS"
+                ),
             })
             if prefix_ctx is not None:
                 advance_prefix_context_in_memory(
