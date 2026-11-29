@@ -2227,7 +2227,12 @@ def _recover_chunk_fine_grained(
                     and vis_src_cand
                     and vis_cand.get("visual_source_sha256") == _sha256_bytes(vis_src_cand.encode("utf-8"))
                 ):
-                    effective_sub_src = vis_src_cand
+                    scope_info = vis_cand.get("mismatch_recovery_scope") or {}
+                    effective_sub_src = (
+                        sub_text
+                        if scope_info and scope_info.get("source_target_span") != [0, len(sub_text)]
+                        else vis_src_cand
+                    )
                     used_vision_ev = True
                     vis_saved = vis_cand
             except Exception:
@@ -2251,7 +2256,7 @@ def _recover_chunk_fine_grained(
                 or ">>>" in cached_zh
             )
             if cached_zh and (used_vision_ev or not force_pdf_vision) and (used_vision_ev or not has_unreadable) and (used_vision_ev or _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh))):
-                print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 已验证通过，直接复用。")
+                print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 证据与输出 SHA 已核对，直接复用。")
                 sub_records.append(old_sub)
                 sub_outputs.append(cached_zh)
                 effective_sources.append(effective_sub_src)
@@ -2275,7 +2280,12 @@ def _recover_chunk_fine_grained(
         if used_vision_ev and vis_saved:
             from scripts.pdf_vision_fallback import strip_vision_markers
             vis_zh_saved = strip_vision_markers(str(vis_saved.get("visual_translation_zh") or ""))
-            if vis_zh_saved:
+            if vis_saved.get("vision_scope_text"):
+                # A localized visual translation cannot reconstruct the untouched sentences
+                # when the full patched output file is missing; rerun instead of saving a fragment.
+                used_vision_ev = False
+                vis_saved = None
+            elif vis_zh_saved:
                 _atomic_write_text(sub_out_path, vis_zh_saved + "\n")
                 _saved_pages = list(vis_saved.get("page_numbers") or [])
                 if not _saved_pages and isinstance(vis_saved.get("region"), dict) and vis_saved["region"].get("page_number"):
