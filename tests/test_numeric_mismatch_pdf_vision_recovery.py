@@ -848,6 +848,30 @@ def test_12_parent_numeric_failure_cannot_fall_back_to_text_only_subchunks(
     output_path = tmp_path / "translation" / "sections" / "body_0001.zh.md"
     output_path.parent.mkdir(parents=True)
     diagnostics_root = output_path.parent.parent / "diagnostics"
+    chunk_id = "body_0001_parent_numeric"
+    sub_chunks = wo._split_chunk_semantically(long_chunk, max_chars=1800)
+    assert len(sub_chunks) > 1
+    first_sub = sub_chunks[0]
+    first_sub_sha = _sha256(first_sub)
+    first_sub_id = f"{chunk_id}__sub_01_{first_sub_sha[:8]}"
+    first_sub_path = diagnostics_root / chunk_id / "subchunks" / f"{first_sub_id}.zh.md"
+    first_sub_path.parent.mkdir(parents=True, exist_ok=True)
+    first_sub_path.write_text("cached text-only translation", encoding="utf-8")
+    cached_record = {
+        "sub_id": first_sub_id,
+        "state": "complete",
+        "input_sha256": first_sub_sha,
+        "output_path": str(first_sub_path),
+        "output_sha256": hashlib.sha256(first_sub_path.read_bytes()).hexdigest(),
+    }
+    (diagnostics_root / chunk_id / "subchunks_progress.json").write_text(
+        json.dumps({"subchunks": [cached_record]}), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        wo,
+        "validate_translation_chunk",
+        lambda *_a, **_kw: TranslationValidationResult(is_valid=True, reason_code="PASS", summary="cached pass"),
+    )
     vision_calls: list[dict[str, Any]] = []
     pending: list[dict[str, Any]] = []
     parent_failure = TranslationValidationResult(
@@ -880,7 +904,7 @@ def test_12_parent_numeric_failure_cannot_fall_back_to_text_only_subchunks(
     recovered = wo._recover_chunk_fine_grained(
         project_root=tmp_path,
         asset_name="body",
-        chunk_id="body_0001_parent_numeric",
+        chunk_id=chunk_id,
         source_chunk=long_chunk,
         input_sha=_sha256(long_chunk),
         output_path=output_path,
