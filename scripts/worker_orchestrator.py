@@ -1891,6 +1891,8 @@ def _recover_chunk_fine_grained(
     translation_dir: Path | None = None,
     canonical_doi: str | None = None,
     source_recovery_required_out: list[dict] | None = None,
+    force_pdf_vision: bool = False,
+    force_vision_validation: Any = None,
 ) -> dict | None:
     """Recover a failed chunk by splitting into semantic sub-chunks, reusing completed ones, and validating the reassembly."""
     sub_chunks = _split_chunk_semantically(source_chunk, max_chars=1800)
@@ -2032,7 +2034,7 @@ def _recover_chunk_fine_grained(
                 or "截断边界" in cached_zh
                 or ">>>" in cached_zh
             )
-            if cached_zh and (used_vision_ev or not has_unreadable) and _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh)):
+            if cached_zh and (used_vision_ev or not force_pdf_vision) and (used_vision_ev or not has_unreadable) and _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh)):
                 print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 已验证通过，直接复用。")
                 sub_records.append(old_sub)
                 sub_outputs.append(cached_zh)
@@ -2079,15 +2081,26 @@ def _recover_chunk_fine_grained(
                 sub_zh_text = vis_zh_saved
                 any_vision_recovered = True
                 print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 复用已验证视觉恢复证据。")
-        if sub_success is None and is_corrupt_src and pdf_path.is_file():
-            vis_rec, vis_zh, vis_src = _try_vision_recovery(sub_id, sub_text, sub_sha, sub_out_path)
+        if sub_success is None and (force_pdf_vision or (is_corrupt_src and pdf_path.is_file())):
+            if force_pdf_vision:
+                # A parent numeric mismatch already requires visual source recovery; text-only subchunk success is not an acceptable fallback.
+                sub_numeric_failure = force_vision_validation
+                sub_vision_attempted = True
+            vis_rec, vis_zh, vis_src = _try_vision_recovery(
+                sub_id,
+                sub_text,
+                sub_sha,
+                sub_out_path,
+                original_validation=force_vision_validation if force_pdf_vision else None,
+                failure_out=sub_vision_failure,
+            )
             if vis_rec and vis_zh and vis_src:
                 sub_success = vis_rec
                 sub_zh_text = vis_zh
                 effective_sub_src = vis_src
                 any_vision_recovered = True
 
-        for cand_idx, cand in ([] if sub_success is not None else enumerate(ordered_candidates, start=1)):
+        for cand_idx, cand in ([] if sub_success is not None or force_pdf_vision else enumerate(ordered_candidates, start=1)):
             model_id = cand["model_id"]
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
             if blocked and rem_s > 65.0 and any(
@@ -4988,6 +5001,8 @@ def _translate_text_asset(
                 context_translation_enabled=context_translation_enabled,
                 translation_dir=translation_dir,
                 source_recovery_required_out=subchunk_srr_list,
+                force_pdf_vision=chunk_numeric_failure is not None,
+                force_vision_validation=chunk_numeric_failure,
             )
 
         if success_record is None:
