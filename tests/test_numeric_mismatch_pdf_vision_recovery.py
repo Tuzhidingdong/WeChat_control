@@ -94,7 +94,7 @@ def _install_vision_success_mock(
             "visual_source_sha256": _sha256(visual_source),
             "visual_translation_zh": visual_zh,
             "visual_translation_sha256": _sha256(visual_zh),
-            "completeness_check": {"ok": True, "reason": "OK", "len_ratio": 1.0},
+            "completeness_check": {"ok": False, "reason": "PAGE_END_NOT_COVERED", "len_ratio": 0.12},
             "region": {"page_number": 3, "filtered_headers": []},
             "page_numbers": [3],
             "used_png": str(out_dir / f"{sub_id}_p03.png"),
@@ -461,7 +461,7 @@ def test_4_visual_source_used_for_validation_and_provenance_gate(
 def test_5_incomplete_or_failing_vision_never_passes_and_persists_source_recovery_required(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Scenario 5: Incomplete vision transcription or post-recovery validation failure raises SourceRecoveryRequiredError."""
+    """A genuine post-recovery translation validation failure still raises SourceRecoveryRequiredError."""
     src = "Current density reached 120 mA cm−2.20."
     pdf_path = _make_fake_pdf(tmp_path)
     out_dir = tmp_path / "translation" / "sections"
@@ -784,7 +784,7 @@ def test_10_chunk_vision_resume_rejects_evidence_from_a_different_pdf(
     }
     evidence_path.write_text(json.dumps(evidence, ensure_ascii=False), encoding="utf-8")
     evidence_sha = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
-    monkeypatch.setattr(pvf, "verify_vision_transcription_completeness", lambda *_a, **_kw: (True, {}))
+    monkeypatch.setattr(pvf, "verify_vision_transcription_completeness", lambda *_a, **_kw: pytest.fail("PyMuPDF coverage must not gate cached vision evidence"))
 
     record = {
         "input_sha256": _sha256(original_source),
