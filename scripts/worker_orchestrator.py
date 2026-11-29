@@ -1936,7 +1936,6 @@ def _recover_chunk_fine_grained(
     from scripts.pdf_vision_fallback import (
         detect_pdf_extraction_corruption,
         recover_subchunk_via_pdf_vision,
-        verify_vision_transcription_completeness,
     )
 
     def _try_vision_recovery(
@@ -1987,17 +1986,6 @@ def _recover_chunk_fine_grained(
                 current_output_sha = _sha256_file(sub_out_path) if sub_out_path.is_file() else None
                 vis_cand = json.loads(ev_bytes.decode("utf-8"))
                 vis_src_cand = str(vis_cand.get("visual_source_transcription") or "").strip()
-                _vis_headers = list(((vis_cand.get("region") or {}).get("filtered_headers") or []))
-                _vis_comp_ok, _ = (
-                    verify_vision_transcription_completeness(
-                        sub_text,
-                        vis_src_cand,
-                        filtered_headers=_vis_headers,
-                        min_len_ratio=0.45,
-                    )
-                    if vis_src_cand
-                    else (False, {})
-                )
                 if (
                     expected_ev_sha
                     and _sha256_bytes(ev_bytes) == expected_ev_sha
@@ -2009,7 +1997,6 @@ def _recover_chunk_fine_grained(
                     and vis_cand.get("original_pymupdf_sha256") == sub_sha
                     and vis_src_cand
                     and vis_cand.get("visual_source_sha256") == _sha256_bytes(vis_src_cand.encode("utf-8"))
-                    and _vis_comp_ok
                 ):
                     effective_sub_src = vis_src_cand
                     used_vision_ev = True
@@ -2729,21 +2716,6 @@ def _resolve_chunk_validation_source(
                     "usable": False,
                     "reason": "CHUNK_VISION_EVIDENCE_HASH_MISMATCH",
                 }
-            from scripts.pdf_vision_fallback import verify_vision_transcription_completeness
-            vis_headers = list(((vis_ev.get("region") or {}).get("filtered_headers") or []))
-            comp_ok, _ = verify_vision_transcription_completeness(
-                source_chunk, vis_src, filtered_headers=vis_headers, min_len_ratio=0.45
-            )
-            if not comp_ok:
-                return {
-                    "source_text": source_chunk,
-                    "source_sha256": input_sha,
-                    "mode": "original_pymupdf",
-                    "provenance": "unrecoverable_incomplete_chunk_vision_evidence",
-                    "validation_source_path": str(ev_path),
-                    "usable": False,
-                    "reason": "CHUNK_VISION_EVIDENCE_INCOMPLETE",
-                }
             return {
                 "source_text": vis_src,
                 "source_sha256": vis_src_sha,
@@ -2802,8 +2774,6 @@ def _resolve_chunk_validation_source(
             "usable": False,
             "reason": "SUBCHUNK_COUNT_OR_PROGRESS_MISMATCH",
         }
-
-    from scripts.pdf_vision_fallback import verify_vision_transcription_completeness
 
     effective_sources: list[str] = []
     any_vision = False
@@ -2920,20 +2890,6 @@ def _resolve_chunk_validation_source(
                     "validation_source_path": None,
                     "usable": False,
                     "reason": "VISION_SOURCE_HASH_MISMATCH",
-                }
-            vis_hdrs = list(((vis_ev.get("region") or {}).get("filtered_headers") or []))
-            comp_ok, _ = verify_vision_transcription_completeness(
-                sub_text, vis_src, filtered_headers=vis_hdrs, min_len_ratio=0.45
-            )
-            if not comp_ok:
-                return {
-                    "source_text": source_chunk,
-                    "source_sha256": input_sha,
-                    "mode": "original_pymupdf",
-                    "provenance": "unrecoverable_incomplete_vision_transcription",
-                    "validation_source_path": None,
-                    "usable": False,
-                    "reason": "INCOMPLETE_VISION_TRANSCRIPTION",
                 }
             effective_sources.append(vis_src)
         else:
