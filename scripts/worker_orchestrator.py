@@ -2973,8 +2973,8 @@ def _resolve_chunk_validation_source(
                     "reason": "CHUNK_VISION_EVIDENCE_HASH_MISMATCH",
                 }
             return {
-                "source_text": vis_src,
-                "source_sha256": vis_src_sha,
+                "source_text": source_chunk if vis_ev.get("vision_scope_text") else vis_src,
+                "source_sha256": input_sha if vis_ev.get("vision_scope_text") else vis_src_sha,
                 "mode": "chunk_vision_recovery",
                 "provenance": "chunk_vision_evidence_verified",
                 "validation_source_path": str(ev_path),
@@ -3147,7 +3147,7 @@ def _resolve_chunk_validation_source(
                     "usable": False,
                     "reason": "VISION_SOURCE_HASH_MISMATCH",
                 }
-            effective_sources.append(vis_src)
+            effective_sources.append(sub_text if vis_ev.get("vision_scope_text") else vis_src)
         else:
             effective_sources.append(sub_text)
 
