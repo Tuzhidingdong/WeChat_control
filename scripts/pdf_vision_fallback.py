@@ -1081,13 +1081,13 @@ def recover_subchunk_via_pdf_vision(
                     )
                     from scripts.provenance_gate import is_provenance_gate_enabled
 
-                        val = (
-                            validate_translation_chunk(vis_src, vis_zh, provenance_mode=True)
-                            if is_provenance_gate_enabled()
-                            else validate_translation_chunk(vis_src, vis_zh)
-                        )
-                        if val.is_valid:
-                            res = dict(last_res)
+                    val = (
+                        validate_translation_chunk(vis_src, vis_zh, provenance_mode=True)
+                        if is_provenance_gate_enabled()
+                        else validate_translation_chunk(vis_src, vis_zh)
+                    )
+                    if val.is_valid:
+                        res = dict(last_res)
                             res["elapsed_s"] = round(total_elapsed, 2)
                             record_vision_outcome(
                                 model_id=mid,
