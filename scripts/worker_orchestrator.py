@@ -4565,7 +4565,8 @@ def _translate_text_asset(
         subchunk_srr_list: list[dict[str, Any]] = []
 
         def _try_chunk_numeric_vision_recovery(
-            trigger_val: Any, *, phase_label: str, ctx_brief: str = ""
+            trigger_val: Any, *, phase_label: str, ctx_brief: str = "",
+            candidate_translation: str | None = None,
         ) -> bool:
             nonlocal chunk_vision_attempted, chunk_numeric_failure, success_record
             if not _is_numeric_validation_failure(trigger_val):
@@ -4589,6 +4590,7 @@ def _translate_text_asset(
                 context_brief=ctx_brief,
                 original_validation=trigger_val,
                 failure_out=chunk_vision_failure,
+                candidate_translation=candidate_translation or best_candidate_draft,
             )
             if vis_rec and vis_src:
                 val_src_path = diagnostics_root / chunk_id / "validation_source.md"
@@ -4666,7 +4668,7 @@ def _translate_text_asset(
                         recheck = validate_translation_chunk(source_chunk, saved_for_check)
                         if _is_numeric_validation_failure(recheck):
                             chunk_numeric_failure = recheck
-                            if _try_chunk_numeric_vision_recovery(recheck, phase_label="resumed_candidate"):
+                            if _try_chunk_numeric_vision_recovery(recheck, phase_label="resumed_candidate", candidate_translation=saved_for_check):
                                 break
                             # Do not try another text model against the same suspect extracted source.
                             break
@@ -4827,7 +4829,7 @@ def _translate_text_asset(
                         candidate_text = outcome["candidate_text"]
                         numeric_failure_requires_vision = _is_numeric_validation_failure(validation)
                         if numeric_failure_requires_vision:
-                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial"):
+                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial", candidate_translation=candidate_text):
                                 break
                         if outcome.get("remote_state") == "completed" and candidate_text and not numeric_failure_requires_vision:
                             repaired_text, det_repairs = _attempt_deterministic_local_repair(
@@ -4859,7 +4861,7 @@ def _translate_text_asset(
                                     break
                         if not numeric_failure_requires_vision and _is_numeric_validation_failure(validation):
                             numeric_failure_requires_vision = True
-                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial_deterministic_recheck"):
+                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial_deterministic_recheck", candidate_translation=candidate_text):
                                 break
                         quality_status = getattr(
                             validation,
@@ -5048,7 +5050,7 @@ def _translate_text_asset(
                         break
 
                     r_val = repair_outcome["validation"]
-                    if _try_chunk_numeric_vision_recovery(r_val, phase_label="repair", ctx_brief=_r_ctx_brief):
+                    if _try_chunk_numeric_vision_recovery(r_val, phase_label="repair", ctx_brief=_r_ctx_brief, candidate_translation=repair_outcome.get("candidate_text") or best_candidate_draft):
                         break
                     if _is_numeric_validation_failure(r_val):
                         # Vision failed for this source; do not accept another textual repair against it.
