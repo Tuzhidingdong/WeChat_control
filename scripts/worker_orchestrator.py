@@ -2227,7 +2227,12 @@ def _recover_chunk_fine_grained(
                     and vis_src_cand
                     and vis_cand.get("visual_source_sha256") == _sha256_bytes(vis_src_cand.encode("utf-8"))
                 ):
-                    effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src_cand
+                    effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )_cand
                     used_vision_ev = True
                     vis_saved = vis_cand
             except Exception:
@@ -2313,7 +2318,12 @@ def _recover_chunk_fine_grained(
             if vis_rec and vis_zh and vis_src:
                 sub_success = vis_rec
                 sub_zh_text = vis_zh
-                effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
+                effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                 any_vision_recovered = True
 
         for cand_idx, cand in ([] if sub_success is not None or force_pdf_vision else enumerate(ordered_candidates, start=1)):
@@ -2380,7 +2390,12 @@ def _recover_chunk_fine_grained(
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
-                    effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
+                    effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                     any_vision_recovered = True
                 # Once numerical validation fails, this subchunk cannot fall back to text-only repair.
                 break
@@ -2429,7 +2444,12 @@ def _recover_chunk_fine_grained(
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
                         sub_zh_text = vis_zh
-                        effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
+                        effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                         any_vision_recovered = True
                     break
                 if best_sub_zh is None:
@@ -2503,7 +2523,12 @@ def _recover_chunk_fine_grained(
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
                         sub_zh_text = vis_zh
-                        effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
+                        effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                         any_vision_recovered = True
                     break
                 if rep_outcome.get("valid") and sub_out_path.is_file():
@@ -2539,7 +2564,12 @@ def _recover_chunk_fine_grained(
                         if vis_rec and vis_zh and vis_src:
                             sub_success = vis_rec
                             sub_zh_text = vis_zh
-                            effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
+                            effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                             any_vision_recovered = True
                         break
                     if det_rep and _is_validation_valid(det_recheck):
@@ -2575,7 +2605,12 @@ def _recover_chunk_fine_grained(
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
-                    effective_sub_src = sub_text if vis_rec.get("mismatch_recovery_scope") else vis_src
+                    effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                     any_vision_recovered = True
 
         if sub_success is None or not sub_zh_text:
@@ -2644,7 +2679,12 @@ def _recover_chunk_fine_grained(
         )
         if vis_rec and vis_zh and vis_src:
             source_path = chunk_diag_dir / "validation_source.md"
-            validation_source_text = source_chunk if vis_rec.get("mismatch_recovery_scope") else vis_src
+            scope_info = vis_rec.get("mismatch_recovery_scope") or {}
+            validation_source_text = (
+                source_chunk
+                if scope_info and scope_info.get("source_target_span") != [0, len(source_chunk)]
+                else vis_src
+            )
             _atomic_write_text(source_path, validation_source_text.strip() + "\n")
             vis_rec.update({
                 "chunk_id": chunk_id,
@@ -2973,8 +3013,18 @@ def _resolve_chunk_validation_source(
                     "reason": "CHUNK_VISION_EVIDENCE_HASH_MISMATCH",
                 }
             return {
-                "source_text": source_chunk if vis_ev.get("vision_scope_text") else vis_src,
-                "source_sha256": input_sha if vis_ev.get("vision_scope_text") else vis_src_sha,
+                "source_text": (
+                    source_chunk
+                    if vis_ev.get("mismatch_recovery_scope")
+                    and vis_ev["mismatch_recovery_scope"].get("source_target_span") != [0, len(source_chunk)]
+                    else vis_src
+                ),
+                "source_sha256": (
+                    input_sha
+                    if vis_ev.get("mismatch_recovery_scope")
+                    and vis_ev["mismatch_recovery_scope"].get("source_target_span") != [0, len(source_chunk)]
+                    else vis_src_sha
+                ),
                 "mode": "chunk_vision_recovery",
                 "provenance": "chunk_vision_evidence_verified",
                 "validation_source_path": str(ev_path),
@@ -3147,7 +3197,12 @@ def _resolve_chunk_validation_source(
                     "usable": False,
                     "reason": "VISION_SOURCE_HASH_MISMATCH",
                 }
-            effective_sources.append(sub_text if vis_ev.get("vision_scope_text") else vis_src)
+            scope_info = vis_ev.get("mismatch_recovery_scope") or saved_sub.get("mismatch_recovery_scope") or {}
+            effective_sources.append(
+                sub_text
+                if scope_info and scope_info.get("source_target_span") != [0, len(sub_text)]
+                else vis_src
+            )
         else:
             effective_sources.append(sub_text)
 
