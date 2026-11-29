@@ -1062,6 +1062,206 @@ def _serialize_validation_failure(val: Any) -> dict[str, Any] | None:
     }
 
 
+def _split_recovery_paragraphs(text: str) -> list[tuple[int, int]]:
+    """Return absolute spans for non-empty paragraphs, preserving offsets into the original text."""
+    spans: list[tuple[int, int]] = []
+    for match in re.finditer(r"\S.*?(?=\n[ \t]*\n|\Z)", text or "", re.DOTALL):
+        start, end = match.span()
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if end > start:
+            spans.append((start, end))
+    return spans
+
+
+def _split_recovery_sentences(text: str) -> list[tuple[int, int]]:
+    """Split a paragraph at sentence punctuation without splitting decimal/scientific tokens."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    boundary_re = re.compile(r"""[.!?。！？][\"'”’)\]]*(?=\s+|[\u4e00-\u9fff]|$)""")
+    for match in boundary_re.finditer(text or ""):
+        prefix = text[max(start, match.start() - 16):match.start()]
+        if re.search(r"\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Dr|Mr|Ms|vs|al)\.?$", prefix, re.IGNORECASE):
+            continue
+        end = match.end()
+        left = start
+        while left < end and text[left].isspace():
+            left += 1
+        if end > left:
+            spans.append((left, end))
+        start = end
+        while start < len(text) and text[start].isspace():
+            start += 1
+    tail_start = start
+    while tail_start < len(text) and text[tail_start].isspace():
+        tail_start += 1
+    tail_end = len(text)
+    while tail_end > tail_start and text[tail_end - 1].isspace():
+        tail_end -= 1
+    if tail_end > tail_start:
+        spans.append((tail_start, tail_end))
+    return spans or ([(0, len(text))] if (text or "").strip() else [])
+
+
+def _build_mismatch_recovery_scope(
+    source_text: str,
+    candidate_translation: str,
+    validation: Any,
+) -> dict[str, Any] | None:
+    """Build a sentence-local PDF vision scope and an exact Chinese replacement span."""
+    if not source_text or not candidate_translation or validation is None:
+        return None
+    locations = list(getattr(validation, "mismatch_locations", None) or [])
+    source_locations = [
+        item for item in locations
+        if isinstance(item, dict) and item.get("side") == "source"
+        and isinstance(item.get("char_start"), int)
+    ]
+    translation_locations = [
+        item for item in locations
+        if isinstance(item, dict) and item.get("side") == "translation"
+        and isinstance(item.get("char_start"), int)
+    ]
+    if not source_locations:
+        return None
+
+    source_paragraphs = _split_recovery_paragraphs(source_text)
+    translated_paragraphs = _split_recovery_paragraphs(candidate_translation)
+    if len(source_paragraphs) != len(translated_paragraphs):
+        return None
+
+    source_para_indices = {int(item.get("paragraph_index", -1)) for item in source_locations}
+    if len(source_para_indices) != 1:
+        return None
+    paragraph_index = next(iter(source_para_indices))
+    if paragraph_index < 0 or paragraph_index >= len(source_paragraphs):
+        return None
+
+    source_para_start, source_para_end = source_paragraphs[paragraph_index]
+    trans_para_start, trans_para_end = translated_paragraphs[paragraph_index]
+    source_para = source_text[source_para_start:source_para_end]
+    translated_para = candidate_translation[trans_para_start:trans_para_end]
+    source_sentences = _split_recovery_sentences(source_para)
+    translated_sentences = _split_recovery_sentences(translated_para)
+    if not source_sentences or not translated_sentences:
+        return None
+
+    def _sentence_index(spans: list[tuple[int, int]], offset: int) -> int | None:
+        for index, (start, end) in enumerate(spans):
+            if start <= offset < end or (offset == end and index == len(spans) - 1):
+                return index
+        return None
+
+    source_sentence_indices: list[int] = []
+    relative_mismatch_offsets: list[int] = []
+    for item in source_locations:
+        absolute = int(item["char_start"])
+        if not (source_para_start <= absolute < source_para_end):
+            continue
+        relative = absolute - source_para_start
+        idx = _sentence_index(source_sentences, relative)
+        if idx is not None:
+            source_sentence_indices.append(idx)
+            relative_mismatch_offsets.append(relative)
+    if not source_sentence_indices:
+        return None
+
+    # Initial search window: two non-empty source lines on either side of each mismatch.
+    nonempty_lines: list[tuple[int, int]] = []
+    cursor = 0
+    for raw_line in source_para.splitlines(keepends=True):
+        line_end = cursor + len(raw_line)
+        if raw_line.strip():
+            nonempty_lines.append((cursor, line_end))
+        cursor = line_end
+    mismatch_line_indices = [
+        idx for idx, (start, end) in enumerate(nonempty_lines)
+        if any(start <= offset < end for offset in relative_mismatch_offsets)
+    ]
+    if not mismatch_line_indices:
+        return None
+    first_line = max(0, min(mismatch_line_indices) - 2)
+    last_line = min(len(nonempty_lines) - 1, max(mismatch_line_indices) + 2)
+    window_start = nonempty_lines[first_line][0]
+    window_end = nonempty_lines[last_line][1]
+
+    # Expand the five-line window to complete sentences, then add one complete sentence
+    # before and after as visual context. Paragraph boundaries are never crossed.
+    window_sentence_indices = [
+        idx for idx, (start, end) in enumerate(source_sentences)
+        if end > window_start and start < window_end
+    ]
+    if not window_sentence_indices:
+        window_sentence_indices = source_sentence_indices
+    context_first = max(0, min(window_sentence_indices) - 1)
+    context_last = min(len(source_sentences) - 1, max(window_sentence_indices) + 1)
+
+    target_first = min(source_sentence_indices)
+    target_last = max(source_sentence_indices)
+    source_target_start = source_sentences[target_first][0]
+    source_target_end = source_sentences[target_last][1]
+
+    # If an error is inside a delimited formula, keep the complete formula as one unit.
+    formula_re = re.compile(
+        r"\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|(?<!\\)\$(?!\$)[^$\n]*\$(?!\$)|"
+        r"\\begin\{(?:equation|align|gather)\*?\}.*?\\end\{(?:equation|align|gather)\*?\}",
+        re.DOTALL,
+    )
+    for formula in formula_re.finditer(source_para):
+        if any(formula.start() <= offset < formula.end() for offset in relative_mismatch_offsets):
+            source_target_start = min(source_target_start, formula.start())
+            source_target_end = max(source_target_end, formula.end())
+            context_first = min(context_first, _sentence_index(source_sentences, formula.start()) or 0)
+            formula_sentence = _sentence_index(source_sentences, max(formula.start(), formula.end() - 1))
+            if formula_sentence is not None:
+                context_last = max(context_last, formula_sentence)
+
+    # Prefer the translated-side mismatch position when available; otherwise align by sentence order.
+    translated_sentence_indices: list[int] = []
+    for item in translation_locations:
+        item_para = int(item.get("paragraph_index", -1))
+        absolute = int(item["char_start"])
+        if item_para != paragraph_index or not (trans_para_start <= absolute < trans_para_end):
+            continue
+        idx = _sentence_index(translated_sentences, absolute - trans_para_start)
+        if idx is not None:
+            translated_sentence_indices.append(idx)
+    if not translated_sentence_indices:
+        translated_sentence_indices = source_sentence_indices
+    if not translated_sentence_indices or max(translated_sentence_indices) >= len(translated_sentences):
+        # If sentence segmentation differs, replace the containing paragraph rather than
+        # guessing a sentence-to-sentence mapping.
+        translated_target_start, translated_target_end = 0, len(translated_para)
+        translation_granularity = "paragraph_fallback"
+    else:
+        translated_target_start = translated_sentences[min(translated_sentence_indices)][0]
+        translated_target_end = translated_sentences[max(translated_sentence_indices)][1]
+        translation_granularity = "sentence"
+
+    return {
+        "paragraph_index": paragraph_index,
+        "source_context_text": source_para[
+            source_sentences[context_first][0]:source_sentences[context_last][1]
+        ],
+        "source_target_text": source_para[source_target_start:source_target_end],
+        "source_target_span": [
+            source_para_start + source_target_start,
+            source_para_start + source_target_end,
+        ],
+        "translation_target_text": translated_para[
+            translated_target_start:translated_target_end
+        ],
+        "translation_target_span": [
+            trans_para_start + translated_target_start,
+            trans_para_start + translated_target_end,
+        ],
+        "initial_nonempty_line_window": [first_line + 1, last_line + 1],
+        "source_sentence_indices": source_sentence_indices,
+        "translation_granularity": translation_granularity,
+        "mismatch_locations": locations,
+    }
+
+
 def _attempt_chunk_pdf_vision_recovery(
     *,
     project_root: Path,
