@@ -2453,6 +2453,8 @@ def _recover_chunk_fine_grained(
         rep_full, det_full = _attempt_deterministic_local_repair(validation_source, full_zh, full_val, full_manifest)
         if det_full:
             recheck_full = validate_translation_chunk(validation_source, rep_full)
+            if _is_numeric_validation_failure(recheck_full):
+                return _try_parent_numeric_vision_recovery(recheck_full)
             if _is_validation_valid(recheck_full):
                 full_zh = rep_full.strip() + "\n"
                 full_val = recheck_full
