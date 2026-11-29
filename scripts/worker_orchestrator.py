@@ -1229,13 +1229,20 @@ def _build_mismatch_recovery_scope(
     if not translated_sentence_indices:
         translated_sentence_indices = source_sentence_indices
     if not translated_sentence_indices or max(translated_sentence_indices) >= len(translated_sentences):
-        # If sentence segmentation differs, replace the containing paragraph rather than
-        # guessing a sentence-to-sentence mapping.
+        # If sentence segmentation differs, use the whole paragraph on both sides;
+        # never replace a whole translated paragraph with only one recovered sentence.
+        source_target_start, source_target_end = 0, len(source_para)
         translated_target_start, translated_target_end = 0, len(translated_para)
+        context_first, context_last = 0, len(source_sentences) - 1
+        target_indices_in_context = [0, len(source_sentences) - 1]
         translation_granularity = "paragraph_fallback"
     else:
         translated_target_start = translated_sentences[min(translated_sentence_indices)][0]
         translated_target_end = translated_sentences[max(translated_sentence_indices)][1]
+        target_indices_in_context = [
+            target_first - context_first,
+            target_last - context_first,
+        ]
         translation_granularity = "sentence"
 
     return {
@@ -1257,10 +1264,7 @@ def _build_mismatch_recovery_scope(
         ],
         "initial_nonempty_line_window": [first_line + 1, last_line + 1],
         "source_sentence_indices": source_sentence_indices,
-        "target_sentence_indices_in_context": [
-            target_first - context_first,
-            target_last - context_first,
-        ],
+        "target_sentence_indices_in_context": target_indices_in_context,
         "translation_granularity": translation_granularity,
         "mismatch_locations": locations,
     }
