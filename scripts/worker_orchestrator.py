@@ -2280,7 +2280,7 @@ def _recover_chunk_fine_grained(
         if used_vision_ev and vis_saved:
             from scripts.pdf_vision_fallback import strip_vision_markers
             vis_zh_saved = strip_vision_markers(str(vis_saved.get("visual_translation_zh") or ""))
-            if vis_saved.get("vision_scope_text"):
+            if vis_saved.get("mismatch_recovery_scope"):
                 # A localized visual translation cannot reconstruct the untouched sentences
                 # when the full patched output file is missing; rerun instead of saving a fragment.
                 used_vision_ev = False
