@@ -16,6 +16,54 @@ ROOT = Path(__file__).resolve().parents[1]
 AUTONOMOUS = ROOT / "scripts" / "run_autonomous.py"
 LOG_ROOT = ROOT / "logs" / "launcher"
 PREFLIGHT_LAST = ROOT / "data" / "autonomous_runs" / "preflight_last.json"
+VALID_ACCOUNTS = ("guoke_lowcarbon", "research_subscription")
+
+
+def _normalize_account_scope(account: str | None) -> str:
+    raw = str(account or "all").strip()
+    if not raw or raw.lower() == "all":
+        return "all"
+    if raw not in VALID_ACCOUNTS:
+        raise ValueError(f"Unsupported account scope: {raw}")
+    return raw
+
+
+def _preflight_report_path(account_scope: str = "all") -> Path:
+    scope = _normalize_account_scope(account_scope)
+    if scope == "all":
+        return PREFLIGHT_LAST
+    return ROOT / "data" / "autonomous_runs" / f"preflight_last.{scope}.json"
+
+
+def _latest_run_path(account_scope: str = "all") -> Path:
+    scope = _normalize_account_scope(account_scope)
+    if scope == "all":
+        return LOG_ROOT / "latest_run.json"
+    return LOG_ROOT / f"latest_run.{scope}.json"
+
+
+def _latest_error_path(account_scope: str = "all") -> Path:
+    scope = _normalize_account_scope(account_scope)
+    if scope == "all":
+        return LOG_ROOT / "latest_error.txt"
+    return LOG_ROOT / f"latest_error.{scope}.txt"
+
+
+def _manifest_matches_scope(manifest: dict[str, Any], account_scope: str = "all") -> bool:
+    scope = _normalize_account_scope(account_scope)
+    manifest_scope = manifest.get("controller_scope")
+    target_accounts = manifest.get("target_accounts")
+    if scope == "all":
+        if manifest_scope is not None:
+            return manifest_scope == "all"
+        if isinstance(target_accounts, list):
+            return set(target_accounts) == set(VALID_ACCOUNTS)
+        return True
+    if manifest_scope is not None:
+        return manifest_scope == scope
+    if isinstance(target_accounts, list):
+        return target_accounts == [scope]
+    return False
 
 
 def _redact(value: str) -> str:
@@ -37,7 +85,7 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(temporary, path)
 
 
-def _latest_controller_manifest(since_epoch: float) -> tuple[Path | None, dict[str, Any]]:
+def _latest_controller_manifest(since_epoch: float, account_scope: str = "all") -> tuple[Path | None, dict[str, Any]]:
     root = ROOT / "data" / "autonomous_runs"
     if not root.is_dir():
         return None, {}
@@ -53,6 +101,8 @@ def _latest_controller_manifest(since_epoch: float) -> tuple[Path | None, dict[s
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict) or not _manifest_matches_scope(payload, account_scope):
             continue
         return path, payload
     return None, {}
@@ -105,10 +155,11 @@ def _run_streaming(command: list[str], log_path: Path, mode: str, started_at: st
     return exit_code
 
 
-def _load_preflight_report() -> dict[str, Any]:
+def _load_preflight_report(preflight_path: Path | None = None) -> dict[str, Any]:
+    target = preflight_path or PREFLIGHT_LAST
     try:
-        if PREFLIGHT_LAST.is_file():
-            payload = json.loads(PREFLIGHT_LAST.read_text(encoding="utf-8"))
+        if target.is_file():
+            payload = json.loads(target.read_text(encoding="utf-8"))
             return payload if isinstance(payload, dict) else {}
     except Exception:
         return {}
@@ -438,23 +489,28 @@ def format_failure_summary(
     accounts = manifest.get("accounts", {}) if isinstance(manifest.get("accounts"), dict) else {}
     succeeded = sum(1 for v in accounts.values() if isinstance(v, dict) and v.get("status") == "COMPLETED")
     failed = sum(1 for v in accounts.values() if isinstance(v, dict) and v.get("status") != "COMPLETED")
+    account_failed_stage = next(
+        (v.get("failed_stage") for v in accounts.values() if isinstance(v, dict) and v.get("status") != "COMPLETED" and v.get("failed_stage")),
+        None,
+    )
+    account_error = next(
+        (v.get("error") or v.get("collection_error") for v in accounts.values() if isinstance(v, dict) and v.get("status") != "COMPLETED" and (v.get("error") or v.get("collection_error"))),
+        None,
+    )
+    preflight_passed = preflight.get("status") == "PREFLIGHT_PASSED" or bool(accounts)
     failed_stage = (
-        manifest.get("failed_stage")
+        (None if preflight_passed else (manifest.get("failed_stage") or preflight.get("failed_stage")))
+        or account_failed_stage
+        or manifest.get("failed_stage")
         or preflight.get("failed_stage")
-        or next(
-            (v.get("failed_stage") for v in accounts.values() if isinstance(v, dict) and v.get("failed_stage")),
-            None,
-        )
         or "未知阶段"
     )
     explicit_error = (
         launch_error
+        or (None if preflight_passed else (manifest.get("preflight_error") or preflight.get("error")))
+        or account_error
         or manifest.get("preflight_error")
         or preflight.get("error")
-        or next(
-            (v.get("error") or v.get("collection_error") for v in accounts.values() if isinstance(v, dict) and (v.get("error") or v.get("collection_error"))),
-            None,
-        )
         or "请查看日志尾部获取详细堆栈。"
     )
     explicit_error = _redact(str(explicit_error))
@@ -492,6 +548,127 @@ def format_failure_summary(
     return "\n".join(lines)
 
 
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _discover_recoverable_controller(account_scope: str = "all") -> tuple[str, Path | None, str]:
+    """Discover a unique, safe-to-resume controller run under data/autonomous_runs.
+
+    Returns (decision, run_dir, message) where decision is one of:
+    - 'none': no recoverable controller found; start fresh
+    - 'resume': unique recoverable controller found
+    - 'ambiguous': multiple recoverable controllers found; abort safely
+    - 'running': a controller process is still alive; abort safely
+    """
+    scope = _normalize_account_scope(account_scope)
+    runs_root = ROOT / "data" / "autonomous_runs"
+    if not runs_root.is_dir():
+        return ("none", None, "")
+    lease_names = [".controller-lease.json"]
+    if scope == "all":
+        lease_names.extend(f".controller-lease.{acc}.json" for acc in VALID_ACCOUNTS)
+    else:
+        lease_names.append(f".controller-lease.{scope}.json")
+    for lease_name in lease_names:
+        lease_path = runs_root / lease_name
+        if lease_path.is_file():
+            try:
+                lease_data = json.loads(lease_path.read_text(encoding="utf-8"))
+                pid = int(lease_data.get("pid") or 0)
+                if _is_pid_alive(pid):
+                    return ("running", None, f"Controller ({scope}) is still running (PID={pid}, lease={lease_name}).")
+            except Exception:
+                pass
+    today_str = datetime.now().astimezone().strftime("%Y-%m-%d")
+    today_candidates: list[tuple[bool, float, Path]] = []
+    for manifest_path in sorted(
+        runs_root.glob("**/controller_manifest.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    ):
+        run_dir = manifest_path.parent
+        if run_dir.parent.name != today_str:
+            # Do not auto-resume stale controllers from previous dates.
+            continue
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(manifest, dict) or not _manifest_matches_scope(manifest, scope):
+            continue
+        lock_path = run_dir / "controller.lock"
+        if lock_path.is_file():
+            try:
+                lock_data = json.loads(lock_path.read_text(encoding="utf-8"))
+                pid = int(lock_data.get("pid") or 0)
+                if _is_pid_alive(pid):
+                    return ("running", run_dir, f"Controller {run_dir.name} is still running (PID={pid}).")
+            except Exception:
+                pass
+        accounts = manifest.get("accounts") or {}
+        statuses = {str((v or {}).get("status") or "") for v in accounts.values()}
+        final_report_path = run_dir / "final_report.json"
+        final_status = ""
+        if final_report_path.is_file():
+            try:
+                final_status = str(json.loads(final_report_path.read_text(encoding="utf-8")).get("status") or "")
+            except Exception:
+                pass
+        if final_status == "COMPLETED" or (statuses and statuses == {"COMPLETED"}):
+            continue
+        non_completed_errors = [
+            str((v or {}).get("error") or "")
+            for v in accounts.values()
+            if str((v or {}).get("status") or "") != "COMPLETED"
+        ]
+        if non_completed_errors and all("NO_UNIQUE_CONTENT:" in err for err in non_completed_errors):
+            # A run whose remaining account(s) failed with NO_UNIQUE_CONTENT cannot be
+            # recovered via --resume-run because its saved Slot 1 DOI/content already
+            # conflicts with global history; start a fresh run instead.
+            continue
+        if final_status == "NEEDS_RECOVERY" or bool(statuses & {"RECOVERY_REQUIRED", "NEEDS_RECOVERY", "FAILED"}):
+            wj_path = run_dir / "worker_jobs.jsonl"
+            has_pending_job = False
+            if wj_path.is_file():
+                for line in wj_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rec = json.loads(line)
+                    except Exception:
+                        continue
+                    rstate = str(rec.get("remote_job_state") or "").strip().lower()
+                    if rstate in {"starting", "running", "outcome_unknown", "pending", "queued"}:
+                        has_pending_job = True
+                        break
+            today_candidates.append((has_pending_job, manifest_path.stat().st_mtime, run_dir))
+
+    if not today_candidates:
+        return ("none", None, "")
+    pending_candidates = [item for item in today_candidates if item[0]]
+    if len(pending_candidates) >= 2:
+        names = ", ".join(item[2].name for item in pending_candidates)
+        return ("ambiguous", None, f"发现多个带有待恢复 Job 的当日 Controller ({names})，为避免误恢复已停止派发，请人工确认。")
+    today_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    chosen = today_candidates[0][2]
+    if len(today_candidates) == 1:
+        return ("resume", chosen, f"发现当日唯一可恢复 Controller: {chosen.name}，自动进入恢复模式。")
+    skipped = ", ".join(item[2].name for item in today_candidates[1:])
+    return (
+        "resume",
+        chosen,
+        f"发现当日最新可恢复 Controller: {chosen.name}（已跳过更早当日记录: {skipped}），自动进入恢复模式。",
+    )
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -501,13 +678,24 @@ def main() -> int:
                 pass
     parser = argparse.ArgumentParser(description="Start the independent WeChat draft workflow.")
     parser.add_argument("--mode", choices=("manual", "scheduled"), default="manual")
+    parser.add_argument(
+        "--account",
+        choices=("all", "guoke_lowcarbon", "research_subscription"),
+        default="all",
+        help="Account scope to execute ('all', 'guoke_lowcarbon', or 'research_subscription').",
+    )
     parser.add_argument("--skip-collections", action="store_true", help="Explicit: skip native collection assignment; collection selectors/assets not required.")
     parser.add_argument("--print-preflight-summary", action="store_true", help="Print a readable Chinese summary of preflight_last.json and exit.")
     args = parser.parse_args()
 
+    account_scope = _normalize_account_scope(getattr(args, "account", "all"))
+    preflight_report_path = _preflight_report_path(account_scope)
+    latest_run_path = _latest_run_path(account_scope)
+    latest_error_path = _latest_error_path(account_scope)
+
     if args.print_preflight_summary:
-        preflight = _load_preflight_report()
-        print(format_preflight_summary(preflight, PREFLIGHT_LAST))
+        preflight = _load_preflight_report(preflight_report_path)
+        print(format_preflight_summary(preflight, preflight_report_path))
         return 0 if preflight.get("status") == "PREFLIGHT_PASSED" else 2
 
     if not AUTONOMOUS.is_file():
@@ -515,13 +703,14 @@ def main() -> int:
         return 2
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     run_stamp = datetime.now().astimezone().strftime("%Y%m%dT%H%M%S")
-    log_path = LOG_ROOT / f"{run_stamp}-{os.getpid()}.log"
+    log_path = LOG_ROOT / f"{run_stamp}-{account_scope}-{os.getpid()}.log"
     started_epoch = time.time()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
     skip_collections = bool(getattr(args, "skip_collections", False))
+    scope_label = "双账号 (all)" if account_scope == "all" else account_scope
 
     print("============================================================")
-    print("任务名称: WeChat 双账号自动草稿生成与回读验证")
+    print(f"任务名称: WeChat 自动草稿生成与回读验证 [{scope_label}]")
     print(f"启动时间: {started_at}")
     print(f"运行模式: {args.mode} (Headless Edge 持久化配置 | 跳过合集: {'是 (--skip-collections)' if skip_collections else '否'})")
     print(f"运行日志: {log_path}")
@@ -533,44 +722,63 @@ def main() -> int:
     try:
         # Manual flow: run full checks first and confirm before Worker dispatch.
         if args.mode == "manual":
-            preflight_cmd = [sys.executable, "-u", str(AUTONOMOUS), "--preflight-only"]
+            preflight_cmd = [sys.executable, "-u", str(AUTONOMOUS), "--preflight-only", "--accounts", account_scope]
             if skip_collections:
                 preflight_cmd.append("--skip-collections")
             print("[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：开始执行...")
             preflight_code = _run_streaming(preflight_cmd, log_path, "manual", started_at)
-            preflight = _load_preflight_report()
-            print(format_preflight_summary(preflight, PREFLIGHT_LAST))
+            preflight = _load_preflight_report(preflight_report_path)
+            print(format_preflight_summary(preflight, preflight_report_path))
             if preflight_code != 0 or preflight.get("status") != "PREFLIGHT_PASSED":
-                print(f"[Launcher] PREFLIGHT FAILED. Report: {PREFLIGHT_LAST}", file=sys.stderr)
+                print(f"[Launcher] PREFLIGHT FAILED. Report: {preflight_report_path}", file=sys.stderr)
                 exit_code = preflight_code or 2
             else:
                 _print_manual_plan(preflight)
                 if not _confirm_worker_dispatch():
                     print("[Launcher] Cancelled by user before Worker dispatch. No draft workflow was started.")
-                    _atomic_json(LOG_ROOT / "latest_run.json", {
-                        "schema_version": 1, "mode": args.mode, "started_at": started_at,
+                    _atomic_json(latest_run_path, {
+                        "schema_version": 1, "mode": args.mode, "account_scope": account_scope,
+                        "started_at": started_at,
                         "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                         "exit_code": 1, "success": False, "controller_status": "CANCELLED_BEFORE_DISPATCH",
-                        "launcher_log": str(log_path), "preflight_report": str(PREFLIGHT_LAST),
+                        "launcher_log": str(log_path), "preflight_report": str(preflight_report_path),
                         "skip_collections": skip_collections,
                     })
                     return 1
-                print("[Launcher] 已确认，开始执行双账号草稿生产与验证工作流...")
-                command = [sys.executable, "-u", str(AUTONOMOUS)]
+                print(f"[Launcher] 已确认，开始执行草稿生产与验证工作流 [{scope_label}]...")
+                decision, resume_dir, decision_msg = _discover_recoverable_controller(account_scope)
+                if decision in {"running", "ambiguous"}:
+                    print(f"[Launcher] {decision_msg}", file=sys.stderr)
+                    launch_error = decision_msg
+                    exit_code = 2
+                else:
+                    command = [sys.executable, "-u", str(AUTONOMOUS), "--accounts", account_scope]
+                    if decision == "resume" and resume_dir is not None:
+                        print(f"[Launcher] {decision_msg}")
+                        command.extend(["--resume-run", str(resume_dir)])
+                    if skip_collections:
+                        command.append("--skip-collections")
+                    exit_code = _run_streaming(command, log_path, "manual", started_at)
+        else:
+            decision, resume_dir, decision_msg = _discover_recoverable_controller(account_scope)
+            if decision in {"running", "ambiguous"}:
+                print(f"[Launcher] {decision_msg}", file=sys.stderr)
+                launch_error = decision_msg
+                exit_code = 2
+            else:
+                command = [sys.executable, "-u", str(AUTONOMOUS), "--accounts", account_scope]
+                if decision == "resume" and resume_dir is not None:
+                    print(f"[Launcher] {decision_msg}")
+                    command.extend(["--resume-run", str(resume_dir)])
                 if skip_collections:
                     command.append("--skip-collections")
-                exit_code = _run_streaming(command, log_path, "manual", started_at)
-        else:
-            command = [sys.executable, "-u", str(AUTONOMOUS)]
-            if skip_collections:
-                command.append("--skip-collections")
-            exit_code = _run_streaming(command, log_path, args.mode, started_at)
+                exit_code = _run_streaming(command, log_path, args.mode, started_at)
     except Exception as exc:
         launch_error = _redact(f"{type(exc).__name__}: {exc}")
         exit_code = 2
 
     finished_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    manifest_path, manifest = _latest_controller_manifest(started_epoch)
+    manifest_path, manifest = _latest_controller_manifest(started_epoch, account_scope)
     controller_status = str(manifest.get("status") or "NOT_STARTED")
     run_dir = manifest_path.parent if manifest_path else None
     success = exit_code == 0 and controller_status == "COMPLETED"
@@ -578,6 +786,7 @@ def main() -> int:
     latest = {
         "schema_version": 1,
         "mode": args.mode,
+        "account_scope": account_scope,
         "started_at": started_at,
         "finished_at": finished_at,
         "exit_code": exit_code,
@@ -589,10 +798,10 @@ def main() -> int:
         "launcher_log": str(log_path),
         "python_executable": str(Path(sys.executable).resolve()),
         "launch_error": launch_error,
-        "preflight_report": str(PREFLIGHT_LAST),
+        "preflight_report": str(preflight_report_path),
         "skip_collections": skip_collections,
     }
-    _atomic_json(LOG_ROOT / "latest_run.json", latest)
+    _atomic_json(latest_run_path, latest)
 
     if not success:
         final_code = exit_code if exit_code else 2
@@ -601,14 +810,15 @@ def main() -> int:
             preflight=preflight,
             run_dir=run_dir,
             log_path=log_path,
-            error_path=LOG_ROOT / "latest_error.txt",
-            preflight_path=PREFLIGHT_LAST,
+            error_path=latest_error_path,
+            preflight_path=preflight_report_path,
             exit_code=final_code,
             launch_error=launch_error,
         )
         error_lines = [
             "WECHAT DRAFT AUTOMATION FAILED",
             f"Mode: {args.mode}",
+            f"Account scope: {account_scope}",
             f"Started: {started_at}",
             f"Finished: {finished_at}",
             f"Exit code: {final_code}",
@@ -620,25 +830,25 @@ def main() -> int:
         if run_dir:
             error_lines.append(f"Controller run directory: {run_dir}")
         error_lines.append(f"Launcher log: {log_path}")
-        error_lines.append(f"Preflight report: {PREFLIGHT_LAST}")
+        error_lines.append(f"Preflight report: {preflight_report_path}")
         if launch_error:
             error_lines.append(f"Launcher error: {launch_error}")
         tail = _tail(log_path)
         if tail:
             error_lines.extend(["", "---- Sanitized log tail ----", tail])
-        (LOG_ROOT / "latest_error.txt").write_text(
+        latest_error_path.write_text(
             "\n".join(error_lines) + "\n", encoding="utf-8"
         )
         print(failure_summary, file=sys.stderr)
-        print(f"[Launcher] FAILED. Diagnostics: {LOG_ROOT / 'latest_error.txt'}", file=sys.stderr)
+        print(f"[Launcher] FAILED. Diagnostics: {latest_error_path}", file=sys.stderr)
         return final_code
     else:
-        (LOG_ROOT / "latest_error.txt").unlink(missing_ok=True)
+        latest_error_path.unlink(missing_ok=True)
         completion_summary = format_completion_summary(
             manifest=manifest,
             run_dir=run_dir,
             log_path=log_path,
-            preflight_path=PREFLIGHT_LAST,
+            preflight_path=preflight_report_path,
             mode=args.mode,
             skip_collections=skip_collections,
         )

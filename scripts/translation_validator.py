@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,7 +20,11 @@ SCAFFOLDING_LINE_RE = re.compile(
     r")\s*$"
 )
 DOI_URL_RE = re.compile(r"https?://(?:dx\.)?doi\.org/\S+", re.IGNORECASE)
-DOI_TOKEN_RE = re.compile(r"\b10\.\d{4,9}/[^\s<>\"'\]\)）]+", re.IGNORECASE)
+DOI_TOKEN_RE = re.compile(
+    r"\b10\.\d{4,9}/[^\s<>\"'\]\)），。；：、！？「」『』（）【】《》\u4e00-\u9fff]+",
+    re.IGNORECASE,
+)
+_DOI_PDF_SUFFIX_RE = re.compile(r"(?:/\d{5,}/[^/]+\.(?:pdf|html?|xml))$", re.IGNORECASE)
 
 MONTH_NAME_TO_NUM = {
     "january": "1",
@@ -100,7 +105,7 @@ _IDENTIFIER_RE = re.compile(
 )
 
 _ZH_IDENTIFIER_RE = re.compile(
-    r"(?:补充图|补充表|补充数据|补充注|图|表|图式|公式|式)\s*"
+    r"(?:补充图|补充表|补充数据|补充注|图|表|图式|方程式|方程|公式|式)\s*"
     r"(?:\(?\d+[a-zA-Z]?(?:\s*[–\-—~至到]\s*\d+[a-zA-Z]?)?\)?)"
 )
 
@@ -120,6 +125,9 @@ class TranslationValidationResult:
     is_valid: bool
     reason_code: str
     summary: str
+    quality_status: str = "PASS"
+    needs_spot_check: bool = False
+    source_uncertain_details: dict[str, Any] = field(default_factory=dict)
     missing_numbers: dict[str, int] = field(default_factory=dict)
     extra_numbers: dict[str, int] = field(default_factory=dict)
     unit_mismatches: list[str] = field(default_factory=list)
@@ -131,6 +139,9 @@ class TranslationValidationResult:
     notes: list[str] = field(default_factory=list)
     mismatch_classification: dict[str, list[str]] = field(default_factory=dict)
     mismatch_locations: list[dict[str, Any]] = field(default_factory=list)
+    blocking_errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    informational_diagnostics: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -148,6 +159,9 @@ class TranslationValidationResult:
             "notes": list(self.notes),
             "mismatch_classification": dict(self.mismatch_classification),
             "mismatch_locations": list(self.mismatch_locations),
+            "blocking_errors": list(self.blocking_errors),
+            "warnings": list(self.warnings),
+            "informational_diagnostics": list(self.informational_diagnostics),
         }
 
     def format_diagnostic_report(self) -> str:
@@ -213,11 +227,85 @@ class TranslationValidationResult:
         return "\n".join(items)
 
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff\u2060]")
+_SUPERSCRIPT_TRANS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
+_SUBSCRIPT_TRANS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_MATH_ITALIC_RE = re.compile(r"[\U0001D400-\U0001D7FF]")
+ARTICLE_SOURCE_UNCERTAIN_THRESHOLD = 0.30
+NORMALIZER_VERSION = "v2_5step"
+
+
+def _strip_zero_width(text: str) -> str:
+    return _ZERO_WIDTH_RE.sub("", text or "")
+
+
+def _reconstruct_math_italic_formulas(text: str) -> str:
+    """Safely reconstruct spaced chemical formulas only when Unicode math-italic letters are present."""
+    if not _MATH_ITALIC_RE.search(text or ""):
+        return unicodedata.normalize("NFKC", text or "")
+    # Convert math-italic letters via NFKC, then collapse single-letter/element spaces
+    # only in segments that originally had math-italic characters + digits (e.g. '𝐵 𝑎 𝑇 𝑖 𝑂3' -> 'BaTiO3').
+    nfkc = unicodedata.normalize("NFKC", text or "")
+    return re.sub(
+        r"\b(?:[A-Z]\s*[a-z]?\s+)+(?=[A-Z]?\d)",
+        lambda m: m.group(0).replace(" ", ""),
+        nfkc,
+    )
+
+
+_SPACED_CHEM_CONT_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Z][a-z]?\d+(?:\.\d+)?)[ \t]+"
+    r"((?:OH|H2O|SO[34]|NO[23]|CO3|PO4|ClO4|NH4|CN|SCN|O|[A-Z][a-z]?\d+)"
+    r"(?:[A-Z][a-z]?\d*)*)(?![a-z])"
+)
+
+
+def _reconstruct_spaced_chemical_formulas(text: str) -> str:
+    """Symmetrically rejoin PDF subscript line-break spaces inside chemical formulas (e.g. 'H2 O' -> 'H2O')."""
+    cur = text
+    for _ in range(3):
+        nxt = _SPACED_CHEM_CONT_RE.sub(r"\1\2", cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return cur
+
+
 def normalize_for_numeric_check(text: str) -> str:
-    cleaned = (text or "").replace("\u2212", "-")
+    # Step 1: Strip zero-width characters
+    cleaned = _strip_zero_width(text)
+    # Step 2: Preserve superscript scientific notation & subscript stoichiometry BEFORE NFKC
+    cleaned = re.sub(
+        r"(\d+(?:\.\d+)?)\s*[×x*]\s*10([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)",
+        lambda m: f"{m.group(1)}×10^{m.group(2).translate(_SUPERSCRIPT_TRANS)}",
+        cleaned,
+    )
+    cleaned = re.sub(
+        r"10([⁺⁻][⁰¹²³⁴⁵⁶⁷⁸⁹]+)",
+        lambda m: f"10^{m.group(1).translate(_SUPERSCRIPT_TRANS)}",
+        cleaned,
+    )
+    cleaned = cleaned.translate(_SUBSCRIPT_TRANS)
+    # Step 2b: Separate CJK characters from adjacent ASCII/chemical-formula tokens for comparison only
+    cleaned = re.sub(r"([\u4e00-\u9fff])([A-Za-z0-9])", r"\1 \2", cleaned)
+    cleaned = re.sub(r"([A-Za-z0-9])([\u4e00-\u9fff])", r"\1 \2", cleaned)
+    # Step 3: Math-italic NFKC + safe chemical formula reconstruction
+    cleaned = _reconstruct_math_italic_formulas(cleaned)
+    # Step 4: Safe remaining normalizations (minus, decimal-dot, temperature, sci-notation)
+    cleaned = cleaned.replace("\u2212", "-").replace("\ufe63", "-").replace("\uff0d", "-")
+    cleaned = re.sub(r"(?<![0-9A-Za-z_.\)])(?<!\d\s)-\s+(?=\d+(?:,\d{3})*(?:\.\d+)?)", "-", cleaned)
     cleaned = re.sub(r"(10\.\d{4,9}/[^\s<>\"']*?\.)\s*\n\s*([0-9][A-Za-z0-9./_-]*)", r"\1\2", cleaned)
     cleaned = re.sub(r"(?<=\d)\.[ \t]*\n(?!\n)[ \t]*(?=\d(?![A-Za-z]))", ".", cleaned)
+    cleaned = re.sub(r"(?<=\d)[ \t]+\.[ \t]*(?=\d)", ".", cleaned)
+    cleaned = re.sub(r"(?<=[A-Za-z\)%])\.(?=\d)", ". ", cleaned)
+    cleaned = re.sub(r"(\d+(?:\.\d+)?)\s*(?:°\s*C|℃)", r"\1°C", cleaned)
+    cleaned = re.sub(
+        r"(\d+(?:\.\d+)?)\s*[×x*]\s*10\^?\{?\s*([+-]?)\s*([0-9⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)\}?",
+        lambda m: f"{m.group(1)}e{m.group(2)}{m.group(3).translate(_SUPERSCRIPT_TRANS)}",
+        cleaned,
+    )
     cleaned = re.sub(r"(?<=[A-Za-z][1-9])\s*(?=[23][+-](?!\d))", " ", cleaned)
+    cleaned = _reconstruct_spaced_chemical_formulas(cleaned)
     cleaned = re.sub(r"(?<=[\d%])-(?=\d)", " ", cleaned)
     cleaned = _ISOTOPE_OR_LONG_HYPHEN_RE.sub(_replace_word_hyphen, cleaned)
     cleaned = SCAFFOLDING_LINE_RE.sub("", cleaned)
@@ -232,11 +320,73 @@ _SOFT_WRAP_DOI_RE = re.compile(
 )
 
 
+def _rejoin_wrapped_dois(text: str) -> str:
+    """Rejoin PDF line-wrap hyphens, hyphen-spaces, and dot-newline wraps in DOIs."""
+    raw = _strip_zero_width(text)
+    rejoined = re.sub(r"(10\.)\s*\n\s*(\d{4,9}/)", r"\1\2", raw)
+    rejoined = re.sub(r"(10\.\d{4,9}/)\s*\n\s*([A-Za-z0-9][A-Za-z0-9./_-]*)", r"\1\2", rejoined)
+    rejoined = re.sub(
+        r"(10\.\d{4,9}/[^\s<>\"']*?\.)[ \t]*\n[ \t]*(?!(?:\d+\.(?:\s|$)))([0-9][A-Za-z0-9./_-]*)",
+        r"\1\2",
+        rejoined,
+    )
+    rejoined = re.sub(
+        r"(10\.\d{4,9}/[^\s<>\"']*?[^\s.]\.)[ \t]+(?!(?:\d+\.(?:\s|$)))([0-9][A-Za-z0-9./_-]*)",
+        r"\1\2",
+        rejoined,
+    )
+    rejoined = _SOFT_WRAP_DOI_RE.sub(r"\1-\2", rejoined)
+    for _ in range(4):
+        rejoined_next = re.sub(
+            r"(10\.\d{4,9}/[^\s<>\"']*?-)[ \t]+([A-Za-z0-9][^\s<>\"']*)",
+            r"\1\2",
+            rejoined,
+        )
+        if rejoined_next == rejoined:
+            break
+        rejoined = rejoined_next
+    return rejoined
+
+
+def _strip_dois_for_numeric_check(text: str) -> str:
+    """Remove recognized DOI URLs/tokens so DOI internal digits are not checked as numbers,
+    while preserving any glued trailing reference-list number (e.g. '<doi>.15.' -> ' 15 ').
+    """
+    rejoined = _rejoin_wrapped_dois(text)
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        m_ref = re.match(r"^(.*?\d)\.(?P<ref>\d{1,3})\.$", tok)
+        if m_ref:
+            return f" {m_ref.group('ref')} "
+        return " "
+    stripped = re.sub(r"https?://(?:dx\.)?doi\.org/10\.\d{4,9}/[^\s<>\"']+", _repl, rejoined, flags=re.IGNORECASE)
+    stripped = re.sub(r"10\.\d{4,9}/[^\s<>\"']+", _repl, stripped)
+    stripped = DOI_TOKEN_RE.sub(_repl, stripped)
+    # Strip standalone PDF page-number footers (e.g. '10 of 12')
+    stripped = re.sub(r"(?m)^\s*\d+\s+of\s+\d+\s*$", " ", stripped)
+    return stripped
+
+
 def _extract_dois_with_wrap_variants(text: str) -> tuple[Counter[str], dict[str, set[str]]]:
-    """Extract DOIs while handling PDF line-wrap hyphens and dot-newline wraps."""
-    raw = text or ""
-    # Rejoin DOIs broken across a line right after a dot (e.g. '10.1073/pnas.\n231691412').
-    rejoined = re.sub(r"(10\.\d{4,9}/[^\s<>\"']*?\.)\s*\n\s*([0-9][A-Za-z0-9./_-]*)", r"\1\2", raw)
+    """Extract DOIs while handling PDF line-wrap hyphens, hyphen-spaces, and dot-newline wraps."""
+    raw = _strip_zero_width(text)
+    # Rejoin DOIs broken right after '10.' across a newline (e.g. '10.\n1103/PhysRevB.19.3593').
+    rejoined = re.sub(r"(10\.)\s*\n\s*(\d{4,9}/)", r"\1\2", raw)
+    # Rejoin DOIs broken right after the prefix slash across a newline (e.g. '10.1038/\ns41586-...').
+    rejoined = re.sub(r"(10\.\d{4,9}/)\s*\n\s*([A-Za-z0-9][A-Za-z0-9./_-]*)", r"\1\2", rejoined)
+    # Rejoin DOIs broken across a line right after a dot (e.g. '10.1103/PhysRevLett.\n127.040503').
+    rejoined = re.sub(
+        r"(10\.\d{4,9}/[^\s<>\"']*?\.)[ \t]*\n[ \t]*(?!(?:\d+\.(?:\s|$)))([0-9][A-Za-z0-9./_-]*)",
+        r"\1\2",
+        rejoined,
+    )
+    # Rejoin DOIs broken by spaces after a dot ONLY when no space precedes the dot and the
+    # following token is not a numbered reference marker like '5. H.'.
+    rejoined = re.sub(
+        r"(10\.\d{4,9}/[^\s<>\"']*?[^\s.]\.)[ \t]+(?!(?:\d+\.(?:\s|$)))([0-9][A-Za-z0-9./_-]*)",
+        r"\1\2",
+        rejoined,
+    )
     # Track soft-wrap hyphen alternatives (with-hyphen vs elided-hyphen).
     wrap_variants: dict[str, set[str]] = {}
     for m in _SOFT_WRAP_DOI_RE.finditer(rejoined):
@@ -244,11 +394,76 @@ def _extract_dois_with_wrap_variants(text: str) -> tuple[Counter[str], dict[str,
         without_hyphen = (m.group(1) + m.group(2)).rstrip(".,;:!?。，；：、！？」』)）]】》\"'").casefold()
         wrap_variants.setdefault(with_hyphen, set()).add(without_hyphen)
     rejoined = _SOFT_WRAP_DOI_RE.sub(r"\1-\2", rejoined)
-    counts = Counter(
-        m.group(0).rstrip(".,;:!?。，；：、！？」』)）]】》\"'").casefold()
-        for m in DOI_TOKEN_RE.finditer(rejoined)
-    )
+    # Rejoin hyphen-space wraps inside a DOI (e.g. '10.1140/epjqt/s40507- 019- 0072- 0').
+    for _ in range(4):
+        rejoined_next = re.sub(
+            r"(10\.\d{4,9}/[^\s<>\"']*?-)[ \t]+([A-Za-z0-9][^\s<>\"']*)",
+            r"\1\2",
+            rejoined,
+        )
+        if rejoined_next == rejoined:
+            break
+        rejoined = rejoined_next
+    counts: Counter[str] = Counter()
+    for m in DOI_TOKEN_RE.finditer(rejoined):
+        tok = m.group(0).rstrip(".,;:!?。，；：、！？」』)）]】》\"'").casefold()
+        tok = _DOI_PDF_SUFFIX_RE.sub("", tok)
+        if tok:
+            counts[tok] += 1
     return counts, wrap_variants
+
+
+def evaluate_article_quality_gate(
+    chunk_results: list[dict[str, Any] | TranslationValidationResult],
+    *,
+    threshold: float = ARTICLE_SOURCE_UNCERTAIN_THRESHOLD,
+) -> dict[str, Any]:
+    """Aggregate chunk-level quality_status into an article-level draft delivery decision."""
+    nonempty_body = 0
+    uncertain_body = 0
+    blocking_reasons: list[str] = []
+    needs_spot_check = False
+
+    for item in chunk_results:
+        if isinstance(item, TranslationValidationResult):
+            qs = item.quality_status
+            is_valid = item.is_valid
+            spot = item.needs_spot_check
+            is_empty = item.reason_code == "EMPTY_OUTPUT"
+        else:
+            qs = str(item.get("quality_status") or ("PASS" if item.get("is_valid", True) else "TRANSLATION_ERROR"))
+            is_valid = bool(item.get("is_valid", True))
+            spot = bool(item.get("needs_spot_check", False))
+            is_empty = item.get("reason_code") == "EMPTY_OUTPUT"
+
+        if is_empty:
+            continue
+        nonempty_body += 1
+        if qs == "PASS_WITH_WARNING" or spot:
+            needs_spot_check = True
+        if qs == "SOURCE_UNCERTAIN":
+            uncertain_body += 1
+            needs_spot_check = True
+            if not is_valid:
+                blocking_reasons.append("HIGH_RISK_SOURCE_UNCERTAIN")
+        elif qs == "TRANSLATION_ERROR" or not is_valid:
+            blocking_reasons.append("UNRESOLVED_TRANSLATION_ERROR")
+
+    ratio = (uncertain_body / nonempty_body) if nonempty_body > 0 else 0.0
+    if nonempty_body > 0 and ratio > threshold:
+        blocking_reasons.append(
+            f"SOURCE_UNCERTAIN_RATIO_EXCEEDED ({uncertain_body}/{nonempty_body}={ratio:.1%} > {threshold:.0%})"
+        )
+
+    return {
+        "allow_draft": len(blocking_reasons) == 0,
+        "needs_spot_check": needs_spot_check,
+        "uncertain_body_chunks": uncertain_body,
+        "nonempty_body_chunks": nonempty_body,
+        "uncertain_ratio": ratio,
+        "threshold": threshold,
+        "blocking_reasons": blocking_reasons,
+    }
 
 
 def _extract_dois(text: str) -> Counter[str]:
@@ -329,7 +544,8 @@ def _detect_unit_scale_mismatches(norm_source: str, norm_translated: str) -> lis
 
 
 def _extract_sci_tokens(text: str) -> Counter[str]:
-    cleaned = (text or "").replace("\u2212", "-")
+    cleaned = _strip_zero_width(text).replace("\u2212", "-").translate(_SUPERSCRIPT_TRANS)
+    cleaned = re.sub(r"(10)\^?\{([+-]?\d+)\}", r"\1^\2", cleaned)
     tokens: list[str] = []
     for match in _SCIENTIFIC_EXP_RE.finditer(cleaned):
         mantissa = match.group(1)
@@ -387,35 +603,79 @@ def _locate_mismatches(
     def scan_side(text: str, tokens: dict[str, int], side: str) -> None:
         if not tokens:
             return
-        lines = (text or "").replace("\r\n", "\n").splitlines()
-        for tok in tokens:
-            pat = re.compile(rf"(?<![0-9_.]){re.escape(tok)}(?![0-9.])")
-            hits = 0
-            for lineno, line in enumerate(lines, 1):
-                if SCAFFOLDING_LINE_RE.match(line.strip()):
+        raw_text = text or ""
+        lines = raw_text.splitlines(keepends=True)
+        line_offset = 0
+        for lineno, raw_line in enumerate(lines, 1):
+            line = raw_line.rstrip("\r\n")
+            if SCAFFOLDING_LINE_RE.match(line.strip()):
+                line_offset += len(raw_line)
+                continue
+            for tok in tokens:
+                pat = re.compile(rf"(?<![0-9_.]){re.escape(tok)}(?![0-9.])")
+                hits = sum(1 for item in locations if item.get("side") == side and item.get("token") == tok)
+                if hits >= 2:
                     continue
-                if pat.search(line):
+                for match in pat.finditer(line):
+                    if hits >= 2:
+                        break
                     cat = _classify_number_context(line, tok)
                     classification.setdefault(cat, [])
                     if tok not in classification[cat]:
                         classification[cat].append(tok)
+                    char_start = line_offset + match.start()
+                    char_end = line_offset + match.end()
+                    paragraph_index = len(re.findall(r"\r?\n[ \t]*\r?\n", raw_text[:char_start]))
                     locations.append({
                         "side": side,
                         "line": lineno,
                         "token": tok,
                         "category": cat,
                         "snippet": line.strip()[:180],
+                        "char_start": char_start,
+                        "char_end": char_end,
+                        "line_start_offset": line_offset,
+                        "line_end_offset": line_offset + len(line),
+                        "paragraph_index": paragraph_index,
                     })
                     hits += 1
-                    if hits >= 2:
-                        break
+            line_offset += len(raw_line)
 
     scan_side(source_text, missing_numbers, "source")
     scan_side(translated_text, extra_numbers, "translation")
     return classification, locations
 
 
-def validate_translation_chunk(source_text: str, translated_text: str) -> TranslationValidationResult:
+def validate_translation_chunk_v2(
+    source_text: str,
+    translated_text: str,
+    protection_manifest: Any = None,
+    *,
+    provenance_mode: bool | None = None,
+) -> TranslationValidationResult:
+    """V2 validation entry: verify/restore L1 placeholders first, then run unified validation."""
+    text_to_validate = translated_text
+    if protection_manifest is not None:
+        from scripts.scientific_protection import restore_and_verify_placeholders
+
+        restored, check = restore_and_verify_placeholders(translated_text, protection_manifest)
+        if not check.ok:
+            return TranslationValidationResult(
+                is_valid=False,
+                reason_code="PLACEHOLDER_MISMATCH",
+                summary=f"L1 占位符校验失败: {'; '.join(check.errors)}",
+                blocking_errors=list(check.errors),
+            )
+        text_to_validate = restored
+    return validate_translation_chunk(source_text, text_to_validate, provenance_mode=provenance_mode)
+
+
+def validate_translation_chunk(
+    source_text: str,
+    translated_text: str,
+    *,
+    provenance_mode: bool | None = None,
+) -> TranslationValidationResult:
     """Validate translation completeness, scientific numeric/unit/DOI preservation, and prose coverage."""
     if not translated_text or not translated_text.strip():
         return TranslationValidationResult(
@@ -432,11 +692,30 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
             summary="原文包含英文内容，但输出中不包含任何中文字符。",
         )
 
+    # Independent patch-protocol residue check (applies regardless of provenance_mode)
+    _patch_markers = ("<<<PATCH_START>>>", "<<<PATCH_END>>>", "<<<FIND>>>", "<<<REPLACE>>>")
+    _found_patch_markers = [mk for mk in _patch_markers if mk in translated_text]
+    if _found_patch_markers:
+        return TranslationValidationResult(
+            is_valid=False,
+            reason_code="PATCH_MARKUP_RESIDUE",
+            summary=f"译文中残留补丁协议标记: {_found_patch_markers}",
+            blocking_errors=[f"PATCH_MARKUP_RESIDUE: {', '.join(_found_patch_markers)}"],
+        )
+
     # 1. Check DOIs verbatim (allowing PDF line-wrap hyphen/dot artifacts to reconcile cleanly)
     src_dois, src_wrap_variants = _extract_dois_with_wrap_variants(source_text)
     tr_dois, _ = _extract_dois_with_wrap_variants(translated_text)
     adj_src_dois = Counter(src_dois)
     adj_tr_dois = Counter(tr_dois)
+    # Reconcile glued reference-list numbers (e.g. '<src_doi>.5') ONLY when <src_doi> is in adj_src_dois.
+    for tr_doi in list(adj_tr_dois.keys()):
+        if tr_doi not in adj_src_dois:
+            m_ref = re.match(r"^(.+)\.(\d{1,3})$", tr_doi)
+            if m_ref and m_ref.group(1) in adj_src_dois:
+                base_doi = m_ref.group(1)
+                cnt = adj_tr_dois.pop(tr_doi)
+                adj_tr_dois[base_doi] += cnt
     notes: list[str] = []
     if adj_src_dois != adj_tr_dois:
         for wrapped_doi, alt_forms in src_wrap_variants.items():
@@ -464,10 +743,45 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
     # 2. Check untranslated English prose blocks
     untranslated_spans = _detect_untranslated_spans(source_text, translated_text)
 
+    if provenance_mode is None:
+        from scripts.provenance_gate import is_provenance_gate_enabled
+        use_provenance = is_provenance_gate_enabled()
+    else:
+        use_provenance = bool(provenance_mode)
+
+    if use_provenance:
+        if doi_mismatches:
+            return TranslationValidationResult(
+                is_valid=False,
+                reason_code="DOI_MISMATCH",
+                summary=f"DOI 保留不一致: {doi_mismatches}",
+                doi_mismatches=doi_mismatches,
+                untranslated_spans=untranslated_spans,
+                notes=notes,
+                blocking_errors=[f"DOI_MISMATCH: {doi_mismatches}"],
+            )
+        if untranslated_spans:
+            return TranslationValidationResult(
+                is_valid=False,
+                reason_code="UNTRANSLATED_PROSE",
+                summary=f"检测到 {len(untranslated_spans)} 段英文正文未翻译。",
+                untranslated_spans=untranslated_spans,
+                notes=notes,
+                blocking_errors=[f"UNTRANSLATED_PROSE: {len(untranslated_spans)} spans"],
+            )
+        return TranslationValidationResult(
+            is_valid=True,
+            reason_code="PASS",
+            summary="结构与基础完整性校验通过（双向数字比较已由双层溯源门禁接管）。",
+            notes=notes,
+        )
+
     # 3. Numeric multiset check with explainable scientific/localization rules
     norm_translated = normalize_for_numeric_check(translated_text)
-    source_numbers = Counter(TRANSLATION_NUMBER_RE.findall(norm_source))
-    translated_numbers = Counter(TRANSLATION_NUMBER_RE.findall(norm_translated))
+    norm_source_num = normalize_for_numeric_check(_strip_dois_for_numeric_check(source_text))
+    norm_translated_num = normalize_for_numeric_check(_strip_dois_for_numeric_check(translated_text))
+    source_numbers = Counter(TRANSLATION_NUMBER_RE.findall(norm_source_num))
+    translated_numbers = Counter(TRANSLATION_NUMBER_RE.findall(norm_translated_num))
 
     adj_src = Counter(source_numbers)
     adj_tr = Counter(translated_numbers)
@@ -554,7 +868,7 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
 
             # 3b. Explainable range-unit negative-exponent repetition:
             # e.g. "1407 to 1388 cm-1" -> "1407 cm-1 到 1388 cm-1"
-            range_unit_exps = Counter(m.group(1).replace("−", "-") for m in _RANGE_NEG_UNIT_RE.finditer(source_text or ""))
+            range_unit_exps = Counter(m.group(1).replace("−", "-") for m in _RANGE_NEG_UNIT_RE.finditer(norm_source or ""))
             tr_unit_exps = Counter(m.group(1).replace("−", "-") for m in _UNIT_NEGATIVE_EXPONENT_RE.finditer(norm_translated))
             src_unit_exps = Counter(m.group(1).replace("−", "-") for m in _UNIT_NEGATIVE_EXPONENT_RE.finditer(norm_source))
             for exp_tok, range_count in range_unit_exps.items():
@@ -626,8 +940,60 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
                         del adj_src[dim_num]
                     notes.append(f"dim:{dim_num}D->{dim_zh}(x{explainable})")
 
+        # 3c-zh. Bounded Chinese numeral equivalence (e.g. '100-qubit' -> '百量子比特')
+        _zh_num_map = {
+            "100": ("一百", "百"),
+            "1000": ("一千", "千"),
+            "10000": ("一万", "万"),
+            "4": ("四",),
+        }
+        extra_src_zh = adj_src - adj_tr
+        for num_tok, zh_forms in _zh_num_map.items():
+            if num_tok not in extra_src_zh:
+                continue
+            zh_hits = sum(len(re.findall(zf, translated_text or "")) for zf in zh_forms)
+            explainable = min(extra_src_zh[num_tok], zh_hits)
+            if explainable > 0:
+                adj_src[num_tok] -= explainable
+                if adj_src[num_tok] <= 0:
+                    del adj_src[num_tok]
+                notes.append(f"zh_num:{num_tok}(x{explainable})")
+
     missing_numbers = dict(adj_src - adj_tr)
     extra_numbers = dict(adj_tr - adj_src)
+
+    # Reconcile PDF concatenated page ranges (e.g. '876883' in source vs '876–883' in translation)
+    for m_num in list(missing_numbers.keys()):
+        if m_num.isdigit() and len(m_num) in (4, 6, 8) and len(m_num) % 2 == 0:
+            half = len(m_num) // 2
+            p1, p2 = m_num[:half], m_num[half:]
+            if p1 in extra_numbers and p2 in extra_numbers and re.search(rf"\b{p1}\s*[–—-]\s*{p2}\b", translated_text or ""):
+                pair = min(missing_numbers[m_num], extra_numbers[p1], extra_numbers[p2])
+                if pair > 0:
+                    missing_numbers[m_num] -= pair
+                    if missing_numbers[m_num] <= 0:
+                        del missing_numbers[m_num]
+                    extra_numbers[p1] -= pair
+                    if extra_numbers[p1] <= 0:
+                        del extra_numbers[p1]
+                    extra_numbers[p2] -= pair
+                    if extra_numbers[p2] <= 0:
+                        del extra_numbers[p2]
+                    notes.append(f"pdf_page_range:{m_num}->{p1}-{p2}(x{pair})")
+
+    # 3c. Chemical formula stoichiometry check (e.g. ZnCl2 vs ZnCl3)
+    # Normalize stoichiometry variable X (e.g. GeXSi1-X -> GexSi1-x) without affecting element symbols,
+    # and separate PDF hyphen-dropped compound words (e.g. H2Oderived -> H2O derived).
+    _chem_re = re.compile(r"\b(?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?){2,}\b")
+    _glued_chem_word_re = re.compile(r"\b([A-Z](?:[A-Za-z]?\d+(?:\.\d+)?|[A-Z][a-z]?)*\d+(?:\.\d+)?[A-Z]{0,2})(?=[a-z]{3,}\b)")
+    _src_chem_text = _glued_chem_word_re.sub(r"\1 ", re.sub(r"(?<=[A-Za-z])X(?=[A-Z]|1-[Xx])", "x", norm_source_num))
+    _tr_chem_text = _glued_chem_word_re.sub(r"\1 ", re.sub(r"(?<=[A-Za-z])X(?=[A-Z]|1-[Xx])", "x", norm_translated_num))
+    src_chem = Counter(m.group(0) for m in _chem_re.finditer(_src_chem_text) if any(ch.isdigit() for ch in m.group(0)))
+    tr_chem = Counter(m.group(0) for m in _chem_re.finditer(_tr_chem_text) if any(ch.isdigit() for ch in m.group(0)))
+    for chem_tok, cnt in (src_chem - tr_chem).items():
+        missing_numbers[chem_tok] = missing_numbers.get(chem_tok, 0) + cnt
+    for chem_tok, cnt in (tr_chem - src_chem).items():
+        extra_numbers[chem_tok] = extra_numbers.get(chem_tok, 0) + cnt
 
     # 4. Percentage-specific diff
     src_pct = {k: v for k, v in missing_numbers.items() if k.endswith("%")}
@@ -643,8 +1009,8 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
     unit_mismatches = _detect_unit_scale_mismatches(norm_source, norm_translated)
 
     # 6. Scientific notation check (only flag if explicit sci tokens differ)
-    src_sci = _extract_sci_tokens(source_text)
-    tr_sci = _extract_sci_tokens(translated_text)
+    src_sci = _extract_sci_tokens(norm_source)
+    tr_sci = _extract_sci_tokens(norm_translated)
     sci_mismatches: dict[str, list[str]] = {}
     if src_sci != tr_sci:
         sci_mismatches = {
@@ -682,6 +1048,63 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
         source_text, translated_text, missing_numbers, extra_numbers
     )
 
+    blocking_errors: list[str] = []
+    warnings: list[str] = []
+    informational_diagnostics: list[str] = list(notes)
+
+    if doi_mismatches:
+        blocking_errors.append(f"DOI_MISMATCH: {doi_mismatches}")
+    if pct_mismatches:
+        blocking_errors.append(f"PERCENTAGE_MISMATCH: {pct_mismatches}")
+    if unit_mismatches:
+        blocking_errors.append(f"UNIT_MISMATCH: {unit_mismatches}")
+    if sci_mismatches and (sci_mismatches.get("missing") or sci_mismatches.get("extra")):
+        blocking_errors.append(f"SCIENTIFIC_NOTATION_MISMATCH: {sci_mismatches}")
+    if untranslated_spans:
+        blocking_errors.append(f"UNTRANSLATED_PROSE: {len(untranslated_spans)} spans")
+    if identifier_mismatches:
+        blocking_errors.append(f"IDENTIFIER_MISMATCH: {identifier_mismatches}")
+    if src_chem != tr_chem:
+        blocking_errors.append(
+            f"CHEMICAL_FORMULA_MISMATCH: missing={dict(src_chem - tr_chem)}, extra={dict(tr_chem - src_chem)}"
+        )
+
+    sci_tokens = set(mismatch_classification.get("scientific_value", []))
+    id_tokens = set(mismatch_classification.get("identifier_or_ref", []))
+    prose_tokens = set(mismatch_classification.get("prose_number", []))
+    all_diff_tokens = set(missing_numbers.keys()) | set(extra_numbers.keys())
+    unclassified_tokens = all_diff_tokens - sci_tokens - id_tokens - prose_tokens
+    # Protect any decimal, signed, percentage, or scientific-notation token conservatively
+    strict_numeric_tokens = {
+        tok for tok in all_diff_tokens
+        if any(ch in tok for ch in (".", "%", "+", "-", "e", "E"))
+    }
+
+    if sci_tokens or unclassified_tokens or strict_numeric_tokens:
+        blocking_errors.append(
+            f"NUMERIC_MISMATCH: sci={sorted(sci_tokens | strict_numeric_tokens)}, unclassified={sorted(unclassified_tokens)}"
+        )
+    elif prose_tokens or id_tokens:
+        # Pure non-scientific identifier/prose-numbering differences without scientific/unit/DOI errors
+        warnings.append(
+            f"NON_SCIENTIFIC_NUMERIC_DIFF: id_or_ref={sorted(id_tokens)}, prose={sorted(prose_tokens)}"
+        )
+
+    if not blocking_errors:
+        return TranslationValidationResult(
+            is_valid=True,
+            reason_code="PASS",
+            summary="翻译数值、单位、DOI、图表编号及中文完整性校验全部通过。",
+            missing_numbers=missing_numbers,
+            extra_numbers=extra_numbers,
+            notes=notes,
+            mismatch_classification=mismatch_classification,
+            mismatch_locations=mismatch_locations,
+            blocking_errors=[],
+            warnings=warnings,
+            informational_diagnostics=informational_diagnostics,
+        )
+
     if doi_mismatches:
         code = "DOI_MISMATCH"
         summary = f"DOI 保留不一致: {doi_mismatches}"
@@ -717,4 +1140,7 @@ def validate_translation_chunk(source_text: str, translated_text: str) -> Transl
         notes=notes,
         mismatch_classification=mismatch_classification,
         mismatch_locations=mismatch_locations,
+        blocking_errors=blocking_errors,
+        warnings=warnings,
+        informational_diagnostics=informational_diagnostics,
     )

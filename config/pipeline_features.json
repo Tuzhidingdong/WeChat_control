@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "defaults": {
+    "context_translation_enabled": false,
+    "dual_channel_enabled": false
+  },
+  "accounts": {
+    "guoke_lowcarbon": {
+      "context_translation_enabled": true,
+      "dual_channel_enabled": true
+    },
+    "research_subscription": {
+      "context_translation_enabled": true,
+      "dual_channel_enabled": true
+    }
+  }
+}

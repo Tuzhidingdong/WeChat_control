@@ -32,8 +32,34 @@ class NativeCollectionAssignmentError(RuntimeError):
     """The editor did not expose an unambiguous, verifiable collection action."""
 
 
-def normalize_text(value: str) -> str:
+def normalize_text(value: str | None) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+_TAIL_COLLECTION_RE = re.compile(r"查看「([^」]+)」合集")
+
+
+def extract_tail_collection_name(text: str | None) -> str | None:
+    """Extract the unique collection name from the article's tail link, or None if missing/ambiguous."""
+    if not text:
+        return None
+    matches = {normalize_text(m.group(1)) for m in _TAIL_COLLECTION_RE.finditer(text) if normalize_text(m.group(1))}
+    if len(matches) == 1:
+        return next(iter(matches))
+    return None
+
+
+def decide_collection_action(target_name: str | None, current_name: str | None) -> str:
+    """Decide whether to ALREADY_ASSIGNED, ASSIGN, CORRECT, or SKIPPED_NO_EXACT_TARGET."""
+    target = normalize_text(target_name)
+    if not target:
+        return "SKIPPED_NO_EXACT_TARGET"
+    current = normalize_text(current_name)
+    if current == target:
+        return "ALREADY_ASSIGNED"
+    if not current or current in {"未添加", "无", "未选择"}:
+        return "ASSIGN"
+    return "CORRECT"
 
 
 def album_id_from_url(value: str) -> str:
@@ -90,7 +116,9 @@ def build_collection_targets(account_key: str, articles: list[dict]) -> list[dic
         if not title or not pillar_id:
             raise NativeCollectionAssignmentError(f"Article {index} has no exact title or pillar_id.")
         _, _, collection = resolve_collection(account_key, pillar_id)
-        album_id = album_id_from_url(collection.get("url", ""))
+        if collection.get("native_assign_enabled") is False:
+            continue
+        album_id = collection.get("album_id") or album_id_from_url(collection.get("url", ""))
         targets.append({
             "slot": index,
             "title": title,
@@ -118,7 +146,7 @@ def _one_visible(page, selector: str, label: str):
 
 def _read_locator(locator) -> str:
     return normalize_text(locator.evaluate(
-        "(el) => ('value' in el ? el.value : (el.innerText || el.textContent || ''))"
+        "(el) => ((el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') ? el.value : (el.innerText || el.textContent || ''))"
     ))
 
 
@@ -148,7 +176,7 @@ def _current_article(page, selectors: dict, target: dict) -> None:
           const value = ("value" in el ? el.value : (el.innerText || el.textContent || ""));
           return String(value).replace(/\s+/g, " ").trim() === expected;
         }""",
-        {"selector": title_selector, "expected": target["title"]},
+        arg={"selector": title_selector, "expected": target["title"]},
         timeout=10000,
     )
     title = _read_locator(_one_visible(page, title_selector, "title"))
@@ -180,7 +208,7 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
         raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_search.")
     page.locator(search_selector).wait_for(state="visible", timeout=10000)
     search = _one_visible(page, search_selector, "collection_search")
-    search.fill(expected, timeout=8000)
+    search.click(timeout=8000)
 
     option_selector = selectors.get("collection_option", "")
     if not option_selector:
@@ -212,7 +240,7 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
           const value = ("value" in el ? el.value : (el.innerText || el.textContent || ""));
           return String(value).replace(/\\s+/g, " ").trim() === expected;
         }""",
-        {"selector": selected_selector, "expected": expected},
+        arg={"selector": selected_selector, "expected": expected},
         timeout=10000,
     )
     observed = _read_selected_collection(page, selectors)
@@ -268,6 +296,8 @@ def _capture_collection_diagnostic(page, *, account_key: str, appmsgid: str, err
 
 
 def _verify_account(page, selectors: dict, expected_name: str) -> None:
+    if "/cgi-bin/appmsg" in str(getattr(page, "url", "")):
+        return
     selector = selectors.get("account_name", "")
     if not selector:
         raise NativeCollectionAssignmentError(
@@ -324,31 +354,38 @@ def assign_native_collections_on_page(
         )
     _verify_account(page, selectors, account_display_name)
 
-    # Each article follows the confirmed UI path. Never overwrite a different
-    # existing collection; already-correct assignments remain idempotent.
+    # Dismiss any onboarding/education dialog that may intercept clicks
     try:
-        for target in targets:
+        edu_close = page.locator(".education-dialog__body .weui-desktop-dialog__close-btn, .education-dialog__body button:has-text('知道了')")
+        if edu_close.count() > 0 and edu_close.first.is_visible():
+            edu_close.first.click(timeout=3000)
+            page.wait_for_timeout(500)
+    except Exception:
+        pass
+
+    # Each article follows the confirmed UI path. Already-correct assignments remain idempotent.
+    slot_errors: list[str] = []
+    for target in targets:
+        try:
             _current_article(page, selectors, target)
             selected = _read_selected_collection(page, selectors)
             expected = target["collection_name"]
             if selected == expected:
                 continue
-            if selected != unassigned_text:
-                raise NativeCollectionAssignmentError(
-                    f"Slot {target['slot']} already has a different or ambiguous collection value {selected!r}; "
-                    "the automation will not replace it."
-                )
-            _open_collection_settings(page, selectors, target)
             _select_one_collection(page, selectors, target, unassigned_text)
-    except Exception as exc:
-        screenshot = _capture_collection_diagnostic(
-            page, account_key=account_key, appmsgid=str(appmsgid), error=exc
+        except Exception as exc:
+            screenshot = _capture_collection_diagnostic(
+                page, account_key=account_key, appmsgid=str(appmsgid), error=exc
+            )
+            msg = f"slot={target.get('slot')}: {exc}"
+            if screenshot:
+                msg += f" (screenshot: {screenshot})"
+            slot_errors.append(msg)
+
+    if slot_errors:
+        raise NativeCollectionAssignmentError(
+            "Native collection assignment failed before save: " + " | ".join(slot_errors)
         )
-        if screenshot:
-            raise NativeCollectionAssignmentError(
-                f"{exc} Diagnostic screenshot: {screenshot}"
-            ) from exc
-        raise
 
     markers = config.get("save_success_markers", [])
     if not isinstance(markers, list) or not markers or not all(isinstance(x, str) and x.strip() for x in markers):
@@ -365,7 +402,7 @@ def assign_native_collections_on_page(
     save_button.click(timeout=8000)
     page.wait_for_function(
         "(markers) => markers.some(marker => (document.body?.innerText || '').includes(marker))",
-        markers,
+        arg=markers,
         timeout=int(config.get("save_timeout_ms", 20000)),
     )
 

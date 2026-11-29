@@ -3,7 +3,7 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 set "MODE=manual"
-set "SKIPCOL=-SkipCollections"
+set "SKIPCOL="
 
 :parse_args
 if "%~1"=="" goto prepare_env

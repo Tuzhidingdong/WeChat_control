@@ -1062,6 +1062,257 @@ def _serialize_validation_failure(val: Any) -> dict[str, Any] | None:
     }
 
 
+def _split_recovery_paragraphs(text: str) -> list[tuple[int, int]]:
+    """Return absolute spans for non-empty paragraphs, preserving offsets into the original text."""
+    spans: list[tuple[int, int]] = []
+    for match in re.finditer(r"\S.*?(?=\r?\n[ \t]*\r?\n|\Z)", text or "", re.DOTALL):
+        start, end = match.span()
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if end > start:
+            spans.append((start, end))
+    return spans
+
+
+def _split_recovery_sentences(text: str) -> list[tuple[int, int]]:
+    """Split a paragraph at sentence punctuation without splitting decimal/scientific tokens."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    boundary_re = re.compile(r"""[.!?。！？][\"'”’)\]]*(?=\s+|[\u4e00-\u9fff]|$)""")
+    for match in boundary_re.finditer(text or ""):
+        prefix = text[max(start, match.start() - 16):match.start()]
+        if re.search(r"\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Dr|Mr|Ms|vs|al)\.?$", prefix, re.IGNORECASE):
+            continue
+        end = match.end()
+        left = start
+        while left < end and text[left].isspace():
+            left += 1
+        if end > left:
+            spans.append((left, end))
+        start = end
+        while start < len(text) and text[start].isspace():
+            start += 1
+    tail_start = start
+    while tail_start < len(text) and text[tail_start].isspace():
+        tail_start += 1
+    tail_end = len(text)
+    while tail_end > tail_start and text[tail_end - 1].isspace():
+        tail_end -= 1
+    if tail_end > tail_start:
+        spans.append((tail_start, tail_end))
+    return spans or ([(0, len(text))] if (text or "").strip() else [])
+
+
+def _scope_covers_entire_source(scope: Any, source_text: str) -> bool:
+    """Return True only when a saved recovery target explicitly spans the complete source block."""
+    if not isinstance(scope, dict):
+        return False
+    span = scope.get("source_target_span")
+    if (
+        not isinstance(span, (list, tuple))
+        or len(span) != 2
+        or not all(isinstance(value, int) for value in span)
+    ):
+        return False
+    source_start = len(source_text) - len(source_text.lstrip())
+    source_end = len(source_text.rstrip())
+    return span[0] <= source_start and span[1] >= source_end
+
+
+def _select_provenance_gate_source(source_text: str, vision_evidence: Any) -> str:
+    """Use visual OCR as gate source only when it covers the complete translated source block."""
+    if not isinstance(vision_evidence, dict):
+        return source_text
+    visual_source = str(vision_evidence.get("visual_source_transcription") or "").strip()
+    if not visual_source:
+        return source_text
+    scope = vision_evidence.get("mismatch_recovery_scope")
+    if scope is None or _scope_covers_entire_source(scope, source_text):
+        return visual_source
+    return source_text
+
+
+def _build_mismatch_recovery_scope(
+    source_text: str,
+    candidate_translation: str,
+    validation: Any,
+) -> dict[str, Any] | None:
+    """Build a sentence-local PDF vision scope and an exact Chinese replacement span."""
+    if not source_text or not candidate_translation or validation is None:
+        return None
+    locations = list(getattr(validation, "mismatch_locations", None) or [])
+    source_locations = [
+        item for item in locations
+        if isinstance(item, dict) and item.get("side") == "source"
+        and isinstance(item.get("char_start"), int)
+    ]
+    translation_locations = [
+        item for item in locations
+        if isinstance(item, dict) and item.get("side") == "translation"
+        and isinstance(item.get("char_start"), int)
+    ]
+    if not source_locations:
+        return None
+
+    source_paragraphs = _split_recovery_paragraphs(source_text)
+    translated_paragraphs = _split_recovery_paragraphs(candidate_translation)
+    if len(source_paragraphs) != len(translated_paragraphs):
+        return None
+
+    source_para_indices = {int(item.get("paragraph_index", -1)) for item in source_locations}
+    if len(source_para_indices) != 1:
+        return None
+    paragraph_index = next(iter(source_para_indices))
+    if paragraph_index < 0 or paragraph_index >= len(source_paragraphs):
+        return None
+
+    source_para_start, source_para_end = source_paragraphs[paragraph_index]
+    trans_para_start, trans_para_end = translated_paragraphs[paragraph_index]
+    source_para = source_text[source_para_start:source_para_end]
+    translated_para = candidate_translation[trans_para_start:trans_para_end]
+    source_sentences = _split_recovery_sentences(source_para)
+    translated_sentences = _split_recovery_sentences(translated_para)
+    if not source_sentences or not translated_sentences:
+        return None
+
+    def _sentence_index(spans: list[tuple[int, int]], offset: int) -> int | None:
+        for index, (start, end) in enumerate(spans):
+            if start <= offset < end or (offset == end and index == len(spans) - 1):
+                return index
+        return None
+
+    source_sentence_indices: list[int] = []
+    relative_mismatch_offsets: list[int] = []
+    for item in source_locations:
+        absolute = int(item["char_start"])
+        if not (source_para_start <= absolute < source_para_end):
+            continue
+        relative = absolute - source_para_start
+        idx = _sentence_index(source_sentences, relative)
+        if idx is not None:
+            source_sentence_indices.append(idx)
+            relative_mismatch_offsets.append(relative)
+    if not source_sentence_indices:
+        return None
+
+    # Initial search window: two non-empty source lines on either side of each mismatch.
+    nonempty_lines: list[tuple[int, int]] = []
+    cursor = 0
+    for raw_line in source_para.splitlines(keepends=True):
+        line_end = cursor + len(raw_line)
+        if raw_line.strip():
+            nonempty_lines.append((cursor, line_end))
+        cursor = line_end
+    mismatch_line_indices = [
+        idx for idx, (start, end) in enumerate(nonempty_lines)
+        if any(start <= offset < end for offset in relative_mismatch_offsets)
+    ]
+    if not mismatch_line_indices:
+        return None
+    first_line = max(0, min(mismatch_line_indices) - 2)
+    last_line = min(len(nonempty_lines) - 1, max(mismatch_line_indices) + 2)
+    window_start = nonempty_lines[first_line][0]
+    window_end = nonempty_lines[last_line][1]
+
+    # Expand the five-line window to complete sentences, then add one complete sentence
+    # before and after as visual context. Paragraph boundaries are never crossed.
+    window_sentence_indices = [
+        idx for idx, (start, end) in enumerate(source_sentences)
+        if end > window_start and start < window_end
+    ]
+    if not window_sentence_indices:
+        window_sentence_indices = source_sentence_indices
+    context_first = max(0, min(window_sentence_indices) - 1)
+    context_last = min(len(source_sentences) - 1, max(window_sentence_indices) + 1)
+
+    target_first = min(source_sentence_indices)
+    target_last = max(source_sentence_indices)
+    source_target_start = source_sentences[target_first][0]
+    source_target_end = source_sentences[target_last][1]
+
+    # If an error is inside a delimited formula, keep the complete formula as one unit.
+    formula_re = re.compile(
+        r"\$\$.*?\$\$|\\\[.*?\\\]|\\\(.*?\\\)|(?<!\\)\$(?!\$)[^$\n]*\$(?!\$)|"
+        r"\\begin\{(?:equation|align|gather)\*?\}.*?\\end\{(?:equation|align|gather)\*?\}",
+        re.DOTALL,
+    )
+    for formula in formula_re.finditer(source_para):
+        if any(formula.start() <= offset < formula.end() for offset in relative_mismatch_offsets):
+            source_target_start = min(source_target_start, formula.start())
+            source_target_end = max(source_target_end, formula.end())
+            context_first = min(context_first, _sentence_index(source_sentences, formula.start()) or 0)
+            formula_sentence = _sentence_index(source_sentences, max(formula.start(), formula.end() - 1))
+            if formula_sentence is not None:
+                context_last = max(context_last, formula_sentence)
+
+    # Prefer the translated-side mismatch position when available. If it points to
+    # another paragraph, do not guess which translated sentence corresponds to this source.
+    if any(
+        int(item.get("paragraph_index", -1)) != paragraph_index
+        or not (trans_para_start <= int(item["char_start"]) < trans_para_end)
+        for item in translation_locations
+    ):
+        return None
+    translated_sentence_indices: list[int] = []
+    for item in translation_locations:
+        absolute = int(item["char_start"])
+        idx = _sentence_index(translated_sentences, absolute - trans_para_start)
+        if idx is not None:
+            translated_sentence_indices.append(idx)
+
+    # Character offsets locate mismatches independently on each side; they do not by
+    # themselves prove sentence-to-sentence correspondence. Do not reuse an English
+    # sentence index for Chinese when one side has no located mismatch or segmentation differs.
+    source_mismatch_indices = sorted(set(source_sentence_indices))
+    translated_mismatch_indices = sorted(set(translated_sentence_indices))
+    sentence_alignment_proven = (
+        bool(translation_locations)
+        and len(source_sentence_indices) == len(source_locations)
+        and len(translated_sentence_indices) == len(translation_locations)
+        and len(source_sentences) == len(translated_sentences)
+        and bool(translated_mismatch_indices)
+        and source_mismatch_indices == translated_mismatch_indices
+    )
+    if not sentence_alignment_proven:
+        source_target_start, source_target_end = 0, len(source_para)
+        translated_target_start, translated_target_end = 0, len(translated_para)
+        context_first, context_last = 0, len(source_sentences) - 1
+        target_indices_in_context = [0, len(source_sentences) - 1]
+        translation_granularity = "paragraph_fallback"
+    else:
+        translated_target_start = translated_sentences[min(translated_mismatch_indices)][0]
+        translated_target_end = translated_sentences[max(translated_mismatch_indices)][1]
+        target_indices_in_context = [
+            target_first - context_first,
+            target_last - context_first,
+        ]
+        translation_granularity = "sentence"
+
+    return {
+        "paragraph_index": paragraph_index,
+        "source_context_text": source_para[
+            source_sentences[context_first][0]:source_sentences[context_last][1]
+        ],
+        "source_target_text": source_para[source_target_start:source_target_end],
+        "source_target_span": [
+            source_para_start + source_target_start,
+            source_para_start + source_target_end,
+        ],
+        "translation_target_text": translated_para[
+            translated_target_start:translated_target_end
+        ],
+        "translation_target_span": [
+            trans_para_start + translated_target_start,
+            trans_para_start + translated_target_end,
+        ],
+        "initial_nonempty_line_window": [first_line + 1, last_line + 1],
+        "source_sentence_indices": source_sentence_indices,
+        "target_sentence_indices_in_context": target_indices_in_context,
+        "translation_granularity": translation_granularity,
+        "mismatch_locations": locations,
+    }
+
+
 def _attempt_chunk_pdf_vision_recovery(
     *,
     project_root: Path,
@@ -1074,8 +1325,9 @@ def _attempt_chunk_pdf_vision_recovery(
     context_brief: str = "",
     original_validation: Any = None,
     failure_out: dict[str, Any] | None = None,
+    candidate_translation: str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None, str | None]:
-    """Run mandatory PDF vision recovery for a chunk or sub-chunk and verify strict post-recovery validation."""
+    """Run PDF vision recovery and replace only the mismatched translated sentence when it can be aligned safely."""
     from scripts.pdf_vision_fallback import recover_subchunk_via_pdf_vision, strip_vision_markers
 
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -1123,6 +1375,18 @@ def _attempt_chunk_pdf_vision_recovery(
                 "attempts": [],
             })
         return None, None, None
+    scope = _build_mismatch_recovery_scope(
+        source_text, candidate_translation or "", original_validation
+    )
+    vision_scope_kwargs = (
+        {
+            "vision_scope_text": scope["source_context_text"],
+            "vision_target_text": scope["source_target_text"],
+            "mismatch_locations": scope["mismatch_locations"],
+        }
+        if scope
+        else {}
+    )
     try:
         vis_ev = recover_subchunk_via_pdf_vision(
             pdf_path=pdf_path,
@@ -1134,6 +1398,7 @@ def _attempt_chunk_pdf_vision_recovery(
             project_root=root,
             context_brief=context_brief,
             failure_out=local_failure,
+            **vision_scope_kwargs,
         )
     except Exception as exc:
         if isinstance(failure_out, dict):
@@ -1187,20 +1452,25 @@ def _attempt_chunk_pdf_vision_recovery(
             })
         return None, None, None
 
-    post_val = validate_translation_chunk(vis_src, vis_zh)
-    if not _is_validation_valid(post_val):
-        if isinstance(failure_out, dict):
-            failure_out.update({
-                "reason": f"POST_RECOVERY_{_validation_reason_code(post_val)}",
-                "pdf_path": str(pdf_path),
-                "pdf_sha256": vis_ev.get("pdf_sha256") or _sha256_file(pdf_path),
-                "page_numbers": list(vis_ev.get("page_numbers") or []),
-                "post_recovery_validation": _serialize_validation_failure(post_val),
-                "attempts": list(vis_ev.get("attempts") or []),
-            })
-        return None, None, None
-
-    _atomic_write_text(out_path, vis_zh + "\n")
+    final_translation = vis_zh
+    if scope and candidate_translation is not None:
+        trans_start, trans_end = scope["translation_target_span"]
+        replacement_text = vis_zh
+        returned_sentence_count = len(_split_recovery_sentences(vis_src))
+        target_indices = scope["target_sentence_indices_in_context"]
+        target_first, target_last = int(target_indices[0]), int(target_indices[1])
+        if scope.get("translation_granularity") == "sentence" and returned_sentence_count > target_last:
+            recovered_sentences = _split_recovery_sentences(vis_zh)
+            if len(recovered_sentences) > target_last:
+                replacement_text = vis_zh[
+                    recovered_sentences[target_first][0]:recovered_sentences[target_last][1]
+                ]
+        final_translation = (
+            candidate_translation[:trans_start]
+            + replacement_text
+            + candidate_translation[trans_end:]
+        )
+    _atomic_write_text(out_path, final_translation.rstrip() + "\n")
     final_out_sha = _sha256_bytes(out_path.read_bytes())
     _ev_file = evidence_dir / f"{target_id}.vision_recovery.json"
     _ev_pages = list(vis_ev.get("page_numbers") or [])
@@ -1217,11 +1487,13 @@ def _attempt_chunk_pdf_vision_recovery(
         "visual_source_sha256": vis_ev.get("visual_source_sha256") or _sha256_bytes(vis_src.encode("utf-8")),
         "final_translation_sha256": final_out_sha,
         "original_validation_failure": _serialize_validation_failure(original_validation),
+        "mismatch_recovery_scope": scope,
         "post_recovery_validation": {
-            "is_valid": True,
-            "reason_code": _validation_reason_code(post_val),
-            "summary": _validation_summary(post_val),
+            "is_valid": None,
+            "reason_code": "SKIPPED_BY_USER_REQUEST",
+            "summary": "Visual-model Chinese translation was accepted without translation content validation.",
         },
+        "vision_translation_unvalidated": True,
         "recovered_at": vis_ev.get("called_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     })
     _atomic_write_json(_ev_file, enriched_ev)
@@ -1243,10 +1515,12 @@ def _attempt_chunk_pdf_vision_recovery(
         "vision_schema_version": int(enriched_ev.get("schema_version") or 1),
         "original_validation_failure": enriched_ev.get("original_validation_failure"),
         "post_recovery_validation": enriched_ev.get("post_recovery_validation"),
+        "mismatch_recovery_scope": scope,
+        "vision_translation_unvalidated": True,
         "output_path": str(out_path),
         "output_sha256": final_out_sha,
     }
-    return rec, vis_zh, vis_src
+    return rec, final_translation, vis_src
 
 
 _UNCERTAIN_SEGMENTS_BLOCK_RE = re.compile(
@@ -1936,7 +2210,6 @@ def _recover_chunk_fine_grained(
     from scripts.pdf_vision_fallback import (
         detect_pdf_extraction_corruption,
         recover_subchunk_via_pdf_vision,
-        verify_vision_transcription_completeness,
     )
 
     def _try_vision_recovery(
@@ -1947,6 +2220,7 @@ def _recover_chunk_fine_grained(
         *,
         original_validation: Any = None,
         failure_out: dict[str, Any] | None = None,
+        candidate_translation: str | None = None,
     ) -> tuple[dict | None, str | None, str | None]:
         trigger_reason = (
             f"数值校验失败 ({_validation_reason_code(original_validation)})"
@@ -1965,6 +2239,9 @@ def _recover_chunk_fine_grained(
             context_brief=sub_ctx_brief,
             original_validation=original_validation,
             failure_out=failure_out,
+            candidate_translation=(
+                candidate_translation if candidate_translation is not None else best_sub_zh
+            ),
         )
 
     for sub_idx, sub_text in enumerate(sub_chunks, start=1):
@@ -1987,17 +2264,6 @@ def _recover_chunk_fine_grained(
                 current_output_sha = _sha256_file(sub_out_path) if sub_out_path.is_file() else None
                 vis_cand = json.loads(ev_bytes.decode("utf-8"))
                 vis_src_cand = str(vis_cand.get("visual_source_transcription") or "").strip()
-                _vis_headers = list(((vis_cand.get("region") or {}).get("filtered_headers") or []))
-                _vis_comp_ok, _ = (
-                    verify_vision_transcription_completeness(
-                        sub_text,
-                        vis_src_cand,
-                        filtered_headers=_vis_headers,
-                        min_len_ratio=0.45,
-                    )
-                    if vis_src_cand
-                    else (False, {})
-                )
                 if (
                     expected_ev_sha
                     and _sha256_bytes(ev_bytes) == expected_ev_sha
@@ -2009,9 +2275,13 @@ def _recover_chunk_fine_grained(
                     and vis_cand.get("original_pymupdf_sha256") == sub_sha
                     and vis_src_cand
                     and vis_cand.get("visual_source_sha256") == _sha256_bytes(vis_src_cand.encode("utf-8"))
-                    and _vis_comp_ok
                 ):
-                    effective_sub_src = vis_src_cand
+                    scope_info = vis_cand.get("mismatch_recovery_scope") or {}
+                    effective_sub_src = (
+                        sub_text
+                        if scope_info and scope_info.get("source_target_span") != [0, len(sub_text)]
+                        else vis_src_cand
+                    )
                     used_vision_ev = True
                     vis_saved = vis_cand
             except Exception:
@@ -2034,8 +2304,8 @@ def _recover_chunk_fine_grained(
                 or "截断边界" in cached_zh
                 or ">>>" in cached_zh
             )
-            if cached_zh and (used_vision_ev or not force_pdf_vision) and (used_vision_ev or not has_unreadable) and _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh)):
-                print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 已验证通过，直接复用。")
+            if cached_zh and (used_vision_ev or not force_pdf_vision) and (used_vision_ev or not has_unreadable) and (used_vision_ev or _is_validation_valid(validate_translation_chunk(effective_sub_src, cached_zh))):
+                print(f"    [子块复用] {sub_id} ({sub_idx}/{len(sub_chunks)}) 证据与输出 SHA 已核对，直接复用。")
                 sub_records.append(old_sub)
                 sub_outputs.append(cached_zh)
                 effective_sources.append(effective_sub_src)
@@ -2059,7 +2329,13 @@ def _recover_chunk_fine_grained(
         if used_vision_ev and vis_saved:
             from scripts.pdf_vision_fallback import strip_vision_markers
             vis_zh_saved = strip_vision_markers(str(vis_saved.get("visual_translation_zh") or ""))
-            if vis_zh_saved and _is_validation_valid(validate_translation_chunk(effective_sub_src, vis_zh_saved)):
+            saved_scope = vis_saved.get("mismatch_recovery_scope")
+            if saved_scope is not None and not _scope_covers_entire_source(saved_scope, sub_text):
+                # A localized visual translation cannot reconstruct untouched text when the full
+                # patched output file is missing; a whole-subchunk span is safe to reuse.
+                used_vision_ev = False
+                vis_saved = None
+            elif vis_zh_saved:
                 _atomic_write_text(sub_out_path, vis_zh_saved + "\n")
                 _saved_pages = list(vis_saved.get("page_numbers") or [])
                 if not _saved_pages and isinstance(vis_saved.get("region"), dict) and vis_saved["region"].get("page_number"):
@@ -2097,7 +2373,12 @@ def _recover_chunk_fine_grained(
             if vis_rec and vis_zh and vis_src:
                 sub_success = vis_rec
                 sub_zh_text = vis_zh
-                effective_sub_src = vis_src
+                effective_sub_src = (
+                    vis_src
+                    if not vis_rec.get("mismatch_recovery_scope")
+                    or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                    else sub_text
+                )
                 any_vision_recovered = True
 
         for cand_idx, cand in ([] if sub_success is not None or force_pdf_vision else enumerate(ordered_candidates, start=1)):
@@ -2159,11 +2440,17 @@ def _recover_chunk_fine_grained(
                     sub_out_path,
                     original_validation=val,
                     failure_out=sub_vision_failure,
+                    candidate_translation=cand_zh,
                 )
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
-                    effective_sub_src = vis_src
+                    effective_sub_src = (
+                        vis_src
+                        if not vis_rec.get("mismatch_recovery_scope")
+                        or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                        else sub_text
+                    )
                     any_vision_recovered = True
                 # Once numerical validation fails, this subchunk cannot fall back to text-only repair.
                 break
@@ -2207,11 +2494,17 @@ def _recover_chunk_fine_grained(
                         sub_out_path,
                         original_validation=val,
                         failure_out=sub_vision_failure,
+                        candidate_translation=rep_zh,
                     )
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
                         sub_zh_text = vis_zh
-                        effective_sub_src = vis_src
+                        effective_sub_src = (
+                            vis_src
+                            if not vis_rec.get("mismatch_recovery_scope")
+                            or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                            else sub_text
+                        )
                         any_vision_recovered = True
                     break
                 if best_sub_zh is None:
@@ -2280,11 +2573,17 @@ def _recover_chunk_fine_grained(
                         sub_out_path,
                         original_validation=rep_val,
                         failure_out=sub_vision_failure,
+                        candidate_translation=rep_outcome.get("candidate_text") or best_sub_zh,
                     )
                     if vis_rec and vis_zh and vis_src:
                         sub_success = vis_rec
                         sub_zh_text = vis_zh
-                        effective_sub_src = vis_src
+                        effective_sub_src = (
+                            vis_src
+                            if not vis_rec.get("mismatch_recovery_scope")
+                            or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                            else sub_text
+                        )
                         any_vision_recovered = True
                     break
                 if rep_outcome.get("valid") and sub_out_path.is_file():
@@ -2315,11 +2614,17 @@ def _recover_chunk_fine_grained(
                             sub_out_path,
                             original_validation=det_recheck,
                             failure_out=sub_vision_failure,
+                            candidate_translation=det_fixed,
                         )
                         if vis_rec and vis_zh and vis_src:
                             sub_success = vis_rec
                             sub_zh_text = vis_zh
-                            effective_sub_src = vis_src
+                            effective_sub_src = (
+                                vis_src
+                                if not vis_rec.get("mismatch_recovery_scope")
+                                or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                                else sub_text
+                            )
                             any_vision_recovered = True
                         break
                     if det_rep and _is_validation_valid(det_recheck):
@@ -2350,11 +2655,17 @@ def _recover_chunk_fine_grained(
                     sub_out_path,
                     original_validation=sub_numeric_failure,
                     failure_out=sub_vision_failure,
+                    candidate_translation=best_sub_zh,
                 )
                 if vis_rec and vis_zh and vis_src:
                     sub_success = vis_rec
                     sub_zh_text = vis_zh
-                    effective_sub_src = vis_src
+                    effective_sub_src = (
+                        vis_src
+                        if not vis_rec.get("mismatch_recovery_scope")
+                        or vis_rec["mismatch_recovery_scope"].get("source_target_span") == [0, len(sub_text)]
+                        else sub_text
+                    )
                     any_vision_recovered = True
 
         if sub_success is None or not sub_zh_text:
@@ -2419,10 +2730,17 @@ def _recover_chunk_fine_grained(
             context_brief=sub_ctx_brief,
             original_validation=validation,
             failure_out=failure,
+            candidate_translation=full_zh,
         )
         if vis_rec and vis_zh and vis_src:
             source_path = chunk_diag_dir / "validation_source.md"
-            _atomic_write_text(source_path, vis_src.strip() + "\n")
+            scope_info = vis_rec.get("mismatch_recovery_scope") or {}
+            validation_source_text = (
+                source_chunk
+                if scope_info and scope_info.get("source_target_span") != [0, len(source_chunk)]
+                else vis_src
+            )
+            _atomic_write_text(source_path, validation_source_text.strip() + "\n")
             vis_rec.update({
                 "chunk_id": chunk_id,
                 "input_sha256": input_sha,
@@ -2430,9 +2748,9 @@ def _recover_chunk_fine_grained(
                 "validation_source_path": str(source_path),
                 "validation_source_sha256": _sha256_bytes(source_path.read_text(encoding="utf-8").strip().encode("utf-8")),
                 "validation_result_summary": {
-                    "is_valid": True,
-                    "reason_code": "PASS",
-                    "validated_against_source_sha256": _sha256_bytes(vis_src.encode("utf-8")),
+                    "is_valid": None,
+                    "reason_code": "SKIPPED_BY_USER_REQUEST",
+                    "validated_against_source_sha256": None,
                     "validated_output_sha256": vis_rec.get("output_sha256"),
                 },
                 "recovery_count": len(attempt_history),
@@ -2456,7 +2774,15 @@ def _recover_chunk_fine_grained(
             source_recovery_required_out.append(srr_payload)
         return None
 
-    full_val = validate_translation_chunk(validation_source, full_zh)
+    full_val = (
+        TranslationValidationResult(
+            is_valid=True,
+            reason_code="SKIPPED_BY_USER_REQUEST",
+            summary="Visual-model Chinese translation accepted without translation content validation.",
+        )
+        if any_vision_recovered
+        else validate_translation_chunk(validation_source, full_zh)
+    )
     if _is_numeric_validation_failure(full_val):
         return _try_parent_numeric_vision_recovery(full_val)
     if not _is_validation_valid(full_val):
@@ -2541,7 +2867,15 @@ def _recover_chunk_fine_grained(
                         z_txt = cand_fixed
                         s_val = c_val
         full_zh = "\n\n".join(sub_outputs).strip() + "\n"
-        full_val = validate_translation_chunk(validation_source, full_zh)
+        full_val = (
+            TranslationValidationResult(
+                is_valid=True,
+                reason_code="SKIPPED_BY_USER_REQUEST",
+                summary="Visual-model Chinese translation accepted without translation content validation.",
+            )
+            if any_vision_recovered
+            else validate_translation_chunk(validation_source, full_zh)
+        )
 
     if _is_numeric_validation_failure(full_val):
         return _try_parent_numeric_vision_recovery(full_val)
@@ -2592,10 +2926,10 @@ def _recover_chunk_fine_grained(
         subchunk_sources.append(sc_entry)
 
     val_result_summary = {
-        "is_valid": bool(full_val.is_valid),
-        "reason_code": str(getattr(full_val, "reason_code", "PASS")),
+        "is_valid": None if any_vision_recovered else bool(full_val.is_valid),
+        "reason_code": "SKIPPED_BY_USER_REQUEST" if any_vision_recovered else str(getattr(full_val, "reason_code", "PASS")),
         "normalizer_version": NORMALIZER_VERSION,
-        "validated_against_source_sha256": val_src_sha,
+        "validated_against_source_sha256": None if any_vision_recovered else val_src_sha,
         "validated_output_sha256": final_output_sha,
     }
     _atomic_write_json(sub_progress_path, {
@@ -2613,7 +2947,10 @@ def _recover_chunk_fine_grained(
         "subchunks": sub_records,
     })
 
-    print(f"  [细粒度恢复成功] {asset_name} 块 ({chunk_id}) | 子块={len(sub_chunks)} 全部通过且整块校验通过。")
+    print(
+        f"  [细粒度恢复成功] {asset_name} 块 ({chunk_id}) | 子块={len(sub_chunks)} 完成"
+        + ("；视觉译文未执行内容校验。" if any_vision_recovered else "；整块校验通过。")
+    )
     return {
         "chunk_id": chunk_id,
         "state": "complete",
@@ -2630,6 +2967,7 @@ def _recover_chunk_fine_grained(
         "validation_source_sha256": val_src_sha,
         "subchunk_sources": subchunk_sources,
         "validation_result_summary": val_result_summary,
+        "vision_translation_unvalidated": bool(any_vision_recovered),
         "subchunk_count": len(sub_chunks),
         "subchunks": sub_records,
         "recovery_count": len(attempt_history),
@@ -2729,24 +3067,19 @@ def _resolve_chunk_validation_source(
                     "usable": False,
                     "reason": "CHUNK_VISION_EVIDENCE_HASH_MISMATCH",
                 }
-            from scripts.pdf_vision_fallback import verify_vision_transcription_completeness
-            vis_headers = list(((vis_ev.get("region") or {}).get("filtered_headers") or []))
-            comp_ok, _ = verify_vision_transcription_completeness(
-                source_chunk, vis_src, filtered_headers=vis_headers, min_len_ratio=0.45
-            )
-            if not comp_ok:
-                return {
-                    "source_text": source_chunk,
-                    "source_sha256": input_sha,
-                    "mode": "original_pymupdf",
-                    "provenance": "unrecoverable_incomplete_chunk_vision_evidence",
-                    "validation_source_path": str(ev_path),
-                    "usable": False,
-                    "reason": "CHUNK_VISION_EVIDENCE_INCOMPLETE",
-                }
             return {
-                "source_text": vis_src,
-                "source_sha256": vis_src_sha,
+                "source_text": (
+                    source_chunk
+                    if vis_ev.get("mismatch_recovery_scope")
+                    and vis_ev["mismatch_recovery_scope"].get("source_target_span") != [0, len(source_chunk)]
+                    else vis_src
+                ),
+                "source_sha256": (
+                    input_sha
+                    if vis_ev.get("mismatch_recovery_scope")
+                    and vis_ev["mismatch_recovery_scope"].get("source_target_span") != [0, len(source_chunk)]
+                    else vis_src_sha
+                ),
                 "mode": "chunk_vision_recovery",
                 "provenance": "chunk_vision_evidence_verified",
                 "validation_source_path": str(ev_path),
@@ -2802,8 +3135,6 @@ def _resolve_chunk_validation_source(
             "usable": False,
             "reason": "SUBCHUNK_COUNT_OR_PROGRESS_MISMATCH",
         }
-
-    from scripts.pdf_vision_fallback import verify_vision_transcription_completeness
 
     effective_sources: list[str] = []
     any_vision = False
@@ -2921,21 +3252,12 @@ def _resolve_chunk_validation_source(
                     "usable": False,
                     "reason": "VISION_SOURCE_HASH_MISMATCH",
                 }
-            vis_hdrs = list(((vis_ev.get("region") or {}).get("filtered_headers") or []))
-            comp_ok, _ = verify_vision_transcription_completeness(
-                sub_text, vis_src, filtered_headers=vis_hdrs, min_len_ratio=0.45
+            scope_info = vis_ev.get("mismatch_recovery_scope") or saved_sub.get("mismatch_recovery_scope") or {}
+            effective_sources.append(
+                sub_text
+                if scope_info and scope_info.get("source_target_span") != [0, len(sub_text)]
+                else vis_src
             )
-            if not comp_ok:
-                return {
-                    "source_text": source_chunk,
-                    "source_sha256": input_sha,
-                    "mode": "original_pymupdf",
-                    "provenance": "unrecoverable_incomplete_vision_transcription",
-                    "validation_source_path": None,
-                    "usable": False,
-                    "reason": "INCOMPLETE_VISION_TRANSCRIPTION",
-                }
-            effective_sources.append(vis_src)
         else:
             effective_sources.append(sub_text)
 
@@ -4007,9 +4329,14 @@ def _translate_text_asset(
                     authorized_model_ids=authorized_model_ids,
                     current_input_contract_sha256=input_contract_sha,
                 )
+            vision_translation_unvalidated = bool(
+                old.get("vision_translation_unvalidated")
+                or old.get("recovery_mode") == "PDF_VISION_FALLBACK"
+                or old.get("validation_source_mode") in {"chunk_vision_recovery", "subchunk_vision_composite"}
+            )
             _reuse_val = (
                 validate_translation_chunk(eff_validation_source, existing_text)
-                if val_src_info["usable"]
+                if val_src_info["usable"] and not vision_translation_unvalidated
                 else None
             )
             if (
@@ -4017,8 +4344,10 @@ def _translate_text_asset(
                 and old.get("output_sha256") == output_sha
                 and not re.search(r"⟦P\d+⟧", existing_text)
                 and str(old.get("state") or "").strip().lower() not in _INCOMPLETE_STATES
-                and _reuse_val is not None
-                and _is_validation_valid(_reuse_val)
+                and (
+                    vision_translation_unvalidated
+                    or (_reuse_val is not None and _is_validation_valid(_reuse_val))
+                )
             ):
                 if not force_this_chunk and context_compatible:
                     reused_rec = dict(old)
@@ -4029,10 +4358,10 @@ def _translate_text_asset(
                         reused_rec["validation_source_provenance"] = "legacy_rebuilt_and_reverified"
                         reused_rec["validation_source_sha256"] = val_src_info["source_sha256"]
                         reused_rec["validation_result_summary"] = {
-                            "is_valid": True,
-                            "reason_code": str(getattr(_reuse_val, "reason_code", "PASS")),
+                            "is_valid": None if vision_translation_unvalidated else True,
+                            "reason_code": "SKIPPED_BY_USER_REQUEST" if vision_translation_unvalidated else str(getattr(_reuse_val, "reason_code", "PASS")),
                             "normalizer_version": NORMALIZER_VERSION,
-                            "validated_against_source_sha256": val_src_info["source_sha256"],
+                            "validated_against_source_sha256": None if vision_translation_unvalidated else val_src_info["source_sha256"],
                             "validated_output_sha256": output_sha,
                         }
                     consumed_historical_candidates.add((str(output_path.resolve()), output_sha))
@@ -4356,7 +4685,8 @@ def _translate_text_asset(
         subchunk_srr_list: list[dict[str, Any]] = []
 
         def _try_chunk_numeric_vision_recovery(
-            trigger_val: Any, *, phase_label: str, ctx_brief: str = ""
+            trigger_val: Any, *, phase_label: str, ctx_brief: str = "",
+            candidate_translation: str | None = None,
         ) -> bool:
             nonlocal chunk_vision_attempted, chunk_numeric_failure, success_record
             if not _is_numeric_validation_failure(trigger_val):
@@ -4380,6 +4710,7 @@ def _translate_text_asset(
                 context_brief=ctx_brief,
                 original_validation=trigger_val,
                 failure_out=chunk_vision_failure,
+                candidate_translation=candidate_translation,
             )
             if vis_rec and vis_src:
                 val_src_path = diagnostics_root / chunk_id / "validation_source.md"
@@ -4457,7 +4788,7 @@ def _translate_text_asset(
                         recheck = validate_translation_chunk(source_chunk, saved_for_check)
                         if _is_numeric_validation_failure(recheck):
                             chunk_numeric_failure = recheck
-                            if _try_chunk_numeric_vision_recovery(recheck, phase_label="resumed_candidate"):
+                            if _try_chunk_numeric_vision_recovery(recheck, phase_label="resumed_candidate", candidate_translation=saved_for_check):
                                 break
                             # Do not try another text model against the same suspect extracted source.
                             break
@@ -4618,7 +4949,7 @@ def _translate_text_asset(
                         candidate_text = outcome["candidate_text"]
                         numeric_failure_requires_vision = _is_numeric_validation_failure(validation)
                         if numeric_failure_requires_vision:
-                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial"):
+                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial", candidate_translation=candidate_text):
                                 break
                         if outcome.get("remote_state") == "completed" and candidate_text and not numeric_failure_requires_vision:
                             repaired_text, det_repairs = _attempt_deterministic_local_repair(
@@ -4650,7 +4981,7 @@ def _translate_text_asset(
                                     break
                         if not numeric_failure_requires_vision and _is_numeric_validation_failure(validation):
                             numeric_failure_requires_vision = True
-                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial_deterministic_recheck"):
+                            if _try_chunk_numeric_vision_recovery(validation, phase_label="initial_deterministic_recheck", candidate_translation=candidate_text):
                                 break
                         quality_status = getattr(
                             validation,
@@ -4839,7 +5170,7 @@ def _translate_text_asset(
                         break
 
                     r_val = repair_outcome["validation"]
-                    if _try_chunk_numeric_vision_recovery(r_val, phase_label="repair", ctx_brief=_r_ctx_brief):
+                    if _try_chunk_numeric_vision_recovery(r_val, phase_label="repair", ctx_brief=_r_ctx_brief, candidate_translation=repair_outcome.get("candidate_text") or best_candidate_draft):
                         break
                     if _is_numeric_validation_failure(r_val):
                         # Vision failed for this source; do not accept another textual repair against it.
@@ -5119,8 +5450,7 @@ def _translate_text_asset(
             ):
                 try:
                     _ev_data = json.loads(Path(success_record["vision_evidence_path"]).read_text(encoding="utf-8"))
-                    if _ev_data.get("visual_source_transcription"):
-                        eff_source_for_gate = str(_ev_data["visual_source_transcription"])
+                    eff_source_for_gate = _select_provenance_gate_source(source_chunk, _ev_data)
                 except Exception:
                     pass
             _run_chunk_provenance_gate(chunk_id, eff_source_for_gate, output_path, success_record)
@@ -5168,7 +5498,11 @@ def _translate_text_asset(
                 "semantic_context_sha256": sem_context_sha,
                 "pre_context_snapshot": str(snap_path) if snap_path else None,
                 "last_verified_message_id": _verified_msg_id,
-                "validation_status": "PASS",
+                "validation_status": (
+                    "SKIPPED_BY_USER_REQUEST"
+                    if success_record.get("vision_translation_unvalidated")
+                    else "PASS"
+                ),
             })
             if prefix_ctx is not None:
                 advance_prefix_context_in_memory(

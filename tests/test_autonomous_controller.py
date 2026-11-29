@@ -898,7 +898,17 @@ class AutonomousControllerTests(unittest.TestCase):
             with patch.dict(os.environ, {"WECHAT_ACCOUNT_PACE_SECONDS": "0"}), \
                  patch("scripts.run_autonomous._controller_root", return_value=controller_root), \
                  patch("scripts.run_autonomous._pipeline_run_dir", side_effect=lambda acc, pid: daily_root / acc / pid), \
-                 patch("scripts.run_autonomous._preflight", return_value={"wechat_sessions": {}, "model_order": {"translator": ["m1"], "writer": ["m1"], "reviewer": ["m1"]}}), \
+                 patch(
+                     "scripts.run_autonomous._preflight",
+                     return_value={
+                         "wechat_sessions": {},
+                         "accounts": {
+                             "guoke_lowcarbon": {"preflight_ok": True, "preflight_status": "SESSION_OK"},
+                             "research_subscription": {"preflight_ok": True, "preflight_status": "SESSION_OK"},
+                         },
+                         "model_order": {"translator": ["m1"], "writer": ["m1"], "reviewer": ["m1"]},
+                     },
+                 ), \
                  patch("scripts.run_autonomous._monitor_worker_jobs", return_value=[]), \
                  patch("scripts.run_autonomous._summarize_worker_usage_and_recovery", return_value=({}, {})), \
                  patch("scripts.run_daily_draft.run_daily_pipeline", side_effect=fake_run_daily_pipeline):
