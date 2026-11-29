@@ -929,3 +929,77 @@ def test_12_parent_numeric_failure_cannot_fall_back_to_text_only_subchunks(
     progress = json.loads(sub_progress.read_text(encoding="utf-8"))
     assert progress["subchunks"][0]["state"] == "SOURCE_RECOVERY_REQUIRED"
 
+def test_13_parent_numeric_failure_propagates_forced_vision_to_subchunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production chunk pipeline must propagate parent numeric failure into forced subchunk vision."""
+    para1 = "Paragraph one reports 300 K for 2 h. " * 25
+    para2 = "Paragraph two reports 120 mA cm−2 at 25 °C. " * 25
+    long_chunk = para1.strip() + "\\n\\n" + para2.strip()
+    pdf_path = _make_fake_pdf(tmp_path)
+    output_dir = tmp_path / "translation" / "sections"
+    output_dir.mkdir(parents=True)
+    attempted_sources: list[str] = []
+    vision_targets: list[str] = []
+
+    monkeypatch.setattr(wo, "_split_translation_chunks", lambda *_a, **_kw: [long_chunk])
+
+    def _parent_numeric_failure(**kwargs: Any) -> dict[str, Any]:
+        source = str(kwargs["source_chunk"])
+        attempted_sources.append(source)
+        if source != long_chunk:
+            pytest.fail("text translation must not run on a child after parent numeric mismatch")
+        return {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "job-parent-numeric",
+            "session_id": "sess-parent-numeric",
+            "remote_state": "completed",
+            "remote_error": None,
+            "candidate_text": "数字不匹配的译文",
+            "validation": TranslationValidationResult(
+                is_valid=False,
+                reason_code="NUMERIC_MISMATCH",
+                summary="parent numeric mismatch",
+                missing_numbers={"120": 1},
+                extra_numbers={"125": 1},
+            ),
+            "usage": {},
+        }
+
+    def _vision_failure(**kwargs: Any) -> tuple[None, None, None]:
+        vision_targets.append(str(kwargs["target_id"]))
+        kwargs["failure_out"].update(
+            {
+                "reason": "VISION_MODELS_FAILED",
+                "pdf_path": str(pdf_path),
+                "pdf_sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+                "page_numbers": [1],
+                "attempts": [],
+            }
+        )
+        return None, None, None
+
+    monkeypatch.setattr(wo, "_execute_translation_attempt", _parent_numeric_failure)
+    monkeypatch.setattr(wo, "_attempt_chunk_pdf_vision_recovery", _vision_failure)
+
+    with pytest.raises(wo.SourceRecoveryRequiredError) as exc_info:
+        wo._translate_text_asset(
+            project_root=tmp_path,
+            asset_name="body",
+            source_text=long_chunk,
+            output_dir=output_dir,
+            model_candidates=_make_candidates(),
+            catalog_source="mock",
+            allow_over_limit=False,
+            timeout_seconds=60,
+            pdf_path=pdf_path,
+        )
+
+    assert attempted_sources == [long_chunk]
+    assert len(vision_targets) == 2
+    assert vision_targets[1].startswith(vision_targets[0] + "__sub_")
+    assert exc_info.value.status == "SOURCE_RECOVERY_REQUIRED"
+    manifest = json.loads((output_dir / "chunks_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["chunks"][0]["state"] == "SOURCE_RECOVERY_REQUIRED"
+
