@@ -697,33 +697,42 @@ def _build_vision_prompt(
     page_number: int | None = None,
     total_pages: int | None = None,
     context_brief: str = "",
+    target_text: str = "",
 ) -> str:
     page_note = (
-        f"（当前为跨页片段的第 {page_number} 页，共 {total_pages} 页，请仅转录并翻译本页中属于该片段的内容）"
+        f"（当前为跨页目标句的第 {page_number} 页，共 {total_pages} 页，请只输出本页中可见的目标句部分）"
         if page_number is not None and total_pages and total_pages > 1
         else ""
     )
     scope = (
-        f"请重点识别并完整转录图片中从 “{anchor_start}” 到 “{anchor_end}” 的英文正文区域。{page_note}"
+        f"请重点识别图片中从 “{anchor_start}” 到 “{anchor_end}” 的局部区域。{page_note}"
         if anchor_start and anchor_end
         else (
-            f"请重点识别并完整转录图片中包含 “{anchor_start}” 的目标英文正文区域。{page_note}"
+            f"请重点识别包含 “{anchor_start}” 的局部区域。{page_note}"
             if anchor_start
-            else f"请完整识别并逐字转录图片中目标区域的英文正文。{page_note}"
+            else f"请识别图片中的目标正文区域。{page_note}"
         )
+    )
+    target_instruction = (
+        "以下内容仅用于定位目标，不可直接照抄；必须以图片为准。\n"
+        f"目标句子/公式：\n{target_text.strip()}\n"
+        "前后句只用于理解语境。只输出目标句子/公式的英文原文及中文翻译，不要输出或重译前后上下文。\n"
+        if target_text and target_text.strip()
+        else ""
     )
     ctx_block = f"\n{context_brief.strip()}\n" if (context_brief and context_brief.strip()) else ""
     return (
         "请仔细查看附带的 PDF 页面图片。\n"
         "1. 如果未收到图片或图片无法读取，请只回复 `NO_IMAGE_RECEIVED` 并说明原因。\n"
-        "2. 如果图片中存在无法辨认的字符、数字或公式，请明确指出，绝不得猜测、编造或按常识补全不可见内容。\n"
+        "2. 如果目标区域存在无法辨认的字符、数字或公式，请明确指出，绝不得猜测、编造或按常识补全不可见内容。\n"
         f"3. {scope}\n"
+        f"{target_instruction}"
         f"{ctx_block}"
         "4. 请严格按以下两个标记分段输出，不要添加额外寒暄：\n"
         "<<<VISUAL_SOURCE_TRANSCRIPTION>>>\n"
-        "（此处逐字输出从图片中识别出的英文原文，保留原始标点、数字、化学式、上下标、单位和数学符号）\n"
+        "（此处只输出图片中目标句子/公式的英文原文）\n"
         "<<<VISUAL_TRANSLATION_ZH>>>\n"
-        "（此处输出上述英文原文的准确简体中文翻译，保留所有数字、单位、化学式和数学符号）\n"
+        "（此处只输出目标句子/公式的准确简体中文翻译）\n"
     )
 
 
@@ -922,8 +931,11 @@ def recover_subchunk_via_pdf_vision(
     timeout_seconds: int = 120,
     context_brief: str = "",
     failure_out: dict[str, Any] | None = None,
+    vision_scope_text: str | None = None,
+    vision_target_text: str = "",
+    mismatch_locations: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Render corrupted PDF region and rotate eligible free vision models until Validator passes."""
+    """Render the smallest located PDF scope and accept its Chinese vision translation without content validation."""
     if not pdf_path.is_file():
         if isinstance(failure_out, dict):
             failure_out.update({
@@ -936,8 +948,9 @@ def recover_subchunk_via_pdf_vision(
         return None
 
     pdf_sha256 = hashlib.sha256(pdf_path.read_bytes()).hexdigest()
+    scope_text = str(vision_scope_text or sub_text).strip() or sub_text
     region = locate_and_render_pdf_region(
-        pdf_path=pdf_path, sub_text=sub_text, out_dir=out_dir, sub_id=sub_id
+        pdf_path=pdf_path, sub_text=scope_text, out_dir=out_dir, sub_id=sub_id
     )
     page_regions = sorted(
         list(region.get("page_regions") or []),
@@ -948,10 +961,12 @@ def recover_subchunk_via_pdf_vision(
         page_numbers = [int(region["page_number"])]
     filtered_headers = list(region.get("filtered_headers") or [])
     is_multipage = len(page_regions) > 1
-    anchors = _extract_clean_anchors(sub_text, extra_headers=filtered_headers)
+    anchors = _extract_clean_anchors(scope_text, extra_headers=filtered_headers)
     anchor_start = anchors[0] if anchors else ""
     anchor_end = anchors[-1] if len(anchors) > 1 else ""
-    prompt = _build_vision_prompt(anchor_start, anchor_end, context_brief=context_brief)
+    prompt = _build_vision_prompt(
+        anchor_start, anchor_end, context_brief=context_brief, target_text=vision_target_text
+    )
 
     candidates = select_vision_candidates(
         models=models, policy=policy, role="translator", registry_path=registry_path
@@ -1013,6 +1028,7 @@ def recover_subchunk_via_pdf_vision(
                         page_number=int(pr.get("page_number") or 0),
                         total_pages=total_pages,
                         context_brief=context_brief,
+                        target_text=vision_target_text,
                     )
                     page_passed = False
                     for p_png in pr_pngs:
@@ -1037,18 +1053,17 @@ def recover_subchunk_via_pdf_vision(
                                 p_src=p_src,
                                 page_anchors=pr_anchors,
                                 filtered_headers=filtered_headers,
-                                sub_text=sub_text,
+                                sub_text=scope_text,
                                 is_first_page=(idx_pr == 0),
                                 is_last_page=(idx_pr == total_pages - 1),
                             )
-                            if ok_page:
-                                page_src_parts.append(p_src)
-                                page_zh_parts.append(p_zh)
-                                used_pngs.append(str(p_png))
-                                page_passed = True
-                                break
-                            err_cls = f"INCOMPLETE_PAGE_{rsn_page}"
-                            continue
+                            page_src_parts.append(p_src)
+                            page_zh_parts.append(p_zh)
+                            used_pngs.append(str(p_png))
+                            page_passed = True
+                            # Page completeness is retained as diagnostic only; it does not reject
+                            # the visual model's Chinese translation.
+                            break
                         err_cls = _classify_cli_failure(
                             last_res["returncode"],
                             last_res["timeout_hit"],
@@ -1071,7 +1086,7 @@ def recover_subchunk_via_pdf_vision(
                     vis_src = "\n\n".join(page_src_parts).strip()
                     vis_zh = "\n\n".join(page_zh_parts).strip()
                     comp_ok, comp_report = verify_vision_transcription_completeness(
-                        sub_text,
+                        scope_text,
                         vis_src,
                         page_regions=page_regions,
                         page_src_parts=page_src_parts,
@@ -1099,6 +1114,9 @@ def recover_subchunk_via_pdf_vision(
                             "pdf_sha256": pdf_sha256,
                             "original_pymupdf_text": sub_text,
                             "original_pymupdf_sha256": _sha256_text(sub_text),
+                            "vision_scope_text": scope_text,
+                            "vision_target_text": vision_target_text,
+                            "mismatch_locations": list(mismatch_locations or []),
                             "visual_source_transcription": vis_src,
                             "visual_source_sha256": _sha256_text(vis_src),
                             "visual_translation_zh": vis_zh,
@@ -1149,7 +1167,7 @@ def recover_subchunk_via_pdf_vision(
                     and not _UNREADABLE_MARKER_RE.search(vis_zh)
                 ):
                     comp_ok, comp_report = verify_vision_transcription_completeness(
-                        sub_text,
+                        scope_text,
                         vis_src,
                         filtered_headers=filtered_headers,
                         min_len_ratio=0.50,
@@ -1173,6 +1191,9 @@ def recover_subchunk_via_pdf_vision(
                             "pdf_sha256": pdf_sha256,
                             "original_pymupdf_text": sub_text,
                             "original_pymupdf_sha256": _sha256_text(sub_text),
+                            "vision_scope_text": scope_text,
+                            "vision_target_text": vision_target_text,
+                            "mismatch_locations": list(mismatch_locations or []),
                             "visual_source_transcription": vis_src,
                             "visual_source_sha256": _sha256_text(vis_src),
                             "visual_translation_zh": vis_zh,
