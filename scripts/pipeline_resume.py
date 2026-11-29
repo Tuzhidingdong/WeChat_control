@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import uuid
 import socket
 from contextlib import contextmanager
@@ -146,6 +147,7 @@ class PipelineRunStore:
                  metadata: dict | None = None):
         self.run_dir = Path(run_dir).resolve()
         self.account_key = account_key
+        self._thread_lock = threading.RLock()
         self.manifest_path = self.run_dir / "run_manifest.json"
         self.state_path = self.run_dir / "run_state.json"
         self.events_path = self.run_dir / "execution_events.jsonl"
@@ -435,36 +437,38 @@ class PipelineRunStore:
 
     @contextmanager
     def _locked(self):
-        self.run_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError as exc:
+        with self._thread_lock:
+            self.run_dir.mkdir(parents=True, exist_ok=True)
             try:
-                stale = (datetime.now().timestamp() - self.lock_path.stat().st_mtime) > 1200
-            except OSError:
-                stale = False
-            if stale:
+                fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            except FileExistsError as exc:
+                try:
+                    stale = (datetime.now().timestamp() - self.lock_path.stat().st_mtime) > 1200
+                except OSError:
+                    stale = False
+                if stale:
+                    try:
+                        self.lock_path.unlink()
+                        fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                    except OSError as retry_exc:
+                        raise ResumeError(f"Run is locked by another process: {self.lock_path}") from retry_exc
+                else:
+                    raise ResumeError(f"Run is locked by another process: {self.lock_path}") from exc
+            try:
+                os.close(fd)
+                yield
+            finally:
                 try:
                     self.lock_path.unlink()
-                    fd = os.open(str(self.lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                except OSError as retry_exc:
-                    raise ResumeError(f"Run is locked by another process: {self.lock_path}") from retry_exc
-            else:
-                raise ResumeError(f"Run is locked by another process: {self.lock_path}") from exc
-        try:
-            os.close(fd)
-            yield
-        finally:
-            try:
-                self.lock_path.unlink()
-            except FileNotFoundError:
-                pass
+                except FileNotFoundError:
+                    pass
 
     def _event(self, event: str, details: dict) -> None:
-        self.events_path.parent.mkdir(parents=True, exist_ok=True)
-        record = {"timestamp": _now(), "run_id": self.run_id, "account_key": self.account_key,
-                  "event": event, **(details or {})}
-        with self.events_path.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True, default=str) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        with self._thread_lock:
+            self.events_path.parent.mkdir(parents=True, exist_ok=True)
+            record = {"timestamp": _now(), "run_id": self.run_id, "account_key": self.account_key,
+                      "event": event, **(details or {})}
+            with self.events_path.open("a", encoding="utf-8", newline="\n") as stream:
+                stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True, default=str) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())

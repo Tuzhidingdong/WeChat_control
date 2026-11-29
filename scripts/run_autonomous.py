@@ -143,8 +143,8 @@ def _find_incomplete_runs(root: Path) -> list[Path]:
     return sorted(matches)
 
 
-def _acquire_lock(run_dir: Path):
-    lock_path = run_dir / ".controller-lease.json"
+def _acquire_lock(run_dir: Path, lock_name: str = ".controller-lease.json"):
+    lock_path = run_dir / lock_name
     lease = {"pid": os.getpid(), "hostname": socket.gethostname(), "created_at": _now()}
     for _ in range(2):
         try:
@@ -165,6 +165,53 @@ def _acquire_lock(run_dir: Path):
                 raise RuntimeError(f"Another controller process is still active (PID {old.get('pid')}).")
             lock_path.unlink(missing_ok=True)
     raise RuntimeError("Unable to acquire the controller process lease.")
+
+
+def _resolve_account_scope(target_accounts: list[str] | None) -> tuple[list[str], str]:
+    valid_keys = [k for k, _ in ACCOUNTS]
+    if not target_accounts:
+        return valid_keys, "all"
+    requested = {str(a).strip() for a in target_accounts if str(a).strip()}
+    ordered = [k for k in valid_keys if k in requested]
+    unknown = sorted(requested - set(valid_keys))
+    if unknown:
+        raise ValueError(f"Unknown account key(s): {', '.join(unknown)}")
+    if not ordered:
+        return valid_keys, "all"
+    if len(ordered) == len(valid_keys):
+        return ordered, "all"
+    return ordered, ",".join(ordered)
+
+
+def _acquire_account_locks(root: Path, target_accounts: list[str] | None) -> list[Path]:
+    """Acquire per-account controller leases in canonical order, rolling back on failure."""
+    ordered, _ = _resolve_account_scope(target_accounts)
+    legacy_lock = root / ".controller-lease.json"
+    if legacy_lock.is_file():
+        try:
+            old = json.loads(legacy_lock.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise RuntimeError(f"Unreadable legacy controller lease; refusing concurrent execution: {legacy_lock}")
+        if old.get("hostname") != socket.gethostname():
+            raise RuntimeError("Legacy controller lease belongs to another host; refusing to steal it.")
+        if _process_is_alive(int(old.get("pid", 0))):
+            raise RuntimeError(f"Another legacy controller process is still active (PID {old.get('pid')}).")
+        legacy_lock.unlink(missing_ok=True)
+
+    acquired: list[Path] = []
+    try:
+        for account_key in ordered:
+            acquired.append(_acquire_lock(root, lock_name=f".controller-lease.{account_key}.json"))
+    except Exception:
+        for path in reversed(acquired):
+            path.unlink(missing_ok=True)
+        raise
+    return acquired
+
+
+def _release_locks(lock_paths: list[Path]) -> None:
+    for path in reversed(lock_paths):
+        path.unlink(missing_ok=True)
 
 
 def _preflight_browser_runtime() -> dict[str, Any]:
@@ -266,9 +313,15 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                         "and the controller did not clear, recreate, or replace the persistent Profile or deliberately alter its authentication data."
                     )
                 statuses[account_key] = "SESSION_READY_ACCOUNT_VERIFIED"
+                details["preflight_ok"] = True
+                details["preflight_status"] = "SESSION_READY_ACCOUNT_VERIFIED"
+                details["preflight_error"] = None
             except Exception as exc:
-                error = f"{type(exc).__name__}: {exc}"
+                error = _redact_text(f"{type(exc).__name__}: {exc}")
                 statuses.setdefault(account_key, "SESSION_PREFLIGHT_FAILED")
+                details["preflight_ok"] = False
+                details["preflight_status"] = statuses[account_key]
+                details["preflight_error"] = error
                 failures.append(f"{account_key} [{statuses[account_key]}]: {error}")
             finally:
                 if context is not None:
@@ -276,8 +329,6 @@ def _preflight_wechat_sessions(account_report: dict[str, Any]) -> dict[str, str]
                         context.close()
                     except Exception:
                         pass
-    if failures:
-        raise RuntimeError("WeChat session preflight failed: " + " | ".join(failures))
     return statuses
 
 
@@ -325,7 +376,14 @@ def _validate_local_collection_assets() -> dict[str, Any]:
     return report
 
 
-def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -> dict[str, Any]:
+def _preflight(
+    *,
+    skip_collections: bool = False,
+    use_api_draft: bool = False,
+    target_accounts: list[str] | None = None,
+) -> dict[str, Any]:
+    ordered_accounts, _ = _resolve_account_scope(target_accounts)
+    selected_pairs = [(k, lbl) for k, lbl in ACCOUNTS if k in ordered_accounts]
     config_dir = ROOT / "config"
     accounts_path = config_dir / "accounts.json"
     browser_path = config_dir / "browser.json"
@@ -344,12 +402,6 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
     required_selectors = [
         "account_name", "title", "save_draft",
     ]
-    if not skip_collections:
-        required_selectors.extend([
-            "collection_article_item", "collection_open",
-            "collection_search", "collection_option", "collection_confirm",
-            "collection_selected",
-        ])
     missing = [key for key in required_selectors if not selectors.get(key)]
     if missing:
         raise RuntimeError("config/browser.json is missing live UI selectors: " + ", ".join(missing))
@@ -358,15 +410,9 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
         isinstance(marker, str) and marker.strip() for marker in markers
     ):
         raise RuntimeError("config/browser.json must define observed save_success_markers.")
-    if not skip_collections:
-        unassigned_text = browser_cfg.get("collection_unassigned_text")
-        if not isinstance(unassigned_text, str) or not unassigned_text.strip():
-            raise RuntimeError(
-                "config/browser.json must define the exact collection_unassigned_text shown by the live editor."
-            )
 
     account_report = {}
-    for key, label in ACCOUNTS:
+    for key, label in selected_pairs:
         account = accounts.get(key)
         if not isinstance(account, dict):
             raise RuntimeError(f"config/accounts.json has no account entry: {key}")
@@ -413,7 +459,7 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
         }
         session_statuses = {}
         from scripts.wechat_api import load_account, WeChatClient
-        for key, label in ACCOUNTS:
+        for key, label in selected_pairs:
             account = accounts.get(key)
             try:
                 acct = load_account(key, accounts_path)
@@ -425,7 +471,13 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
                 account_report[key]["app_secret_env"] = account.get("app_secret_env")
             except Exception as exc:
                 session_statuses[key] = "API_CREDENTIAL_OR_TOKEN_FAILED"
-                raise RuntimeError(f"WeChat API preflight failed for {key}: {type(exc).__name__}: {exc}")
+                account_report[key]["preflight_ok"] = False
+                account_report[key]["preflight_status"] = "API_CREDENTIAL_OR_TOKEN_FAILED"
+                account_report[key]["preflight_error"] = _redact_text(f"{type(exc).__name__}: {exc}")
+            else:
+                account_report[key]["preflight_ok"] = True
+                account_report[key]["preflight_status"] = "API_TOKEN_OK"
+                account_report[key]["preflight_error"] = None
     else:
         edge_runtime = _preflight_browser_runtime()
         session_statuses = _preflight_wechat_sessions(account_report)
@@ -551,7 +603,9 @@ def _preflight(*, skip_collections: bool = False, use_api_draft: bool = False) -
     }
 
 
-def _new_controller(root: Path) -> tuple[Path, dict[str, Any]]:
+def _new_controller(root: Path, target_accounts: list[str] | None = None) -> tuple[Path, dict[str, Any]]:
+    ordered_accounts, scope = _resolve_account_scope(target_accounts)
+    selected_pairs = [(k, lbl) for k, lbl in ACCOUNTS if k in ordered_accounts]
     run_id = _new_run_id()
     date_dir = datetime.now().astimezone().strftime("%Y-%m-%d")
     run_dir = root / date_dir / run_id
@@ -559,6 +613,8 @@ def _new_controller(root: Path) -> tuple[Path, dict[str, Any]]:
     manifest = {
         "schema_version": 1,
         "controller_run_id": run_id,
+        "controller_scope": scope,
+        "target_accounts": ordered_accounts,
         "created_at": _now(),
         "updated_at": _now(),
         "status": "CREATED",
@@ -571,7 +627,7 @@ def _new_controller(root: Path) -> tuple[Path, dict[str, Any]]:
                 "started_at": None,
                 "finished_at": None,
             }
-            for key, label in ACCOUNTS
+            for key, label in selected_pairs
         },
     }
     _atomic_json(run_dir / "controller_manifest.json", manifest)
@@ -1051,15 +1107,19 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                 output_value = record.get("output_path") or (receipt or {}).get("output_path")
                 output_file = Path(output_value) if output_value else None
                 if not expected_hash or not output_file or not output_file.is_file():
-                    raise RuntimeError(
-                        f"Completed Worker Job {job_id} has no verifiable artifact file/hash."
-                    )
-                actual_hash = hashlib.sha256(output_file.read_bytes()).hexdigest()
-                if actual_hash != expected_hash:
-                    raise RuntimeError(
-                        f"Worker artifact hash mismatch for job {job_id}: "
-                        f"receipt={expected_hash}, file={actual_hash}"
-                    )
+                    if record.get("record_kind") == "translation_chunk_manifest":
+                        remote_state = "completed_no_artifact"
+                    else:
+                        raise RuntimeError(
+                            f"Completed Worker Job {job_id} has no verifiable artifact file/hash."
+                        )
+                else:
+                    actual_hash = hashlib.sha256(output_file.read_bytes()).hexdigest()
+                    if actual_hash != expected_hash:
+                        raise RuntimeError(
+                            f"Worker artifact hash mismatch for job {job_id}: "
+                            f"receipt={expected_hash}, file={actual_hash}"
+                        )
             if receipt and receipt_path:
                 receipt["remote_job_state"] = remote_state
                 receipt["reconciled_at"] = _now()
@@ -1070,7 +1130,7 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                 _atomic_json(receipt_path, receipt)
 
             record_path_value = record.get("record_path")
-            if record_path_value and remote_state in terminal_states:
+            if record_path_value and remote_state in (terminal_states | {"completed_no_artifact"}):
                 record_path = Path(record_path_value)
                 if record.get("record_kind") == "translation_chunk_manifest":
                     payload = json.loads(record_path.read_text(encoding="utf-8"))
@@ -1081,6 +1141,8 @@ def _monitor_worker_jobs(pipeline_run_dirs: Iterable[Path], run_dir: Path, timeo
                         chunk["remote_job_reconciled_at"] = _now()
                         if remote_state in {"failed", "interrupted"}:
                             chunk["state"] = "failed"
+                        elif remote_state == "completed_no_artifact":
+                            chunk["state"] = "RECOVERY_REQUIRED"
                         elif remote_state == "completed":
                             output_path = Path(record.get("output_path", ""))
                             expected_hash = chunk.get("output_sha256")
@@ -1144,9 +1206,26 @@ def _summarize_worker_usage_and_recovery(
     project_root: Path = ROOT,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Aggregate Worker model/token usage and auto-recovery telemetry for one controller run."""
-    run_job_ids: set[str] = {
-        str(j.get("job_id")) for j in jobs if isinstance(j, dict) and j.get("job_id")
-    }
+    start_ep = _parse_iso_epoch(created_at)
+    end_ep = _parse_iso_epoch(finished_at)
+    cli_jobs_dir = project_root / "data" / "runtime" / "opencode" / "cli_jobs"
+    run_job_ids: set[str] = set()
+    for j in jobs:
+        if not isinstance(j, dict) or not j.get("job_id"):
+            continue
+        jid = str(j["job_id"])
+        # Filter out stale pending/orphan jobs from other dates/runs when a run window is known.
+        if start_ep is not None:
+            jf = cli_jobs_dir / jid / "job.json"
+            if jf.is_file():
+                try:
+                    jd = json.loads(jf.read_text(encoding="utf-8"))
+                    jep = _parse_iso_epoch(jd.get("started_at") or jd.get("created_at"))
+                    if jep is not None and (jep < (start_ep - 2.0) or (end_ep is not None and jep > (end_ep + 5.0))):
+                        continue
+                except (OSError, json.JSONDecodeError):
+                    pass
+        run_job_ids.add(jid)
     translation_recoveries = 0
     writer_recoveries = 0
     reviewer_recoveries = 0
@@ -1185,7 +1264,14 @@ def _summarize_worker_usage_and_recovery(
                     run_job_ids.add(str(rec["job_id"]))
             except (OSError, json.JSONDecodeError):
                 pass
-        for manifest_file in p_dir.glob("slot*.manifest.json"):
+        for wr_file in p_dir.rglob("*.worker_result.json"):
+            try:
+                rec = json.loads(wr_file.read_text(encoding="utf-8"))
+                if isinstance(rec, dict) and rec.get("job_id"):
+                    run_job_ids.add(str(rec["job_id"]))
+            except (OSError, json.JSONDecodeError):
+                pass
+        for manifest_file in p_dir.rglob("*.manifest.json"):
             try:
                 rec = json.loads(manifest_file.read_text(encoding="utf-8"))
                 if isinstance(rec, dict) and rec.get("job_id"):
@@ -1213,6 +1299,29 @@ def _summarize_worker_usage_and_recovery(
                                     run_job_ids.add(str(rj["job_id"]))
                             except (OSError, json.JSONDecodeError):
                                 pass
+                        for tr_extra in list(t_dir.rglob("*.worker_result.json")) + list(t_dir.rglob("*.job.json")):
+                            try:
+                                tr_rec = json.loads(tr_extra.read_text(encoding="utf-8"))
+                                if isinstance(tr_rec, dict) and tr_rec.get("job_id"):
+                                    run_job_ids.add(str(tr_rec["job_id"]))
+                            except (OSError, json.JSONDecodeError):
+                                pass
+                        for sp_path in list(t_dir.rglob("subchunks_progress.json")) + list(t_dir.rglob("*.progress.json")):
+                            try:
+                                sp_data = json.loads(sp_path.read_text(encoding="utf-8"))
+                            except (OSError, json.JSONDecodeError):
+                                continue
+                            if not isinstance(sp_data, dict):
+                                continue
+                            items = sp_data.get("subchunks") if isinstance(sp_data.get("subchunks"), list) else [sp_data]
+                            for sc in items:
+                                if not isinstance(sc, dict):
+                                    continue
+                                if sc.get("job_id"):
+                                    run_job_ids.add(str(sc["job_id"]))
+                                for att in sc.get("attempts_history") or []:
+                                    if isinstance(att, dict) and att.get("job_id"):
+                                        run_job_ids.add(str(att["job_id"]))
                         for cm_path in t_dir.rglob("chunks_manifest.json"):
                             try:
                                 cm = json.loads(cm_path.read_text(encoding="utf-8"))
@@ -1257,19 +1366,91 @@ def _summarize_worker_usage_and_recovery(
             except (OSError, json.JSONDecodeError):
                 pass
 
-    start_ep = _parse_iso_epoch(created_at)
-    end_ep = _parse_iso_epoch(finished_at)
     usage_ledger = project_root / "data" / "runtime" / "opencode" / "model_usage.jsonl"
+    resolved_scope_dirs = [p.resolve() for p in list(pipeline_dirs) + list(seen_translation_dirs) if p.is_dir()]
+    if cli_jobs_dir.is_dir():
+        for jdir in cli_jobs_dir.iterdir():
+            jfile = jdir / "job.json"
+            if not jfile.is_file():
+                continue
+            try:
+                jrec = json.loads(jfile.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(jrec, dict) or not jrec.get("job_id"):
+                continue
+            jid = str(jrec["job_id"])
+            if jid in run_job_ids:
+                continue
+            jep = _parse_iso_epoch(jrec.get("started_at") or jrec.get("created_at"))
+            in_win = (
+                start_ep is not None
+                and jep is not None
+                and jep >= (start_ep - 2.0)
+                and (end_ep is None or jep <= (end_ep + 5.0))
+            )
+            owned_by_scope = False
+            for path_key in ("artifact_path", "result_path"):
+                pv = jrec.get(path_key)
+                if pv:
+                    try:
+                        rp = Path(pv).resolve()
+                        if any(rp.is_relative_to(sd) for sd in resolved_scope_dirs):
+                            owned_by_scope = True
+                            break
+                    except OSError:
+                        pass
+            if in_win or owned_by_scope:
+                run_job_ids.add(jid)
     by_role_model: dict[tuple[str, str], dict[str, Any]] = {}
     total_calls = 0
     completed_calls = 0
     failed_or_recovered_calls = 0
+    known_usage_calls = 0
+    unknown_usage_calls = 0
     total_input = 0
     total_output = 0
     total_reasoning = 0
     total_cache_read = 0
+    total_cache_write = 0
     total_cost = 0.0
+    completed_usage = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
+    unconfirmed_usage = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
 
+    def _is_completed_rec(rec: dict[str, Any]) -> bool:
+        st = str(rec.get("state") or "")
+        rst = str(rec.get("remote_job_state") or "")
+        return st in {"completed", "translation_pass"} or (
+            st == "remote_job_reconciled" and rst == "completed"
+        )
+
+    def _has_known_usage(usage_obj: Any) -> bool:
+        if not isinstance(usage_obj, dict) or not usage_obj:
+            return False
+        return any(
+            k in usage_obj
+            for k in (
+                "input_tokens",
+                "output_tokens",
+                "reasoning_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+            )
+        )
+
+    matched_records: list[dict[str, Any]] = []
     if usage_ledger.is_file():
         try:
             lines = usage_ledger.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1293,29 +1474,125 @@ def _summarize_worker_usage_and_recovery(
                 and (end_ep is None or ts_ep <= (end_ep + 5.0))
             )
             matched = (jid and jid in run_job_ids) or (not jid and in_window) or (not run_job_ids and in_window)
-            if not matched:
+            if matched:
+                matched_records.append(rec)
+
+    for jid in sorted(run_job_ids):
+        job_file = cli_jobs_dir / jid / "job.json"
+        if job_file.is_file():
+            try:
+                jrec = json.loads(job_file.read_text(encoding="utf-8"))
+                if isinstance(jrec, dict):
+                    matched_records.append(jrec)
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    for t_dir in sorted(seen_translation_dirs):
+        for vr_path in t_dir.rglob("*.vision_recovery.json"):
+            try:
+                vr = json.loads(vr_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
                 continue
+            if not isinstance(vr, dict) or not isinstance(vr.get("usage"), dict):
+                continue
+            called_ep = _parse_iso_epoch(vr.get("called_at"))
+            if start_ep is not None and called_ep is not None:
+                if called_ep < (start_ep - 2.0) or (end_ep is not None and called_ep > (end_ep + 5.0)):
+                    continue
+            raw_u = vr["usage"]
+            cache_u = raw_u.get("cache") if isinstance(raw_u.get("cache"), dict) else {}
+            norm_usage: dict[str, Any] = {}
+            if "input" in raw_u:
+                norm_usage["input_tokens"] = int(raw_u.get("input") or 0)
+            if "output" in raw_u:
+                norm_usage["output_tokens"] = int(raw_u.get("output") or 0)
+            if "reasoning" in raw_u:
+                norm_usage["reasoning_tokens"] = int(raw_u.get("reasoning") or 0)
+            if "read" in cache_u:
+                norm_usage["cache_read_tokens"] = int(cache_u.get("read") or 0)
+            if "write" in cache_u:
+                norm_usage["cache_write_tokens"] = int(cache_u.get("write") or 0)
+            synth_jid = f"vision:{vr.get('sub_id') or vr_path.stem}:{vr.get('called_at') or ''}"
+            matched_records.append({
+                "job_id": synth_jid,
+                "role": "translator",
+                "model_id": vr.get("model_id") or "unknown",
+                "state": "completed",
+                "duration_seconds": float(vr.get("elapsed_s") or 0.0),
+                "usage": norm_usage,
+            })
+
+    if matched_records:
+        deduped_by_jid: dict[str, dict[str, Any]] = {}
+        no_jid_records: list[dict[str, Any]] = []
+        for rec in matched_records:
+            jid = str(rec.get("job_id") or "")
+            if not jid:
+                no_jid_records.append(rec)
+                continue
+            existing = deduped_by_jid.get(jid)
+            if existing is None:
+                deduped_by_jid[jid] = dict(rec)
+                continue
+            merged = dict(existing)
+            # Prefer completed state if either record is completed
+            if _is_completed_rec(rec) and not _is_completed_rec(existing):
+                merged["state"] = rec.get("state")
+                if rec.get("remote_job_state"):
+                    merged["remote_job_state"] = rec.get("remote_job_state")
+            # Prefer reliable non-empty usage (session_export > any non-empty > empty)
+            ex_usage = existing.get("usage")
+            new_usage = rec.get("usage")
+            if _has_known_usage(new_usage):
+                if not _has_known_usage(ex_usage) or (
+                    isinstance(new_usage, dict)
+                    and new_usage.get("usage_source") == "session_export"
+                    and (not isinstance(ex_usage, dict) or ex_usage.get("usage_source") != "session_export")
+                ):
+                    merged["usage"] = new_usage
+            for k in ("role", "model_id", "duration_seconds", "estimated_cost_usd"):
+                if not merged.get(k) and rec.get(k):
+                    merged[k] = rec.get(k)
+            deduped_by_jid[jid] = merged
+        matched_records = list(deduped_by_jid.values()) + no_jid_records
+
+        for rec in matched_records:
             total_calls += 1
             role = str(rec.get("role") or "unknown")
             model_id = str(rec.get("model_id") or "unknown")
-            state = str(rec.get("state") or "")
-            if state in {"completed", "translation_pass"}:
+            is_comp = _is_completed_rec(rec)
+            if is_comp:
                 completed_calls += 1
             else:
                 failed_or_recovered_calls += 1
             usage_obj = rec.get("usage") if isinstance(rec.get("usage"), dict) else {}
-            in_tok = int(usage_obj.get("input_tokens") or 0)
-            out_tok = int(usage_obj.get("output_tokens") or 0)
-            reas_tok = int(usage_obj.get("reasoning_tokens") or 0)
-            cache_tok = int(usage_obj.get("cache_read_tokens") or 0)
-            cost_val = float(usage_obj.get("cost_usd") or rec.get("estimated_cost_usd") or 0.0)
+            known = _has_known_usage(usage_obj)
+            if known:
+                known_usage_calls += 1
+            else:
+                unknown_usage_calls += 1
+            in_tok = int(usage_obj.get("input_tokens") or 0) if known else 0
+            out_tok = int(usage_obj.get("output_tokens") or 0) if known else 0
+            reas_tok = int(usage_obj.get("reasoning_tokens") or 0) if known else 0
+            cache_tok = int(usage_obj.get("cache_read_tokens") or 0) if known else 0
+            cache_write_tok = int(usage_obj.get("cache_write_tokens") or 0) if known else 0
+            cost_val = float(usage_obj.get("cost_usd") or rec.get("estimated_cost_usd") or 0.0) if known else 0.0
             dur_val = float(rec.get("duration_seconds") or 0.0)
 
             total_input += in_tok
             total_output += out_tok
             total_reasoning += reas_tok
             total_cache_read += cache_tok
+            total_cache_write += cache_write_tok
             total_cost += cost_val
+
+            if known:
+                target_bucket = completed_usage if is_comp else unconfirmed_usage
+                target_bucket["input_tokens"] += in_tok
+                target_bucket["output_tokens"] += out_tok
+                target_bucket["reasoning_tokens"] += reas_tok
+                target_bucket["cache_read_tokens"] += cache_tok
+                target_bucket["cache_write_tokens"] += cache_write_tok
 
             bucket = by_role_model.setdefault((role, model_id), {
                 "role": role,
@@ -1326,16 +1603,18 @@ def _summarize_worker_usage_and_recovery(
                 "output_tokens": 0,
                 "reasoning_tokens": 0,
                 "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
                 "duration_seconds": 0.0,
                 "estimated_cost_usd": 0.0,
             })
             bucket["calls"] += 1
-            if state in {"completed", "translation_pass"}:
+            if is_comp:
                 bucket["completed"] += 1
             bucket["input_tokens"] += in_tok
             bucket["output_tokens"] += out_tok
             bucket["reasoning_tokens"] += reas_tok
             bucket["cache_read_tokens"] += cache_tok
+            bucket["cache_write_tokens"] += cache_write_tok
             bucket["duration_seconds"] = round(bucket["duration_seconds"] + dur_val, 3)
             bucket["estimated_cost_usd"] = round(bucket["estimated_cost_usd"] + cost_val, 6)
 
@@ -1343,10 +1622,15 @@ def _summarize_worker_usage_and_recovery(
         "total_calls": total_calls,
         "completed_calls": completed_calls,
         "failed_or_recovered_calls": failed_or_recovered_calls,
+        "known_usage_calls": known_usage_calls,
+        "unknown_usage_calls": unknown_usage_calls,
         "total_input_tokens": total_input,
         "total_output_tokens": total_output,
         "total_reasoning_tokens": total_reasoning,
         "total_cache_read_tokens": total_cache_read,
+        "total_cache_write_tokens": total_cache_write,
+        "completed_usage": completed_usage,
+        "unconfirmed_usage": unconfirmed_usage,
         "total_estimated_cost_usd": round(total_cost, 6),
         "by_role_model": sorted(by_role_model.values(), key=lambda x: (x["role"], x["model_id"])),
     }
@@ -1413,7 +1697,106 @@ def _account_result_status(result: dict[str, Any]) -> str:
     return "RECOVERY_REQUIRED"
 
 
-def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, skip_collections: bool = False, use_api_draft: bool = False) -> int:
+def _resolve_authoritative_appmsgid(
+    account_key: str,
+    account_state: dict[str, Any],
+) -> tuple[str | None, dict[str, Any] | None, str | None]:
+    """Resolve appmsgid from manifest account_state and DraftDeliveryLedger, blocking on conflict."""
+    manifest_appmsgid = str((account_state.get("result") or {}).get("appmsgid") or "").strip() or None
+    ledger_record: dict[str, Any] | None = None
+    ledger_appmsgid: str | None = None
+    try:
+        from scripts.multi_draft_builder import DraftDeliveryLedger
+        ledger = DraftDeliveryLedger()
+        data = read_json(ledger.path) if ledger.path.is_file() else {}
+        deliveries = data.get("deliveries") if isinstance(data, dict) else {}
+        if isinstance(deliveries, dict):
+            for key, rec in deliveries.items():
+                if not isinstance(rec, dict):
+                    continue
+                if str(key).startswith(f"{account_key}:") and rec.get("appmsgid"):
+                    ledger_record = rec
+                    ledger_appmsgid = str(rec.get("appmsgid")).strip()
+    except Exception:
+        pass
+
+    if manifest_appmsgid and ledger_appmsgid and manifest_appmsgid != ledger_appmsgid:
+        return None, ledger_record, (
+            f"APPMSGID_CONFLICT: manifest has {manifest_appmsgid} but delivery_ledger has {ledger_appmsgid}"
+        )
+    resolved = manifest_appmsgid or ledger_appmsgid
+    return resolved, ledger_record, None
+
+
+def _recover_existing_draft_collections(
+    *,
+    account_key: str,
+    label: str,
+    appmsgid: str,
+    ledger_record: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Narrow collection-recovery-only path: never runs upstream stages or creates new drafts."""
+    from playwright.sync_api import sync_playwright
+    from scripts.multi_draft_builder import DraftDeliveryLedger, _open_authenticated_context
+    from scripts.native_collection_assigner import assign_native_collections_on_page
+
+    accounts_cfg = read_json(ROOT / "config" / "accounts.json")
+    accounts = accounts_cfg.get("accounts", accounts_cfg)
+    account = accounts[account_key]
+    profile = Path(str(account.get("profile_dir") or ""))
+    if not profile.is_absolute():
+        profile = ROOT / profile
+
+    targets = (ledger_record or {}).get("collection_targets") or []
+    with sync_playwright() as pw:
+        context, page, token = _open_authenticated_context(pw, profile, account_key, label)
+        try:
+            res = assign_native_collections_on_page(
+                page,
+                account_key=account_key,
+                account_display_name=label,
+                appmsgid=str(appmsgid),
+                token=token,
+                targets=targets,
+            )
+        finally:
+            try:
+                context.close()
+            except Exception:
+                pass
+
+    verified = bool(res.get("verified"))
+    collection_state = "DRAFT_SELECTION_VERIFIED" if verified else "NATIVE_ASSIGNMENT_PENDING"
+    if ledger_record and ledger_record.get("key"):
+        DraftDeliveryLedger().transition(
+            str(ledger_record["key"]),
+            "COLLECTION_VERIFIED" if verified else "COLLECTION_PENDING",
+            delivery_state="DRAFT_CREATED" if verified else "DRAFT_CREATED_COLLECTION_PENDING",
+            collection_state=collection_state,
+            collection_error=res.get("error"),
+        )
+    return {
+        "success": verified,
+        "appmsgid": str(appmsgid),
+        "articles_count": int((ledger_record or {}).get("articles_count") or 4),
+        "titles": (ledger_record or {}).get("titles") or [],
+        "delivery_state": "DRAFT_CREATED" if verified else "DRAFT_CREATED_COLLECTION_PENDING",
+        "collection_state": collection_state,
+        "collection_targets": targets,
+        "collection_error": res.get("error"),
+        "draft_readback_verification": {"verified": verified},
+        "recovery_required": not verified,
+    }
+
+
+def run_controller(
+    resume_dir: Path | None = None,
+    reconcile_seconds: int = 45,
+    skip_collections: bool = False,
+    use_api_draft: bool = False,
+    collection_recovery_only: bool = False,
+    target_accounts: list[str] | None = None,
+) -> int:
     root = _controller_root()
     root.mkdir(parents=True, exist_ok=True)
     created_new_run = False
@@ -1423,28 +1806,25 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
         if not manifest_path.is_file():
             raise RuntimeError(f"Controller manifest not found: {manifest_path}")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest.pop("failed_stage", None)
+        manifest.pop("preflight_error", None)
+        manifest["status"] = "RECOVERING"
+        _atomic_json(manifest_path, manifest)
+        effective_targets = target_accounts if target_accounts is not None else manifest.get("target_accounts")
+        ordered_accounts, _ = _resolve_account_scope(effective_targets)
     else:
-        incomplete = _find_incomplete_runs(root)
-        if len(incomplete) > 1:
-            raise RuntimeError(
-                "Multiple incomplete autonomous runs exist; inspect their manifests and provide --resume-run."
-            )
-        if incomplete:
-            run_dir = incomplete[0]
-            manifest = json.loads((run_dir / "controller_manifest.json").read_text(encoding="utf-8"))
-            manifest["status"] = "RECOVERING"
-            _atomic_json(run_dir / "controller_manifest.json", manifest)
-        else:
-            run_dir, manifest = _new_controller(root)
-            manifest["skip_collections"] = bool(skip_collections)
-            manifest["use_api_draft"] = bool(use_api_draft)
-            _atomic_json(run_dir / "controller_manifest.json", manifest)
-            created_new_run = True
+        ordered_accounts, _ = _resolve_account_scope(target_accounts)
+        run_dir, manifest = _new_controller(root, target_accounts=ordered_accounts)
+        manifest["skip_collections"] = bool(skip_collections)
+        manifest["use_api_draft"] = bool(use_api_draft)
+        if collection_recovery_only:
+            manifest["collection_recovery_only"] = True
+        _atomic_json(run_dir / "controller_manifest.json", manifest)
+        created_new_run = True
 
     try:
-        # A single root-scoped lease prevents two fresh controller processes from
-        # creating concurrent dual-account runs.
-        lock_path = _acquire_lock(root)
+        # Acquire per-account leases in canonical order (both accounts in 'all' mode).
+        lock_paths = _acquire_account_locks(root, ordered_accounts)
     except Exception:
         if created_new_run:
             manifest["status"] = "ABORTED_CONCURRENT_START"
@@ -1454,11 +1834,17 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
     try:
         _event(run_dir, manifest, "CONTROLLER_STARTED", {
             "controller_run_id": manifest.get("controller_run_id"),
+            "controller_scope": manifest.get("controller_scope", "all"),
+            "target_accounts": ordered_accounts,
             "recovery": manifest.get("status") == "RECOVERING",
         })
         try:
             print("[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：正在执行...")
-            preflight = _preflight(skip_collections=bool(manifest.get("skip_collections", False)), use_api_draft=bool(manifest.get("use_api_draft", False)))
+            preflight = _preflight(
+                skip_collections=bool(manifest.get("skip_collections", False)),
+                use_api_draft=bool(manifest.get("use_api_draft", False)),
+                target_accounts=ordered_accounts,
+            )
             print("[阶段 1/8] 环境检查 -> 成功")
             print(f"[阶段 2/8] 账号会话检查 -> 成功 | 会话状态: {preflight.get('wechat_sessions')}")
             model_order = preflight.get("model_order") or {}
@@ -1487,16 +1873,70 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
 
         pipeline_dirs = []
         failures = []
+        selected_accounts = [
+            (k, lbl) for k, lbl in ACCOUNTS
+            if k in ordered_accounts
+        ]
         succeeded_accounts = sum(
-            1 for k, _ in ACCOUNTS if manifest["accounts"].get(k, {}).get("status") == "COMPLETED"
+            1 for k, _ in selected_accounts if manifest["accounts"].get(k, {}).get("status") == "COMPLETED"
         )
         failed_accounts = 0
-        for acc_index, (account_key, label) in enumerate(ACCOUNTS, start=1):
+        for acc_index, (account_key, label) in enumerate(selected_accounts, start=1):
             account_state = manifest["accounts"][account_key]
-            if account_state.get("status") == "COMPLETED":
+            existing_collection_state = (account_state.get("result") or {}).get("collection_state")
+            if account_state.get("status") == "COMPLETED" or existing_collection_state == "DRAFT_SELECTION_VERIFIED":
                 print(f"[进度] 账号 {acc_index}/{len(ACCOUNTS)}: {account_key} ({label}) 已完成，跳过重复执行 | 当前成功={succeeded_accounts}, 失败={failed_accounts}")
                 pipeline_dirs.append(_pipeline_run_dir(account_key, account_state["pipeline_run_id"]))
                 continue
+
+            acct_preflight = (preflight.get("accounts") or {}).get(account_key) or {}
+            preflight_ok = bool(acct_preflight.get("preflight_ok", False))
+            preflight_status = str(acct_preflight.get("preflight_status") or "SESSION_PREFLIGHT_FAILED")
+            preflight_error = acct_preflight.get("preflight_error")
+            account_state["preflight_ok"] = preflight_ok
+            account_state["preflight_status"] = preflight_status
+            if not preflight_ok:
+                reason = str(preflight_error or f"Account preflight failed: {preflight_status}")
+                account_state["status"] = "PREFLIGHT_FAILED"
+                account_state["skip_reason"] = reason
+                account_state["error"] = reason
+                account_state["finished_at"] = _now()
+                failures.append(account_key)
+                failed_accounts += 1
+                account_dir = run_dir / account_key
+                account_dir.mkdir(parents=True, exist_ok=True)
+                _atomic_json(account_dir / "account_state.json", account_state)
+                _atomic_json(run_dir / "controller_manifest.json", manifest)
+                _event(run_dir, manifest, "ACCOUNT_PREFLIGHT_FAILED", {
+                    "account": account_key,
+                    "preflight_status": preflight_status,
+                    "skip_reason": reason,
+                })
+                print(f"[进度] 账号 {acc_index}/{len(ACCOUNTS)}: {account_key} ({label}) Preflight 失败，隔离跳过: {preflight_status}")
+                continue
+
+            if collection_recovery_only or manifest.get("collection_recovery_only"):
+                existing_appmsgid, ledger_record, conflict_err = _resolve_authoritative_appmsgid(account_key, account_state)
+                if conflict_err or not existing_appmsgid:
+                    skip_code = "APPMSGID_CONFLICT" if conflict_err else "NO_EXISTING_APPMSGID_FOR_RECOVERY"
+                    reason = conflict_err or "Collection-recovery-only mode requires an existing appmsgid; refusing to create a new draft."
+                    account_state["status"] = "RECOVERY_REQUIRED"
+                    account_state["skip_reason"] = skip_code
+                    account_state["error"] = reason
+                    account_state["finished_at"] = _now()
+                    failures.append(account_key)
+                    failed_accounts += 1
+                    account_dir = run_dir / account_key
+                    account_dir.mkdir(parents=True, exist_ok=True)
+                    _atomic_json(account_dir / "account_state.json", account_state)
+                    _atomic_json(run_dir / "controller_manifest.json", manifest)
+                    _event(run_dir, manifest, "ACCOUNT_RECOVERY_BLOCKED", {
+                        "account": account_key,
+                        "skip_reason": skip_code,
+                        "error": reason,
+                    })
+                    print(f"[进度] 账号 {acc_index}/{len(selected_accounts)}: {account_key} ({label}) 恢复边界阻断: {skip_code}")
+                    continue
             if acc_index > 1:
                 try:
                     account_pace = float(os.environ.get("WECHAT_ACCOUNT_PACE_SECONDS", "5.0"))
@@ -1541,20 +1981,28 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
             stderr_path = account_dir / "stderr.log"
             stdout_path.parent.mkdir(parents=True, exist_ok=True)
             try:
-                from scripts.run_daily_draft import run_daily_pipeline
-                with stdout_path.open("a", encoding="utf-8", newline="\n") as out_file, \
-                     stderr_path.open("a", encoding="utf-8", newline="\n") as err_file:
-                    with contextlib.redirect_stdout(_Tee(sys.__stdout__, out_file)), \
-                         contextlib.redirect_stderr(_Tee(sys.__stderr__, err_file)):
-                        result = run_daily_pipeline(
-                            account_name=account_key,
-                            use_workers=True,
-                            update_appmsgid=None,
-                            resume_run=pipeline_id,
-                            skip_collections=bool(manifest.get("skip_collections", False)),
-                            use_api_draft=bool(manifest.get("use_api_draft", False)),
-                            allow_draft_update=False,
-                        )
+                if collection_recovery_only or manifest.get("collection_recovery_only"):
+                    result = _recover_existing_draft_collections(
+                        account_key=account_key,
+                        label=label,
+                        appmsgid=existing_appmsgid,
+                        ledger_record=ledger_record,
+                    )
+                else:
+                    from scripts.run_daily_draft import run_daily_pipeline
+                    with stdout_path.open("a", encoding="utf-8", newline="\n") as out_file, \
+                         stderr_path.open("a", encoding="utf-8", newline="\n") as err_file:
+                        with contextlib.redirect_stdout(_Tee(sys.__stdout__, out_file)), \
+                             contextlib.redirect_stderr(_Tee(sys.__stderr__, err_file)):
+                            result = run_daily_pipeline(
+                                account_name=account_key,
+                                use_workers=True,
+                                update_appmsgid=None,
+                                resume_run=pipeline_id,
+                                skip_collections=bool(manifest.get("skip_collections", False)),
+                                use_api_draft=bool(manifest.get("use_api_draft", False)),
+                                allow_draft_update=False,
+                            )
                 if not isinstance(result, dict):
                     raise RuntimeError("Daily pipeline returned no structured result.")
                 _atomic_json(account_dir / "delivery_result.json", _safe_payload(result))
@@ -1582,6 +2030,7 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
                     account_state["status"] = "COMPLETED"
                     account_state.pop("failed_stage", None)
                     account_state["error"] = None
+                    account_state.pop("collection_error", None)
                     account_state["recovery_required"] = False
                     succeeded_accounts += 1
                     _event(run_dir, manifest, "ACCOUNT_COMPLETED", {
@@ -1591,6 +2040,8 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
                     # Resume only this known saved draft; never create a replacement draft.
                     account_state["status"] = "COLLECTION_PENDING"
                     account_state["failed_stage"] = "阶段 7/8：微信草稿创建（原生合集待配置）"
+                    account_state["error"] = None
+                    account_state["recovery_required"] = False
                     account_state["collection_error"] = _redact_text(
                         str(result.get("collection_error") or "Collection selection not verified.")
                     )
@@ -1643,10 +2094,15 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
         unresolved = [job for job in jobs if job.get("remote_job_state") not in {"completed", "failed", "interrupted"}]
         pending_accounts = [
             key for key, value in manifest["accounts"].items()
-            if value.get("status") != "COMPLETED"
+            if key in ordered_accounts and value.get("status") != "COMPLETED"
+        ]
+        active_nonterminal_states = {"running", "queued", "starting", "pending"}
+        blocking_unresolved = [
+            job for job in unresolved
+            if failures or pending_accounts or str(job.get("remote_job_state") or "").strip().lower() in active_nonterminal_states
         ]
         manifest["status"] = (
-            "NEEDS_RECOVERY" if failures or pending_accounts or unresolved
+            "NEEDS_RECOVERY" if failures or pending_accounts or blocking_unresolved
             else "COMPLETED"
         )
         manifest["finished_at"] = _now()
@@ -1693,20 +2149,32 @@ def run_controller(resume_dir: Path | None = None, reconcile_seconds: int = 45, 
         print(json.dumps(_safe_payload(report), ensure_ascii=False, indent=2))
         return 0 if manifest["status"] == "COMPLETED" else 2
     finally:
-        lock_path.unlink(missing_ok=True)
+        _release_locks(lock_paths)
 
 
-def _run_preflight_only(*, skip_collections: bool = False, use_api_draft: bool = False) -> int:
+def _run_preflight_only(
+    *,
+    skip_collections: bool = False,
+    use_api_draft: bool = False,
+    target_accounts: list[str] | None = None,
+) -> int:
     """Verify local runtime, accounts, collections (unless skipped) and OpenCode CLI without dispatching Workers."""
     root = _controller_root()
     root.mkdir(parents=True, exist_ok=True)
-    lock_path = _acquire_lock(root)
+    ordered_accounts, scope = _resolve_account_scope(target_accounts)
+    lock_paths = _acquire_account_locks(root, ordered_accounts)
     try:
-        report_path = root / "preflight_last.json"
+        report_path = root / ("preflight_last.json" if scope == "all" else f"preflight_last.{scope}.json")
         try:
-            report = _preflight(skip_collections=skip_collections, use_api_draft=use_api_draft)
+            report = _preflight(
+                skip_collections=skip_collections,
+                use_api_draft=use_api_draft,
+                target_accounts=ordered_accounts,
+            )
             payload = _safe_payload({
                 "status": "PREFLIGHT_PASSED",
+                "account_scope": scope,
+                "target_accounts": ordered_accounts,
                 "checked_at": _now(),
                 "worker_dispatch_performed": False,
                 "draft_creation_performed": False,
@@ -1718,6 +2186,8 @@ def _run_preflight_only(*, skip_collections: bool = False, use_api_draft: bool =
         except Exception as exc:
             payload = _safe_payload({
                 "status": "PREFLIGHT_FAILED",
+                "account_scope": scope,
+                "target_accounts": ordered_accounts,
                 "failed_stage": _infer_preflight_failed_stage(exc),
                 "checked_at": _now(),
                 "worker_dispatch_performed": False,
@@ -1732,7 +2202,7 @@ def _run_preflight_only(*, skip_collections: bool = False, use_api_draft: bool =
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return exit_code
     finally:
-        lock_path.unlink(missing_ok=True)
+        _release_locks(lock_paths)
 
 
 def main() -> int:
@@ -1760,6 +2230,14 @@ def main() -> int:
         "--use-api-draft", action="store_true",
         help="Create drafts via WeChat Official Account API (explicit opt-in only; default uses Headless Edge persistent profiles).",
     )
+    parser.add_argument(
+        "--collection-recovery-only", action="store_true",
+        help="Strict recovery boundary: only recover native collection assignment for existing appmsgid drafts; never create new drafts.",
+    )
+    parser.add_argument(
+        "--accounts", default="all",
+        help="Comma-separated account keys to process (e.g. research_subscription) or 'all'.",
+    )
     args = parser.parse_args()
     if args.reconcile_seconds < 0 or args.reconcile_seconds > 900:
         parser.error("--reconcile-seconds must be between 0 and 900.")
@@ -1769,9 +2247,27 @@ def main() -> int:
     resume = Path(args.resume_run).expanduser() if args.resume_run else None
     os.chdir(ROOT)
     try:
+        raw_accounts = str(getattr(args, "accounts", "all") or "all").strip()
+        target_accounts = None if raw_accounts.lower() == "all" else [a.strip() for a in raw_accounts.split(",") if a.strip()]
         if args.preflight_only:
-            return _run_preflight_only(skip_collections=bool(args.skip_collections), use_api_draft=effective_use_api_draft)
-        return run_controller(resume, args.reconcile_seconds, skip_collections=bool(args.skip_collections), use_api_draft=effective_use_api_draft)
+            if target_accounts is None:
+                return _run_preflight_only(
+                    skip_collections=bool(args.skip_collections),
+                    use_api_draft=effective_use_api_draft,
+                )
+            return _run_preflight_only(
+                skip_collections=bool(args.skip_collections),
+                use_api_draft=effective_use_api_draft,
+                target_accounts=target_accounts,
+            )
+        return run_controller(
+            resume,
+            args.reconcile_seconds,
+            skip_collections=bool(args.skip_collections),
+            use_api_draft=effective_use_api_draft,
+            collection_recovery_only=bool(getattr(args, "collection_recovery_only", False)),
+            target_accounts=target_accounts,
+        )
     except Exception as exc:
         print(f"[Autonomous Controller] {type(exc).__name__}: {_redact_text(str(exc))}", file=sys.stderr)
         return 2

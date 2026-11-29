@@ -63,14 +63,24 @@
         "工业烟气CO2电解中试示范",
         "绿色甲醇与e-SAF航空燃料",
         "非贵金属催化剂公斤级宏量制备",
-        "欧美碳关税CBAM与绿氢标准"
+        "欧美碳关税CBAM与绿氢标准",
+        "海水直接制氢抗氯腐蚀膜电极中试",
+        "生物质电催化高值化升级精炼",
+        "风光波动绿电直连制氢系统动态响应",
+        "二氧化碳矿化封存与负碳建材工艺",
+        "质子交换膜燃料电池超低铂膜电极量产"
       ],
       "domain_tags_chenghue": [
         "硫化物/卤化物全固态电池量产",
         "无负极金属电池界面工程",
         "晶圆级二维单晶外延装备",
         "第四代同步辐射光源与超快电镜",
-        "高通量自动化结晶筛选平台"
+        "高通量自动化结晶筛选平台",
+        "富锂锰基层状氧化物晶格氧稳定化",
+        "单晶高镍正极微裂纹抑制量产工艺",
+        "硅碳复合负极预锂化与体积膨胀控制",
+        "宽温域聚合物固态电解质成膜技术",
+        "钙钛矿叠层光伏大面积结晶均匀性调控"
       ],
       "angle_tags": [
         "产业破局观察",
@@ -105,14 +115,24 @@
         "同步辐射XANES/EXAFS小波变换工具",
         "原位拉曼与红外光谱批量基线扣除",
         "MEA电解槽多物理场传质仿真代码",
-        "微动力学模拟与火山图绘制框架"
+        "微动力学模拟与火山图绘制框架",
+        "恒电位AIMD溶剂化双电层建模工作流",
+        "催化剂表面Pourbaix电化学相图自动生成",
+        "CO2RR多碳产物反应网络图论筛选脚本",
+        "多孔电极孔隙尺度格子玻尔兹曼(LBM)模拟",
+        "催化高通量筛选主动学习贝叶斯优化库"
       ],
       "domain_tags_chenghue": [
         "枝晶生长相场模拟(Phase-Field)开源库",
         "4D-STEM与高分辨电镜晶格应变解析脚本",
         "机器学习势函数(MACE/NEP)结晶模拟",
         "EBSD织构极图与Wulff晶体形貌构建工具",
-        "X射线对分布函数(PDF)成核团簇拟合包"
+        "X射线对分布函数(PDF)成核团簇拟合包",
+        "经典/非经典成核自由能垒增强采样(PLUMED)",
+        "分子动力学晶界迁移与位错自动识别(OVITO)",
+        "固态电解质离子电导率AIMD/Nernst-Einstein脚本",
+        "原位TEM视频序列漂移校正与颗粒追踪代码",
+        "高熵合金短程有序(SRO)蒙特卡洛建模工具"
       ],
       "angle_tags": [
         "手把手实操避坑教程",
@@ -147,14 +167,24 @@
         "大电流气体扩散电极(GDE)测试规范",
         "同位素标记(15N/13C/18O)质谱定量避坑",
         "工况电化学阻抗(Operando EIS)弛豫时间分布",
-        "公斤级电催化剂浆料涂布与膜电极热压工艺"
+        "公斤级电催化剂浆料涂布与膜电极热压工艺",
+        "旋转圆盘/环盘电极(RDE/RRDE)活性面积标准化",
+        "CO2还原碳酸盐交叉损失与法拉第效率校准",
+        "质子交换膜电解水阳极铱溶解在线ICP-MS监测",
+        "电催化单原子配位环境EXAFS拟合常见谬误",
+        "原位X射线光电子能谱(AP-XPS)近常压池搭建"
       ],
       "domain_tags_chenghue": [
         "球差校正电镜低剂量(Low-Dose)成像协议",
         "冷冻电镜(Cryo-FIB/TEM)电池界面无损制样",
         "原位液相/加热电镜芯片装配与伪影排除",
         "纳米束电子衍射(NBED)与几何相位分析(GPA)",
-        "固态电池界面堆叠压力与原位CT重构规范"
+        "固态电池界面堆叠压力与原位CT重构规范",
+        "电子能量损失谱(EELS)价态分布定量解析避坑",
+        "电子束辐照损伤与相变假象的剂量阈值控制",
+        "三维原子探针(APT)纳米析出相成分重构标准",
+        "原位同步辐射XRD与Pair Distribution协同解析",
+        "激光共聚焦与原子力显微镜(AFM)台阶生长原位观测"
       ],
       "angle_tags": [
         "审稿人高频质疑避坑指南",
@@ -189,14 +219,24 @@
         "国自然化学部/工程材料部电催化立项趋势",
         "双碳示范工程与万吨级绿色化工中试扶持",
         "新型储能与燃料电池揭榜挂帅榜单解析",
-        "碳足迹核算体系与绿色低碳技术目录"
+        "碳足迹核算体系与绿色低碳技术目录",
+        "工信部绿色制造与零碳园区试点申报要点",
+        "CCUS工业捕集与电化学转化示范专项解读",
+        "氨氢融合零碳燃烧与绿色合成氨支持方向",
+        "国家自然科学基金原创探索与交叉学部资助风向",
+        "地方氢能产业集群与绿电制氢电价补贴政策"
       ],
       "domain_tags_chenghue": [
         "国家重点研发计划新能源汽车全固态电池专项",
         "国自然金属材料与无机非金属晶体生长立项剖析",
         "高端电子显微镜与科学仪器研制专项指南",
         "AI for Science 材料基因组计划重点支持方向",
-        "先进结构与功能材料青年科学家项目选题趋势"
+        "先进结构与功能材料青年科学家项目选题趋势",
+        "国家重大科研仪器研制项目(自由申请)申报策略",
+        "工信部重点新材料首批次应用示范指导目录解析",
+        "长寿命高比能储能电池基础科学中心资助格局",
+        "半导体宽禁带单晶衬底自主可控重大专项指南",
+        "实验室仪器设备更新改造专项补贴申报实务"
       ],
       "angle_tags": [
         "申报要点与立项凝练指南",
@@ -230,13 +270,21 @@
         "能源催化顶刊审稿人十大致命提问与回复范本",
         "电催化论文Benchmark活性对标与误差棒规范",
         "青年学者如何从跟跑热门体系转向开辟独立方向",
-        "化工与催化实验室高压气路及电解测试安全红线"
+        "化工与催化实验室高压气路及电解测试安全红线",
+        "电化学工作站接线错误与参比电极漂移常见乌龙",
+        "催化论文TOC配图与机理示意图审美进阶指南",
+        "从实验室毫克级催化剂走向中试公斤级的认知鸿沟",
+        "跨课题组合作中计算与实验数据对齐的沟通法则"
       ],
       "domain_tags_chenghue": [
         "材料与电镜顶刊Rebuttal补实验策略与审稿沟通",
         "固态电池测试软短路假象识别与数据诚信红线",
         "计算模拟与实验表征双团队高效协同机制",
-        "真空手套箱与高精密电镜样品杆维护避坑经验"
+        "真空手套箱与高精密电镜样品杆维护避坑经验",
+        "电镜选区代表性质疑与统计学粒径分布回复技巧",
+        "晶体生长条件玄学化记录到数字化实验本转型",
+        "电池组长周期循环数据异常波动的根因排查清单",
+        "材料表征图像标注规范与学术伦理边界自查"
       ],
       "angle_tags": [
         "审稿博弈实战复盘",
@@ -347,14 +395,166 @@
         "rewards_history": [
           0.3164
         ]
+      },
+      "绿氢与水电解制氢": {
+        "impressions": 4,
+        "avg_reward": 0.3201,
+        "rewards_history": [
+          0.3275,
+          0.3212,
+          0.3157,
+          0.3159
+        ]
+      },
+      "电催化论文Benchmark活性对标与误差棒规范": {
+        "impressions": 3,
+        "avg_reward": 0.3157,
+        "rewards_history": [
+          0.3156,
+          0.3156,
+          0.3159
+        ]
+      },
+      "同位素标记(15N/13C/18O)质谱定量避坑": {
+        "impressions": 2,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156,
+          0.3156
+        ]
+      },
+      "微动力学模拟与火山图绘制框架": {
+        "impressions": 2,
+        "avg_reward": 0.3157,
+        "rewards_history": [
+          0.3156,
+          0.3157
+        ]
+      },
+      "燃料电池与液流储能": {
+        "impressions": 1,
+        "avg_reward": 0.316,
+        "rewards_history": [
+          0.316
+        ]
+      },
+      "公斤级电催化剂浆料涂布与膜电极热压工艺": {
+        "impressions": 1,
+        "avg_reward": 0.3157,
+        "rewards_history": [
+          0.3157
+        ]
+      },
+      "MEA电解槽多物理场传质仿真代码": {
+        "impressions": 1,
+        "avg_reward": 0.3207,
+        "rewards_history": [
+          0.3207
+        ]
+      },
+      "绿氨合成与生物质电重整": {
+        "impressions": 1,
+        "avg_reward": 0.3221,
+        "rewards_history": [
+          0.3221
+        ]
+      },
+      "化工与催化实验室高压气路及电解测试安全红线": {
+        "impressions": 1,
+        "avg_reward": 0.3157,
+        "rewards_history": [
+          0.3157
+        ]
+      },
+      "工况电化学阻抗(Operando EIS)弛豫时间分布": {
+        "impressions": 1,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156
+        ]
+      },
+      "同步辐射XANES/EXAFS小波变换工具": {
+        "impressions": 1,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156
+        ]
+      },
+      "拓扑相变与晶界偏析工程": {
+        "impressions": 4,
+        "avg_reward": 0.3536,
+        "rewards_history": [
+          0.3296,
+          0.3951,
+          0.3736,
+          0.3161
+        ]
+      },
+      "计算模拟与实验表征双团队高效协同机制": {
+        "impressions": 2,
+        "avg_reward": 0.3302,
+        "rewards_history": [
+          0.3166,
+          0.3439
+        ]
+      },
+      "原位液相/加热电镜芯片装配与伪影排除": {
+        "impressions": 2,
+        "avg_reward": 0.3378,
+        "rewards_history": [
+          0.3537,
+          0.322
+        ]
+      },
+      "X射线对分布函数(PDF)成核团簇拟合包": {
+        "impressions": 2,
+        "avg_reward": 0.3341,
+        "rewards_history": [
+          0.3274,
+          0.3407
+        ]
+      },
+      "原位液相与球差透射电镜": {
+        "impressions": 1,
+        "avg_reward": 0.3741,
+        "rewards_history": [
+          0.3741
+        ]
+      },
+      "材料与电镜顶刊Rebuttal补实验策略与审稿沟通": {
+        "impressions": 2,
+        "avg_reward": 0.3266,
+        "rewards_history": [
+          0.318,
+          0.3352
+        ]
+      },
+      "球差校正电镜低剂量(Low-Dose)成像协议": {
+        "impressions": 2,
+        "avg_reward": 0.3585,
+        "rewards_history": [
+          0.3544,
+          0.3625
+        ]
+      },
+      "4D-STEM与高分辨电镜晶格应变解析脚本": {
+        "impressions": 2,
+        "avg_reward": 0.4487,
+        "rewards_history": [
+          0.3952,
+          0.5021
+        ]
       }
     },
     "angle_tags": {
       "顶刊原理解析": {
-        "impressions": 1,
-        "avg_reward": 0.7565,
+        "impressions": 4,
+        "avg_reward": 0.4638,
         "rewards_history": [
-          0.7565
+          0.7565,
+          0.3296,
+          0.3951,
+          0.3736
         ]
       },
       "产业破局观察": {
@@ -410,14 +610,125 @@
           0.3159,
           0.3234
         ]
+      },
+      "经典假说颠覆": {
+        "impressions": 6,
+        "avg_reward": 0.3188,
+        "rewards_history": [
+          0.3275,
+          0.3212,
+          0.3157,
+          0.3159,
+          0.316,
+          0.3161
+        ]
+      },
+      "实验室一线避坑与成长建议": {
+        "impressions": 2,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156,
+          0.3156
+        ]
+      },
+      "实验参数与假阳性排除协议": {
+        "impressions": 3,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156,
+          0.3156,
+          0.3157
+        ]
+      },
+      "源码与物理方程对应剖析": {
+        "impressions": 3,
+        "avg_reward": 0.3778,
+        "rewards_history": [
+          0.3156,
+          0.3157,
+          0.5021
+        ]
+      },
+      "圈内现象深度反思": {
+        "impressions": 2,
+        "avg_reward": 0.3256,
+        "rewards_history": [
+          0.3159,
+          0.3352
+        ]
+      },
+      "本地轻量部署与自动化工作流": {
+        "impressions": 3,
+        "avg_reward": 0.3296,
+        "rewards_history": [
+          0.3207,
+          0.3274,
+          0.3407
+        ]
+      },
+      "实验与计算微观结合": {
+        "impressions": 1,
+        "avg_reward": 0.3221,
+        "rewards_history": [
+          0.3221
+        ]
+      },
+      "审稿博弈实战复盘": {
+        "impressions": 1,
+        "avg_reward": 0.3157,
+        "rewards_history": [
+          0.3157
+        ]
+      },
+      "顶刊补充材料(SI)隐藏细节拆解": {
+        "impressions": 4,
+        "avg_reward": 0.3385,
+        "rewards_history": [
+          0.3156,
+          0.3537,
+          0.322,
+          0.3625
+        ]
+      },
+      "顶刊图表复现指南": {
+        "impressions": 2,
+        "avg_reward": 0.3554,
+        "rewards_history": [
+          0.3156,
+          0.3952
+        ]
+      },
+      "高命中率Rebuttal信件拆解": {
+        "impressions": 3,
+        "avg_reward": 0.3261,
+        "rewards_history": [
+          0.3166,
+          0.3439,
+          0.318
+        ]
+      },
+      "原位谱学动态证据链": {
+        "impressions": 1,
+        "avg_reward": 0.3741,
+        "rewards_history": [
+          0.3741
+        ]
+      },
+      "大国重器线站申请与实操揭秘": {
+        "impressions": 1,
+        "avg_reward": 0.3544,
+        "rewards_history": [
+          0.3544
+        ]
       }
     },
     "headline_syntaxes": {
       "反直觉颠覆式": {
-        "impressions": 1,
-        "avg_reward": 0.7565,
+        "impressions": 2,
+        "avg_reward": 0.5393,
         "rewards_history": [
-          0.7565
+          0.7565,
+          0.3221
         ]
       },
       "重磅突破式": {
@@ -473,14 +784,109 @@
           0.3159,
           0.3234
         ]
+      },
+      "机理破局式": {
+        "impressions": 9,
+        "avg_reward": 0.3346,
+        "rewards_history": [
+          0.3275,
+          0.3212,
+          0.3157,
+          0.3159,
+          0.316,
+          0.3296,
+          0.3951,
+          0.3736,
+          0.3161
+        ]
+      },
+      "经验干货倾囊式": {
+        "impressions": 4,
+        "avg_reward": 0.3205,
+        "rewards_history": [
+          0.3156,
+          0.3156,
+          0.3157,
+          0.3352
+        ]
+      },
+      "硬核方法论式": {
+        "impressions": 3,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156,
+          0.3156,
+          0.3157
+        ]
+      },
+      "审稿加分利器式": {
+        "impressions": 3,
+        "avg_reward": 0.3157,
+        "rewards_history": [
+          0.3156,
+          0.3157,
+          0.3156
+        ]
+      },
+      "争议警示式": {
+        "impressions": 3,
+        "avg_reward": 0.3255,
+        "rewards_history": [
+          0.3159,
+          0.3166,
+          0.3439
+        ]
+      },
+      "工具干货推荐式": {
+        "impressions": 5,
+        "avg_reward": 0.3772,
+        "rewards_history": [
+          0.3207,
+          0.3274,
+          0.3407,
+          0.3952,
+          0.5021
+        ]
+      },
+      "审稿避坑式": {
+        "impressions": 4,
+        "avg_reward": 0.3365,
+        "rewards_history": [
+          0.3156,
+          0.3537,
+          0.322,
+          0.3544
+        ]
+      },
+      "学术里程碑式": {
+        "impressions": 1,
+        "avg_reward": 0.3741,
+        "rewards_history": [
+          0.3741
+        ]
+      },
+      "灵魂共鸣式": {
+        "impressions": 1,
+        "avg_reward": 0.318,
+        "rewards_history": [
+          0.318
+        ]
+      },
+      "划重点干货式": {
+        "impressions": 1,
+        "avg_reward": 0.3625,
+        "rewards_history": [
+          0.3625
+        ]
       }
     },
     "sentiment_archetypes": {
       "前沿崇拜": {
-        "impressions": 1,
-        "avg_reward": 0.7565,
+        "impressions": 2,
+        "avg_reward": 0.5653,
         "rewards_history": [
-          0.7565
+          0.7565,
+          0.3741
         ]
       },
       "前沿追踪": {
@@ -536,6 +942,100 @@
           0.3159,
           0.3234
         ]
+      },
+      "机理顿悟": {
+        "impressions": 9,
+        "avg_reward": 0.3352,
+        "rewards_history": [
+          0.3275,
+          0.3212,
+          0.3157,
+          0.3159,
+          0.316,
+          0.3221,
+          0.3296,
+          0.3951,
+          0.3736
+        ]
+      },
+      "学术成长": {
+        "impressions": 4,
+        "avg_reward": 0.3206,
+        "rewards_history": [
+          0.3156,
+          0.3156,
+          0.3159,
+          0.3352
+        ]
+      },
+      "严谨求真": {
+        "impressions": 3,
+        "avg_reward": 0.3156,
+        "rewards_history": [
+          0.3156,
+          0.3156,
+          0.3157
+        ]
+      },
+      "极客实操": {
+        "impressions": 7,
+        "avg_reward": 0.3483,
+        "rewards_history": [
+          0.3156,
+          0.3157,
+          0.3207,
+          0.3156,
+          0.3274,
+          0.3407,
+          0.5021
+        ]
+      },
+      "避坑防雷": {
+        "impressions": 2,
+        "avg_reward": 0.3168,
+        "rewards_history": [
+          0.3157,
+          0.318
+        ]
+      },
+      "同行共鸣": {
+        "impressions": 2,
+        "avg_reward": 0.335,
+        "rewards_history": [
+          0.3156,
+          0.3544
+        ]
+      },
+      "情感共鸣": {
+        "impressions": 2,
+        "avg_reward": 0.3302,
+        "rewards_history": [
+          0.3166,
+          0.3439
+        ]
+      },
+      "实操指导": {
+        "impressions": 3,
+        "avg_reward": 0.346,
+        "rewards_history": [
+          0.3537,
+          0.322,
+          0.3625
+        ]
+      },
+      "学术减负": {
+        "impressions": 1,
+        "avg_reward": 0.3952,
+        "rewards_history": [
+          0.3952
+        ]
+      },
+      "学术求知": {
+        "impressions": 1,
+        "avg_reward": 0.3161,
+        "rewards_history": [
+          0.3161
+        ]
       }
     }
   },
@@ -560,18 +1060,26 @@
           ]
         },
         "domestic_science_news": {
-          "impressions": 2,
-          "avg_reward": 0.815,
+          "impressions": 6,
+          "avg_reward": 0.4821,
           "rewards_history": [
             0.79,
-            0.84
+            0.84,
+            0.3156,
+            0.3156,
+            0.3157,
+            0.3156
           ]
         },
         "github_opensource": {
-          "impressions": 2,
-          "avg_reward": 0.5418,
+          "impressions": 6,
+          "avg_reward": 0.3919,
           "rewards_history": [
             0.768,
+            0.3156,
+            0.3156,
+            0.3157,
+            0.3207,
             0.3156
           ]
         },
@@ -585,10 +1093,14 @@
           ]
         },
         "academic_gossip_trends": {
-          "impressions": 1,
-          "avg_reward": 0.735,
+          "impressions": 5,
+          "avg_reward": 0.3995,
           "rewards_history": [
-            0.735
+            0.735,
+            0.3156,
+            0.3156,
+            0.3159,
+            0.3157
           ]
         }
       },
@@ -631,6 +1143,90 @@
           "rewards_history": [
             0.3159,
             0.3159
+          ]
+        },
+        "绿氢与水电解制氢": {
+          "impressions": 4,
+          "avg_reward": 0.3201,
+          "rewards_history": [
+            0.3275,
+            0.3212,
+            0.3157,
+            0.3159
+          ]
+        },
+        "电催化论文Benchmark活性对标与误差棒规范": {
+          "impressions": 3,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3156,
+            0.3156,
+            0.3159
+          ]
+        },
+        "同位素标记(15N/13C/18O)质谱定量避坑": {
+          "impressions": 2,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156,
+            0.3156
+          ]
+        },
+        "微动力学模拟与火山图绘制框架": {
+          "impressions": 2,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3156,
+            0.3157
+          ]
+        },
+        "燃料电池与液流储能": {
+          "impressions": 1,
+          "avg_reward": 0.316,
+          "rewards_history": [
+            0.316
+          ]
+        },
+        "公斤级电催化剂浆料涂布与膜电极热压工艺": {
+          "impressions": 1,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3157
+          ]
+        },
+        "MEA电解槽多物理场传质仿真代码": {
+          "impressions": 1,
+          "avg_reward": 0.3207,
+          "rewards_history": [
+            0.3207
+          ]
+        },
+        "绿氨合成与生物质电重整": {
+          "impressions": 1,
+          "avg_reward": 0.3221,
+          "rewards_history": [
+            0.3221
+          ]
+        },
+        "化工与催化实验室高压气路及电解测试安全红线": {
+          "impressions": 1,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3157
+          ]
+        },
+        "工况电化学阻抗(Operando EIS)弛豫时间分布": {
+          "impressions": 1,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156
+          ]
+        },
+        "同步辐射XANES/EXAFS小波变换工具": {
+          "impressions": 1,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156
           ]
         }
       },
@@ -680,6 +1276,84 @@
             0.3159,
             0.3159
           ]
+        },
+        "经典假说颠覆": {
+          "impressions": 5,
+          "avg_reward": 0.3193,
+          "rewards_history": [
+            0.3275,
+            0.3212,
+            0.3157,
+            0.3159,
+            0.316
+          ]
+        },
+        "实验室一线避坑与成长建议": {
+          "impressions": 2,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156,
+            0.3156
+          ]
+        },
+        "实验参数与假阳性排除协议": {
+          "impressions": 3,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156,
+            0.3156,
+            0.3157
+          ]
+        },
+        "源码与物理方程对应剖析": {
+          "impressions": 2,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3156,
+            0.3157
+          ]
+        },
+        "圈内现象深度反思": {
+          "impressions": 1,
+          "avg_reward": 0.3159,
+          "rewards_history": [
+            0.3159
+          ]
+        },
+        "本地轻量部署与自动化工作流": {
+          "impressions": 1,
+          "avg_reward": 0.3207,
+          "rewards_history": [
+            0.3207
+          ]
+        },
+        "实验与计算微观结合": {
+          "impressions": 1,
+          "avg_reward": 0.3221,
+          "rewards_history": [
+            0.3221
+          ]
+        },
+        "审稿博弈实战复盘": {
+          "impressions": 1,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3157
+          ]
+        },
+        "顶刊补充材料(SI)隐藏细节拆解": {
+          "impressions": 1,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156
+          ]
+        },
+        "顶刊图表复现指南": {
+          "impressions": 1,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156
+          ]
         }
       },
       "headline_syntaxes": {
@@ -720,6 +1394,72 @@
           "rewards_history": [
             0.3159,
             0.3159
+          ]
+        },
+        "机理破局式": {
+          "impressions": 5,
+          "avg_reward": 0.3193,
+          "rewards_history": [
+            0.3275,
+            0.3212,
+            0.3157,
+            0.3159,
+            0.316
+          ]
+        },
+        "经验干货倾囊式": {
+          "impressions": 3,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156,
+            0.3156,
+            0.3157
+          ]
+        },
+        "硬核方法论式": {
+          "impressions": 3,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156,
+            0.3156,
+            0.3157
+          ]
+        },
+        "审稿加分利器式": {
+          "impressions": 3,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3156,
+            0.3157,
+            0.3156
+          ]
+        },
+        "争议警示式": {
+          "impressions": 1,
+          "avg_reward": 0.3159,
+          "rewards_history": [
+            0.3159
+          ]
+        },
+        "工具干货推荐式": {
+          "impressions": 1,
+          "avg_reward": 0.3207,
+          "rewards_history": [
+            0.3207
+          ]
+        },
+        "反直觉颠覆式": {
+          "impressions": 1,
+          "avg_reward": 0.3221,
+          "rewards_history": [
+            0.3221
+          ]
+        },
+        "审稿避坑式": {
+          "impressions": 1,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156
           ]
         }
       },
@@ -762,26 +1502,88 @@
             0.3159,
             0.3159
           ]
+        },
+        "机理顿悟": {
+          "impressions": 6,
+          "avg_reward": 0.3198,
+          "rewards_history": [
+            0.3275,
+            0.3212,
+            0.3157,
+            0.3159,
+            0.316,
+            0.3221
+          ]
+        },
+        "学术成长": {
+          "impressions": 3,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3156,
+            0.3156,
+            0.3159
+          ]
+        },
+        "严谨求真": {
+          "impressions": 3,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156,
+            0.3156,
+            0.3157
+          ]
+        },
+        "极客实操": {
+          "impressions": 4,
+          "avg_reward": 0.317,
+          "rewards_history": [
+            0.3156,
+            0.3157,
+            0.3207,
+            0.3156
+          ]
+        },
+        "避坑防雷": {
+          "impressions": 1,
+          "avg_reward": 0.3157,
+          "rewards_history": [
+            0.3157
+          ]
+        },
+        "同行共鸣": {
+          "impressions": 1,
+          "avg_reward": 0.3156,
+          "rewards_history": [
+            0.3156
+          ]
         }
       }
     },
     "research_subscription": {
       "pillars": {
         "domestic_science_news": {
-          "impressions": 2,
-          "avg_reward": 0.828,
+          "impressions": 6,
+          "avg_reward": 0.5081,
           "rewards_history": [
             0.81,
-            0.846
+            0.846,
+            0.3537,
+            0.322,
+            0.3544,
+            0.3625
           ]
         },
         "github_opensource": {
-          "impressions": 3,
-          "avg_reward": 0.6375,
+          "impressions": 7,
+          "avg_reward": 0.4969,
           "rewards_history": [
             0.78,
             0.816,
-            0.3164
+            0.3164,
+            0.3274,
+            0.3407,
+            0.3952,
+            0.5021
           ]
         },
         "global_tech_news": {
@@ -830,10 +1632,14 @@
           ]
         },
         "academic_gossip_trends": {
-          "impressions": 1,
-          "avg_reward": 0.74,
+          "impressions": 5,
+          "avg_reward": 0.4107,
           "rewards_history": [
-            0.74
+            0.74,
+            0.3166,
+            0.3439,
+            0.318,
+            0.3352
           ]
         }
       },
@@ -896,6 +1702,71 @@
             0.3159,
             0.3234
           ]
+        },
+        "拓扑相变与晶界偏析工程": {
+          "impressions": 4,
+          "avg_reward": 0.3536,
+          "rewards_history": [
+            0.3296,
+            0.3951,
+            0.3736,
+            0.3161
+          ]
+        },
+        "计算模拟与实验表征双团队高效协同机制": {
+          "impressions": 2,
+          "avg_reward": 0.3302,
+          "rewards_history": [
+            0.3166,
+            0.3439
+          ]
+        },
+        "原位液相/加热电镜芯片装配与伪影排除": {
+          "impressions": 2,
+          "avg_reward": 0.3378,
+          "rewards_history": [
+            0.3537,
+            0.322
+          ]
+        },
+        "X射线对分布函数(PDF)成核团簇拟合包": {
+          "impressions": 2,
+          "avg_reward": 0.3341,
+          "rewards_history": [
+            0.3274,
+            0.3407
+          ]
+        },
+        "原位液相与球差透射电镜": {
+          "impressions": 1,
+          "avg_reward": 0.3741,
+          "rewards_history": [
+            0.3741
+          ]
+        },
+        "材料与电镜顶刊Rebuttal补实验策略与审稿沟通": {
+          "impressions": 2,
+          "avg_reward": 0.3266,
+          "rewards_history": [
+            0.318,
+            0.3352
+          ]
+        },
+        "球差校正电镜低剂量(Low-Dose)成像协议": {
+          "impressions": 2,
+          "avg_reward": 0.3585,
+          "rewards_history": [
+            0.3544,
+            0.3625
+          ]
+        },
+        "4D-STEM与高分辨电镜晶格应变解析脚本": {
+          "impressions": 2,
+          "avg_reward": 0.4487,
+          "rewards_history": [
+            0.3952,
+            0.5021
+          ]
         }
       },
       "angle_tags": {
@@ -949,6 +1820,83 @@
           "rewards_history": [
             0.3159,
             0.3234
+          ]
+        },
+        "顶刊原理解析": {
+          "impressions": 3,
+          "avg_reward": 0.3661,
+          "rewards_history": [
+            0.3296,
+            0.3951,
+            0.3736
+          ]
+        },
+        "高命中率Rebuttal信件拆解": {
+          "impressions": 3,
+          "avg_reward": 0.3261,
+          "rewards_history": [
+            0.3166,
+            0.3439,
+            0.318
+          ]
+        },
+        "顶刊补充材料(SI)隐藏细节拆解": {
+          "impressions": 3,
+          "avg_reward": 0.346,
+          "rewards_history": [
+            0.3537,
+            0.322,
+            0.3625
+          ]
+        },
+        "本地轻量部署与自动化工作流": {
+          "impressions": 2,
+          "avg_reward": 0.3341,
+          "rewards_history": [
+            0.3274,
+            0.3407
+          ]
+        },
+        "原位谱学动态证据链": {
+          "impressions": 1,
+          "avg_reward": 0.3741,
+          "rewards_history": [
+            0.3741
+          ]
+        },
+        "大国重器线站申请与实操揭秘": {
+          "impressions": 1,
+          "avg_reward": 0.3544,
+          "rewards_history": [
+            0.3544
+          ]
+        },
+        "顶刊图表复现指南": {
+          "impressions": 1,
+          "avg_reward": 0.3952,
+          "rewards_history": [
+            0.3952
+          ]
+        },
+        "经典假说颠覆": {
+          "impressions": 1,
+          "avg_reward": 0.3161,
+          "rewards_history": [
+            0.3161
+          ]
+        },
+        "圈内现象深度反思": {
+          "impressions": 1,
+          "avg_reward": 0.3352,
+          "rewards_history": [
+            0.3352
+          ]
+        },
+        "源码与物理方程对应剖析": {
+          "impressions": 1,
+          "avg_reward": 0.5021,
+          "rewards_history": [
+            0.5021
           ]
         }
       },
@@ -1010,6 +1958,71 @@
           "rewards_history": [
             0.3164
           ]
+        },
+        "机理破局式": {
+          "impressions": 4,
+          "avg_reward": 0.3536,
+          "rewards_history": [
+            0.3296,
+            0.3951,
+            0.3736,
+            0.3161
+          ]
+        },
+        "争议警示式": {
+          "impressions": 2,
+          "avg_reward": 0.3302,
+          "rewards_history": [
+            0.3166,
+            0.3439
+          ]
+        },
+        "审稿避坑式": {
+          "impressions": 3,
+          "avg_reward": 0.3433,
+          "rewards_history": [
+            0.3537,
+            0.322,
+            0.3544
+          ]
+        },
+        "工具干货推荐式": {
+          "impressions": 4,
+          "avg_reward": 0.3914,
+          "rewards_history": [
+            0.3274,
+            0.3407,
+            0.3952,
+            0.5021
+          ]
+        },
+        "学术里程碑式": {
+          "impressions": 1,
+          "avg_reward": 0.3741,
+          "rewards_history": [
+            0.3741
+          ]
+        },
+        "灵魂共鸣式": {
+          "impressions": 1,
+          "avg_reward": 0.318,
+          "rewards_history": [
+            0.318
+          ]
+        },
+        "经验干货倾囊式": {
+          "impressions": 1,
+          "avg_reward": 0.3352,
+          "rewards_history": [
+            0.3352
+          ]
+        },
+        "划重点干货式": {
+          "impressions": 1,
+          "avg_reward": 0.3625,
+          "rewards_history": [
+            0.3625
+          ]
         }
       },
       "sentiment_archetypes": {
@@ -1069,6 +2082,83 @@
           "avg_reward": 0.3164,
           "rewards_history": [
             0.3164
+          ]
+        },
+        "机理顿悟": {
+          "impressions": 3,
+          "avg_reward": 0.3661,
+          "rewards_history": [
+            0.3296,
+            0.3951,
+            0.3736
+          ]
+        },
+        "情感共鸣": {
+          "impressions": 2,
+          "avg_reward": 0.3302,
+          "rewards_history": [
+            0.3166,
+            0.3439
+          ]
+        },
+        "实操指导": {
+          "impressions": 3,
+          "avg_reward": 0.346,
+          "rewards_history": [
+            0.3537,
+            0.322,
+            0.3625
+          ]
+        },
+        "极客实操": {
+          "impressions": 3,
+          "avg_reward": 0.3901,
+          "rewards_history": [
+            0.3274,
+            0.3407,
+            0.5021
+          ]
+        },
+        "前沿崇拜": {
+          "impressions": 1,
+          "avg_reward": 0.3741,
+          "rewards_history": [
+            0.3741
+          ]
+        },
+        "避坑防雷": {
+          "impressions": 1,
+          "avg_reward": 0.318,
+          "rewards_history": [
+            0.318
+          ]
+        },
+        "同行共鸣": {
+          "impressions": 1,
+          "avg_reward": 0.3544,
+          "rewards_history": [
+            0.3544
+          ]
+        },
+        "学术减负": {
+          "impressions": 1,
+          "avg_reward": 0.3952,
+          "rewards_history": [
+            0.3952
+          ]
+        },
+        "学术求知": {
+          "impressions": 1,
+          "avg_reward": 0.3161,
+          "rewards_history": [
+            0.3161
+          ]
+        },
+        "学术成长": {
+          "impressions": 1,
+          "avg_reward": 0.3352,
+          "rewards_history": [
+            0.3352
           ]
         }
       }

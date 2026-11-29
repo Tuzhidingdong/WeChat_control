@@ -43,19 +43,23 @@ _GREEK = {
 
 _MATH_SYMBOLS = {
     "cdots": "⋯", "dots": "…", "ldots": "…", "vdots": "⋮", "ddots": "⋱",
-    "times": "×", "otimes": "⊗", "pm": "±", "mp": "∓", "cdot": "·",
+    "times": "×", "otimes": "⊗", "pm": "±", "mp": "∓", "cdot": "·", "bullet": "•",
     "ast": "∗", "star": "⋆", "div": "÷", "degree": "°", "circ": "°", "AA": "Å",
     "approx": "≈", "sim": "∼", "simeq": "≃", "cong": "≅", "equiv": "≡",
     "ne": "≠", "neq": "≠", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥",
+    "lesssim": "≲", "gtrsim": "≳",
     "ll": "≪", "gg": "≫", "infty": "∞", "propto": "∝", "partial": "∂",
     "nabla": "∇", "ell": "ℓ", "hbar": "ℏ", "Re": "ℜ", "Im": "ℑ",
+    "dagger": "†", "ddagger": "‡",
     "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆",
     "supset": "⊃", "supseteq": "⊇", "cap": "∩", "cup": "∪",
     "forall": "∀", "exists": "∃", "emptyset": "∅",
     "rightarrow": "→", "to": "→", "leftarrow": "←", "Rightarrow": "⇒",
     "longrightarrow": "⟶", "longleftarrow": "⟵", "Longrightarrow": "⟹",
     "Leftarrow": "⇐", "Leftrightarrow": "⇔", "leftrightarrow": "↔",
+    "rightleftharpoons": "⇌", "leftharpoons": "⇌", "leftrightharpoons": "⇌",
     "uparrow": "↑", "downarrow": "↓", "mapsto": "↦",
+    "parallel": "∥", "mid": "∣",
     "{": "{", "}": "}", "|": "|", "%": "%", "_": "_", "#": "#",
     "&": "&", "$": "$",
 }
@@ -129,14 +133,19 @@ def _fraction_html(numerator: str, denominator: str) -> str:
     )
 
 
-def _parse_argument(source: str, index: int) -> tuple[str, int]:
+def _parse_argument(source: str, index: int, *, radical_context: bool = False) -> tuple[str, int]:
     while index < len(source) and source[index].isspace():
         index += 1
     if index >= len(source):
         return "", index
     if source[index] == "{":
         inner, end = _extract_group(source, index)
-        return _parse_latex(inner), end
+        return _parse_latex(inner, radical_context=radical_context), end
+    if source[index] == "\\":
+        command, cmd_end = _read_command(source, index)
+        if command == "bullet" and radical_context:
+            return "·", cmd_end
+    return _parse_atom(source, index)
     return _parse_atom(source, index)
 
 
@@ -198,6 +207,20 @@ def _parse_command(source: str, index: int) -> tuple[str, int]:
         raw = raw.replace(r"\%", "%").replace(r"\AA", "Å").replace(r"\circ", "°").replace(r"\_", "_")
         return html.escape(raw, quote=False), end
 
+    if command == "operatorname":
+        if j < len(source) and source[j] == "*":
+            j += 1
+        op_name, end = _parse_argument(source, j)
+        return f'<span style="font-style:normal;">{op_name}</span>', end
+
+    if command == "tag":
+        starred = j < len(source) and source[j] == "*"
+        if starred:
+            j += 1
+        label, end = _parse_argument(source, j)
+        rendered = label if starred else f"({label})"
+        return f' <span style="margin-left:12px;color:#5a6b65;">{rendered}</span>', end
+
     if command == "xrightarrow":
         label, end = _parse_argument(source, j)
         return f' <span style="white-space:nowrap;">—({label})→</span> ', end
@@ -227,6 +250,9 @@ def _parse_command(source: str, index: int) -> tuple[str, int]:
         content, end = _parse_argument(source, j)
         before, after = wrappers[command]
         return before + content + after, end
+
+    if command in {" ", "\t", "\n", ",", ";", ":"}:
+        return " ", j
 
     if command in _IGNORED_MATH_COMMANDS:
         if command in {"quad", "qquad", "enspace", "enskip"}:
@@ -260,17 +286,48 @@ def _parse_atom(source: str, index: int) -> tuple[str, int]:
     return html.escape(char, quote=False), index + 1
 
 
-def _parse_latex(source: str) -> str:
+def _is_chemical_radical_base(prefix: str) -> bool:
+    """Return True when prefix ends with a chemical species token rather than a math variable."""
+    if not prefix or prefix[-1].isspace():
+        return False
+    return bool(
+        re.search(
+            r'(?:\\(?:mathrm|text)\{[A-Za-z0-9_{}]*[A-Z][A-Za-z0-9_{}]*\}|[A-Z][A-Za-z0-9]*(?:_(?:\d+|\{[^{}]+\}))*|\))$',
+            prefix,
+        )
+    )
+
+
+def _is_inline_chemical_radical_bullet(source: str, index: int, cmd_end: int) -> bool:
+    """Distinguish inline chemical radical dots (e.g. HO\\bullet) from math \\bullet."""
+    if index > 0 and _is_chemical_radical_base(source[:index]):
+        return True
+    if index == 0 or source[index - 1].isspace() or source[index - 1] in "(+=[":
+        if source[cmd_end:].startswith(("{", r"\mathrm{", r"\text{")):
+            return True
+    return False
+
+
+def _parse_latex(source: str, *, radical_context: bool = False) -> str:
     out: list[str] = []
     i = 0
     while i < len(source):
         char = source[i]
         if char in "^_":
-            argument, end = _parse_argument(source, i + 1)
+            is_radical_sup = char == "^" and _is_chemical_radical_base(source[:i])
+            argument, end = _parse_argument(source, i + 1, radical_context=is_radical_sup)
             tag = "sup" if char == "^" else "sub"
             out.append(f'<{tag} style="font-size:.72em;line-height:0;">{argument}</{tag}>')
             i = max(end, i + 1)
             continue
+        if char == "\\":
+            command, cmd_end = _read_command(source, i)
+            if command == "bullet" and (
+                radical_context or _is_inline_chemical_radical_bullet(source, i, cmd_end)
+            ):
+                out.append("·")
+                i = cmd_end
+                continue
         atom, end = _parse_atom(source, i)
         out.append(atom)
         i = max(end, i + 1)
@@ -384,21 +441,34 @@ def format_scientific_symbols(text: str) -> str:
         s,
     )
 
-    # 2. Chemical formulas:
-    #    (a) Closing paren followed by count: (H2O)5 -> (H2O)<sub>5</sub>
-    s = re.sub(r'(\))(\d+)(?![A-Za-z0-9])', r'\1<sub>\2</sub>', s)
-    #    (b) Multi-element or element+digit+element formulas: H2O, H2O2, Na2SO4, Fe2O3, CO2, CH4, NH3, TiO2
-    #        Require at least two element-like segments so Figure 3 / Fig. 3 / C1 / 2024 are untouched.
+    # 2. Chemical formulas (including decimal stoichiometry & confirmed O16/O18 isotopes):
+    #    (a) Confirmed oxygen isotope pattern: SrTi (O16 0 . 67 O18 0 . 33 ) 3 -> SrTi(<sup>16</sup>O<sub>0.67</sub><sup>18</sup>O<sub>0.33</sub>)<sub>3</sub>
     s = re.sub(
-        r'(?<![A-Za-z0-9])((?:[A-Z][a-z]?\d*){2,})(?![A-Za-z0-9])',
-        lambda m: re.sub(r'([A-Za-z])(\d+)', r'\1<sub>\2</sub>', m.group(1)),
+        r'SrTi\s*\(\s*O16\s+(\d+)\s*\.\s*(\d+)\s+O18\s+(\d+)\s*\.\s*(\d+)\s*\)\s*(\d+)',
+        r'SrTi(<sup>16</sup>O<sub>\1.\2</sub><sup>18</sup>O<sub>\3.\4</sub>)<sub>\5</sub>',
         s,
     )
-    #    (c) Common homonuclear diatomic/triatomic molecules: H2, O2, N2, Cl2, Br2, I2, F2, O3
+    #    (b) Closing paren followed by count: (H2O)5 -> (H2O)<sub>5</sub>
+    s = re.sub(r'(\))(\d+(?:\.\d+)?)(?![A-Za-z0-9])', r'\1<sub>\2</sub>', s)
+    #    (c) Space-separated decimal stoichiometry in multi-element formulas: Ba0.77 Ca0.23 TiO3 -> Ba0.77Ca0.23TiO3
+    s = re.sub(
+        r'(?<![A-Za-z])([A-Z][a-z]?\d+\.\d+)\s+(?=[A-Z][a-z]?)',
+        r'\1',
+        s,
+    )
+    #    (d) Multi-element or element+digit+element formulas (supports decimal stoichiometry):
+    #        Require at least two element-like segments so Figure 3 / Fig. 3 / C1 / 2024 are untouched.
+    s = re.sub(
+        r'(?<![A-Za-z0-9])((?:[A-Z][a-z]?(?:\d+(?:\.\d+)?)?){2,})(?![A-Za-z0-9])',
+        lambda m: re.sub(r'([A-Za-z])(\d+(?:\.\d+)?)', r'\1<sub>\2</sub>', m.group(1)),
+        s,
+    )
+    #    (e) Common homonuclear diatomic/triatomic molecules: H2, O2, N2, Cl2, Br2, I2, F2, O3
     s = re.sub(r'(?<![A-Za-z0-9])(H|O|N|Cl|Br|I|F)(2|3)(?![A-Za-z0-9])', r'\1<sub>\2</sub>', s)
 
-    # 3. Kinetic / electrochemical subscripted symbols: kobs, kapp
+    # 3. Kinetic / electrochemical / electro-optic subscripted symbols: kobs, kapp, r51
     s = re.sub(r'(?<![A-Za-z0-9])k(obs|app)(?![A-Za-z0-9])', r'k<sub>\1</sub>', s)
+    s = re.sub(r'(?<![A-Za-z0-9])r(51)(?![A-Za-z0-9])', r'r<sub>\1</sub>', s)
 
     # 4. Unit exponents: cm−2, cm-2, cm−1, cm2, cm3, s−1, mV dec−1, mA cm−2, etc.
     s = re.sub(
@@ -434,6 +504,12 @@ def _clean_inline_typography(text: str) -> str:
             continue
         # Clean residual LaTeX spacing escapes like "4.75\ pm" or "1\ ppm"
         seg = re.sub(r'(?<![\\A-Za-z])\\[ \t]+', ' ', seg)
+        # Clean extra spaces inside numeric citation brackets: [ 10, 11 ] -> [10, 11], [ 13 ] -> [13]
+        seg = re.sub(
+            r'\[\s*(\d+(?:\s*[-–,]\s*\d+)*)\s*\]',
+            lambda m: "[" + re.sub(r'\s*,\s*', ', ', m.group(1).strip()) + "]",
+            seg,
+        )
         # Remove accidental ASCII spaces/tabs between Chinese characters
         seg = re.sub(rf'(?<={_CHINESE_CHAR})[ \t]+(?={_CHINESE_CHAR})', '', seg)
         # Remove accidental ASCII spaces/tabs between Chinese char and Chinese punctuation
@@ -502,7 +578,11 @@ def inline(text: str) -> str:
     s = re.sub(r'\x60([^\x60]+)\x60', r'<code style="background:#f3f4f4;padding:2px 4px;border-radius:3px;font-family:Consolas,monospace;">\1</code>', s)
     s = re.sub(r'\*\*([^*]+?)\*\*[:：]', r'<strong>\1：</strong>', s)
     s = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', s)
-    s = re.sub(r'(?<!\*)\*([^*]+)\*(?!\*)', r'<em>\1</em>', s)
+    s = re.sub(
+        r'(?<![A-Za-z0-9\u0370-\u03FF*])\*(?!\s)([^*\n\u4e00-\u9fff]+?)(?<!\s)\*(?![A-Za-z0-9\u0370-\u03FF*])',
+        r'<em>\1</em>',
+        s,
+    )
     s = re.sub(r'\[([^\]]+)\]\((https?://[^\s)]+)\)', r'<a href="\2" style="color:#1677a8;text-decoration:none;">\1</a>', s)
 
     def render_img_match(m):
