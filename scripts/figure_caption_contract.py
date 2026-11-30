@@ -11,10 +11,11 @@ from typing import Any
 
 
 _BLOCK_RE = re.compile(
-    r"(?ms)^FIGURE_ID:\s*(\d+)\s*\n"
-    r"ALLOWED_SUBPANELS:\s*(.*?)\s*\n"
-    r"ORIGINAL_CAPTION:\s*\n"
-    r"(.*?)(?=^FIGURE_ID:\s*\d+\s*$|\Z)"
+    r"(?m)^FIGURE_ID:[ \\t]*(\\d+)[ \\t]*\\n"
+    r"ALLOWED_SUBPANELS:[ \\t]*([^\\r\\n]*)\\r?\\n"
+    r"ORIGINAL_CAPTION:[ \\t]*\\r?\\n"
+    r"(.*?)(?=^FIGURE_ID:[ \\t]*\\d+[ \\t]*$|\\Z)",
+    re.MULTILINE | re.DOTALL,
 )
 _MARKER_RE = re.compile(r"^\s*<!--\s*FIGURE_CAPTION_SLOT:\s*(\d+)\s*-->\s*$")
 _IMAGE_RE = re.compile(r"^\s*!\[(.*?)\]\((https?://[^)\s]+)\)\s*$")
