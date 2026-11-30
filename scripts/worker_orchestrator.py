@@ -4369,6 +4369,10 @@ def _translate_text_asset(
                 or old.get("recovery_mode") == "PDF_VISION_FALLBACK"
                 or old.get("validation_source_mode") in {"chunk_vision_recovery", "subchunk_vision_composite"}
             )
+            if asset_name == "figure_captions" and vision_translation_unvalidated:
+                # An old free-form PDF-vision caption is not an eligible structured-caption cache.
+                # Force a fresh Translator attempt; keep the old diagnostic files for provenance.
+                force_this_chunk = True
             _reuse_val = (
                 _validate_translation_asset_chunk(asset_name, eff_validation_source, existing_text, _contract_manifest)
                 if val_src_info["usable"] and not vision_translation_unvalidated
@@ -4380,7 +4384,7 @@ def _translate_text_asset(
                 and not re.search(r"⟦P\d+⟧", existing_text)
                 and str(old.get("state") or "").strip().lower() not in _INCOMPLETE_STATES
                 and (
-                    vision_translation_unvalidated
+                    (vision_translation_unvalidated and asset_name != "figure_captions")
                     or (_reuse_val is not None and _is_validation_valid(_reuse_val))
                 )
             ):
