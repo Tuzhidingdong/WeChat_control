@@ -286,13 +286,15 @@ def _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_ha
     translated_captions = "FIGURE_ID: 1\n" + caption_chunk_text + "\n"
     captions_source_path = translation_dir / "figure_captions_source.md"
     captions_zh_path = translation_dir / "figure_captions_zh.md"
-    captions_source_path.write_text(captions_source, encoding="utf-8")
-    captions_zh_path.write_text(translated_captions, encoding="utf-8")
+    captions_source_bytes = captions_source.encode("utf-8")
+    translated_captions_bytes = translated_captions.encode("utf-8")
+    captions_source_path.write_bytes(captions_source_bytes)
+    captions_zh_path.write_bytes(translated_captions_bytes)
 
     source_shard = review_shard_dir / "src_captions_01.md"
     translated_shard = review_shard_dir / "zh_captions_01.md"
-    source_shard.write_text(captions_source, encoding="utf-8")
-    translated_shard.write_text(translated_captions, encoding="utf-8")
+    source_shard.write_bytes(captions_source_bytes)
+    translated_shard.write_bytes(translated_captions_bytes)
     shard_hashes = {
         source_shard.name: _sha256(source_shard),
         translated_shard.name: _sha256(translated_shard),
@@ -300,11 +302,12 @@ def _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_ha
 
     translation_review_text = "TRANSLATION_STATUS: PASS\nReviewer approved caption translation.\n"
     translation_review_path = translation_dir / "translation_review.md"
-    translation_review_path.write_text(translation_review_text, encoding="utf-8")
-    report_sha = _sha256(translation_review_path)
-    report_text_sha = hashlib.sha256(translation_review_text.encode("utf-8")).hexdigest()
-    caption_source_sha = hashlib.sha256(captions_source.encode("utf-8")).hexdigest()
-    translated_caption_sha = hashlib.sha256(translated_captions.encode("utf-8")).hexdigest()
+    translation_review_bytes = translation_review_text.encode("utf-8")
+    translation_review_path.write_bytes(translation_review_bytes)
+    report_sha = hashlib.sha256(translation_review_bytes).hexdigest()
+    report_text_sha = hashlib.sha256(translation_review_bytes.decode("utf-8").encode("utf-8")).hexdigest()
+    caption_source_sha = hashlib.sha256(captions_source_bytes).hexdigest()
+    translated_caption_sha = hashlib.sha256(translated_captions_bytes).hexdigest()
     chunk_sha = _sha256(caption_chunk_path)
     source_caption_sha = hashlib.sha256(b"Figure 1 source caption.").hexdigest()
     translation_manifest = {
