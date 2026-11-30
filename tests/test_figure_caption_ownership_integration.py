@@ -138,7 +138,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
 
     def test_review_figure_findings_target_exact_plain_caption_chunks_for_that_figure(self):
         caption_inputs = [
-            (1, "Figure 1 first source paragraph.\\n\\nFigure 1 second source paragraph."),
+            (1, "Figure 1 first source paragraph.\n\nFigure 1 second source paragraph."),
             (2, "Figure 2 independent source caption."),
         ]
         records = [
@@ -147,11 +147,11 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
             {"chunk_id": "figure_captions_0003_c"},
         ]
         mapped = wo._extract_translation_review_issues(
-            "FAIL\\nThe translation for FIGURE_ID 1 omits an important experimental condition.",
+            "FAIL\nThe translation for FIGURE_ID 1 omits an important experimental condition.",
             "",
             [],
-            "FIGURE_ID: 1\\nALLOWED_SUBPANELS: a\\nORIGINAL_CAPTION:\\nFigure 1 source text.\\n"
-            "FIGURE_ID: 2\\nALLOWED_SUBPANELS:\\nORIGINAL_CAPTION:\\nFigure 2 source text.",
+            "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\nFigure 1 source text.\n"
+            "FIGURE_ID: 2\nALLOWED_SUBPANELS:\nORIGINAL_CAPTION:\nFigure 2 source text.",
             records,
             figure_caption_inputs=caption_inputs,
         )
@@ -163,7 +163,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
 
     def test_rebuilt_caption_identity_receipts_follow_repaired_chunk_outputs(self):
         source = (
-            "FIGURE_ID: 1\\nALLOWED_SUBPANELS: a\\nORIGINAL_CAPTION:\\n"
+            "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\n"
             "Figure 1 source caption."
         )
         caption_inputs = [(1, "Figure 1 source caption.")]
@@ -180,7 +180,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         output_path.write_text("修复后的译文。", encoding="utf-8")
         record["output_sha256"] = _sha256_bytes(output_path.read_bytes())
         after, after_map = _build_identity_bound_figure_caption_asset(source, caption_inputs, [record])
-        assert "FIGURE_ID: 1\\n修复后的译文。" in after
+        assert "FIGURE_ID: 1\n修复后的译文。" in after
         assert before_map[0]["translation_output_sha256"] != after_map[0]["translation_output_sha256"]
 
 
