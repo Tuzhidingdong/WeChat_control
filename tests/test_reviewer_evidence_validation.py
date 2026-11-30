@@ -263,3 +263,29 @@ def test_sentence_repair_rejects_changed_reviewer_shard_snapshot(tmp_path: Path)
             expected_review_signature="snapshot-test",
             expected_review_round=0,
         )
+
+
+def test_reviewer_report_parser_preserves_chinese_quotes_inside_verbatim_citation(tmp_path: Path) -> None:
+    report = (
+        "TRANSLATION_STATUS: FAIL\n\n"
+        "### Issue 1\n"
+        "- **ACTION:** REPLACE\n"
+        "- **Location:** zh_body_01.md line 1\n"
+        "- **Original English sentence:** \"Quoted source sentence.\"\n"
+        "- **Current Chinese sentence:** \"“这是一句原文。”\"\n"
+        "- **Concrete error and reason:** The sentence is mistranslated.\n"
+        "- **Guidance:** Correct the scientific meaning.\n"
+    )
+    parsed = wo._validate_reviewer_report(report)
+    assert parsed["status"] == "VALID_FAIL"
+    assert parsed["issues"][0]["current_zh"] == "“这是一句原文。”"
+
+    shard = _write_shard(tmp_path, "“这是一句原文。”\n")
+    evidence = wo._validate_reviewer_issue_evidence(
+        parsed["issues"],
+        translation_dir=tmp_path,
+        body_records=[],
+        caption_records=[],
+    )
+    assert evidence["valid"] is True
+    assert wo._sha256_bytes(shard.read_bytes())
