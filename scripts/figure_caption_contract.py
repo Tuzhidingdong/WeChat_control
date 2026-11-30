@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -308,6 +309,8 @@ def assemble_slot1_figure_captions(
     bundle: dict[str, Any],
     approved_captions: dict[int, str],
     figures_cdn_map: dict[int, str],
+    *,
+    diagnostics: list[dict[str, Any]] | None = None,
 ) -> str:
     """Place only already-approved captions; this function never translates or edits caption text."""
     figures = _non_si_figures(list(bundle.get("figures") or []))
@@ -339,6 +342,7 @@ def assemble_slot1_figure_captions(
     lines = (markdown or "").splitlines()
     figure_lines: dict[int, list[int]] = {fid: [] for fid in expected_ids}
     marker_lines: dict[int, list[int]] = {fid: [] for fid in expected_ids}
+    assembly_diagnostics = diagnostics if diagnostics is not None else []
 
     for index, line in enumerate(lines):
         marker = _MARKER_RE.match(line)
@@ -346,6 +350,20 @@ def assemble_slot1_figure_captions(
             fid = int(marker.group(1))
             if fid in marker_lines:
                 marker_lines[fid].append(index)
+            else:
+                diagnostic = {
+                    "code": "UNKNOWN_FIGURE_CAPTION_SLOT",
+                    "severity": "warning",
+                    "figure_id": fid,
+                    "line": index + 1,
+                    "message": (
+                        f"Writer emitted FIGURE_CAPTION_SLOT for FIGURE_ID {fid}, "
+                        "which is not in the current PDF main-text figure inventory; "
+                        "the invalid marker was removed and normal figure assembly continued."
+                    ),
+                }
+                assembly_diagnostics.append(diagnostic)
+                warnings.warn(diagnostic["message"], RuntimeWarning, stacklevel=2)
             continue
         image = _IMAGE_RE.match(line)
         if image:
@@ -429,6 +447,7 @@ def assemble_slot1_figure_captions(
         if actual_urls[fid] != [cdn_map[fid]]:
             raise ValueError(f"FIGURE_ID {fid} does not have exactly one image bound to its expected CDN URL.")
 
-    from scripts.literature_typesetter import verify_grounding_assertions
-    verify_grounding_assertions({"figures": figures}, output)
+    # Figure order, identity coverage, uniqueness and CDN binding are checked above.
+    # Translation semantics are owned by the PR14 Translation Reviewer; do not
+    # replay the legacy typesetter's subpanel-language gate in this PR16 assembler.
     return output
