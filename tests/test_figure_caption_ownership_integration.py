@@ -32,6 +32,24 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v1"
 
 
+    def test_existing_translation_reviewer_owns_subpanel_semantic_findings(self):
+        prompt = wo._build_translation_review_prompt(
+            source_path=self.tmp_path / "full_text_extracted.md",
+            full_translation_path=self.tmp_path / "full_translation.md",
+            captions_source_path=self.tmp_path / "figure_captions_source.md",
+            captions_translation_path=self.tmp_path / "figure_captions_zh.md",
+            review_path=self.tmp_path / "translation_review.md",
+            shards={
+                "src_body": [],
+                "zh_body": [],
+                "src_captions": [self.tmp_path / "src_captions_01.md"],
+                "zh_captions": [self.tmp_path / "zh_captions_01.md"],
+            },
+        )
+        self.assertIn("ALLOWED_SUBPANELS inventory", prompt)
+        self.assertIn("ordinary Reviewer FAIL/repair path", prompt)
+        self.assertIn("do not create a separate validation pass", prompt)
+
     def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shards(self):
         source_caption = (
             "FIGURE_ID: 1\n"

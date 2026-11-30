@@ -7242,7 +7242,7 @@ Audit (check the same core translation quality criteria on every round):
 2. No truncation, incomplete sentences, or erroneous splicing.
 3. No mistranslation that alters the original meaning or scientific claims.
 4. No unsupported additions not present in the English source.
-5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or scientific Figure/Table/Scheme references. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced.
+5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or scientific Figure/Table/Scheme references. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced. For each FIGURE_ID, use its source-side ALLOWED_SUBPANELS inventory as translation evidence: report a genuine omission of an identified panel label or an invented panel label through this same ordinary Reviewer FAIL/repair path. Do not require wrapper lines to be reproduced in Chinese, and do not create a separate validation pass.
 6. No context-coherence defects that impair comprehension.
 7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
 8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
@@ -10264,8 +10264,10 @@ def orchestrate_editor_review(
         )
 
         original = slot1_path.read_text(encoding="utf-8", errors="replace")
+        assembly_diagnostics: list[dict[str, Any]] = []
         assembled = assemble_slot1_figure_captions(
-            original, bundle, approved_caption_map, figures_cdn_map or {}
+            original, bundle, approved_caption_map, figures_cdn_map or {},
+            diagnostics=assembly_diagnostics,
         )
         if assembled != original:
             _atomic_write_text(slot1_path, assembled)
@@ -10273,7 +10275,18 @@ def orchestrate_editor_review(
             raise RuntimeError("[Figure Caption Assembly] Slot 1 manifest is missing; cannot bind assembled output hash.")
         slot_manifest = json.loads(slot1_manifest_path.read_text(encoding="utf-8"))
         slot_manifest["output_sha256"] = _sha256_bytes(slot1_path.read_bytes())
-        slot_manifest["figure_caption_assembly"] = {
+        previous_assembly = slot_manifest.get("figure_caption_assembly")
+        previous_diagnostics = (
+            previous_assembly.get("diagnostics", [])
+            if isinstance(previous_assembly, dict)
+            else []
+        )
+        diagnostic_by_key = {}
+        for item in [*previous_diagnostics, *assembly_diagnostics]:
+            if isinstance(item, dict):
+                key = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                diagnostic_by_key[key] = item
+        assembly_record = {
             "assembly_mode": "translation-review-approved-data-map",
             "figure_ids": list(approved_caption_map),
             "translation_manifest_sha256": _sha256_bytes(translation_manifest_bytes),
@@ -10284,6 +10297,9 @@ def orchestrate_editor_review(
                 sort_keys=True, ensure_ascii=False, separators=(",", ":"),
             ).encode("utf-8")),
         }
+        if diagnostic_by_key:
+            assembly_record["diagnostics"] = list(diagnostic_by_key.values())
+        slot_manifest["figure_caption_assembly"] = assembly_record
         _atomic_write_json(slot1_manifest_path, slot_manifest)
 
     def _slot_sha256(slot_idx: int) -> str:

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from scripts.figure_caption_contract import (
     assemble_slot1_figure_captions,
@@ -248,6 +250,47 @@ class TestFigureCaptionContract(unittest.TestCase):
         assert "https://mmbiz.qpic.cn/fig2.png" in output
         assert "极短译文" in output
 
+
+    def test_unknown_writer_marker_is_diagnosed_removed_and_expected_figures_still_assemble(self):
+        markdown = """# Article
+## 2. 图 1 实验结果
+<!-- FIGURE_CAPTION_SLOT: 1 -->
+<!-- FIGURE_CAPTION_SLOT: 999 -->
+
+## 3. 图 2 稳定性
+<!-- FIGURE_CAPTION_SLOT: 2 -->
+
+## 4. 图 3 表征
+<!-- FIGURE_CAPTION_SLOT: 3 -->
+"""
+        diagnostics = []
+        with patch(
+            "scripts.literature_typesetter.verify_grounding_assertions",
+            side_effect=AssertionError("legacy semantic gate must not run in PR16"),
+        ) as legacy_gate:
+            with self.assertWarnsRegex(RuntimeWarning, "FIGURE_ID 999"):
+                output = assemble_slot1_figure_captions(
+                    markdown,
+                    {"figures": FIGURES},
+                    _approved_map(),
+                    {
+                        1: "https://mmbiz.qpic.cn/fig1.png",
+                        2: "https://mmbiz.qpic.cn/fig2.png",
+                        3: "https://mmbiz.qpic.cn/fig3.png",
+                    },
+                    diagnostics=diagnostics,
+                )
+
+        self.assertEqual(len(diagnostics), 1)
+        self.assertEqual(diagnostics[0]["code"], "UNKNOWN_FIGURE_CAPTION_SLOT")
+        self.assertEqual(diagnostics[0]["figure_id"], 999)
+        self.assertEqual(diagnostics[0]["line"], 4)
+        self.assertNotIn("FIGURE_CAPTION_SLOT", output)
+        self.assertEqual(
+            [int(value) for value in __import__("re").findall(r"!\[图 (\d+) ｜", output)],
+            [1, 2, 3],
+        )
+        legacy_gate.assert_not_called()
 
     def test_writer_revision_is_reassembled_from_the_same_approved_caption_asset(self):
         approved = _approved_map()

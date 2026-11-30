@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1446,3 +1448,113 @@ def test_13_parent_numeric_failure_propagates_forced_vision_to_subchunks(
     manifest = json.loads((output_dir / "chunks_manifest.json").read_text(encoding="utf-8"))
     assert manifest["chunks"][0]["state"] == "SOURCE_RECOVERY_REQUIRED"
 
+
+
+def _exercise_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_into_reviewer_shard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real caption chunk recovery call must feed the identity asset and PR14 Reviewer shard."""
+    source_caption = (
+        "Figure 1 (a) The current density reached 120 mA cm−2.20 at 25 °C."
+    )
+    visual_source = (
+        "Figure 1 (a) The current density reached 120 mA cm^-2 [20] at 25 °C."
+    )
+    visual_zh = "图 1（a）在25 °C时，电流密度达到120 mA cm^-2 [20]。"
+    pdf_path = _make_fake_pdf(tmp_path)
+    output_dir = tmp_path / "translation" / "figure_caption_chunks"
+    output_dir.mkdir(parents=True)
+    _setup_fake_catalog(monkeypatch)
+    vision_calls: list[dict[str, Any]] = []
+    _install_vision_success_mock(
+        monkeypatch,
+        visual_source=visual_source,
+        visual_zh=visual_zh,
+        calls=vision_calls,
+    )
+
+    monkeypatch.setattr(
+        wo,
+        "_execute_translation_attempt",
+        lambda **_kwargs: {
+            "valid": False,
+            "model_id": "opencode-go/mock-free-text",
+            "job_id": "caption-numeric-failure",
+            "session_id": "caption-session",
+            "remote_state": "completed",
+            "candidate_text": "图 1（a）电流密度达到121 mA cm^-2。",
+            "validation": TranslationValidationResult(
+                is_valid=False,
+                reason_code="UNIT_MISMATCH",
+                summary="unit/exponent mismatch",
+            ),
+            "usage": {},
+        },
+    )
+
+    translated_chunks, records = wo._translate_text_asset(
+        project_root=tmp_path,
+        asset_name="figure_captions",
+        source_text=source_caption,
+        output_dir=output_dir,
+        model_candidates=_make_candidates(),
+        catalog_source="mock",
+        allow_over_limit=False,
+        timeout_seconds=60,
+        extra_verified_texts=[source_caption],
+        pdf_path=pdf_path,
+        one_chunk_per_paragraph=True,
+    )
+
+    assert len(vision_calls) == 1
+    assert records[0]["recovery_mode"] == "PDF_VISION_FALLBACK"
+    assert records[0]["original_validation_failure"]["reason_code"] == "UNIT_MISMATCH"
+    assert visual_zh in translated_chunks
+
+    source_asset = (
+        "FIGURE_ID: 1\n"
+        "ALLOWED_SUBPANELS: a\n"
+        "ORIGINAL_CAPTION:\n"
+        f"{source_caption}\n"
+    )
+    reviewer_caption_asset, identity_map = wo._build_identity_bound_figure_caption_asset(
+        source_asset,
+        [(1, source_caption)],
+        records,
+    )
+    assert identity_map[0]["figure_id"] == 1
+    assert identity_map[0]["translation_chunk_ids"] == [records[0]["chunk_id"]]
+    assert visual_zh in reviewer_caption_asset
+
+    shards = wo._build_translation_review_shards(
+        tmp_path / "translation",
+        "Body source sentence.",
+        "正文译文。",
+        source_asset,
+        reviewer_caption_asset,
+    )
+    reviewer_caption_text = "\n".join(
+        path.read_text(encoding="utf-8") for path in shards["zh_captions"]
+    )
+    assert visual_zh in reviewer_caption_text
+    prompt = wo._build_translation_review_prompt(
+        source_path=tmp_path / "full_text_extracted.md",
+        full_translation_path=tmp_path / "full_translation.md",
+        captions_source_path=tmp_path / "figure_captions_source.md",
+        captions_translation_path=tmp_path / "figure_captions_zh.md",
+        review_path=tmp_path / "translation_review.md",
+        shards=shards,
+    )
+    assert str(shards["zh_captions"][0].resolve()) in prompt
+
+
+class TestFigureCaptionVisionRecoveryRegression(unittest.TestCase):
+    def test_numeric_unit_recovery_flows_into_caption_identity_and_reviewer_shard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            monkeypatch = pytest.MonkeyPatch()
+            try:
+                _exercise_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_into_reviewer_shard(
+                    Path(tmp), monkeypatch
+                )
+            finally:
+                monkeypatch.undo()
