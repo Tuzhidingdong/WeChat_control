@@ -21,6 +21,21 @@ _BLOCK_RE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _MATERIAL_ID_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)?)(?![A-Za-z0-9])")
+# Generic unit negative exponents are numeric units, not sample/material identifiers.
+_MATERIAL_ID_UNIT_PREFIXES = frozenset({
+    "cm", "mm", "nm", "um", "μm", "pm", "km", "m", "s", "h", "hr", "hrs",
+    "min", "day", "yr", "mol", "kg", "mg", "ug", "μg", "g", "l", "ml",
+    "ul", "μl", "k", "v", "mv", "uv", "μv", "a", "ma", "ua", "μa", "w",
+    "mw", "kw", "j", "kj", "ev", "kev", "mev", "pa", "kpa", "mpa", "gpa",
+    "hz", "khz", "mhz", "ghz", "ppm", "ppb", "bar", "atm", "ohm",
+})
+
+
+def _material_identifier_counts(text: str) -> Counter[str]:
+    return Counter(
+        token for token in _MATERIAL_ID_RE.findall(text or "")
+        if token.rsplit("-", 1)[0].casefold() not in _MATERIAL_ID_UNIT_PREFIXES
+    )
 
 
 def _non_si_figures(figures: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -203,8 +218,8 @@ def validate_figure_caption_chunk_translation(
             )
         translated = restored
 
-    source_labels = Counter(_MATERIAL_ID_RE.findall(source_text or ""))
-    translated_labels = Counter(_MATERIAL_ID_RE.findall(translated))
+    source_labels = _material_identifier_counts(source_text)
+    translated_labels = _material_identifier_counts(translated)
     if source_labels != translated_labels:
         return TranslationValidationResult(
             is_valid=False,
