@@ -287,7 +287,7 @@ class TestFigureCaptionContract(unittest.TestCase):
         self.assertEqual(diagnostics[0]["line"], 4)
         self.assertNotIn("FIGURE_CAPTION_SLOT", output)
         self.assertEqual(
-            [int(value) for value in __import__("re").findall(r"!\\[图 (\\d+) ｜", output)],
+            [int(value) for value in __import__("re").findall(r"!\[图 (\d+) ｜", output)],
             [1, 2, 3],
         )
         legacy_gate.assert_not_called()
