@@ -7859,7 +7859,7 @@ def run_full_translation_worker(
     prior_round_note = ""
     review_recovery_rounds = 0
 
-    for review_round in range(max_review_repair_rounds + 1):
+    for review_round in range(max_review_repair_rounds + 2):
         shards = _build_translation_review_shards(
             translation_dir,
             source_text,
@@ -8334,9 +8334,16 @@ def run_full_translation_worker(
             _atomic_write_json(manifest_path, manifest)
             return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
 
+        if round_had_verdict_fail and review_round > max_review_repair_rounds:
+            last_error = (
+                "Translation Reviewer still returned FAIL after the final repair; "
+                "the repaired caption/body assets remain unapproved."
+            )
+            break
+
         if round_had_verdict_fail and review_round >= max_review_repair_rounds:
-            # Round 3 terminal closure: execute ALL Reviewer REPLACE and DELETE issues in Round 3,
-            # rebuild full_translation.md + review_shards, and complete cleanly without launching Round 4.
+            # Apply the bounded final repair, then run one fresh Reviewer confirmation
+            # over the rebuilt body/caption shards. Never promote a prior FAIL report to PASS.
             _r3_issues = _parse_reviewer_sentence_issues(round_fail_report)
             if _r3_issues:
                 _r3_res = _apply_sentence_level_review_repairs(
@@ -8410,31 +8417,25 @@ def run_full_translation_worker(
                     "failed_count": len(_r3_res["failed_issues"]),
                 }
                 if not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]:
-                    manifest["review_status"] = "PASS"
-                    manifest["review_path"] = str(review_path)
-                    manifest["status"] = "complete"
-                    manifest["complete"] = True
+                    manifest["review_status"] = "PENDING"
+                    manifest["status"] = "in_progress"
+                    manifest["complete"] = False
+                    manifest["review_reaudit_required"] = True
+                    manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
+                    manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
+                    review_recovery_rounds += 1
+                    manifest["recovery_count"] = translation_recovery_count + review_recovery_rounds
                     _atomic_write_json(manifest_path, manifest)
-                    print(
-                        f"  [第3轮闭环修复完成] 已执行替换={_r3_res['repaired_count']} 句、"
-                        f"删除={_r3_res['deleted_count']} 句并重建译文与分片，直接完成（不开启第4轮）。"
+                    prior_round_note = (
+                        "The previous reviewer's final bounded repair has been applied. "
+                        "Re-read every rebuilt source and Chinese shard and issue a fresh verdict "
+                        "against these exact repaired assets; the prior FAIL report is not approval."
                     )
-                    return {
-                        "success": True,
-                        "context_mode": manifest.get("context_mode"),
-                        "session_id": manifest.get("session_id"),
-                        "context_version": manifest.get("context_version"),
-                        "model": manifest.get("review_model"),
-                        "job_id": manifest.get("review_job_id"),
-                        "full_translation_path": str(full_translation_path),
-                        "figure_captions_path": str(captions_translation_path),
-                        "manifest_path": str(manifest_path),
-                        "review_path": str(review_path),
-                        "body_chunks": len(body_records),
-                        "caption_chunks": len(caption_records),
-                        "recovery_count": translation_recovery_count + review_recovery_rounds,
-                        "usage": {},
-                    }
+                    print(
+                        f"  [最终修复后复审] 已执行替换={_r3_res['repaired_count']} 句、"
+                        f"删除={_r3_res['deleted_count']} 句；重建分片并启动一次新的 Reviewer 确认。"
+                    )
+                    continue
                 last_error = (
                     f"Round 3 repair incomplete: unlocated={len(_r3_res['unlocated_issues'])}, "
                     f"failed={len(_r3_res['failed_issues'])}"
