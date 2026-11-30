@@ -5606,303 +5606,6 @@ def _translate_text_asset(
     return "\n\n".join(part for part in translated_parts if part).strip() + "\n", new_records
 
 
-def run_full_translation_worker(
-    project_root: str,
-    paper_bundle_path: Path,
-    translator_candidates: list[dict],
-    reviewer_candidates: list[dict],
-    catalog_source: str,
-    allow_over_limit: bool = False,
-    timeout_seconds: int = 600,
-    context_translation_enabled: bool = False,
-) -> dict:
-    """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
-    if not HAS_OPENCODE:
-        return {"success": False, "error": "OpenCode CLI is not available"}
-    if not translator_candidates:
-        return {"success": False, "error": "No authorized Translator model is available."}
-    if not reviewer_candidates:
-        return {"success": False, "error": "No authorized translation Reviewer model is available."}
-
-    source_path = paper_bundle_path.parent / "full_text_extracted.md"
-    if not source_path.is_file():
-        return {"success": False, "error": f"Extracted full text is missing: {source_path}"}
-
-    # Hash the exact source bytes for provenance/cache identity. Text-mode
-    # read_text() normalizes CRLF to LF on Windows and would produce a digest
-    # different from the original extracted file on disk.
-    source_bytes = source_path.read_bytes()
-    source_sha = _sha256_bytes(source_bytes)
-    source_text = source_bytes.decode("utf-8", errors="replace")
-    bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
-    figures = sorted(
-        bundle.get("figures", []),
-        key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))),
-    )
-    caption_source_parts = []
-    figure_caption_inputs: list[tuple[int, str]] = []
-    resolved_caption_texts: list[str] = []
-    for figure in figures:
-        figure_id = int(figure.get("fig_id", figure.get("fig_num", 0)))
-        allowed = figure.get("subpanels_detected", [])
-        caption = _resolve_figure_caption(figure, source_text).strip()
-        if not caption:
-            raise RuntimeError(f"FIGURE_ID {figure_id} has no source caption; translation cannot be identity-bound.")
-        figure_caption_inputs.append((figure_id, caption))
-        resolved_caption_texts.append(caption)
-        caption_source_parts.append(
-            f"FIGURE_ID: {figure_id}\n"
-            f"ALLOWED_SUBPANELS: {', '.join(allowed)}\n"
-            f"ORIGINAL_CAPTION:\n{caption}"
-        )
-    captions_source = "\n\n".join(caption_source_parts)
-    # The Translator receives only the actual caption text. Figure identity is
-    # carried by ordered source/chunk SHA provenance and restored by the controller.
-    caption_translation_source = "\n\n".join(caption for _fid, caption in figure_caption_inputs)
-    caption_source_sha = _sha256_bytes(captions_source.encode("utf-8"))
-
-    translation_dir = paper_bundle_path.parent.parent / "translation"
-    sections_dir = translation_dir / "sections"
-    captions_dir = translation_dir / "figure_caption_chunks"
-    translation_dir.mkdir(parents=True, exist_ok=True)
-    sections_dir.mkdir(parents=True, exist_ok=True)
-    captions_dir.mkdir(parents=True, exist_ok=True)
-
-    paper_context: dict | None = None
-    if context_translation_enabled:
-        try:
-            _prep_canon_doi = _resolve_canonical_doi(paper_bundle_path, bundle=bundle)
-            ctx_bundle = {**bundle, "doi": _prep_canon_doi} if (_prep_canon_doi and not bundle.get("doi")) else bundle
-            paper_context = init_or_load_translation_context(translation_dir, ctx_bundle, source_text)
-        except Exception as ctx_exc:
-            raise RuntimeError(
-                f"[Context Translation Fail-Closed] Failed initializing paper translation context: {ctx_exc}"
-            ) from ctx_exc
-
-    manifest_path = translation_dir / "translation_manifest.json"
-    old_manifest = {}
-    previous_body_records: list[dict[str, Any]] = []
-    previous_caption_records: list[dict[str, Any]] = []
-    try:
-        old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if old_manifest.get("prompt_version") == TRANSLATION_PROMPT_VERSION:
-            previous_body_records = list(old_manifest.get("body_chunks") or [])
-            previous_caption_records = list(old_manifest.get("caption_chunks") or [])
-        if (
-            old_manifest.get("source_sha256") != source_sha
-            or old_manifest.get("caption_source_sha256") != caption_source_sha
-            or old_manifest.get("prompt_version") != TRANSLATION_PROMPT_VERSION
-        ):
-            old_manifest = {}
-    except (OSError, json.JSONDecodeError):
-        old_manifest = {}
-
-    full_translation_path = translation_dir / "full_translation.md"
-    captions_source_path = translation_dir / "figure_captions_source.md"
-    captions_translation_path = translation_dir / "figure_captions_zh.md"
-    review_path = translation_dir / "translation_review.md"
-    _atomic_write_text(captions_source_path, captions_source)
-
-    expected_caption_identity = [
-        {
-            "figure_id": fid,
-            "source_caption_sha256": _sha256_bytes(
-                re.sub(r"\s+", " ", caption).strip().encode("utf-8")
-            ),
-        }
-        for fid, caption in figure_caption_inputs
-    ]
-    cached_caption_identity = old_manifest.get("figure_caption_identity_map")
-    cached_caption_identity_ok = (
-        isinstance(cached_caption_identity, list)
-        and [
-            {
-                "figure_id": item.get("figure_id"),
-                "source_caption_sha256": item.get("source_caption_sha256"),
-            }
-            for item in cached_caption_identity if isinstance(item, dict)
-        ] == expected_caption_identity
-        and all(
-            isinstance(item, dict) and item.get("translation_chunk_ids")
-            for item in cached_caption_identity
-        )
-    )
-    can_reuse_complete_manifest = (
-        cached_caption_identity_ok
-        and old_manifest.get("complete") is True
-        and old_manifest.get("status") == "complete"
-        and old_manifest.get("review_status") == "PASS"
-        and full_translation_path.is_file()
-        and captions_translation_path.is_file()
-        and review_path.is_file()
-        and (
-            not context_translation_enabled
-            or old_manifest.get("context_mode") == "context_continuous"
-        )
-    )
-    if can_reuse_complete_manifest:
-        body_sha = _sha256_bytes(full_translation_path.read_bytes())
-        caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
-        cached_review = review_path.read_text(encoding="utf-8", errors="replace")
-        cached_verdicts = re.findall(
-            r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
-            cached_review,
-        )
-        _r3_sum = old_manifest.get("round3_repair_summary")
-        _r3_closed = (
-            isinstance(_r3_sum, dict)
-            and _r3_sum.get("unlocated_count") == 0
-            and _r3_sum.get("failed_count") == 0
-        )
-        if (
-            body_sha == old_manifest.get("full_translation_sha256")
-            and caption_sha == old_manifest.get("figure_captions_sha256")
-            and (cached_verdicts == ["PASS"] or (cached_verdicts == ["FAIL"] and _r3_closed))
-        ):
-            cached_recovery = sum(
-                int(r.get("recovery_count", 0))
-                for r in (old_manifest.get("body_chunks", []) + old_manifest.get("caption_chunks", []))
-                if isinstance(r, dict)
-            )
-            return {
-                "success": True,
-                "reused_cache": True,
-                "context_mode": old_manifest.get("context_mode", "legacy_isolated"),
-                "session_id": old_manifest.get("session_id"),
-                "model": old_manifest.get("review_model"),
-                "job_id": old_manifest.get("review_job_id"),
-                "full_translation_path": str(full_translation_path),
-                "figure_captions_path": str(captions_translation_path),
-                "manifest_path": str(manifest_path),
-                "review_path": str(review_path),
-                "body_chunks": len(old_manifest.get("body_chunks", [])),
-                "caption_chunks": len(old_manifest.get("caption_chunks", [])),
-                "recovery_count": cached_recovery,
-                "usage": {},
-            }
-
-    manifest = {
-        "schema_version": 1,
-        "paper_bundle": str(paper_bundle_path),
-        "source_path": str(source_path),
-        "source_sha256": source_sha,
-        "caption_source_sha256": caption_source_sha,
-        "prompt_version": TRANSLATION_PROMPT_VERSION,
-        "catalog_source": catalog_source,
-        "context_mode": "context_continuous" if context_translation_enabled else "legacy_isolated",
-        "context_schema_version": int((paper_context or {}).get("schema_version") or 1) if context_translation_enabled else 0,
-        "translation_context_path": str(translation_dir / "translation_context.json") if context_translation_enabled else None,
-        "status": "in_progress",
-        "body_chunks": [],
-        "caption_chunks": [],
-        "review_status": "pending",
-    }
-    _atomic_write_json(manifest_path, manifest)
-
-    try:
-        translated_body, body_records = _translate_text_asset(
-            project_root=project_root,
-            asset_name="body",
-            source_text=source_text,
-            output_dir=sections_dir,
-            model_candidates=translator_candidates,
-            catalog_source=catalog_source,
-            allow_over_limit=allow_over_limit,
-            timeout_seconds=timeout_seconds,
-            previous_records=previous_body_records,
-            context_translation_enabled=context_translation_enabled,
-            translation_dir=translation_dir,
-            paper_context=paper_context,
-            full_paper_source_text=source_text,
-            full_paper_source_sha=source_sha,
-            pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-        )
-    except SourceRecoveryRequiredError as exc:
-        manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
-        manifest["complete"] = False
-        manifest["review_status"] = "BLOCKED"
-        manifest["error"] = str(exc)
-        manifest["source_recovery_required"] = exc.details
-        _atomic_write_json(manifest_path, manifest)
-        return {
-            "success": False,
-            "status": "SOURCE_RECOVERY_REQUIRED",
-            "error": str(exc),
-            "manifest_path": str(manifest_path),
-            "details": exc.details,
-        }
-    manifest["body_chunks"] = body_records
-    _atomic_write_text(full_translation_path, translated_body)
-    if context_translation_enabled and paper_context is not None:
-        manifest["context_version"] = paper_context.get("context_version")
-        manifest["context_sha256"] = paper_context.get("context_sha256")
-        manifest["semantic_context_sha256"] = paper_context.get("semantic_context_sha256")
-        manifest["session_id"] = (paper_context.get("session_state") or {}).get("last_verified_session_id")
-        manifest["last_verified_message_id"] = (paper_context.get("session_state") or {}).get("last_verified_message_id")
-    _atomic_write_json(manifest_path, manifest)
-
-    if captions_source.strip():
-        try:
-            translated_captions, caption_records = _translate_text_asset(
-                project_root=project_root,
-                asset_name="figure_captions",
-                source_text=captions_source,
-                output_dir=captions_dir,
-                model_candidates=translator_candidates,
-                catalog_source=catalog_source,
-                allow_over_limit=allow_over_limit,
-                timeout_seconds=timeout_seconds,
-                previous_records=old_manifest.get("caption_chunks", []),
-                context_translation_enabled=context_translation_enabled,
-                translation_dir=translation_dir,
-                paper_context=paper_context,
-                full_paper_source_text=source_text,
-                full_paper_source_sha=source_sha,
-                extra_verified_texts=resolved_caption_texts or None,
-                pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-            )
-        except SourceRecoveryRequiredError as exc:
-            manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
-            manifest["complete"] = False
-            manifest["review_status"] = "BLOCKED"
-            manifest["error"] = str(exc)
-            manifest["source_recovery_required"] = exc.details
-            _atomic_write_json(manifest_path, manifest)
-            return {
-                "success": False,
-                "status": "SOURCE_RECOVERY_REQUIRED",
-                "error": str(exc),
-                "manifest_path": str(manifest_path),
-                "details": exc.details,
-            }
-    else:
-        translated_captions, caption_records = "", []
-    translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
-        captions_source, figure_caption_inputs, caption_records
-    )
-    _atomic_write_text(captions_translation_path, translated_captions)
-    manifest["caption_chunks"] = caption_records
-    manifest["figure_caption_identity_map"] = caption_identity_map
-    if context_translation_enabled and paper_context is not None:
-        manifest["context_version"] = paper_context.get("context_version")
-        manifest["context_sha256"] = paper_context.get("context_sha256")
-        manifest["semantic_context_sha256"] = paper_context.get("semantic_context_sha256")
-        manifest["session_id"] = (paper_context.get("session_state") or {}).get("last_verified_session_id")
-        manifest["last_verified_message_id"] = (paper_context.get("session_state") or {}).get("last_verified_message_id")
-    translation_recovery_count = sum(
-        int(r.get("recovery_count", 0))
-        for r in (body_records + caption_records)
-        if isinstance(r, dict)
-    )
-    manifest["recovery_count"] = translation_recovery_count
-    manifest["full_translation_sha256"] = _sha256_bytes(
-        translated_body.encode("utf-8")
-    )
-    manifest["figure_captions_sha256"] = _sha256_bytes(
-        translated_captions.encode("utf-8")
-    )
-    _atomic_write_json(manifest_path, manifest)
-
 def _split_lines_into_shards(
     text: str,
     shard_dir: Path,
@@ -7754,6 +7457,69 @@ def _adjudicate_and_filter_pdf_tail_pollution(
     }
 
 
+
+def _translation_review_pass_is_hash_bound(
+    *,
+    manifest: dict[str, Any],
+    review_job: dict[str, Any],
+    review_text: str,
+    review_bytes: bytes,
+    observed_shard_sha256: dict[str, str],
+    review_path: Path,
+) -> bool:
+    """Accept cache only when one completed Reviewer PASS binds the exact current assets."""
+    if not isinstance(manifest, dict) or not isinstance(review_job, dict):
+        return False
+    if not (
+        manifest.get("complete") is True
+        and manifest.get("status") == "complete"
+        and manifest.get("review_status") == "PASS"
+        and review_job.get("state") == "completed"
+    ):
+        return False
+
+    job_id = str(review_job.get("job_id") or "").strip()
+    model_id = str(review_job.get("model_id") or "").strip()
+    input_signature = str(review_job.get("input_signature") or "").strip()
+    if not job_id or not model_id or not input_signature:
+        return False
+    if (
+        manifest.get("review_job_id") != job_id
+        or manifest.get("review_model") != model_id
+        or manifest.get("review_input_signature") != input_signature
+        or manifest.get("review_round") != review_job.get("review_round")
+    ):
+        return False
+
+    report_sha = _sha256_bytes(review_bytes)
+    text_sha = _sha256_bytes(review_text.encode("utf-8"))
+    if (
+        review_job.get("output_sha256") != report_sha
+        or review_job.get("report_sha256") != text_sha
+        or manifest.get("review_report_sha256") != report_sha
+        or manifest.get("review_text_sha256") != text_sha
+        or manifest.get("review_path") != str(review_path)
+    ):
+        return False
+    if str(review_job.get("translation_dir") or "") != str(review_path.parent.resolve()):
+        return False
+
+    verdicts = re.findall(
+        r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
+        review_text or "",
+    )
+    if verdicts != ["PASS"]:
+        return False
+
+    job_shards = review_job.get("shard_sha256")
+    manifest_shards = manifest.get("review_shard_sha256")
+    return (
+        isinstance(job_shards, dict)
+        and bool(job_shards)
+        and job_shards == manifest_shards
+        and job_shards == observed_shard_sha256
+    )
+
 def run_full_translation_worker(
     project_root: str,
     paper_bundle_path: Path,
@@ -7855,6 +7621,7 @@ def run_full_translation_worker(
     captions_source_path = translation_dir / "figure_captions_source.md"
     captions_translation_path = translation_dir / "figure_captions_zh.md"
     review_path = translation_dir / "translation_review.md"
+    review_job_path = translation_dir / "translation_review_job.json"
     _atomic_write_text(captions_source_path, captions_source)
 
     expected_caption_identity = [
@@ -7889,29 +7656,64 @@ def run_full_translation_worker(
         and full_translation_path.is_file()
         and captions_translation_path.is_file()
         and review_path.is_file()
+        and review_job_path.is_file()
         and (
             not context_translation_enabled
             or old_manifest.get("context_mode") == "context_continuous"
         )
     )
     if can_reuse_complete_manifest:
-        body_sha = _sha256_bytes(full_translation_path.read_bytes())
-        caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
-        cached_review = review_path.read_text(encoding="utf-8", errors="replace")
-        cached_verdicts = re.findall(
-            r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
-            cached_review,
-        )
-        _r3_sum = old_manifest.get("round3_repair_summary")
-        _r3_closed = (
-            isinstance(_r3_sum, dict)
-            and _r3_sum.get("unlocated_count") == 0
-            and _r3_sum.get("failed_count") == 0
-        )
+        try:
+            body_bytes = full_translation_path.read_bytes()
+            caption_bytes = captions_translation_path.read_bytes()
+            review_bytes = review_path.read_bytes()
+            cached_review = review_bytes.decode("utf-8", errors="replace")
+            cached_review_job = json.loads(review_job_path.read_text(encoding="utf-8"))
+            body_sha = _sha256_bytes(body_bytes)
+            caption_sha = _sha256_bytes(caption_bytes)
+
+            # Rebuild the controller-owned identity asset from its chunk receipts.
+            rebuilt_caption_asset, rebuilt_caption_identity = _build_identity_bound_figure_caption_asset(
+                captions_source,
+                figure_caption_inputs,
+                list(old_manifest.get("caption_chunks") or []),
+            )
+            caption_receipts_ok = (
+                rebuilt_caption_asset.encode("utf-8") == caption_bytes
+                and rebuilt_caption_identity == cached_caption_identity
+            )
+
+            # Recreate the actual reviewer shards and compare every file hash with
+            # the completed job. A stale report or a replaced shard cannot be reused.
+            cached_shards = _build_translation_review_shards(
+                translation_dir,
+                source_text,
+                body_bytes.decode("utf-8", errors="replace"),
+                captions_source,
+                caption_bytes.decode("utf-8", errors="replace"),
+            )
+            observed_shard_sha256 = {
+                path.name: _sha256_bytes(path.read_bytes())
+                for key in ("src_body", "zh_body", "src_captions", "zh_captions")
+                for path in cached_shards.get(key, [])
+            }
+            pass_evidence_ok = _translation_review_pass_is_hash_bound(
+                manifest=old_manifest,
+                review_job=cached_review_job,
+                review_text=cached_review,
+                review_bytes=review_bytes,
+                observed_shard_sha256=observed_shard_sha256,
+                review_path=review_path,
+            )
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError, RuntimeError):
+            caption_receipts_ok = False
+            pass_evidence_ok = False
+
         if (
-            body_sha == old_manifest.get("full_translation_sha256")
+            caption_receipts_ok
+            and pass_evidence_ok
+            and body_sha == old_manifest.get("full_translation_sha256")
             and caption_sha == old_manifest.get("figure_captions_sha256")
-            and (cached_verdicts == ["PASS"] or (cached_verdicts == ["FAIL"] and _r3_closed))
         ):
             cached_recovery = sum(
                 int(r.get("recovery_count", 0))
@@ -8059,7 +7861,6 @@ def run_full_translation_worker(
     except ValueError:
         max_review_repair_rounds = 2
 
-    review_job_path = translation_dir / "translation_review_job.json"
     last_error = ""
     prior_round_note = ""
     review_recovery_rounds = 0
@@ -8123,16 +7924,28 @@ def run_full_translation_worker(
 
         completed_review_reusable = False
         if saved_review_job.get("state") == "completed" and saved_review_job.get("input_signature") == review_input_signature:
-            if (review_path.is_file()
-                    and saved_review_job.get("output_sha256") == _sha256_bytes(review_path.read_bytes())):
-                cached_text = review_path.read_text(encoding="utf-8", errors="replace")
+            if review_path.is_file():
+                cached_bytes = review_path.read_bytes()
+                cached_text = cached_bytes.decode("utf-8", errors="replace")
                 cached_verdicts = re.findall(
                     r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$", cached_text
                 )
-                if cached_verdicts == ["PASS"]:
+                if (
+                    cached_verdicts == ["PASS"]
+                    and saved_review_job.get("job_id")
+                    and saved_review_job.get("model_id")
+                    and saved_review_job.get("report_sha256") == _sha256_bytes(cached_text.encode("utf-8"))
+                    and saved_review_job.get("output_sha256") == _sha256_bytes(cached_bytes)
+                    and saved_review_job.get("shard_sha256") == review_shard_sha256
+                ):
                     manifest["review_status"] = "PASS"
                     manifest["review_model"] = saved_review_job.get("model_id")
                     manifest["review_job_id"] = saved_review_job.get("job_id")
+                    manifest["review_input_signature"] = saved_review_job.get("input_signature")
+                    manifest["review_round"] = saved_review_job.get("review_round")
+                    manifest["review_shard_sha256"] = saved_review_job.get("shard_sha256")
+                    manifest["review_report_sha256"] = _sha256_bytes(cached_bytes)
+                    manifest["review_text_sha256"] = _sha256_bytes(cached_text.encode("utf-8"))
                     manifest["review_path"] = str(review_path)
                     manifest["status"] = "complete"
                     manifest["complete"] = True
@@ -8448,6 +8261,11 @@ def run_full_translation_worker(
                         manifest["review_evidence_correction"] = evidence_correction_meta
                     manifest["review_model"] = model_id
                     manifest["review_job_id"] = job_id
+                    manifest["review_input_signature"] = review_input_signature
+                    manifest["review_round"] = review_round
+                    manifest["review_shard_sha256"] = review_shard_sha256
+                    manifest["review_report_sha256"] = _sha256_bytes(review_path.read_bytes())
+                    manifest["review_text_sha256"] = _sha256_bytes(report_text.encode("utf-8"))
                     manifest["review_path"] = str(review_path)
                     manifest["status"] = "complete"
                     manifest["complete"] = True
@@ -10411,6 +10229,18 @@ def orchestrate_editor_review(
         translation_manifest_bytes = translation_manifest_path.read_bytes()
         translation_manifest = json.loads(translation_manifest_bytes.decode("utf-8"))
         review_job = json.loads(translation_review_job_path.read_text(encoding="utf-8"))
+        review_shard_dir = translated_captions_path.parent / "review_shards"
+        observed_review_shards = {
+            path.name: _sha256_bytes(path.read_bytes())
+            for path in review_shard_dir.glob("*.md")
+            if path.is_file()
+        } if review_shard_dir.is_dir() else {}
+        if (
+            not observed_review_shards
+            or observed_review_shards != review_job.get("shard_sha256")
+            or observed_review_shards != translation_manifest.get("review_shard_sha256")
+        ):
+            raise RuntimeError("[Figure Caption Assembly] Current review shards do not match the exact completed Translation Reviewer job.")
         review_path = Path(str(translation_manifest.get("review_path") or (translated_captions_path.parent / "translation_review.md")))
         if not review_path.is_file():
             raise RuntimeError("[Figure Caption Assembly] Translation Reviewer PASS report is missing.")
