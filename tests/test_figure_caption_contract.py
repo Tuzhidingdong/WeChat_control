@@ -40,7 +40,7 @@ def test_validates_complete_per_figure_chinese_caption_and_panel_inventory():
 
 def test_rejects_missing_figure_translation():
     incomplete = TRANSLATED.split("\n\nFIGURE_ID: 2", 1)[0]
-    with pytest.raises(ValueError, match="Translated FIGURE_ID inventory"):
+    with pytest.raises(ValueError, match="Translated FIGURE_ID order/inventory"):
         validate_figure_caption_translation(SOURCE, incomplete, FIGURES)
 
 
