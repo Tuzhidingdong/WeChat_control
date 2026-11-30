@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1448,7 +1450,7 @@ def test_13_parent_numeric_failure_propagates_forced_vision_to_subchunks(
 
 
 
-def test_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_into_reviewer_shard(
+def _exercise_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_into_reviewer_shard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A real caption chunk recovery call must feed the identity asset and PR14 Reviewer shard."""
@@ -1544,3 +1546,15 @@ def test_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_i
         shards=shards,
     )
     assert str(shards["zh_captions"][0].resolve()) in prompt
+
+
+class FigureCaptionVisionRecoveryRegressionTests(unittest.TestCase):
+    def test_numeric_unit_recovery_flows_into_caption_identity_and_reviewer_shard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            monkeypatch = pytest.MonkeyPatch()
+            try:
+                _exercise_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_into_reviewer_shard(
+                    Path(tmp), monkeypatch
+                )
+            finally:
+                monkeypatch.undo()
