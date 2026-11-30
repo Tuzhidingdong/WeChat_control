@@ -66,11 +66,15 @@ def test_translation_worker_routes_caption_asset_to_translation_reviewer_after_t
     translated_asset_call = source.index('asset_name="figure_captions"')
     reviewer_shard_build = source.index("_build_translation_review_shards(")
     reviewer_prompt = source.index("_build_translation_review_prompt(")
-    reviewer_dispatch = source.index("core.CLIENT.start_job(", reviewer_prompt)
+    reviewer_dispatch = source.index("core.CLIENT.start_worker(", reviewer_prompt)
     assert translated_asset_call < reviewer_shard_build < reviewer_prompt < reviewer_dispatch
     assert "validate_figure_caption_translation" not in source
     assert "FIGURE_CAPTION_CONTRACT_VERSION" not in source
     assert "vision_translation_unvalidated" not in source
+    assert "range(max_review_repair_rounds + 2)" in source
+    assert "review_reaudit_required" in source
+    assert "prior FAIL report is not approval" in source
+    assert 'manifest["review_status"] = "PASS"' not in source[source.index("if not _r3_res[\"unlocated_issues\"]"):source.index("if not round_had_verdict_fail")]
 
 
 def test_editor_reviewer_reassembles_approved_captions_before_each_review_attempt_only():
