@@ -160,6 +160,54 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert 'manifest["review_status"] = "PASS"' not in source[source.index("if not _r3_res[\"unlocated_issues\"]"):source.index("if not round_had_verdict_fail")]
 
 
+
+    def test_review_figure_findings_target_exact_plain_caption_chunks_for_that_figure(self):
+        caption_inputs = [
+            (1, "Figure 1 first source paragraph.\\n\\nFigure 1 second source paragraph."),
+            (2, "Figure 2 independent source caption."),
+        ]
+        records = [
+            {"chunk_id": "figure_captions_0001_a"},
+            {"chunk_id": "figure_captions_0002_b"},
+            {"chunk_id": "figure_captions_0003_c"},
+        ]
+        mapped = wo._extract_translation_review_issues(
+            "FAIL\\nThe translation for FIGURE_ID 1 omits an important experimental condition.",
+            "",
+            [],
+            "FIGURE_ID: 1\\nALLOWED_SUBPANELS: a\\nORIGINAL_CAPTION:\\nFigure 1 source text.\\n"
+            "FIGURE_ID: 2\\nALLOWED_SUBPANELS:\\nORIGINAL_CAPTION:\\nFigure 2 source text.",
+            records,
+            figure_caption_inputs=caption_inputs,
+        )
+        assert set(mapped["caption_targets"]) == {
+            "figure_captions_0001_a",
+            "figure_captions_0002_b",
+        }
+        assert "figure_captions_0003_c" not in mapped["caption_targets"]
+
+    def test_rebuilt_caption_identity_receipts_follow_repaired_chunk_outputs(self):
+        source = (
+            "FIGURE_ID: 1\\nALLOWED_SUBPANELS: a\\nORIGINAL_CAPTION:\\n"
+            "Figure 1 source caption."
+        )
+        caption_inputs = [(1, "Figure 1 source caption.")]
+        output_path = self.tmp_path / "repaired-caption.zh.md"
+        output_path.write_text("修复前译文。", encoding="utf-8")
+        record = {
+            "state": "complete",
+            "chunk_id": "figure_captions_0001_repair",
+            "input_sha256": _sha256_bytes(caption_inputs[0][1].encode("utf-8")),
+            "output_path": str(output_path),
+            "output_sha256": _sha256_bytes(output_path.read_bytes()),
+        }
+        _before, before_map = _build_identity_bound_figure_caption_asset(source, caption_inputs, [record])
+        output_path.write_text("修复后的译文。", encoding="utf-8")
+        record["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+        after, after_map = _build_identity_bound_figure_caption_asset(source, caption_inputs, [record])
+        assert "FIGURE_ID: 1\\n修复后的译文。" in after
+        assert before_map[0]["translation_output_sha256"] != after_map[0]["translation_output_sha256"]
+
     def test_editor_reviewer_reassembles_approved_captions_before_each_review_attempt_only(self):
         source = inspect.getsource(wo.orchestrate_editor_review)
         helper_start = source.index("def _assemble_slot1_caption_contract()")
