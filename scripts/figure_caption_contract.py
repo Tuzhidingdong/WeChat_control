@@ -11,14 +11,14 @@ from typing import Any
 
 
 _BLOCK_RE = re.compile(
-    r"(?ms)^FIGURE_ID:\\s*(\\d+)\\s*\\n"
-    r"ALLOWED_SUBPANELS:\\s*(.*?)\\s*\\n"
-    r"ORIGINAL_CAPTION:\\s*\\n"
-    r"(.*?)(?=^FIGURE_ID:\\s*\\d+\\s*$|\\Z)"
+    r"(?ms)^FIGURE_ID:\s*(\d+)\s*\n"
+    r"ALLOWED_SUBPANELS:\s*(.*?)\s*\n"
+    r"ORIGINAL_CAPTION:\s*\n"
+    r"(.*?)(?=^FIGURE_ID:\s*\d+\s*$|\Z)"
 )
-_MARKER_RE = re.compile(r"^\\s*<!--\\s*FIGURE_CAPTION_SLOT:\\s*(\\d+)\\s*-->\\s*$")
-_IMAGE_RE = re.compile(r"^\\s*!\\[(.*?)\\]\\((https?://[^)\\s]+)\\)\\s*$")
-_FIGURE_ALT_RE = re.compile(r"(?i)(?:图\\s*|Fig(?:ure)?\\.?\\s*)(\\d+)\\b")
+_MARKER_RE = re.compile(r"^\s*<!--\s*FIGURE_CAPTION_SLOT:\s*(\d+)\s*-->\s*$")
+_IMAGE_RE = re.compile(r"^\s*!\[(.*?)\]\((https?://[^)\s]+)\)\s*$")
+_FIGURE_ALT_RE = re.compile(r"(?i)(?:图\s*|Fig(?:ure)?\.?\s*)(\d+)\b")
 
 
 def _non_si_figures(figures: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -26,9 +26,9 @@ def _non_si_figures(figures: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for fig in figures:
         label = str(fig.get("label") or "").strip()
         caption = str(fig.get("full_caption") or fig.get("caption") or "").strip()
-        if re.match(r"^(?:Figure|Fig\\.)\\s*S\\d+\\b", label, re.I):
+        if re.match(r"^(?:Figure|Fig\.)\s*S\d+\b", label, re.I):
             continue
-        if re.match(r"^(?:Figure|Fig\\.)\\s*S\\d+\\b", caption, re.I):
+        if re.match(r"^(?:Figure|Fig\.)\s*S\d+\b", caption, re.I):
             continue
         result.append(fig)
     return sorted(result, key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))))
@@ -36,11 +36,12 @@ def _non_si_figures(figures: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _parse_blocks(text: str, *, source: bool) -> dict[int, dict[str, str]]:
     records: dict[int, dict[str, str]] = {}
-    for match in _BLOCK_RE.finditer((text or "").replace("\\r\\n", "\\n").replace("\\r", "\\n")):
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    for match in _BLOCK_RE.finditer(normalized):
         fid = int(match.group(1))
-        allowed = [x.strip().lower() for x in re.split(r"[,，、\\s]+", match.group(2).strip()) if x.strip()]
+        allowed = [x.strip().lower() for x in re.split(r"[,，、\s]+", match.group(2).strip()) if x.strip()]
         caption = match.group(3).strip()
-        caption = re.sub(r"(?s)\\n?<<<UNCERTAIN_SEGMENTS_JSON>>>.*?<<<END_UNCERTAIN_SEGMENTS_JSON>>>\\s*$", "", caption).strip()
+        caption = re.sub(r"(?s)\n?<<<UNCERTAIN_SEGMENTS_JSON>>>.*?<<<END_UNCERTAIN_SEGMENTS_JSON>>>\s*$", "", caption).strip()
         if fid in records:
             raise ValueError(f"FIGURE_ID {fid} occurs more than once in {'source' if source else 'translated'} caption blocks.")
         records[fid] = {
@@ -51,13 +52,13 @@ def _parse_blocks(text: str, *, source: bool) -> dict[int, dict[str, str]]:
 
 
 def _cjk_count(text: str) -> int:
-    return len(re.findall(r"[\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff]", text or ""))
+    return len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]", text or ""))
 
 
 def _has_panel_label(text: str, panel: str) -> bool:
     p = re.escape(panel.lower())
     return bool(re.search(
-        rf"(?<![A-Za-z0-9])(?:\\(\\s*{p}\\s*\\)|（\\s*{p}\\s*）|{p}(?=\\s*[，,、:：;；\\s]))",
+        rf"(?<![A-Za-z0-9])(?:\(\s*{p}\s*\)|（\s*{p}\s*）|{p}(?=\s*[，,、:：;；\s]))",
         text or "",
         flags=re.I,
     ))
@@ -97,7 +98,7 @@ def validate_figure_caption_translation(
         if not caption:
             errors.append(f"FIGURE_ID {fid} has an empty translated caption.")
             continue
-        source_length = len(re.sub(r"\\s+", "", source_record["caption"]))
+        source_length = len(re.sub(r"\s+", "", source_record["caption"]))
         minimum_cjk = max(20, math.ceil(source_length * 0.16))
         actual_cjk = _cjk_count(caption)
         if actual_cjk < minimum_cjk:
@@ -111,7 +112,7 @@ def validate_figure_caption_translation(
         if missing_panels:
             errors.append(f"FIGURE_ID {fid} translated caption omits source subpanels {missing_panels}.")
             continue
-        translated[fid] = re.sub(r"^图\\s*\\d+\\s*[｜|：:]\\s*", "", caption).strip()
+        translated[fid] = re.sub(r"^图\s*\d+\s*[｜|：:]\s*", "", caption).strip()
 
     if errors:
         raise ValueError("Figure-caption contract failed: " + " | ".join(errors))
@@ -119,7 +120,7 @@ def validate_figure_caption_translation(
 
 
 def _canonical_image_line(fid: int, caption: str, cdn_url: str) -> str:
-    safe_caption = caption.replace("]", "&#93;").replace("\\n", " ").strip()
+    safe_caption = caption.replace("]", "&#93;").replace("\n", " ").strip()
     return f"![图 {fid} ｜ {safe_caption}]({cdn_url})"
 
 
@@ -170,7 +171,7 @@ def assemble_slot1_figure_captions(
             removals.update(candidates[1:])
         else:
             heading_pat = re.compile(
-                rf"^\\s{{0,3}}#{{1,6}}\\s+.*(?:图\\s*{fid}\\b|Fig(?:ure)?\\.?\\s*{fid}\\b)",
+                rf"^\s{{0,3}}#{{1,6}}\s+.*(?:图\s*{fid}\b|Fig(?:ure)?\.?\s*{fid}\b)",
                 re.I,
             )
             heading_idx = next((i for i, line in enumerate(lines) if heading_pat.search(line)), None)
@@ -198,7 +199,7 @@ def assemble_slot1_figure_captions(
     if len(lines) in insertions:
         assembled.append(insertions[len(lines)])
 
-    output = "\\n".join(assembled).strip() + "\\n"
+    output = "\n".join(assembled).strip() + "\n"
     actual_ids: list[int] = []
     actual_urls: dict[int, list[str]] = {fid: [] for fid in expected_ids}
     for line in output.splitlines():
