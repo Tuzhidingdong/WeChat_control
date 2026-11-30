@@ -922,6 +922,10 @@ def test_gap_b_shard_replay_to_wrong_body_chunk_rejected(tmp_path: Path, monkeyp
             "input_signature": "sig-gap-b1",
             "review_round": 0,
             "job_id": "rev-gap-b1",
+            "shard_sha256": {
+                "zh_body_01.md": wo._sha256_bytes((shard_dir / "zh_body_01.md").read_bytes()),
+                "zh_body_02.md": wo._sha256_bytes((shard_dir / "zh_body_02.md").read_bytes()),
+            },
         }),
         encoding="utf-8",
     )
