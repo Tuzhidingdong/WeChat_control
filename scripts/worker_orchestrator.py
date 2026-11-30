@@ -996,6 +996,30 @@ def _translation_chunk_is_valid(source_text: str, translated_text: str) -> bool:
     return _is_validation_valid(validate_translation_chunk(source_text, translated_text))
 
 
+def _validate_translation_asset_chunk(
+    asset_name: str,
+    source_text: str,
+    translated_text: str,
+    protection_manifest: Any = None,
+):
+    """Route figure captions through their existing translation validator plus ID-aware checks."""
+    if asset_name == "figure_captions":
+        from scripts.figure_caption_contract import validate_figure_caption_chunk_translation
+
+        return validate_figure_caption_chunk_translation(
+            source_text,
+            translated_text,
+            protection_manifest=protection_manifest,
+        )
+    from scripts.translation_validator import validate_translation_chunk_v2
+
+    return validate_translation_chunk_v2(
+        source_text,
+        translated_text,
+        protection_manifest=protection_manifest,
+    )
+
+
 def _is_validation_valid(val: Any) -> bool:
     return bool(val is not None and getattr(val, "is_valid", False))
 
@@ -2176,6 +2200,10 @@ def _recover_chunk_fine_grained(
     force_vision_validation: Any = None,
 ) -> dict | None:
     """Recover a failed chunk by splitting into semantic sub-chunks, reusing completed ones, and validating the reassembly."""
+    # A caption is an indivisible FIGURE_ID record. The generic PDF-vision recovery path
+    # emits free-form prose and cannot safely reconstruct the structural caption contract.
+    if asset_name == "figure_captions":
+        return None
     sub_chunks = _split_chunk_semantically(source_chunk, max_chars=1800)
     if len(sub_chunks) <= 1:
         return None
@@ -3562,7 +3590,7 @@ def _execute_translation_attempt(
                 ) if output_path.is_file() else ""
                 if base_draft_for_patch and candidate_text:
                     candidate_text, _ = _apply_surgical_patches(base_draft_for_patch, candidate_text)
-                if artifact_receipt and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text)):
+                if artifact_receipt and _is_validation_valid(_validate_translation_asset_chunk(asset_name, source_chunk, candidate_text, protection_manifest)):
                     break
                 time.sleep(retry_delay)
                 retry_delay = min(10.0, retry_delay * 2.0)
@@ -3583,7 +3611,7 @@ def _execute_translation_attempt(
             artifact_ok = bool(
                 artifact_receipt
                 and _poll_patch_ok
-                and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text))
+                and _is_validation_valid(_validate_translation_asset_chunk(asset_name, source_chunk, candidate_text, protection_manifest))
             )
             if state in ("completed", "failed", "interrupted"):
                 terminal = {}
@@ -3699,8 +3727,8 @@ def _execute_translation_attempt(
                 blocking_errors=["INTERNAL_PLACEHOLDER_CONTAMINATION: internal diagnostic placeholder found in translated_text"],
             )
         else:
-            validation = validate_translation_chunk_v2(
-                source_chunk, translated_text, protection_manifest=protection_manifest
+            validation = _validate_translation_asset_chunk(
+                asset_name, source_chunk, translated_text, protection_manifest
             )
         if not _is_validation_valid(validation) and base_draft_for_patch:
             # Ensure failed repair attempt never leaves corrupted draft on output_path
@@ -4341,8 +4369,12 @@ def _translate_text_asset(
                 or old.get("recovery_mode") == "PDF_VISION_FALLBACK"
                 or old.get("validation_source_mode") in {"chunk_vision_recovery", "subchunk_vision_composite"}
             )
+            if asset_name == "figure_captions" and vision_translation_unvalidated:
+                # An old free-form PDF-vision caption is not an eligible structured-caption cache.
+                # Force a fresh Translator attempt; keep the old diagnostic files for provenance.
+                force_this_chunk = True
             _reuse_val = (
-                validate_translation_chunk(eff_validation_source, existing_text)
+                _validate_translation_asset_chunk(asset_name, eff_validation_source, existing_text, _contract_manifest)
                 if val_src_info["usable"] and not vision_translation_unvalidated
                 else None
             )
@@ -4352,7 +4384,7 @@ def _translate_text_asset(
                 and not re.search(r"⟦P\d+⟧", existing_text)
                 and str(old.get("state") or "").strip().lower() not in _INCOMPLETE_STATES
                 and (
-                    vision_translation_unvalidated
+                    (vision_translation_unvalidated and asset_name != "figure_captions")
                     or (_reuse_val is not None and _is_validation_valid(_reuse_val))
                 )
             ):
@@ -4623,7 +4655,7 @@ def _translate_text_asset(
                     restored_text, ph_chk = restore_and_verify_placeholders(text, _contract_manifest)
                     if ph_chk.ok:
                         text = restored_text.strip()
-                recheck = validate_translation_chunk(source_chunk, text)
+                recheck = _validate_translation_asset_chunk(asset_name, source_chunk, text, _contract_manifest)
                 if not _is_validation_valid(recheck):
                     continue
                 _atomic_write_text(output_path, text + "\n")
@@ -4699,6 +4731,9 @@ def _translate_text_asset(
             if not _is_numeric_validation_failure(trigger_val):
                 return False
             chunk_numeric_failure = trigger_val
+            if asset_name == "figure_captions":
+                # Never downgrade structured caption translation to the legacy free-form vision output.
+                return False
             if chunk_vision_attempted:
                 return False
             chunk_vision_attempted = True
@@ -4792,7 +4827,7 @@ def _translate_text_asset(
                             _restored_saved, _ph_chk = restore_and_verify_placeholders(saved_draft, _contract_manifest)
                             if _ph_chk.ok:
                                 saved_for_check = _restored_saved
-                        recheck = validate_translation_chunk(source_chunk, saved_for_check)
+                        recheck = _validate_translation_asset_chunk(asset_name, source_chunk, saved_for_check, _contract_manifest)
                         if _is_numeric_validation_failure(recheck):
                             chunk_numeric_failure = recheck
                             if _try_chunk_numeric_vision_recovery(recheck, phase_label="resumed_candidate", candidate_translation=saved_for_check):
@@ -4963,7 +4998,7 @@ def _translate_text_asset(
                                 source_chunk, candidate_text, validation, _protection_manifest
                             )
                             if det_repairs:
-                                recheck_det = validate_translation_chunk(source_chunk, repaired_text)
+                                recheck_det = _validate_translation_asset_chunk(asset_name, source_chunk, repaired_text, _protection_manifest)
                                 candidate_text = repaired_text
                                 validation = recheck_det
                                 if _is_validation_valid(recheck_det):
@@ -5318,6 +5353,20 @@ def _translate_text_asset(
                 )
                 time.sleep(sleep_s)
             _run_candidate_pass(transient_retry_pool, pass_num=2)
+
+        if success_record is None and asset_name == "figure_captions":
+            raise SourceRecoveryRequiredError(
+                f"Structured figure-caption translation failed for chunk {chunk_id}; "
+                "the legacy free-form PDF-vision fallback is intentionally not used for caption records.",
+                details={
+                    "asset_name": asset_name,
+                    "chunk_id": chunk_id,
+                    "input_sha256": input_sha,
+                    "validation_failure": _serialize_validation_failure(chunk_numeric_failure or best_validation),
+                    "attempts_history": attempt_history,
+                    "recovery_path": "structured_text_translation_only",
+                },
+            )
 
         if success_record is None:
             success_record = _recover_chunk_fine_grained(
