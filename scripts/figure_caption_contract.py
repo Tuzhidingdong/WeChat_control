@@ -173,9 +173,11 @@ def build_approved_figure_caption_map(
         raise ValueError("The exact Translation Reviewer report is not a single PASS.")
 
     reviewed_shards = job.get("shard_sha256")
-    if not isinstance(reviewed_shards, dict) or not any(
-        name.startswith("src_captions_") for name in reviewed_shards
-    ) or not any(name.startswith("zh_captions_") for name in reviewed_shards):
+    if expected_ids and (
+        not isinstance(reviewed_shards, dict)
+        or not any(name.startswith("src_captions_") for name in reviewed_shards)
+        or not any(name.startswith("zh_captions_") for name in reviewed_shards)
+    ):
         raise ValueError("The completed Translation Reviewer job is not bound to both source and translated caption shards.")
 
     source_records = _parse_blocks(captions_source, source=True)
@@ -223,14 +225,21 @@ def assemble_slot1_figure_captions(
     expected_ids = [int(f.get("fig_id", f.get("fig_num", 0))) for f in figures]
     if any(fid <= 0 for fid in expected_ids) or len(expected_ids) != len(set(expected_ids)):
         raise ValueError("The PDF bundle contains invalid or duplicate main-text figure IDs.")
-    caption_map = {
-        int(fid): str(caption).strip()
-        for fid, caption in (approved_captions or {}).items()
-    }
+    caption_map: dict[int, str] = {}
+    for raw_fid, raw_caption in (approved_captions or {}).items():
+        fid = int(raw_fid)
+        if fid in caption_map:
+            raise ValueError(f"Approved figure caption mapping contains duplicate FIGURE_ID {fid}.")
+        caption_map[fid] = str(raw_caption).strip()
     if list(caption_map) != expected_ids or any(not caption for caption in caption_map.values()):
         raise ValueError("Approved figure-ID to caption mapping is incomplete, duplicated, or out of order.")
 
-    cdn_map = {int(fid): str(url).strip() for fid, url in (figures_cdn_map or {}).items()}
+    cdn_map: dict[int, str] = {}
+    for raw_fid, raw_url in (figures_cdn_map or {}).items():
+        fid = int(raw_fid)
+        if fid in cdn_map:
+            raise ValueError(f"Uploaded CDN mapping contains duplicate FIGURE_ID {fid}.")
+        cdn_map[fid] = str(raw_url).strip()
     if set(cdn_map) != set(expected_ids):
         raise ValueError("Uploaded WeChat CDN mapping does not exactly cover the expected figure IDs.")
     if any(not re.match(r"^https?://[^\s)]+$", url) for url in cdn_map.values()):
@@ -291,6 +300,8 @@ def assemble_slot1_figure_captions(
             insert_at = heading_idx + 1
             while insert_at < len(lines) and not lines[insert_at].strip():
                 insert_at += 1
+            if insert_at in insertions:
+                raise ValueError("Multiple figure captions resolve to the same Writer insertion point.")
             insertions[insert_at] = _canonical_image_line(fid, caption_map[fid], cdn_map[fid])
 
     assembled: list[str] = []
