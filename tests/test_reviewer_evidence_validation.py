@@ -288,4 +288,4 @@ def test_reviewer_report_parser_preserves_chinese_quotes_inside_verbatim_citatio
         caption_records=[],
     )
     assert evidence["valid"] is True
-    assert wo._sha256_bytes(shard.read_bytes())
+    assert evidence["valid_issue_ids"] == ["iss_001"]
