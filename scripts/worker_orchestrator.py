@@ -926,6 +926,24 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
     return chunks
 
 
+
+def _split_figure_caption_inputs(figure_caption_inputs: list[tuple[int, str]]) -> tuple[list[str], list[int]]:
+    """Return the exact per-figure paragraph chunks and their owning FIGURE_IDs."""
+    chunks: list[str] = []
+    owners: list[int] = []
+    for figure_id, caption_text in figure_caption_inputs:
+        normalized = str(caption_text or "").replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = [
+            paragraph.strip()
+            for paragraph in re.split(r"\n[ \t]*\n", normalized)
+            if paragraph.strip()
+        ]
+        for paragraph in paragraphs:
+            figure_chunks = _split_translation_chunks(paragraph)
+            chunks.extend(figure_chunks)
+            owners.extend([int(figure_id)] * len(figure_chunks))
+    return chunks, owners
+
 def _resolve_figure_caption(figure: dict, source_text: str) -> str:
     """Return a figure's full caption, recovering cross-column continuations from extracted text if truncated."""
     base_cap = " ".join((figure.get("full_caption") or "").split())
@@ -5945,17 +5963,7 @@ def _build_identity_bound_figure_caption_asset(
         source_caption = re.sub(r"\s+", " ", source_records[fid]["caption"]).strip()
         if not normalized_caption or normalized_caption != source_caption:
             raise RuntimeError(f"FIGURE_ID {fid} has missing or mismatched source caption provenance.")
-        normalized_source = str(caption_text).replace("\r\n", "\n").replace("\r", "\n")
-        paragraphs = [
-            paragraph.strip()
-            for paragraph in re.split(r"\n[ \t]*\n", normalized_source)
-            if paragraph.strip()
-        ]
-        chunks = [
-            chunk
-            for paragraph in paragraphs
-            for chunk in _split_translation_chunks(paragraph)
-        ]
+        chunks, _owners = _split_figure_caption_inputs([(fid, caption_text)])
         if not chunks:
             raise RuntimeError(f"FIGURE_ID {fid} did not produce a translatable source chunk.")
         chunks_by_figure.append(chunks)
@@ -6056,10 +6064,15 @@ def _extract_translation_review_issues(
     body_records: list[dict],
     captions_source: str,
     caption_records: list[dict],
+    figure_caption_inputs: list[tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """Map Translation Reviewer FAIL findings to specific body/caption chunk IDs."""
     body_chunks = _split_translation_chunks(source_text)
-    caption_chunks = _split_translation_chunks(captions_source) if (captions_source or "").strip() else []
+    if figure_caption_inputs is not None:
+        caption_chunks, caption_chunk_owners = _split_figure_caption_inputs(figure_caption_inputs)
+    else:
+        caption_chunks = _split_translation_chunks(captions_source) if (captions_source or "").strip() else []
+        caption_chunk_owners = []
     body_targets: dict[str, list[str]] = {}
     caption_targets: dict[str, list[str]] = {}
     unpinned: list[str] = []
@@ -6094,8 +6107,18 @@ def _extract_translation_review_issues(
         fig_hits = re.findall(r"(?i)(?:FIGURE_ID\s*[:：]?\s*|Fig\.?\s*|Figure\s*|图\s*)(\d+)\b", line)
         if fig_hits and caption_records:
             for fid in fig_hits:
-                for idx, c_src in enumerate(caption_chunks):
-                    if idx < len(caption_records) and re.search(rf"FIGURE_ID:\s*{re.escape(fid)}\b", c_src):
+                if caption_chunk_owners:
+                    matched_indices = [
+                        idx for idx, owner in enumerate(caption_chunk_owners)
+                        if owner == int(fid)
+                    ]
+                else:
+                    matched_indices = [
+                        idx for idx, c_src in enumerate(caption_chunks)
+                        if re.search(rf"FIGURE_ID:\s*{re.escape(fid)}\b", c_src)
+                    ]
+                for idx in matched_indices:
+                    if idx < len(caption_records):
                         cid = str(caption_records[idx].get("chunk_id") or "")
                         if cid:
                             caption_targets.setdefault(cid, []).append(line)
@@ -8554,14 +8577,12 @@ def run_full_translation_worker(
                         manifest["body_chunks"] = body_records
                         manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
                     if _r3_res.get("modified_caption_chunks"):
-                        _cap_parts = [
-                            Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
-                            for _r in caption_records
-                            if Path(str(_r.get("output_path") or "")).is_file()
-                        ]
-                        translated_captions = "\n\n".join(p for p in _cap_parts if p).strip() + "\n"
+                        translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+                            captions_source, figure_caption_inputs, caption_records
+                        )
                         _atomic_write_text(captions_translation_path, translated_captions)
                         manifest["caption_chunks"] = caption_records
+                        manifest["figure_caption_identity_map"] = caption_identity_map
                         manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
                     _build_translation_review_shards(
                         translation_dir,
@@ -8572,7 +8593,7 @@ def run_full_translation_worker(
                     )
                 if context_translation_enabled and paper_context is not None:
                     _b_chunks = _split_translation_chunks(source_text)
-                    _c_chunks = _split_translation_chunks(captions_source) if captions_source.strip() else []
+                    _c_chunks, _c_chunk_owners = _split_figure_caption_inputs(figure_caption_inputs)
                     paper_context, _, _ = apply_reviewer_term_updates(
                         translation_dir,
                         paper_context,
@@ -8666,15 +8687,13 @@ def run_full_translation_worker(
                     manifest["body_chunks"] = body_records
                     manifest["full_translation_sha256"] = _sha256_bytes(translated_body.encode("utf-8"))
                 if _sent_res.get("modified_caption_chunks"):
-                    _cap_parts = [
-                        Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
-                        for _r in caption_records
-                        if Path(str(_r.get("output_path") or "")).is_file()
-                    ]
-                    translated_captions = "\n\n".join(p for p in _cap_parts if p).strip() + "\n"
+                    translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+                        captions_source, figure_caption_inputs, caption_records
+                    )
                     _atomic_write_text(captions_translation_path, translated_captions)
                     manifest["caption_chunks"] = caption_records
-                    manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+                    manifest["figure_caption_identity_map"] = caption_identity_map
+                    manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
                 _build_translation_review_shards(
                     translation_dir,
                     source_text,
@@ -8689,6 +8708,7 @@ def run_full_translation_worker(
             body_records,
             captions_source,
             caption_records,
+            figure_caption_inputs=figure_caption_inputs,
         )
         body_targets = issue_map["body_targets"]
         caption_targets = issue_map["caption_targets"]
@@ -8787,10 +8807,15 @@ def run_full_translation_worker(
                     full_paper_source_sha=source_sha,
                     extra_verified_texts=resolved_caption_texts or None,
                     pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+                    one_chunk_per_paragraph=True,
+                )
+                translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+                    captions_source, figure_caption_inputs, caption_records
                 )
                 _atomic_write_text(captions_translation_path, translated_captions)
                 manifest["caption_chunks"] = caption_records
-                manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+                manifest["figure_caption_identity_map"] = caption_identity_map
+                manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
         except SourceRecoveryRequiredError as exc:
             manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
             manifest["complete"] = False
