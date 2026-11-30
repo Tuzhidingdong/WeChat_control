@@ -35,7 +35,10 @@ ORIGINAL_CAPTION:
 def test_validates_complete_per_figure_chinese_caption_and_panel_inventory():
     captions = validate_figure_caption_translation(SOURCE, TRANSLATED, FIGURES)
     assert set(captions) == {1, 2}
-    assert len(captions[2]) > 100
+    assert captions[2] == (
+        "电化学性能与稳定性测试。（a）长时间电化学极化曲线和活性测量结果展示了催化剂在不同测试条件下的反应表现；"
+        "（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。"
+    )
 
 
 def test_rejects_missing_figure_translation():
