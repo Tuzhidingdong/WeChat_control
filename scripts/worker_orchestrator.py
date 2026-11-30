@@ -184,6 +184,7 @@ def _record_model_attempt(
     )
 
 TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v1"
+FIGURE_CAPTION_CONTRACT_VERSION = "figure-caption-slot-v2"
 
 
 _LAST_WORKER_DISPATCH_MONO = 0.0
@@ -776,7 +777,7 @@ def _throttle_worker_dispatch(
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
-WRITER_PROMPT_VERSION = "wechat-writer-v2"
+WRITER_PROMPT_VERSION = "wechat-writer-v3-figure-slots"
 
 
 def _slot_cache_signature(
@@ -1588,6 +1589,9 @@ def _build_initial_translation_prompt(
     context_block = ""
     if context_brief and context_brief.strip():
         context_block = f"\n{context_brief.strip()}\n"
+    caption_contract_block = ""
+    if asset_name == "figure_captions":
+        caption_contract_block = """\nFIGURE-CAPTION CONTRACT (MANDATORY):\n- This asset is a set of independent, complete publication figure captions, NOT material to summarize. Translate every sentence and every subpanel clause in full and in source order.\n- Preserve the exact structural lines `FIGURE_ID: N`, `ALLOWED_SUBPANELS: ...`, and `ORIGINAL_CAPTION:` character-for-character and in the same order. Translate ONLY the text below each ORIGINAL_CAPTION line.\n- Emit exactly one complete record for every input FIGURE_ID. Never merge records, omit a figure, shorten a caption, replace detailed clauses with a title/summary, or drop final subpanels.\n- Preserve each panel marker (a), (b), etc. and its corresponding description. Do not invent panels.\n- Return the same record structure in the original order; no Markdown fences or commentary.\n"""
     return f"""[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]
 Translate the complete source chunk below into precise, natural Chinese academic language.
 
@@ -1601,7 +1605,7 @@ Non-negotiable rules:
 - NEVER insert internal placeholders or diagnostic notes (such as '[原文无法辨认/需核验]', '[待确认]', '[原文片段位置存疑/需核验]', or '[原文在此处截断/需核验]') into the Chinese translation text.
 - If any source span is unreadable or genuinely ambiguous due to PDF extraction damage: do NOT guess or invent replacement content, and do NOT emit placeholders in the translation body. Omit the unverifiable fragment/sentence from the Chinese translation and report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block (e.g. `[{{"source_span": "...", "reason": "...", "status": "uncertain"}}]`).
 - Output only the Chinese translation (plus the optional `<<<UNCERTAIN_SEGMENTS_JSON>>>` block if needed). Do not add commentary, a summary, or a preface.
-{hint_block}{context_block}
+{hint_block}{context_block}{caption_contract_block}
 Asset: {asset_name}
 Chunk ID: {chunk_id}
 Supervisor output: {output_path.resolve()} (do not write to this path)
@@ -1922,12 +1926,15 @@ def _build_repair_translation_prompt(
     context_brief: str = "",
 ) -> str:
     context_block = f"\n{context_brief.strip()}\n" if (context_brief and context_brief.strip()) else ""
+    caption_contract_block = ""
+    if asset_name == "figure_captions":
+        caption_contract_block = """\nFIGURE-CAPTION REPAIR CONTRACT (MANDATORY): preserve every `FIGURE_ID: N`, `ALLOWED_SUBPANELS: ...`, and `ORIGINAL_CAPTION:` header exactly; repair only the caption text for the specified figure/chunk. Never summarize, merge, omit a figure, or drop a panel clause.\n"""
     return f"""[ROLE: TRANSLATOR] [TASK: TARGETED TRANSLATION REPAIR (ROUND {repair_round})]
 Your task is to make surgical repairs ONLY to the problematic lines/sentences in the previous Chinese translation below. Do NOT re-translate or duplicate unaffected paragraphs or captions.
 
 Exact validation failures detected in the previous draft:
 {validation.format_repair_instructions()}
-{context_block}
+{context_block}{caption_contract_block}
 Non-negotiable repair rules:
 - Compare the SOURCE CHUNK against the PREVIOUS DRAFT carefully and fix EVERY listed issue.
 - For CLEAR_ERROR issues (unambiguous translation errors): revise ONLY the problematic complete Chinese sentence(s).
@@ -7596,6 +7603,7 @@ def run_full_translation_worker(
     context_translation_enabled: bool = False,
 ) -> dict:
     """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
+    from scripts.figure_caption_contract import validate_figure_caption_translation
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
     if not translator_candidates:
@@ -7609,7 +7617,7 @@ def run_full_translation_worker(
 
     translation_dir = paper_bundle_path.parent.parent / "translation"
     sections_dir = translation_dir / "sections"
-    captions_dir = translation_dir / "figure_caption_chunks"
+    captions_dir = translation_dir / "figure_caption_chunks_v2"
     translation_dir.mkdir(parents=True, exist_ok=True)
     sections_dir.mkdir(parents=True, exist_ok=True)
     captions_dir.mkdir(parents=True, exist_ok=True)
@@ -7684,6 +7692,7 @@ def run_full_translation_worker(
         old_manifest.get("complete") is True
         and old_manifest.get("status") == "complete"
         and old_manifest.get("review_status") == "PASS"
+        and old_manifest.get("figure_caption_contract_version") == FIGURE_CAPTION_CONTRACT_VERSION
         and full_translation_path.is_file()
         and captions_translation_path.is_file()
         and review_path.is_file()
@@ -7692,6 +7701,14 @@ def run_full_translation_worker(
             or old_manifest.get("context_mode") == "context_continuous"
         )
     )
+    if can_reuse_complete_manifest:
+        try:
+            validate_figure_caption_translation(
+                captions_source, captions_translation_path.read_text(encoding="utf-8", errors="replace"), figures
+            )
+        except (OSError, ValueError) as caption_cache_error:
+            print(f"  [图注缓存失效] {caption_cache_error}; 重新执行图注翻译与审核。")
+            can_reuse_complete_manifest = False
     if can_reuse_complete_manifest:
         body_sha = _sha256_bytes(full_translation_path.read_bytes())
         caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
@@ -7740,6 +7757,7 @@ def run_full_translation_worker(
         "source_sha256": source_sha,
         "caption_source_sha256": caption_source_sha,
         "prompt_version": TRANSLATION_PROMPT_VERSION,
+        "figure_caption_contract_version": FIGURE_CAPTION_CONTRACT_VERSION,
         "catalog_source": catalog_source,
         "context_mode": "context_continuous" if context_translation_enabled else "legacy_isolated",
         "context_schema_version": int((paper_context or {}).get("schema_version") or 1) if context_translation_enabled else 0,
@@ -7831,6 +7849,65 @@ def run_full_translation_worker(
         translated_captions, caption_records = "", []
     _atomic_write_text(captions_translation_path, translated_captions)
     manifest["caption_chunks"] = caption_records
+    try:
+        validate_figure_caption_translation(captions_source, translated_captions, figures)
+    except ValueError as initial_caption_error:
+        retry_chunk_ids = {
+            str(record.get("chunk_id"))
+            for record in caption_records
+            if isinstance(record, dict) and record.get("chunk_id")
+        }
+        if retry_chunk_ids:
+            print(f"  [图注完整性恢复] 首轮逐图校验失败，定向重译图注分块: {sorted(retry_chunk_ids)}")
+            try:
+                translated_captions, caption_records = _translate_text_asset(
+                    project_root=project_root,
+                    asset_name="figure_captions",
+                    source_text=captions_source,
+                    output_dir=captions_dir,
+                    model_candidates=translator_candidates,
+                    catalog_source=catalog_source,
+                    allow_over_limit=allow_over_limit,
+                    timeout_seconds=timeout_seconds,
+                    previous_records=caption_records,
+                    forced_chunk_ids=retry_chunk_ids,
+                    context_translation_enabled=context_translation_enabled,
+                    translation_dir=translation_dir,
+                    paper_context=paper_context,
+                    full_paper_source_text=source_text,
+                    full_paper_source_sha=source_sha,
+                    extra_verified_texts=resolved_caption_texts or None,
+                    pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+                )
+                _atomic_write_text(captions_translation_path, translated_captions)
+                manifest["caption_chunks"] = caption_records
+                validate_figure_caption_translation(captions_source, translated_captions, figures)
+            except Exception as retry_error:
+                manifest["status"] = "failed"
+                manifest["complete"] = False
+                manifest["review_status"] = "BLOCKED"
+                manifest["figure_caption_contract_error"] = str(retry_error)
+                _atomic_write_json(manifest_path, manifest)
+                return {
+                    "success": False,
+                    "status": "FIGURE_CAPTION_CONTRACT_FAILED",
+                    "error": f"Initial validation: {initial_caption_error}; targeted retranslation: {retry_error}",
+                    "manifest_path": str(manifest_path),
+                    "figure_captions_path": str(captions_translation_path),
+                }
+        else:
+            manifest["status"] = "failed"
+            manifest["complete"] = False
+            manifest["review_status"] = "BLOCKED"
+            manifest["figure_caption_contract_error"] = str(initial_caption_error)
+            _atomic_write_json(manifest_path, manifest)
+            return {
+                "success": False,
+                "status": "FIGURE_CAPTION_CONTRACT_FAILED",
+                "error": str(initial_caption_error),
+                "manifest_path": str(manifest_path),
+            }
+    manifest["figure_caption_contract_version"] = FIGURE_CAPTION_CONTRACT_VERSION
     if context_translation_enabled and paper_context is not None:
         manifest["context_version"] = paper_context.get("context_version")
         manifest["context_sha256"] = paper_context.get("context_sha256")
@@ -7858,6 +7935,20 @@ def run_full_translation_worker(
     review_recovery_rounds = 0
 
     for review_round in range(max_review_repair_rounds + 1):
+        try:
+            validate_figure_caption_translation(captions_source, translated_captions, figures)
+        except ValueError as caption_contract_error:
+            manifest["status"] = "failed"
+            manifest["complete"] = False
+            manifest["review_status"] = "BLOCKED"
+            manifest["figure_caption_contract_error"] = str(caption_contract_error)
+            _atomic_write_json(manifest_path, manifest)
+            return {
+                "success": False,
+                "status": "FIGURE_CAPTION_CONTRACT_FAILED_AFTER_REVIEW_REPAIR",
+                "error": str(caption_contract_error),
+                "manifest_path": str(manifest_path),
+            }
         shards = _build_translation_review_shards(
             translation_dir,
             source_text,
@@ -8221,6 +8312,20 @@ def run_full_translation_worker(
                         break
 
                 if state == "completed" and val_res["status"] == "VALID_PASS":
+                    try:
+                        validate_figure_caption_translation(captions_source, translated_captions, figures)
+                    except ValueError as caption_contract_error:
+                        manifest["status"] = "failed"
+                        manifest["complete"] = False
+                        manifest["review_status"] = "BLOCKED"
+                        manifest["figure_caption_contract_error"] = str(caption_contract_error)
+                        _atomic_write_json(manifest_path, manifest)
+                        return {
+                            "success": False,
+                            "status": "FIGURE_CAPTION_CONTRACT_FAILED_AT_REVIEW_PASS",
+                            "error": str(caption_contract_error),
+                            "manifest_path": str(manifest_path),
+                        }
                     _atomic_write_json(review_job_path, {
                         "state": "completed", "input_signature": review_input_signature,
                         "shard_sha256": review_shard_sha256,
@@ -8408,6 +8513,20 @@ def run_full_translation_worker(
                     "failed_count": len(_r3_res["failed_issues"]),
                 }
                 if not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]:
+                    try:
+                        validate_figure_caption_translation(captions_source, translated_captions, figures)
+                    except ValueError as caption_contract_error:
+                        manifest["status"] = "failed"
+                        manifest["complete"] = False
+                        manifest["review_status"] = "BLOCKED"
+                        manifest["figure_caption_contract_error"] = str(caption_contract_error)
+                        _atomic_write_json(manifest_path, manifest)
+                        return {
+                            "success": False,
+                            "status": "FIGURE_CAPTION_CONTRACT_FAILED_AFTER_FINAL_REPAIR",
+                            "error": str(caption_contract_error),
+                            "manifest_path": str(manifest_path),
+                        }
                     manifest["review_status"] = "PASS"
                     manifest["review_path"] = str(review_path)
                     manifest["status"] = "complete"
@@ -8854,13 +8973,11 @@ def run_free_writer_worker(
             f"- DOI: {meta.get('doi')}\n"
             f"- Authors: {', '.join(meta.get('authors', []))}\n"
             f"- Institutions: {', '.join(meta.get('institutions', []))}\n"
-            f"- STRICT NATIVE FIGURE ORDER & 1:1 CAPTION TRANSLATION INVARIANT:\n"
-            f"  You MUST embed ALL {len(figs)} figures in strict ascending order (图 1 -> 图 {len(figs)}) using `![图 X ｜ 中文标题。a，...；b，...](CDN_URL)`.\n"
-            f"  Every single subpanel letter in Allowed subpanels MUST match the Reviewer-approved Chinese caption in the separate figure-caption translation file without omission or invention. "
-            f"Use the corresponding already-translated caption text from the translation package; do not improvise or omit tail subpanels. "
-            f"Do NOT stack untranslated English sentences in the caption. NEVER invent subpanel letters beyond the allowed list, NEVER swap chemical elements or characterization techniques between subpanels, and NEVER omit tail subpanels:\n"
-            + "\n".join(fig_lines) + "\n\n"
-            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read-only file tools before drafting):\n"
+            f"- FIGURE PLACEMENT SLOTS (MANDATORY):\n"
+            f"  At the exact position where each figure belongs in the article narrative, emit exactly one standalone marker line with literal form <!-- FIGURE_CAPTION_SLOT: N -->, replacing N with that FIGURE_ID.\n"
+            f"  Emit all {len(figs)} markers exactly once, in ascending native PDF order. Do NOT create Markdown image rows, copy captions, translate captions, shorten captions, or add alt text. Python inserts the complete approved translated caption and real CDN URL deterministically.\n"
+            f"  Do not move markers to the document footer. Place each marker immediately after the heading/paragraph that discusses that figure. The figure inventory below is context only; do not author captions yourself:\n"
+            + "\n".join(fig_lines) + "\n\n"            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read-only file tools before drafting):\n"
             f"{full_translation_path.resolve() if full_translation_path else '[MISSING TRANSLATION — DO NOT WRITE]'}\n"
             f"{shard_hint}"
             f"COMPLETE CHINESE FIGURE-CAPTION TRANSLATION (use the matching FIGURE_ID and ALLOWED_SUBPANELS entries):\n"
@@ -10181,7 +10298,42 @@ def orchestrate_editor_review(
     review_manifest_path = target_dir / "review_report.manifest.json"
     review_state_path = target_dir / "review_state.json"
 
-    def _slot_sha256(slot_idx: int) -> str:
+    def _assemble_slot1_caption_contract() -> None:
+        if paper_bundle_path is None:
+            return
+        if translated_captions_path is None or not translated_captions_path.is_file():
+            raise RuntimeError("[Figure Caption Assembly] Reviewer cannot start without translated-caption output.")
+        slot1_path = target_dir / "slot1.md"
+        slot1_manifest_path = target_dir / "slot1.manifest.json"
+        captions_source_path = translated_captions_path.parent / "figure_captions_source.md"
+        if not slot1_path.is_file() or not captions_source_path.is_file():
+            raise RuntimeError("[Figure Caption Assembly] Slot 1 or figure_captions_source.md is missing.")
+        bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
+        captions_source = captions_source_path.read_text(encoding="utf-8", errors="replace")
+        captions_zh = translated_captions_path.read_text(encoding="utf-8", errors="replace")
+        from scripts.figure_caption_contract import assemble_slot1_figure_captions
+        original = slot1_path.read_text(encoding="utf-8", errors="replace")
+        assembled = assemble_slot1_figure_captions(
+            original, bundle, captions_source, captions_zh, figures_cdn_map or {}
+        )
+        if assembled != original:
+            _atomic_write_text(slot1_path, assembled)
+            if not slot1_manifest_path.is_file():
+                raise RuntimeError("[Figure Caption Assembly] Slot 1 manifest is missing; cannot bind assembled output hash.")
+            slot_manifest = json.loads(slot1_manifest_path.read_text(encoding="utf-8"))
+            slot_manifest["output_sha256"] = _sha256_bytes(slot1_path.read_bytes())
+            slot_manifest["figure_caption_assembly"] = {
+                "contract_version": FIGURE_CAPTION_CONTRACT_VERSION,
+                "figure_ids": sorted(
+                    int(f.get("fig_id", f.get("fig_num", 0)))
+                    for f in bundle.get("figures", [])
+                    if not _is_si_figure_record(f)
+                ),
+                "captions_sha256": _sha256_bytes(translated_captions_path.read_bytes()),
+            }
+            _atomic_write_json(slot1_manifest_path, slot_manifest)
+
+    def _slot_sha256(slot_idx: int):
         p = target_dir / f"slot{slot_idx}.md"
         return _sha256_bytes(p.read_bytes()) if p.is_file() else ""
 
@@ -10256,6 +10408,7 @@ def orchestrate_editor_review(
         )
         return inputs, sig
 
+    _assemble_slot1_caption_contract()
     review_inputs, review_signature = _compute_review_inputs_and_sig()
     review_reused = False
     review_manifest = {}
@@ -10302,6 +10455,7 @@ def orchestrate_editor_review(
         attempt_idx = 0
         while True:
             attempt_idx += 1
+            _assemble_slot1_caption_contract()
             review_inputs, review_signature = _compute_review_inputs_and_sig()
             print(f"\n[Orchestrator] Dispatching Reviewer for quality assurance (attempt {attempt_idx}, output_retries={reviewer_output_retries}, quality_repairs={writer_repair_retries})...")
             attempt_review_sig = _sha256_bytes(
