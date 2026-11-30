@@ -238,6 +238,70 @@ class NativeCollectionAssignerTests(unittest.TestCase):
             "choose:科研数据", "wait:confirm", "click:confirm",
         ])
 
+    def test_slot_error_stops_before_navigating_to_later_articles(self):
+        selectors = {
+            "account_name": ".account", "title": ".title",
+            "collection_article_item": ".article", "collection_open": ".open",
+            "collection_search": ".search", "collection_option": ".option",
+            "collection_confirm": ".confirm", "collection_selected": ".selected",
+            "save_draft": ".save",
+        }
+
+        class FakeLocator:
+            def count(self):
+                return 0
+
+        class FakePage:
+            url = ""
+
+            def goto(self, url, **_kwargs):
+                self.url = url
+
+            def wait_for_timeout(self, _milliseconds):
+                pass
+
+            def locator(self, _selector):
+                return FakeLocator()
+
+        with tempfile.TemporaryDirectory() as temp:
+            config_path = Path(temp) / "browser.json"
+            config_path.write_text(json.dumps({
+                "selectors": selectors,
+                "collection_unassigned_text": "未添加",
+                "save_success_markers": ["已保存"],
+            }), encoding="utf-8")
+            page = FakePage()
+            targets = [
+                {"slot": 1, "title": "文章一", "collection_name": "合集一"},
+                {"slot": 2, "title": "文章二", "collection_name": "合集二"},
+            ]
+            with patch(
+                "scripts.native_collection_assigner.build_editor_url",
+                return_value="https://mp.weixin.qq.com/cgi-bin/appmsg?action=edit&appmsgid=123",
+            ), patch(
+                "scripts.native_collection_assigner._verify_account"
+            ), patch(
+                "scripts.native_collection_assigner._current_article",
+                side_effect=RuntimeError("picker dialog still open"),
+            ) as current_article, patch(
+                "scripts.native_collection_assigner._capture_collection_diagnostic",
+                return_value=None,
+            ):
+                with self.assertRaisesRegex(NativeCollectionAssignmentError, "slot=1"):
+                    assign_native_collections_on_page(
+                        page,
+                        account_key="guoke_lowcarbon",
+                        account_display_name="国科低碳视界",
+                        appmsgid="123",
+                        token="123456",
+                        targets=targets,
+                        browser_config_path=config_path,
+                    )
+
+            self.assertEqual(current_article.call_count, 1)
+            self.assertEqual(page.url.split("appmsgid=")[-1], "123")
+
+
     def test_already_correct_collection_is_idempotently_skipped(self):
         from scripts.native_collection_assigner import _select_one_collection
 

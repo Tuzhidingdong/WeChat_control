@@ -6136,7 +6136,15 @@ def _validate_reviewer_report(review_report: str) -> dict[str, Any]:
                 errors.append(f"Issue {issue_num}: missing or malformed '- **{fname}:**' field.")
                 extracted[fname] = ""
             else:
-                val = fm.group(1).strip().strip('`"\'“”')
+                val = fm.group(1).strip()
+                # Remove only balanced formatting wrappers; preserve Chinese quotation marks inside the source text.
+                if fname == "ACTION" and len(val) >= 2 and val[0] == val[-1] == "`":
+                    val = val[1:-1]
+                elif fname in {"Original English sentence", "Current Chinese sentence"}:
+                    for _left, _right in (('"', '"'), ("`", "`")):
+                        if len(val) >= 2 and val.startswith(_left) and val.endswith(_right):
+                            val = val[len(_left):-len(_right)]
+                            break
                 if not val:
                     errors.append(f"Issue {issue_num}: empty '- **{fname}:**' field.")
                 extracted[fname] = val
@@ -6259,6 +6267,509 @@ def _request_reviewer_format_reoutput(
         usage,
     )
     return reformatted, val_res, usage
+
+
+
+def _reviewer_evidence_excerpt(text: str, line_number: int | None, radius: int = 2) -> str:
+    """Return a small, line-numbered excerpt from the authoritative shard text."""
+    lines = (text or "").splitlines()
+    if not lines:
+        return ""
+    center = min(max((line_number or 1) - 1, 0), len(lines) - 1)
+    start = max(0, center - radius)
+    end = min(len(lines), center + radius + 1)
+    return "\n".join(
+        f"{idx + 1}: {lines[idx][:2400]}"
+        for idx in range(start, end)
+    )
+
+
+def _validate_reviewer_issue_evidence(
+    issues: list[dict[str, str]],
+    *,
+    translation_dir: Path,
+    body_records: list[dict[str, Any]],
+    caption_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Require each Reviewer quote to exist verbatim at its declared target and line."""
+    chunk_paths: dict[str, Path] = {}
+    for rec in list(body_records or []) + list(caption_records or []):
+        cid = str(rec.get("chunk_id") or "").strip()
+        path = Path(str(rec.get("output_path") or ""))
+        if cid and path.is_file():
+            chunk_paths[cid] = path
+
+    shard_dir = Path(translation_dir) / "review_shards"
+    invalid: list[dict[str, Any]] = []
+    valid_issue_ids: list[str] = []
+
+    for issue in issues:
+        issue_id = str(issue.get("issue_id") or "")
+        location = str(issue.get("location") or "").strip()
+        quote = str(issue.get("current_zh") or "")
+        m_shard = re.search(r"\b((?:zh|src)_(?:body|captions)_\d{2}\.md)\b", location, re.I)
+        m_cid = re.search(r"\b((?:body|figure_captions)_\d{4}(?:_[0-9a-f]{6,12})?)\b", location)
+        m_line = re.search(r"(?:line|lines)\s+(\d+)", location, re.I)
+        line_hint = int(m_line.group(1)) if m_line else None
+
+        target_label = ""
+        target_text = ""
+        target_sha256 = None
+        target_read_error = ""
+        if m_shard:
+            shard_name = m_shard.group(1)
+            target_label = f"review_shards/{shard_name}"
+            if not shard_name.lower().startswith("zh_"):
+                target_read_error = "Reviewer location points to a source shard, not a Chinese translation shard."
+            else:
+                shard_path = shard_dir / shard_name
+                if not shard_path.is_file():
+                    target_read_error = "The referenced Chinese review shard does not exist."
+                else:
+                    try:
+                        target_text = shard_path.read_text(encoding="utf-8", errors="replace")
+                        target_sha256 = _sha256_bytes(shard_path.read_bytes())
+                    except OSError as exc:
+                        target_read_error = f"Unable to read referenced shard: {type(exc).__name__}"
+        elif m_cid:
+            cid_prefix = m_cid.group(1)
+            matches = [(cid, path) for cid, path in chunk_paths.items() if cid.startswith(cid_prefix)]
+            target_label = cid_prefix
+            if len(matches) != 1:
+                target_read_error = f"Chunk location resolves to {len(matches)} candidate chunks."
+            else:
+                target_label, target_path = matches[0]
+                try:
+                    target_text = target_path.read_text(encoding="utf-8", errors="replace")
+                    target_sha256 = _sha256_bytes(target_path.read_bytes())
+                except OSError as exc:
+                    target_read_error = f"Unable to read referenced chunk: {type(exc).__name__}"
+        elif "figure" in location.lower() or "fig_id" in location.lower():
+            # FIGURE_ID locations are supported only when the quote uniquely identifies a caption chunk.
+            candidates: list[tuple[str, str, str]] = []
+            for cid, path in chunk_paths.items():
+                if cid.startswith("figure_captions_"):
+                    try:
+                        candidates.append((cid, path.read_text(encoding="utf-8", errors="replace"), _sha256_bytes(path.read_bytes())))
+                    except OSError:
+                        continue
+            exact_candidates = [
+                (cid, text, digest)
+                for cid, text, digest in candidates
+                if quote and text.count(quote) == 1
+            ]
+            if len(exact_candidates) == 1:
+                target_label, target_text, target_sha256 = exact_candidates[0]
+            else:
+                target_read_error = "FIGURE_ID location does not uniquely identify a caption chunk and exact quote."
+                if candidates:
+                    target_label, target_text, target_sha256 = candidates[0]
+        else:
+            target_read_error = "Location must identify a Chinese shard, a translated chunk, or an unambiguous FIGURE_ID."
+
+        positions: list[int] = []
+        if not target_read_error and quote and target_text:
+            offset = 0
+            while True:
+                found = target_text.find(quote, offset)
+                if found < 0:
+                    break
+                positions.append(found)
+                offset = found + max(1, len(quote))
+
+        matching_positions = positions
+        if positions and line_hint is not None:
+            matching_positions = [
+                pos for pos in positions
+                if target_text.count("\n", 0, pos) + 1 == line_hint
+            ]
+
+        failure_reason = target_read_error
+        if not failure_reason:
+            if not quote:
+                failure_reason = "Reviewer current_zh is empty."
+            elif not positions:
+                failure_reason = "current_zh is not an exact, character-for-character substring of the declared target."
+            elif line_hint is not None and not matching_positions:
+                actual_lines = sorted({target_text.count("\n", 0, pos) + 1 for pos in positions})
+                failure_reason = f"Exact quote exists, but not at the declared line {line_hint}; actual start line(s): {actual_lines}."
+            elif len(matching_positions) != 1:
+                failure_reason = f"Quote resolves to {len(matching_positions)} occurrences at the declared target/line."
+        
+        if failure_reason:
+            invalid_line = line_hint
+            invalid.append({
+                "issue": dict(issue),
+                "issue_id": issue_id,
+                "target": target_label,
+                "target_sha256": target_sha256,
+                "line_hint": invalid_line,
+                "validator_error": failure_reason,
+                "authoritative_excerpt": _reviewer_evidence_excerpt(target_text, invalid_line),
+            })
+        else:
+            valid_issue_ids.append(issue_id)
+
+    return {
+        "valid": not invalid,
+        "valid_issue_ids": valid_issue_ids,
+        "invalid_issues": invalid,
+    }
+
+
+def _build_reviewer_evidence_correction_prompt(
+    *,
+    invalid_issues: list[dict[str, Any]],
+    attempt: int,
+    previous_error: str = "",
+) -> str:
+    """Ask the same Reviewer session to correct only evidence that failed deterministic validation."""
+    payload = []
+    for item in invalid_issues:
+        issue = item.get("issue") or {}
+        payload.append({
+            "issue_id": item.get("issue_id"),
+            "original_action": issue.get("action"),
+            "original_location": issue.get("location"),
+            "original_english": issue.get("original_en"),
+            "reported_current_zh": issue.get("current_zh"),
+            "reported_reason": issue.get("reason"),
+            "reported_guidance": issue.get("guidance"),
+            "program_validation_error": item.get("validator_error"),
+            "authoritative_file": item.get("target"),
+            "authoritative_file_sha256": item.get("target_sha256"),
+            "authoritative_excerpt_with_line_numbers": item.get("authoritative_excerpt"),
+        })
+    return f"""[ROLE: REVIEWER]
+[TASK: CORRECT INVALID REVIEW EVIDENCE — ATTEMPT {attempt}/2]
+
+Your previous report failed deterministic source-evidence validation. This is NOT a request to rewrite the article or repeat the whole review.
+
+For each listed Issue ID, use ONLY the supplied authoritative excerpt and the already-read source context:
+1. Do not reconstruct Chinese text from memory, paraphrase it, normalize punctuation, or silently repair spelling.
+2. If the original finding is still valid, return CONFIRMED and copy the exact problematic Chinese substring from the authoritative excerpt character-for-character. Give the exact file and starting line.
+3. If the cited problem is not present in the authoritative text, return WITHDRAW. Do not invent a replacement issue.
+4. If the evidence is insufficient, return UNRESOLVED. Never guess.
+5. Do not introduce new Issue IDs or modify issues not listed here.
+6. Do not write or edit any files. Return JSON only.
+
+Previous correction/validation feedback:
+{previous_error or "None. This is the first evidence-correction attempt."}
+
+Issues requiring correction (the excerpt is programmatically read from the exact file; line numbers are one-based):
+{json.dumps(payload, ensure_ascii=False, indent=2)}
+
+Return exactly this JSON structure and no Markdown fences:
+{{
+  "corrections": [
+    {{
+      "issue_id": "iss_001",
+      "decision": "CONFIRMED",
+      "location": "zh_body_01.md line 21",
+      "current_zh": "EXACT SUBSTRING COPIED FROM THE AUTHORITATIVE EXCERPT",
+      "action": "REPLACE",
+      "original_en": "EXACT ENGLISH SOURCE SENTENCE",
+      "reason": "Why the exact quoted Chinese text is wrong",
+      "guidance": "What the corrected translation must express"
+    }},
+    {{
+      "issue_id": "iss_002",
+      "decision": "WITHDRAW",
+      "reason": "Why the original finding does not apply to the authoritative text"
+    }},
+    {{
+      "issue_id": "iss_003",
+      "decision": "UNRESOLVED",
+      "reason": "What evidence is missing"
+    }}
+  ]
+}}
+
+Rules:
+- Return exactly one correction for every supplied Issue ID, no more and no less.
+- CONFIRMED requires non-empty location, current_zh, action (REPLACE or DELETE), original_en, reason, and guidance.
+- WITHDRAW and UNRESOLVED require a non-empty reason.
+- The Controller will independently verify every CONFIRMED quote against the authoritative file and line. A response that does not match will be rejected.
+"""
+
+
+def _parse_reviewer_evidence_correction_output(
+    raw_output: str,
+    expected_issue_ids: set[str],
+) -> dict[str, Any]:
+    """Parse a strict JSON correction response and require exact one-to-one issue coverage."""
+    try:
+        payload = json.loads(str(raw_output or "").strip())
+    except (TypeError, json.JSONDecodeError) as exc:
+        return {"valid": False, "error": f"Correction response is not standalone JSON: {type(exc).__name__}."}
+    if not isinstance(payload, dict) or set(payload) != {"corrections"} or not isinstance(payload["corrections"], list):
+        return {"valid": False, "error": "Correction response must contain only a corrections array."}
+    corrections: dict[str, dict[str, str]] = {}
+    for item in payload["corrections"]:
+        if not isinstance(item, dict):
+            return {"valid": False, "error": "Correction entry is not an object."}
+        issue_id = str(item.get("issue_id") or "").strip()
+        decision = str(item.get("decision") or "").strip().upper()
+        if not issue_id or issue_id in corrections or issue_id not in expected_issue_ids:
+            return {"valid": False, "error": f"Unexpected, missing, or duplicate issue_id: {issue_id!r}."}
+        if decision not in {"CONFIRMED", "WITHDRAW", "UNRESOLVED"}:
+            return {"valid": False, "error": f"Invalid decision for {issue_id}: {decision!r}."}
+        clean = {str(k): str(v).strip() for k, v in item.items() if v is not None}
+        clean["issue_id"] = issue_id
+        clean["decision"] = decision
+        if decision == "CONFIRMED":
+            required = ("location", "current_zh", "action", "original_en", "reason", "guidance")
+            if any(not clean.get(k) for k in required):
+                return {"valid": False, "error": f"{issue_id} CONFIRMED response is missing required evidence/fields."}
+            clean["action"] = clean["action"].upper()
+            if clean["action"] not in {"REPLACE", "DELETE"}:
+                return {"valid": False, "error": f"{issue_id} action must be REPLACE or DELETE."}
+        elif not clean.get("reason"):
+            return {"valid": False, "error": f"{issue_id} {decision} response requires a reason."}
+        corrections[issue_id] = clean
+    if set(corrections) != expected_issue_ids:
+        missing = sorted(expected_issue_ids - set(corrections))
+        extra = sorted(set(corrections) - expected_issue_ids)
+        return {"valid": False, "error": f"Correction issue coverage mismatch; missing={missing}, extra={extra}."}
+    return {"valid": True, "corrections": corrections}
+
+
+def _serialize_canonical_reviewer_report(issues: list[dict[str, str]]) -> str:
+    """Render only Controller-validated Reviewer issues back into the canonical report format."""
+    if not issues:
+        return "TRANSLATION_STATUS: PASS\n\nAll reported issues were withdrawn after deterministic evidence correction.\n"
+    lines = ["TRANSLATION_STATUS: FAIL", ""]
+    fields = (
+        ("ACTION", "action"),
+        ("Location", "location"),
+        ("Original English sentence", "original_en"),
+        ("Current Chinese sentence", "current_zh"),
+        ("Concrete error and reason", "reason"),
+        ("Guidance", "guidance"),
+    )
+    for idx, issue in enumerate(issues, 1):
+        lines.append(f"### Issue {idx}")
+        for label, key in fields:
+            value = re.sub(r"[\r\n]+", " ", str(issue.get(key) or "")).strip()
+            lines.append(f"- **{label}:** {value}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _request_reviewer_evidence_correction(
+    *,
+    project_root: str,
+    model_id: str,
+    review_session_id: str | None,
+    prompt: str,
+    review_round: int,
+    attempt_index: int,
+    timeout_seconds: int,
+    candidate: dict[str, Any],
+    catalog_source: str,
+    translation_dir: Path,
+) -> dict[str, Any]:
+    """Run one evidence-correction turn in the original Reviewer session."""
+    attempt_started = time.monotonic()
+    job_id = None
+    try:
+        _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="reviewer")
+        start_kwargs: dict[str, Any] = {
+            "raw_root": project_root,
+            "role": "reviewer",
+            "task": prompt,
+            "model_id": model_id,
+            "worker_slot": f"translation_review_evidence_r{review_round + 1}_a{attempt_index}",
+            "session_strategy": "reuse" if review_session_id else "new",
+        }
+        if review_session_id:
+            start_kwargs["session_id"] = review_session_id
+        start_result = core.CLIENT.start_worker(**start_kwargs)
+        job_id = start_result.get("job_id")
+        if not job_id:
+            return {"success": False, "error": "Evidence-correction dispatch returned no job_id."}
+        wait_result = core.CLIENT.wait_result(
+            job_id=job_id,
+            raw_root=project_root,
+            timeout_seconds=min(240, max(60, timeout_seconds)),
+            poll_interval=2.0,
+        )
+        state = wait_result.get("state") or wait_result.get("terminal_state")
+        if state != "completed":
+            return {
+                "success": False,
+                "job_id": job_id,
+                "state": state or "unknown",
+                "error": f"Evidence-correction Worker did not complete (state={state!r}); do not dispatch a duplicate job.",
+            }
+        job_result = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+        state = job_result.get("state") or job_result.get("terminal_state") or state
+        raw_output = str(job_result.get("final_text") or job_result.get("output") or "").strip()
+        usage = job_result.get("usage_so_far", job_result.get("usage", {}))
+        _reconcile_worker_usage(model_id, usage)
+        success = state == "completed" and bool(raw_output)
+        _record_model_attempt(
+            project_root, "reviewer", model_id, job_id,
+            "translation_review_evidence_correction_ok" if success else "translation_review_evidence_correction_invalid",
+            attempt_started, catalog_source, candidate, usage,
+        )
+        evidence_path = translation_dir / f"translation_review_evidence_correction_r{review_round + 1}_a{attempt_index}.txt"
+        if raw_output:
+            _atomic_write_text(evidence_path, raw_output)
+        return {
+            "success": success,
+            "job_id": job_id,
+            "state": state,
+            "raw_output": raw_output,
+            "usage": usage,
+            "path": str(evidence_path) if raw_output else None,
+            "error": None if success else f"Evidence-correction Worker returned no usable completed output (state={state!r}).",
+        }
+    except Exception as exc:
+        if job_id:
+            _record_model_attempt(
+                project_root, "reviewer", model_id, job_id,
+                "translation_review_evidence_correction_exception",
+                attempt_started, catalog_source, candidate,
+            )
+        return {
+            "success": False,
+            "job_id": job_id,
+            "error": f"Evidence-correction Worker failed: {type(exc).__name__}: {str(exc)[:300]}",
+        }
+
+
+def _correct_reviewer_issue_evidence(
+    *,
+    project_root: str,
+    translation_dir: Path,
+    source_path: Path,
+    issues: list[dict[str, str]],
+    initial_validation: dict[str, Any],
+    body_records: list[dict[str, Any]],
+    caption_records: list[dict[str, Any]],
+    model_id: str,
+    review_session_id: str | None,
+    review_round: int,
+    timeout_seconds: int,
+    candidate: dict[str, Any],
+    catalog_source: str,
+) -> dict[str, Any]:
+    """Correct invalid Reviewer citations, revalidate them, and fail closed after two attempts."""
+    issue_by_id = {str(item.get("issue_id") or ""): dict(item) for item in issues}
+    pending = list(initial_validation.get("invalid_issues") or [])
+    correction_job_ids: list[str] = []
+    response_hashes: list[str] = []
+    withdrawn_issue_ids: list[str] = []
+    previous_error = ""
+
+    for attempt_index in (1, 2):
+        if not pending:
+            break
+        prompt = _build_reviewer_evidence_correction_prompt(
+            invalid_issues=pending,
+            attempt=attempt_index,
+            previous_error=previous_error,
+        )
+        worker = _request_reviewer_evidence_correction(
+            project_root=project_root,
+            model_id=model_id,
+            review_session_id=review_session_id,
+            prompt=prompt,
+            review_round=review_round,
+            attempt_index=attempt_index,
+            timeout_seconds=timeout_seconds,
+            candidate=candidate,
+            catalog_source=catalog_source,
+            translation_dir=translation_dir,
+        )
+        if not worker.get("success"):
+            return {
+                "success": False,
+                "error": worker.get("error") or "Evidence-correction Worker failed.",
+                "correction_job_ids": correction_job_ids + ([worker["job_id"]] if worker.get("job_id") else []),
+            }
+        raw_output = worker["raw_output"]
+        correction_job_ids.append(worker["job_id"])
+        response_hashes.append(_sha256_bytes(raw_output.encode("utf-8")))
+        expected_ids = {str(item.get("issue_id") or "") for item in pending}
+        parsed = _parse_reviewer_evidence_correction_output(raw_output, expected_ids)
+        if not parsed.get("valid"):
+            previous_error = str(parsed.get("error") or "Invalid correction output.")
+            pending = [
+                {**item, "validator_error": f"Correction output rejected: {previous_error}"}
+                for item in pending
+            ]
+            continue
+
+        unresolved_ids: set[str] = set()
+        for issue_id, correction in parsed["corrections"].items():
+            decision = correction["decision"]
+            if decision == "WITHDRAW":
+                issue_by_id.pop(issue_id, None)
+                withdrawn_issue_ids.append(issue_id)
+            elif decision == "UNRESOLVED":
+                unresolved_ids.add(issue_id)
+            else:
+                updated = dict(issue_by_id[issue_id])
+                updated.update({
+                    "location": correction["location"],
+                    "current_zh": correction["current_zh"],
+                    "action": correction["action"],
+                    "original_en": correction["original_en"],
+                    "reason": correction["reason"],
+                    "guidance": correction["guidance"],
+                })
+                issue_by_id[issue_id] = updated
+
+        active_issues = list(issue_by_id.values())
+        validation = _validate_reviewer_issue_evidence(
+            active_issues,
+            translation_dir=translation_dir,
+            body_records=body_records,
+            caption_records=caption_records,
+        )
+        pending_by_id = {
+            str(item.get("issue_id") or ""): item
+            for item in validation.get("invalid_issues") or []
+        }
+        for issue_id in unresolved_ids:
+            if issue_id in issue_by_id and issue_id not in pending_by_id:
+                pending_by_id[issue_id] = {
+                    "issue": issue_by_id[issue_id],
+                    "issue_id": issue_id,
+                    "target": issue_by_id[issue_id].get("location"),
+                    "target_sha256": None,
+                    "line_hint": None,
+                    "validator_error": "Reviewer returned UNRESOLVED; no repair is authorized.",
+                    "authoritative_excerpt": "",
+                }
+        if not pending_by_id:
+            validated_issues = active_issues
+            return {
+                "success": True,
+                "issues": validated_issues,
+                "report": _serialize_canonical_reviewer_report(validated_issues),
+                "correction_job_ids": correction_job_ids,
+                "correction_response_sha256": response_hashes,
+                "withdrawn_issue_ids": withdrawn_issue_ids,
+            }
+        pending = list(pending_by_id.values())
+        previous_error = "The previous correction did not pass independent validation. " + "; ".join(
+            f"{item.get('issue_id')}: {item.get('validator_error')}" for item in pending
+        )
+
+    return {
+        "success": False,
+        "error": "Reviewer evidence remained invalid or unresolved after two correction attempts: "
+                 + "; ".join(
+                     f"{item.get('issue_id')}: {item.get('validator_error')}"
+                     for item in pending
+                 ),
+        "correction_job_ids": correction_job_ids,
+        "withdrawn_issue_ids": withdrawn_issue_ids,
+        "correction_response_sha256": response_hashes,
+    }
 
 
 def _parse_reviewer_sentence_issues(review_report: str) -> list[dict[str, str]]:
@@ -6436,6 +6947,20 @@ def _apply_sentence_level_review_repairs(
         ) from exc
     if not isinstance(_rjob, dict):
         raise RuntimeError(f"[Authority Violation] Invalid translation_review_job.json at {review_job_path}.")
+
+    _shard_dir_for_binding = Path(translation_dir) / "review_shards"
+    _stored_shard_hashes = _rjob.get("shard_sha256")
+    if _shard_dir_for_binding.is_dir():
+        if not isinstance(_stored_shard_hashes, dict) or not _stored_shard_hashes:
+            raise RuntimeError(
+                "[Authority Violation] Missing Reviewer shard SHA256 manifest; repair against an unbound shard snapshot is forbidden."
+            )
+        for _shard_name, _expected_sha in _stored_shard_hashes.items():
+            _shard_path = _shard_dir_for_binding / str(_shard_name)
+            if not _shard_path.is_file() or _sha256_bytes(_shard_path.read_bytes()) != _expected_sha:
+                raise RuntimeError(
+                    f"[Authority Violation] Reviewer shard snapshot changed before repair: {_shard_name!r}."
+                )
 
     _required_job_fields = ("state", "translation_dir", "report_sha256", "input_signature", "review_round", "job_id")
     for _rf in _required_job_fields:
@@ -6850,6 +7375,9 @@ Audit (check the same core translation quality criteria on every round):
 7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
 8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
 9. Do NOT request stylistic rewrites of already accurate sentences based on preference; focus strictly on real translation errors, omissions, unsupported additions, and truncation.
+10. EVIDENCE INTEGRITY IS MANDATORY: before writing any Issue, locate the exact Chinese text in the specified Chinese shard. Copy it directly from that file; do not reconstruct, paraphrase, normalize punctuation, complete a truncated phrase, or quote from memory. If you cannot select a contiguous verbatim substring and its exact one-based starting line, do NOT issue REPLACE or DELETE for it; omit that finding rather than inventing evidence.
+11. The "Current Chinese sentence" field must be an exact contiguous substring of the cited Chinese shard, character-for-character. The "Location" line number is the one-based line number in the underlying file, not the line index of your reasoning or another file. Do not include read-tool line-number prefixes in the quoted text.
+12. Never infer or repair a quotation from a similar-looking line. A one-character difference is an invalid citation.
 
 At the very top of the report output EXACTLY ONE verdict line:
 TRANSLATION_STATUS: PASS
@@ -6864,7 +7392,7 @@ STRICT OUTPUT FORMAT CONTRACT (MANDATORY — parser will reject any deviation):
 - **ACTION:** REPLACE
 - **Location:** <exact chunk/shard file and line number, or FIGURE_ID>
 - **Original English sentence:** "<exact English source sentence/fragment>"
-- **Current Chinese sentence:** "<verbatim Chinese sentence/line copied character-for-character from the audited Chinese shard, including punctuation>"
+- **Current Chinese sentence:** <verbatim Chinese sentence/line copied character-for-character from the audited Chinese shard, including punctuation; do not add surrounding quotation marks>
 - **Concrete error and reason:** <what is wrong>
 - **Guidance:** <what the revised Chinese sentence should express (for REPLACE) or DELETE_WHOLE_SENTENCE (for DELETE)>
 
@@ -7351,6 +7879,11 @@ def run_full_translation_worker(
             canonical_doi=canon_doi,
             pdf_tail_adj=_pdf_tail_adj,
         )
+        review_shard_sha256 = {
+            p.name: _sha256_bytes(p.read_bytes())
+            for key in ("src_body", "zh_body", "src_captions", "zh_captions")
+            for p in shards.get(key, [])
+        }
         review_prompt = _build_translation_review_prompt(
             source_path=source_path,
             full_translation_path=full_translation_path,
@@ -7363,6 +7896,7 @@ def run_full_translation_worker(
             programmatic_evidence=programmatic_evidence,
         )
         review_input_signature = _sha256_bytes(json.dumps({
+            "review_shard_sha256": review_shard_sha256,
             "prompt_version": TRANSLATION_PROMPT_VERSION,
             "review_protocol": "sharded-v2",
             "review_round": review_round,
@@ -7446,6 +7980,8 @@ def run_full_translation_worker(
         )
         round_fail_report = ""
         round_had_verdict_fail = False
+        evidence_correction_blocked = False
+        evidence_correction_meta: dict[str, Any] | None = None
         for attempt_index, candidate in enumerate(ordered_reviewers, 1):
             model_id = candidate["model_id"]
             resuming_review_job = bool(pending_review_job and pending_review_job.get("model_id") == model_id)
@@ -7466,6 +8002,7 @@ def run_full_translation_worker(
                 if not resuming_review_job:
                     _atomic_write_json(review_job_path, {
                         "state": "starting", "input_signature": review_input_signature,
+                        "shard_sha256": review_shard_sha256,
                         "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
                     })
                     _throttle_worker_dispatch(payload_chars=len(review_prompt), model_id=model_id, role="reviewer")
@@ -7488,6 +8025,7 @@ def run_full_translation_worker(
                         last_error = str(start_result)
                         _atomic_write_json(review_job_path, {
                             "state": "outcome_unknown", "input_signature": review_input_signature,
+                            "shard_sha256": review_shard_sha256,
                             "model_id": model_id, "error": last_error,
                         })
                         _record_model_attempt(
@@ -7499,6 +8037,7 @@ def run_full_translation_worker(
                         )
                     _atomic_write_json(review_job_path, {
                         "state": "running", "input_signature": review_input_signature,
+                        "shard_sha256": review_shard_sha256,
                         "model_id": model_id, "job_id": job_id,
                         "session_id": review_session_id,
                         "started_at": datetime.now().astimezone().isoformat(),
@@ -7555,6 +8094,7 @@ def run_full_translation_worker(
                 if state not in ("completed", "failed", "interrupted"):
                     _atomic_write_json(review_job_path, {
                         "state": "outcome_unknown", "input_signature": review_input_signature,
+                        "shard_sha256": review_shard_sha256,
                         "model_id": model_id, "job_id": job_id,
                     })
                     raise RuntimeError(
@@ -7602,9 +8142,92 @@ def run_full_translation_worker(
                         _atomic_write_text(re_invalid_path, reformatted_text)
                         val_res = reval_res
 
+                if state == "completed" and val_res["status"] == "VALID_FAIL":
+                    _initial_evidence = _validate_reviewer_issue_evidence(
+                        val_res["issues"],
+                        translation_dir=translation_dir,
+                        body_records=body_records,
+                        caption_records=caption_records,
+                    )
+                    _current_shard_hashes = {
+                        p.name: _sha256_bytes(p.read_bytes())
+                        for key in ("src_body", "zh_body", "src_captions", "zh_captions")
+                        for p in shards.get(key, [])
+                    }
+                    if _current_shard_hashes != review_shard_sha256:
+                        evidence_correction_blocked = True
+                        last_error = "Reviewer shard snapshot changed while the review job was running; evidence correction is unsafe."
+                        evidence_correction_meta = {
+                            "status": "SHARD_SNAPSHOT_CHANGED",
+                            "expected_sha256": review_shard_sha256,
+                            "observed_sha256": _current_shard_hashes,
+                        }
+                    elif _initial_evidence["invalid_issues"]:
+                        _original_report_sha = _sha256_bytes(report_text.encode("utf-8"))
+                        _raw_review_path = translation_dir / f"translation_review_raw_r{review_round + 1}.md"
+                        _atomic_write_text(_raw_review_path, report_text)
+                        _correction = _correct_reviewer_issue_evidence(
+                            project_root=project_root,
+                            translation_dir=translation_dir,
+                            source_path=source_path,
+                            issues=val_res["issues"],
+                            initial_validation=_initial_evidence,
+                            body_records=body_records,
+                            caption_records=caption_records,
+                            model_id=model_id,
+                            review_session_id=review_session_id,
+                            review_round=review_round,
+                            timeout_seconds=timeout_seconds,
+                            candidate=candidate,
+                            catalog_source=catalog_source,
+                        )
+                        if _correction.get("success"):
+                            report_text = _correction["report"]
+                            _atomic_write_text(review_path, report_text)
+                            val_res = _validate_reviewer_report(report_text)
+                            evidence_correction_meta = {
+                                "status": "VALIDATED",
+                                "original_report_sha256": _original_report_sha,
+                                "correction_job_ids": _correction.get("correction_job_ids", []),
+                                "correction_response_sha256": _correction.get("correction_response_sha256", []),
+                                "withdrawn_issue_ids": _correction.get("withdrawn_issue_ids", []),
+                                "raw_report_path": str(_raw_review_path),
+                            }
+                        else:
+                            evidence_correction_blocked = True
+                            last_error = str(_correction.get("error") or "Reviewer evidence correction failed.")
+                            evidence_correction_meta = {
+                                "status": "INVALID_AFTER_TWO_ATTEMPTS",
+                                "original_report_sha256": _original_report_sha,
+                                "correction_job_ids": _correction.get("correction_job_ids", []),
+                                "correction_response_sha256": _correction.get("correction_response_sha256", []),
+                                "withdrawn_issue_ids": _correction.get("withdrawn_issue_ids", []),
+                                "raw_report_path": str(_raw_review_path),
+                                "error": last_error,
+                            }
+                    if evidence_correction_blocked:
+                        _atomic_write_json(review_job_path, {
+                            "state": "completed",
+                            "input_signature": review_input_signature,
+                            "shard_sha256": review_shard_sha256,
+                            "review_round": review_round,
+                            "translation_dir": str(translation_dir.resolve()),
+                            "report_sha256": _sha256_bytes(report_text.encode("utf-8")),
+                            "original_report_sha256": evidence_correction_meta.get("original_report_sha256") if evidence_correction_meta else None,
+                            "evidence_correction": evidence_correction_meta,
+                            "model_id": model_id,
+                            "job_id": job_id,
+                        })
+                        break
+
                 if state == "completed" and val_res["status"] == "VALID_PASS":
                     _atomic_write_json(review_job_path, {
                         "state": "completed", "input_signature": review_input_signature,
+                        "shard_sha256": review_shard_sha256,
+                        "review_round": review_round,
+                        "translation_dir": str(translation_dir.resolve()),
+                        "report_sha256": _sha256_bytes(report_text.encode("utf-8")),
+                        "evidence_correction": evidence_correction_meta,
                         "model_id": model_id, "job_id": job_id,
                         "session_id": review_session_id,
                         "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else _sha256_bytes(report_text.encode("utf-8")),
@@ -7614,6 +8237,8 @@ def run_full_translation_worker(
                         attempt_started, catalog_source, candidate, usage,
                     )
                     manifest["review_status"] = "PASS"
+                    if evidence_correction_meta:
+                        manifest["review_evidence_correction"] = evidence_correction_meta
                     manifest["review_model"] = model_id
                     manifest["review_job_id"] = job_id
                     manifest["review_path"] = str(review_path)
@@ -7640,9 +8265,11 @@ def run_full_translation_worker(
                 _atomic_write_json(review_job_path, {
                     "state": "completed" if state == "completed" else "failed",
                     "input_signature": review_input_signature,
+                    "shard_sha256": review_shard_sha256,
                     "review_round": review_round,
                     "translation_dir": str(translation_dir.resolve()),
                     "report_sha256": _sha256_bytes(report_text.encode("utf-8")) if report_text else None,
+                    "evidence_correction": evidence_correction_meta,
                     "model_id": model_id, "job_id": job_id,
                     "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else None,
                 })
@@ -7673,6 +8300,7 @@ def run_full_translation_worker(
                 if job_id:
                     _atomic_write_json(review_job_path, {
                         "state": "outcome_unknown", "input_signature": review_input_signature,
+                        "shard_sha256": review_shard_sha256,
                         "model_id": model_id, "job_id": job_id, "error": last_error,
                     })
                     _record_model_attempt(
@@ -7684,6 +8312,7 @@ def run_full_translation_worker(
                     ) from exc
                 _atomic_write_json(review_job_path, {
                     "state": "outcome_unknown", "input_signature": review_input_signature,
+                    "shard_sha256": review_shard_sha256,
                     "model_id": model_id, "error": last_error,
                 })
                 _record_model_attempt(
@@ -7693,6 +8322,15 @@ def run_full_translation_worker(
                 raise RuntimeError(
                     "Translation Reviewer dispatch raised before returning a job_id; inspect the saved local CLI job record before any retry."
                 ) from exc
+
+        if evidence_correction_blocked:
+            manifest["review_status"] = "EVIDENCE_INVALID"
+            manifest["status"] = "failed"
+            manifest["complete"] = False
+            manifest["review_error"] = last_error
+            manifest["review_evidence_correction"] = evidence_correction_meta
+            _atomic_write_json(manifest_path, manifest)
+            return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
 
         if round_had_verdict_fail and review_round >= max_review_repair_rounds:
             # Round 3 terminal closure: execute ALL Reviewer REPLACE and DELETE issues in Round 3,
