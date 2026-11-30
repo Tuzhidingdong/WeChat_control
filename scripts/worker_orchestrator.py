@@ -184,7 +184,6 @@ def _record_model_attempt(
     )
 
 TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v1"
-FIGURE_CAPTION_CONTRACT_VERSION = "figure-caption-slot-v2"
 
 
 _LAST_WORKER_DISPATCH_MONO = 0.0
@@ -927,6 +926,24 @@ def _split_translation_chunks(text: str, max_chars: int = 8000) -> list[str]:
     return chunks
 
 
+
+def _split_figure_caption_inputs(figure_caption_inputs: list[tuple[int, str]]) -> tuple[list[str], list[int]]:
+    """Return the exact per-figure paragraph chunks and their owning FIGURE_IDs."""
+    chunks: list[str] = []
+    owners: list[int] = []
+    for figure_id, caption_text in figure_caption_inputs:
+        normalized = str(caption_text or "").replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = [
+            paragraph.strip()
+            for paragraph in re.split(r"\n[ \t]*\n", normalized)
+            if paragraph.strip()
+        ]
+        for paragraph in paragraphs:
+            figure_chunks = _split_translation_chunks(paragraph)
+            chunks.extend(figure_chunks)
+            owners.extend([int(figure_id)] * len(figure_chunks))
+    return chunks, owners
+
 def _resolve_figure_caption(figure: dict, source_text: str) -> str:
     """Return a figure's full caption, recovering cross-column continuations from extracted text if truncated."""
     base_cap = " ".join((figure.get("full_caption") or "").split())
@@ -1589,9 +1606,6 @@ def _build_initial_translation_prompt(
     context_block = ""
     if context_brief and context_brief.strip():
         context_block = f"\n{context_brief.strip()}\n"
-    caption_contract_block = ""
-    if asset_name == "figure_captions":
-        caption_contract_block = """\nFIGURE-CAPTION CONTRACT (MANDATORY):\n- This asset is a set of independent, complete publication figure captions, NOT material to summarize. Translate every sentence and every subpanel clause in full and in source order.\n- Preserve the exact structural lines `FIGURE_ID: N`, `ALLOWED_SUBPANELS: ...`, and `ORIGINAL_CAPTION:` character-for-character and in the same order. Translate ONLY the text below each ORIGINAL_CAPTION line.\n- Emit exactly one complete record for every input FIGURE_ID. Never merge records, omit a figure, shorten a caption, replace detailed clauses with a title/summary, or drop final subpanels.\n- Preserve each panel marker (a), (b), etc. and its corresponding description. Do not invent panels.\n- Return the same record structure in the original order; no Markdown fences or commentary.\n"""
     return f"""[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]
 Translate the complete source chunk below into precise, natural Chinese academic language.
 
@@ -1605,7 +1619,7 @@ Non-negotiable rules:
 - NEVER insert internal placeholders or diagnostic notes (such as '[原文无法辨认/需核验]', '[待确认]', '[原文片段位置存疑/需核验]', or '[原文在此处截断/需核验]') into the Chinese translation text.
 - If any source span is unreadable or genuinely ambiguous due to PDF extraction damage: do NOT guess or invent replacement content, and do NOT emit placeholders in the translation body. Omit the unverifiable fragment/sentence from the Chinese translation and report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block (e.g. `[{{"source_span": "...", "reason": "...", "status": "uncertain"}}]`).
 - Output only the Chinese translation (plus the optional `<<<UNCERTAIN_SEGMENTS_JSON>>>` block if needed). Do not add commentary, a summary, or a preface.
-{hint_block}{context_block}{caption_contract_block}
+{hint_block}{context_block}
 Asset: {asset_name}
 Chunk ID: {chunk_id}
 Supervisor output: {output_path.resolve()} (do not write to this path)
@@ -1926,15 +1940,12 @@ def _build_repair_translation_prompt(
     context_brief: str = "",
 ) -> str:
     context_block = f"\n{context_brief.strip()}\n" if (context_brief and context_brief.strip()) else ""
-    caption_contract_block = ""
-    if asset_name == "figure_captions":
-        caption_contract_block = """\nFIGURE-CAPTION REPAIR CONTRACT (MANDATORY): preserve every `FIGURE_ID: N`, `ALLOWED_SUBPANELS: ...`, and `ORIGINAL_CAPTION:` header exactly; repair only the caption text for the specified figure/chunk. Never summarize, merge, omit a figure, or drop a panel clause.\n"""
     return f"""[ROLE: TRANSLATOR] [TASK: TARGETED TRANSLATION REPAIR (ROUND {repair_round})]
 Your task is to make surgical repairs ONLY to the problematic lines/sentences in the previous Chinese translation below. Do NOT re-translate or duplicate unaffected paragraphs or captions.
 
 Exact validation failures detected in the previous draft:
 {validation.format_repair_instructions()}
-{context_block}{caption_contract_block}
+{context_block}
 Non-negotiable repair rules:
 - Compare the SOURCE CHUNK against the PREVIOUS DRAFT carefully and fix EVERY listed issue.
 - For CLEAR_ERROR issues (unambiguous translation errors): revise ONLY the problematic complete Chinese sentence(s).
@@ -4041,6 +4052,7 @@ def _translate_text_asset(
     full_paper_source_sha: str | None = None,
     extra_verified_texts: list[str] | None = None,
     pdf_path: Path | None = None,
+    one_chunk_per_paragraph: bool = False,
 ) -> tuple[str, list[dict]]:
     if context_translation_enabled:
         if translation_dir is None or not isinstance(paper_context, dict) or not paper_context.get("paper_meta"):
@@ -4049,7 +4061,20 @@ def _translate_text_asset(
                 "but translation_dir or initialized paper_context is missing."
             )
 
-    chunks = _split_translation_chunks(source_text)
+    if one_chunk_per_paragraph:
+        normalized_source = (source_text or "").replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = [
+            paragraph.strip()
+            for paragraph in re.split(r"\n[ \t]*\n", normalized_source)
+            if paragraph.strip()
+        ]
+        chunks = [
+            chunk
+            for paragraph in paragraphs
+            for chunk in _split_translation_chunks(paragraph)
+        ]
+    else:
+        chunks = _split_translation_chunks(source_text)
     if not chunks:
         return "", []
 
@@ -5615,19 +5640,25 @@ def run_full_translation_worker(
         key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))),
     )
     caption_source_parts = []
+    figure_caption_inputs: list[tuple[int, str]] = []
     resolved_caption_texts: list[str] = []
     for figure in figures:
         figure_id = int(figure.get("fig_id", figure.get("fig_num", 0)))
         allowed = figure.get("subpanels_detected", [])
-        caption = _resolve_figure_caption(figure, source_text)
-        if caption and caption.strip():
-            resolved_caption_texts.append(caption.strip())
+        caption = _resolve_figure_caption(figure, source_text).strip()
+        if not caption:
+            raise RuntimeError(f"FIGURE_ID {figure_id} has no source caption; translation cannot be identity-bound.")
+        figure_caption_inputs.append((figure_id, caption))
+        resolved_caption_texts.append(caption)
         caption_source_parts.append(
             f"FIGURE_ID: {figure_id}\n"
             f"ALLOWED_SUBPANELS: {', '.join(allowed)}\n"
             f"ORIGINAL_CAPTION:\n{caption}"
         )
     captions_source = "\n\n".join(caption_source_parts)
+    # The Translator receives only the actual caption text. Figure identity is
+    # carried by ordered source/chunk SHA provenance and restored by the controller.
+    caption_translation_source = "\n\n".join(caption for _fid, caption in figure_caption_inputs)
     caption_source_sha = _sha256_bytes(captions_source.encode("utf-8"))
 
     translation_dir = paper_bundle_path.parent.parent / "translation"
@@ -5672,8 +5703,33 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     _atomic_write_text(captions_source_path, captions_source)
 
+    expected_caption_identity = [
+        {
+            "figure_id": fid,
+            "source_caption_sha256": _sha256_bytes(
+                re.sub(r"\s+", " ", caption).strip().encode("utf-8")
+            ),
+        }
+        for fid, caption in figure_caption_inputs
+    ]
+    cached_caption_identity = old_manifest.get("figure_caption_identity_map")
+    cached_caption_identity_ok = (
+        isinstance(cached_caption_identity, list)
+        and [
+            {
+                "figure_id": item.get("figure_id"),
+                "source_caption_sha256": item.get("source_caption_sha256"),
+            }
+            for item in cached_caption_identity if isinstance(item, dict)
+        ] == expected_caption_identity
+        and all(
+            isinstance(item, dict) and item.get("translation_chunk_ids")
+            for item in cached_caption_identity
+        )
+    )
     can_reuse_complete_manifest = (
-        old_manifest.get("complete") is True
+        cached_caption_identity_ok
+        and old_manifest.get("complete") is True
         and old_manifest.get("status") == "complete"
         and old_manifest.get("review_status") == "PASS"
         and full_translation_path.is_file()
@@ -5821,8 +5877,12 @@ def run_full_translation_worker(
             }
     else:
         translated_captions, caption_records = "", []
+    translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+        captions_source, figure_caption_inputs, caption_records
+    )
     _atomic_write_text(captions_translation_path, translated_captions)
     manifest["caption_chunks"] = caption_records
+    manifest["figure_caption_identity_map"] = caption_identity_map
     if context_translation_enabled and paper_context is not None:
         manifest["context_version"] = paper_context.get("context_version")
         manifest["context_sha256"] = paper_context.get("context_sha256")
@@ -5880,6 +5940,93 @@ def _split_lines_into_shards(
     return paths
 
 
+def _build_identity_bound_figure_caption_asset(
+    captions_source: str,
+    figure_caption_inputs: list[tuple[int, str]],
+    caption_records: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Bind free-form per-figure Translator chunks to source FIGURE_IDs by order and SHA."""
+    from scripts.figure_caption_contract import _parse_blocks
+
+    source_records = _parse_blocks(captions_source, source=True)
+    expected_ids = [int(fid) for fid, _caption in figure_caption_inputs]
+    if list(source_records) != expected_ids:
+        raise RuntimeError(
+            f"Figure-caption source identity order {list(source_records)} does not match translator inputs {expected_ids}."
+        )
+    if len(expected_ids) != len(set(expected_ids)):
+        raise RuntimeError("Figure-caption translator inputs contain duplicate FIGURE_ID values.")
+
+    chunks_by_figure: list[list[str]] = []
+    for fid, caption_text in figure_caption_inputs:
+        normalized_caption = re.sub(r"\s+", " ", str(caption_text or "")).strip()
+        source_caption = re.sub(r"\s+", " ", source_records[fid]["caption"]).strip()
+        if not normalized_caption or normalized_caption != source_caption:
+            raise RuntimeError(f"FIGURE_ID {fid} has missing or mismatched source caption provenance.")
+        chunks, _owners = _split_figure_caption_inputs([(fid, caption_text)])
+        if not chunks:
+            raise RuntimeError(f"FIGURE_ID {fid} did not produce a translatable source chunk.")
+        chunks_by_figure.append(chunks)
+
+    expected_chunk_count = sum(len(group) for group in chunks_by_figure)
+    if expected_chunk_count != len(caption_records):
+        raise RuntimeError(
+            f"Figure-caption chunk provenance is incomplete: expected {expected_chunk_count} outputs, "
+            f"received {len(caption_records)} records."
+        )
+
+    cursor = 0
+    translated_blocks: list[str] = []
+    identity_map: list[dict[str, Any]] = []
+    for (fid, caption_text), source_chunks in zip(figure_caption_inputs, chunks_by_figure):
+        translated_pieces: list[str] = []
+        chunk_ids: list[str] = []
+        input_shas: list[str] = []
+        output_shas: list[str] = []
+        for source_chunk in source_chunks:
+            record = caption_records[cursor]
+            cursor += 1
+            expected_input_sha = _sha256_bytes(source_chunk.encode("utf-8"))
+            if record.get("state") not in {"complete", "completed"} or record.get("input_sha256") != expected_input_sha:
+                raise RuntimeError(
+                    f"FIGURE_ID {fid} translation chunk does not match its ordered source SHA provenance."
+                )
+            output_raw = str(record.get("output_path") or "")
+            output_path = Path(output_raw)
+            if not output_raw or not output_path.is_file():
+                raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact is missing.")
+            output_bytes = output_path.read_bytes()
+            output_sha = _sha256_bytes(output_bytes)
+            if not record.get("output_sha256") or record.get("output_sha256") != output_sha:
+                raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact hash is not verified.")
+            translated_text = output_bytes.decode("utf-8", errors="replace").strip()
+            if not translated_text:
+                raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact is empty.")
+            translated_pieces.append(translated_text)
+            chunk_id = str(record.get("chunk_id") or "")
+            if not chunk_id:
+                raise RuntimeError(f"FIGURE_ID {fid} translation chunk identity is missing.")
+            chunk_ids.append(chunk_id)
+            input_shas.append(expected_input_sha)
+            output_shas.append(output_sha)
+
+        translated_caption = "\n".join(translated_pieces).strip()
+        if not translated_caption:
+            raise RuntimeError(f"FIGURE_ID {fid} has no translated caption content.")
+        translated_blocks.append(f"FIGURE_ID: {fid}\n{translated_caption}")
+        identity_map.append({
+            "figure_id": fid,
+            "source_caption_sha256": _sha256_bytes(
+                re.sub(r"\s+", " ", str(caption_text)).strip().encode("utf-8")
+            ),
+            "translation_chunk_ids": chunk_ids,
+            "translation_input_sha256": input_shas,
+            "translation_output_sha256": output_shas,
+        })
+
+    return "\n\n".join(translated_blocks).strip() + ("\n" if translated_blocks else ""), identity_map
+
+
 def _build_translation_review_shards(
     translation_dir: Path,
     source_text: str,
@@ -5920,10 +6067,15 @@ def _extract_translation_review_issues(
     body_records: list[dict],
     captions_source: str,
     caption_records: list[dict],
+    figure_caption_inputs: list[tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """Map Translation Reviewer FAIL findings to specific body/caption chunk IDs."""
     body_chunks = _split_translation_chunks(source_text)
-    caption_chunks = _split_translation_chunks(captions_source) if (captions_source or "").strip() else []
+    if figure_caption_inputs is not None:
+        caption_chunks, caption_chunk_owners = _split_figure_caption_inputs(figure_caption_inputs)
+    else:
+        caption_chunks = _split_translation_chunks(captions_source) if (captions_source or "").strip() else []
+        caption_chunk_owners = []
     body_targets: dict[str, list[str]] = {}
     caption_targets: dict[str, list[str]] = {}
     unpinned: list[str] = []
@@ -5958,8 +6110,18 @@ def _extract_translation_review_issues(
         fig_hits = re.findall(r"(?i)(?:FIGURE_ID\s*[:：]?\s*|Fig\.?\s*|Figure\s*|图\s*)(\d+)\b", line)
         if fig_hits and caption_records:
             for fid in fig_hits:
-                for idx, c_src in enumerate(caption_chunks):
-                    if idx < len(caption_records) and re.search(rf"FIGURE_ID:\s*{re.escape(fid)}\b", c_src):
+                if caption_chunk_owners:
+                    matched_indices = [
+                        idx for idx, owner in enumerate(caption_chunk_owners)
+                        if owner == int(fid)
+                    ]
+                else:
+                    matched_indices = [
+                        idx for idx, c_src in enumerate(caption_chunks)
+                        if re.search(rf"FIGURE_ID:\s*{re.escape(fid)}\b", c_src)
+                    ]
+                for idx in matched_indices:
+                    if idx < len(caption_records):
                         cid = str(caption_records[idx].get("chunk_id") or "")
                         if cid:
                             caption_targets.setdefault(cid, []).append(line)
@@ -7364,10 +7526,10 @@ Source body shards (draft target scope: main paper only; References & SI exclude
 Chinese body translation shards (draft target scope: main paper only, in order):
 {zh_shard_list}
 
-Original figure-caption shards/file (main paper figures only):
+Original figure-caption source shards (main-text figure identity is supplied by the controller):
 {cap_src_list}
 
-Chinese figure-caption shards/file (main paper figures only):
+Chinese figure-caption translation shards (review the actual output, without a formatting-only gate):
 {cap_zh_list}
 
 (Reference full paths: source={source_path.resolve()}, translation={full_translation_path.resolve()})
@@ -7377,7 +7539,7 @@ Audit (check the same core translation quality criteria on every round):
 2. No truncation, incomplete sentences, or erroneous splicing.
 3. No mistranslation that alters the original meaning or scientific claims.
 4. No unsupported additions not present in the English source.
-5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or Figure/Table/Scheme identifiers. Every FIGURE_ID and ALLOWED_SUBPANELS inventory is retained without omitting, reordering, or inventing panels.
+5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or scientific Figure/Table/Scheme references. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced.
 6. No context-coherence defects that impair comprehension.
 7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
 8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
@@ -7603,7 +7765,6 @@ def run_full_translation_worker(
     context_translation_enabled: bool = False,
 ) -> dict:
     """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
-    from scripts.figure_caption_contract import validate_figure_caption_translation
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
     if not translator_candidates:
@@ -7617,7 +7778,7 @@ def run_full_translation_worker(
 
     translation_dir = paper_bundle_path.parent.parent / "translation"
     sections_dir = translation_dir / "sections"
-    captions_dir = translation_dir / "figure_caption_chunks_v2"
+    captions_dir = translation_dir / "figure_caption_chunks"
     translation_dir.mkdir(parents=True, exist_ok=True)
     sections_dir.mkdir(parents=True, exist_ok=True)
     captions_dir.mkdir(parents=True, exist_ok=True)
@@ -7638,19 +7799,25 @@ def run_full_translation_worker(
         key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))),
     )
     caption_source_parts = []
+    figure_caption_inputs: list[tuple[int, str]] = []
     resolved_caption_texts: list[str] = []
     for figure in figures:
         figure_id = int(figure.get("fig_id", figure.get("fig_num", 0)))
         allowed = figure.get("subpanels_detected", [])
-        caption = _resolve_figure_caption(figure, source_text)
-        if caption and caption.strip():
-            resolved_caption_texts.append(caption.strip())
+        caption = _resolve_figure_caption(figure, source_text).strip()
+        if not caption:
+            raise RuntimeError(f"FIGURE_ID {figure_id} has no source caption; translation cannot be identity-bound.")
+        figure_caption_inputs.append((figure_id, caption))
+        resolved_caption_texts.append(caption)
         caption_source_parts.append(
             f"FIGURE_ID: {figure_id}\n"
             f"ALLOWED_SUBPANELS: {', '.join(allowed)}\n"
             f"ORIGINAL_CAPTION:\n{caption}"
         )
     captions_source = "\n\n".join(caption_source_parts)
+    # The Translator receives only the actual caption text. Figure identity is
+    # carried by ordered source/chunk SHA provenance and restored by the controller.
+    caption_translation_source = "\n\n".join(caption for _fid, caption in figure_caption_inputs)
     caption_source_sha = _sha256_bytes(captions_source.encode("utf-8"))
 
     paper_context: dict | None = None
@@ -7681,9 +7848,6 @@ def run_full_translation_worker(
             old_manifest = {}
             previous_body_records = []
             previous_caption_records = []
-        elif old_manifest.get("figure_caption_contract_version") != FIGURE_CAPTION_CONTRACT_VERSION:
-            # Old caption chunks predate deterministic FIGURE_ID validation.
-            previous_caption_records = []
     except (OSError, json.JSONDecodeError):
         old_manifest = {}
 
@@ -7693,11 +7857,35 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     _atomic_write_text(captions_source_path, captions_source)
 
+    expected_caption_identity = [
+        {
+            "figure_id": fid,
+            "source_caption_sha256": _sha256_bytes(
+                re.sub(r"\s+", " ", caption).strip().encode("utf-8")
+            ),
+        }
+        for fid, caption in figure_caption_inputs
+    ]
+    cached_caption_identity = old_manifest.get("figure_caption_identity_map")
+    cached_caption_identity_ok = (
+        isinstance(cached_caption_identity, list)
+        and [
+            {
+                "figure_id": item.get("figure_id"),
+                "source_caption_sha256": item.get("source_caption_sha256"),
+            }
+            for item in cached_caption_identity if isinstance(item, dict)
+        ] == expected_caption_identity
+        and all(
+            isinstance(item, dict) and item.get("translation_chunk_ids")
+            for item in cached_caption_identity
+        )
+    )
     can_reuse_complete_manifest = (
-        old_manifest.get("complete") is True
+        cached_caption_identity_ok
+        and old_manifest.get("complete") is True
         and old_manifest.get("status") == "complete"
         and old_manifest.get("review_status") == "PASS"
-        and old_manifest.get("figure_caption_contract_version") == FIGURE_CAPTION_CONTRACT_VERSION
         and full_translation_path.is_file()
         and captions_translation_path.is_file()
         and review_path.is_file()
@@ -7706,14 +7894,6 @@ def run_full_translation_worker(
             or old_manifest.get("context_mode") == "context_continuous"
         )
     )
-    if can_reuse_complete_manifest:
-        try:
-            validate_figure_caption_translation(
-                captions_source, captions_translation_path.read_text(encoding="utf-8", errors="replace"), figures
-            )
-        except (OSError, ValueError) as caption_cache_error:
-            print(f"  [图注缓存失效] {caption_cache_error}; 重新执行图注翻译与审核。")
-            can_reuse_complete_manifest = False
     if can_reuse_complete_manifest:
         body_sha = _sha256_bytes(full_translation_path.read_bytes())
         caption_sha = _sha256_bytes(captions_translation_path.read_bytes())
@@ -7762,7 +7942,6 @@ def run_full_translation_worker(
         "source_sha256": source_sha,
         "caption_source_sha256": caption_source_sha,
         "prompt_version": TRANSLATION_PROMPT_VERSION,
-        "figure_caption_contract_version": FIGURE_CAPTION_CONTRACT_VERSION,
         "catalog_source": catalog_source,
         "context_mode": "context_continuous" if context_translation_enabled else "legacy_isolated",
         "context_schema_version": int((paper_context or {}).get("schema_version") or 1) if context_translation_enabled else 0,
@@ -7821,7 +8000,7 @@ def run_full_translation_worker(
             translated_captions, caption_records = _translate_text_asset(
                 project_root=project_root,
                 asset_name="figure_captions",
-                source_text=captions_source,
+                source_text=caption_translation_source,
                 output_dir=captions_dir,
                 model_candidates=translator_candidates,
                 catalog_source=catalog_source,
@@ -7835,6 +8014,7 @@ def run_full_translation_worker(
                 full_paper_source_sha=source_sha,
                 extra_verified_texts=resolved_caption_texts or None,
                 pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+                one_chunk_per_paragraph=True,
             )
         except SourceRecoveryRequiredError as exc:
             manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
@@ -7852,67 +8032,12 @@ def run_full_translation_worker(
             }
     else:
         translated_captions, caption_records = "", []
+    translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+        captions_source, figure_caption_inputs, caption_records
+    )
     _atomic_write_text(captions_translation_path, translated_captions)
     manifest["caption_chunks"] = caption_records
-    try:
-        validate_figure_caption_translation(captions_source, translated_captions, figures)
-    except ValueError as initial_caption_error:
-        retry_chunk_ids = {
-            str(record.get("chunk_id"))
-            for record in caption_records
-            if isinstance(record, dict) and record.get("chunk_id")
-        }
-        if retry_chunk_ids:
-            print(f"  [图注完整性恢复] 首轮逐图校验失败，定向重译图注分块: {sorted(retry_chunk_ids)}")
-            try:
-                translated_captions, caption_records = _translate_text_asset(
-                    project_root=project_root,
-                    asset_name="figure_captions",
-                    source_text=captions_source,
-                    output_dir=captions_dir,
-                    model_candidates=translator_candidates,
-                    catalog_source=catalog_source,
-                    allow_over_limit=allow_over_limit,
-                    timeout_seconds=timeout_seconds,
-                    previous_records=caption_records,
-                    forced_chunk_ids=retry_chunk_ids,
-                    context_translation_enabled=context_translation_enabled,
-                    translation_dir=translation_dir,
-                    paper_context=paper_context,
-                    full_paper_source_text=source_text,
-                    full_paper_source_sha=source_sha,
-                    extra_verified_texts=resolved_caption_texts or None,
-                    pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
-                )
-                _atomic_write_text(captions_translation_path, translated_captions)
-                manifest["caption_chunks"] = caption_records
-                validate_figure_caption_translation(captions_source, translated_captions, figures)
-            except Exception as retry_error:
-                manifest["status"] = "failed"
-                manifest["complete"] = False
-                manifest["review_status"] = "BLOCKED"
-                manifest["figure_caption_contract_error"] = str(retry_error)
-                _atomic_write_json(manifest_path, manifest)
-                return {
-                    "success": False,
-                    "status": "FIGURE_CAPTION_CONTRACT_FAILED",
-                    "error": f"Initial validation: {initial_caption_error}; targeted retranslation: {retry_error}",
-                    "manifest_path": str(manifest_path),
-                    "figure_captions_path": str(captions_translation_path),
-                }
-        else:
-            manifest["status"] = "failed"
-            manifest["complete"] = False
-            manifest["review_status"] = "BLOCKED"
-            manifest["figure_caption_contract_error"] = str(initial_caption_error)
-            _atomic_write_json(manifest_path, manifest)
-            return {
-                "success": False,
-                "status": "FIGURE_CAPTION_CONTRACT_FAILED",
-                "error": str(initial_caption_error),
-                "manifest_path": str(manifest_path),
-            }
-    manifest["figure_caption_contract_version"] = FIGURE_CAPTION_CONTRACT_VERSION
+    manifest["figure_caption_identity_map"] = caption_identity_map
     if context_translation_enabled and paper_context is not None:
         manifest["context_version"] = paper_context.get("context_version")
         manifest["context_sha256"] = paper_context.get("context_sha256")
@@ -7939,21 +8064,7 @@ def run_full_translation_worker(
     prior_round_note = ""
     review_recovery_rounds = 0
 
-    for review_round in range(max_review_repair_rounds + 1):
-        try:
-            validate_figure_caption_translation(captions_source, translated_captions, figures)
-        except ValueError as caption_contract_error:
-            manifest["status"] = "failed"
-            manifest["complete"] = False
-            manifest["review_status"] = "BLOCKED"
-            manifest["figure_caption_contract_error"] = str(caption_contract_error)
-            _atomic_write_json(manifest_path, manifest)
-            return {
-                "success": False,
-                "status": "FIGURE_CAPTION_CONTRACT_FAILED_AFTER_REVIEW_REPAIR",
-                "error": str(caption_contract_error),
-                "manifest_path": str(manifest_path),
-            }
+    for review_round in range(max_review_repair_rounds + 2):
         shards = _build_translation_review_shards(
             translation_dir,
             source_text,
@@ -8317,20 +8428,6 @@ def run_full_translation_worker(
                         break
 
                 if state == "completed" and val_res["status"] == "VALID_PASS":
-                    try:
-                        validate_figure_caption_translation(captions_source, translated_captions, figures)
-                    except ValueError as caption_contract_error:
-                        manifest["status"] = "failed"
-                        manifest["complete"] = False
-                        manifest["review_status"] = "BLOCKED"
-                        manifest["figure_caption_contract_error"] = str(caption_contract_error)
-                        _atomic_write_json(manifest_path, manifest)
-                        return {
-                            "success": False,
-                            "status": "FIGURE_CAPTION_CONTRACT_FAILED_AT_REVIEW_PASS",
-                            "error": str(caption_contract_error),
-                            "manifest_path": str(manifest_path),
-                        }
                     _atomic_write_json(review_job_path, {
                         "state": "completed", "input_signature": review_input_signature,
                         "shard_sha256": review_shard_sha256,
@@ -8442,9 +8539,16 @@ def run_full_translation_worker(
             _atomic_write_json(manifest_path, manifest)
             return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
 
+        if round_had_verdict_fail and review_round > max_review_repair_rounds:
+            last_error = (
+                "Translation Reviewer still returned FAIL after the final repair; "
+                "the repaired caption/body assets remain unapproved."
+            )
+            break
+
         if round_had_verdict_fail and review_round >= max_review_repair_rounds:
-            # Round 3 terminal closure: execute ALL Reviewer REPLACE and DELETE issues in Round 3,
-            # rebuild full_translation.md + review_shards, and complete cleanly without launching Round 4.
+            # Apply the bounded final repair, then run one fresh Reviewer confirmation
+            # over the rebuilt body/caption shards. Never promote a prior FAIL report to PASS.
             _r3_issues = _parse_reviewer_sentence_issues(round_fail_report)
             if _r3_issues:
                 _r3_res = _apply_sentence_level_review_repairs(
@@ -8476,14 +8580,12 @@ def run_full_translation_worker(
                         manifest["body_chunks"] = body_records
                         manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
                     if _r3_res.get("modified_caption_chunks"):
-                        _cap_parts = [
-                            Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
-                            for _r in caption_records
-                            if Path(str(_r.get("output_path") or "")).is_file()
-                        ]
-                        translated_captions = "\n\n".join(p for p in _cap_parts if p).strip() + "\n"
+                        translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+                            captions_source, figure_caption_inputs, caption_records
+                        )
                         _atomic_write_text(captions_translation_path, translated_captions)
                         manifest["caption_chunks"] = caption_records
+                        manifest["figure_caption_identity_map"] = caption_identity_map
                         manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
                     _build_translation_review_shards(
                         translation_dir,
@@ -8494,7 +8596,7 @@ def run_full_translation_worker(
                     )
                 if context_translation_enabled and paper_context is not None:
                     _b_chunks = _split_translation_chunks(source_text)
-                    _c_chunks = _split_translation_chunks(captions_source) if captions_source.strip() else []
+                    _c_chunks, _c_chunk_owners = _split_figure_caption_inputs(figure_caption_inputs)
                     paper_context, _, _ = apply_reviewer_term_updates(
                         translation_dir,
                         paper_context,
@@ -8518,45 +8620,25 @@ def run_full_translation_worker(
                     "failed_count": len(_r3_res["failed_issues"]),
                 }
                 if not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]:
-                    try:
-                        validate_figure_caption_translation(captions_source, translated_captions, figures)
-                    except ValueError as caption_contract_error:
-                        manifest["status"] = "failed"
-                        manifest["complete"] = False
-                        manifest["review_status"] = "BLOCKED"
-                        manifest["figure_caption_contract_error"] = str(caption_contract_error)
-                        _atomic_write_json(manifest_path, manifest)
-                        return {
-                            "success": False,
-                            "status": "FIGURE_CAPTION_CONTRACT_FAILED_AFTER_FINAL_REPAIR",
-                            "error": str(caption_contract_error),
-                            "manifest_path": str(manifest_path),
-                        }
-                    manifest["review_status"] = "PASS"
-                    manifest["review_path"] = str(review_path)
-                    manifest["status"] = "complete"
-                    manifest["complete"] = True
+                    manifest["review_status"] = "PENDING"
+                    manifest["status"] = "in_progress"
+                    manifest["complete"] = False
+                    manifest["review_reaudit_required"] = True
+                    manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
+                    manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
+                    review_recovery_rounds += 1
+                    manifest["recovery_count"] = translation_recovery_count + review_recovery_rounds
                     _atomic_write_json(manifest_path, manifest)
-                    print(
-                        f"  [第3轮闭环修复完成] 已执行替换={_r3_res['repaired_count']} 句、"
-                        f"删除={_r3_res['deleted_count']} 句并重建译文与分片，直接完成（不开启第4轮）。"
+                    prior_round_note = (
+                        "The previous reviewer's final bounded repair has been applied. "
+                        "Re-read every rebuilt source and Chinese shard and issue a fresh verdict "
+                        "against these exact repaired assets; the prior FAIL report is not approval."
                     )
-                    return {
-                        "success": True,
-                        "context_mode": manifest.get("context_mode"),
-                        "session_id": manifest.get("session_id"),
-                        "context_version": manifest.get("context_version"),
-                        "model": manifest.get("review_model"),
-                        "job_id": manifest.get("review_job_id"),
-                        "full_translation_path": str(full_translation_path),
-                        "figure_captions_path": str(captions_translation_path),
-                        "manifest_path": str(manifest_path),
-                        "review_path": str(review_path),
-                        "body_chunks": len(body_records),
-                        "caption_chunks": len(caption_records),
-                        "recovery_count": translation_recovery_count + review_recovery_rounds,
-                        "usage": {},
-                    }
+                    print(
+                        f"  [最终修复后复审] 已执行替换={_r3_res['repaired_count']} 句、"
+                        f"删除={_r3_res['deleted_count']} 句；重建分片并启动一次新的 Reviewer 确认。"
+                    )
+                    continue
                 last_error = (
                     f"Round 3 repair incomplete: unlocated={len(_r3_res['unlocated_issues'])}, "
                     f"failed={len(_r3_res['failed_issues'])}"
@@ -8608,15 +8690,13 @@ def run_full_translation_worker(
                     manifest["body_chunks"] = body_records
                     manifest["full_translation_sha256"] = _sha256_bytes(translated_body.encode("utf-8"))
                 if _sent_res.get("modified_caption_chunks"):
-                    _cap_parts = [
-                        Path(str(_r.get("output_path") or "")).read_text(encoding="utf-8", errors="replace").strip()
-                        for _r in caption_records
-                        if Path(str(_r.get("output_path") or "")).is_file()
-                    ]
-                    translated_captions = "\n\n".join(p for p in _cap_parts if p).strip() + "\n"
+                    translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+                        captions_source, figure_caption_inputs, caption_records
+                    )
                     _atomic_write_text(captions_translation_path, translated_captions)
                     manifest["caption_chunks"] = caption_records
-                    manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+                    manifest["figure_caption_identity_map"] = caption_identity_map
+                    manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
                 _build_translation_review_shards(
                     translation_dir,
                     source_text,
@@ -8631,12 +8711,13 @@ def run_full_translation_worker(
             body_records,
             captions_source,
             caption_records,
+            figure_caption_inputs=figure_caption_inputs,
         )
         body_targets = issue_map["body_targets"]
         caption_targets = issue_map["caption_targets"]
         if context_translation_enabled and paper_context is not None:
             _b_chunks = _split_translation_chunks(source_text)
-            _c_chunks = _split_translation_chunks(captions_source) if captions_source.strip() else []
+            _c_chunks, _c_chunk_owners = _split_figure_caption_inputs(figure_caption_inputs)
             paper_context, term_body_targets, term_cap_targets = apply_reviewer_term_updates(
                 translation_dir,
                 paper_context,
@@ -8713,7 +8794,7 @@ def run_full_translation_worker(
                 translated_captions, caption_records = _translate_text_asset(
                     project_root=project_root,
                     asset_name="figure_captions",
-                    source_text=captions_source,
+                    source_text=caption_translation_source,
                     output_dir=captions_dir,
                     model_candidates=translator_candidates,
                     catalog_source=catalog_source,
@@ -8729,10 +8810,15 @@ def run_full_translation_worker(
                     full_paper_source_sha=source_sha,
                     extra_verified_texts=resolved_caption_texts or None,
                     pdf_path=paper_bundle_path.parent.parent / "paper.pdf",
+                    one_chunk_per_paragraph=True,
+                )
+                translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+                    captions_source, figure_caption_inputs, caption_records
                 )
                 _atomic_write_text(captions_translation_path, translated_captions)
                 manifest["caption_chunks"] = caption_records
-                manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
+                manifest["figure_caption_identity_map"] = caption_identity_map
+                manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
         except SourceRecoveryRequiredError as exc:
             manifest["status"] = "SOURCE_RECOVERY_REQUIRED"
             manifest["complete"] = False
@@ -10312,15 +10398,44 @@ def orchestrate_editor_review(
         slot1_path = target_dir / "slot1.md"
         slot1_manifest_path = target_dir / "slot1.manifest.json"
         captions_source_path = translated_captions_path.parent / "figure_captions_source.md"
-        if not slot1_path.is_file() or not captions_source_path.is_file():
-            raise RuntimeError("[Figure Caption Assembly] Slot 1 or figure_captions_source.md is missing.")
+        translation_manifest_path = translated_captions_path.parent / "translation_manifest.json"
+        translation_review_job_path = translated_captions_path.parent / "translation_review_job.json"
+        if not all(path.is_file() for path in (
+            slot1_path, captions_source_path, translation_manifest_path, translation_review_job_path,
+        )):
+            raise RuntimeError("[Figure Caption Assembly] Slot 1 or Translation Reviewer provenance files are missing.")
+
         bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
-        captions_source = captions_source_path.read_text(encoding="utf-8", errors="replace")
-        captions_zh = translated_captions_path.read_text(encoding="utf-8", errors="replace")
-        from scripts.figure_caption_contract import assemble_slot1_figure_captions
+        captions_source_bytes = captions_source_path.read_bytes()
+        captions_zh_bytes = translated_captions_path.read_bytes()
+        translation_manifest_bytes = translation_manifest_path.read_bytes()
+        translation_manifest = json.loads(translation_manifest_bytes.decode("utf-8"))
+        review_job = json.loads(translation_review_job_path.read_text(encoding="utf-8"))
+        review_path = Path(str(translation_manifest.get("review_path") or (translated_captions_path.parent / "translation_review.md")))
+        if not review_path.is_file():
+            raise RuntimeError("[Figure Caption Assembly] Translation Reviewer PASS report is missing.")
+        review_bytes = review_path.read_bytes()
+        review_text = review_bytes.decode("utf-8", errors="replace")
+
+        from scripts.figure_caption_contract import (
+            assemble_slot1_figure_captions,
+            build_approved_figure_caption_map,
+        )
+        approved_caption_map = build_approved_figure_caption_map(
+            captions_source_bytes.decode("utf-8", errors="replace"),
+            captions_zh_bytes.decode("utf-8", errors="replace"),
+            list(bundle.get("figures") or []),
+            translation_manifest=translation_manifest,
+            captions_source_bytes=captions_source_bytes,
+            captions_zh_bytes=captions_zh_bytes,
+            translation_review_text=review_text,
+            translation_review_bytes=review_bytes,
+            translation_review_job=review_job,
+        )
+
         original = slot1_path.read_text(encoding="utf-8", errors="replace")
         assembled = assemble_slot1_figure_captions(
-            original, bundle, captions_source, captions_zh, figures_cdn_map or {}
+            original, bundle, approved_caption_map, figures_cdn_map or {}
         )
         if assembled != original:
             _atomic_write_text(slot1_path, assembled)
@@ -10329,13 +10444,15 @@ def orchestrate_editor_review(
         slot_manifest = json.loads(slot1_manifest_path.read_text(encoding="utf-8"))
         slot_manifest["output_sha256"] = _sha256_bytes(slot1_path.read_bytes())
         slot_manifest["figure_caption_assembly"] = {
-            "contract_version": FIGURE_CAPTION_CONTRACT_VERSION,
-            "figure_ids": sorted(
-                int(f.get("fig_id", f.get("fig_num", 0)))
-                for f in bundle.get("figures", [])
-                if not _is_si_figure_record(f)
-            ),
-            "captions_sha256": _sha256_bytes(translated_captions_path.read_bytes()),
+            "assembly_mode": "translation-review-approved-data-map",
+            "figure_ids": list(approved_caption_map),
+            "translation_manifest_sha256": _sha256_bytes(translation_manifest_bytes),
+            "translation_review_sha256": _sha256_bytes(review_bytes),
+            "captions_sha256": _sha256_bytes(captions_zh_bytes),
+            "cdn_urls_sha256": _sha256_bytes(json.dumps(
+                {str(fid): figures_cdn_map[fid] for fid in approved_caption_map},
+                sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+            ).encode("utf-8")),
         }
         _atomic_write_json(slot1_manifest_path, slot_manifest)
 

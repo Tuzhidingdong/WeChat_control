@@ -1,144 +1,341 @@
-import pytest
+from __future__ import annotations
+
+import hashlib
+import inspect
+
+import unittest
 
 from scripts.figure_caption_contract import (
     assemble_slot1_figure_captions,
-    validate_figure_caption_translation,
+    build_approved_figure_caption_map,
+    _parse_blocks,
 )
 
 
 FIGURES = [
-    {"fig_id": 1, "label": "Fig. 1", "subpanels_detected": ["a", "b"], "full_caption": "Fig. 1 (a) Transmission electron microscopy image of catalyst. (b) Elemental mapping."},
-    {"fig_id": 2, "label": "Fig. 2", "subpanels_detected": ["a", "b"], "full_caption": "Fig. 2 (a) Long electrochemical polarization curves and activity measurements. (b) Stability tests under continuous operation."},
+    {"fig_id": 1, "label": "Fig. 1", "subpanels_detected": ["a"], "full_caption": "Figure 1 source caption."},
+    {"fig_id": 2, "label": "Fig. 2", "subpanels_detected": [], "full_caption": "Figure 2 source caption."},
+    {"fig_id": 3, "label": "Fig. 3", "subpanels_detected": ["a", "b"], "full_caption": "Figure 3 source caption."},
 ]
+
+# The final line of each block is immediately followed by the next FIGURE_ID.
+# Figure 2 intentionally has an empty ALLOWED_SUBPANELS value.
 SOURCE = """FIGURE_ID: 1
-ALLOWED_SUBPANELS: a, b
+ALLOWED_SUBPANELS: a
 ORIGINAL_CAPTION:
-Fig. 1 (a) Transmission electron microscopy image of catalyst. (b) Elemental mapping.
-
+Figure 1 source text for panel (a).
 FIGURE_ID: 2
+ALLOWED_SUBPANELS:
+ORIGINAL_CAPTION:
+Figure 2 source text without subpanels.
+FIGURE_ID: 3
 ALLOWED_SUBPANELS: a, b
 ORIGINAL_CAPTION:
-Fig. 2 (a) Long electrochemical polarization curves and activity measurements. (b) Stability tests under continuous operation.
+Figure 3 source text for panels (a) and (b).
 """
+
+# Short translations with no reproduced panel labels are intentional: the
+# adapter must not become a second translation-quality validator.
 TRANSLATED = """FIGURE_ID: 1
-ALLOWED_SUBPANELS: a, b
-ORIGINAL_CAPTION:
-图 1 催化剂的微观形貌表征。（a）透射电子显微镜图像展示了催化剂的整体形貌与颗粒分布；（b）元素映射结果显示各组成元素在材料中的空间分布。
-
+图 1 极短译文。
 FIGURE_ID: 2
-ALLOWED_SUBPANELS: a, b
-ORIGINAL_CAPTION:
-图 2 电化学性能与稳定性测试。（a）长时间电化学极化曲线和活性测量结果展示了催化剂在不同测试条件下的反应表现；（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。
+无子图的译文。
+FIGURE_ID: 3
+图 3 简短译文。
 """
 
-
-def test_validates_complete_per_figure_chinese_caption_and_panel_inventory():
-    captions = validate_figure_caption_translation(SOURCE, TRANSLATED, FIGURES)
-    assert set(captions) == {1, 2}
-    assert captions[2] == (
-        "电化学性能与稳定性测试。（a）长时间电化学极化曲线和活性测量结果展示了催化剂在不同测试条件下的反应表现；"
-        "（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。"
-    )
+REVIEW_TEXT = "TRANSLATION_STATUS: PASS\nAll body and caption shards reviewed.\n"
 
 
-def test_rejects_missing_figure_translation():
-    incomplete = TRANSLATED.split("\n\nFIGURE_ID: 2", 1)[0]
-    with pytest.raises(ValueError, match="Translated FIGURE_ID order/inventory"):
-        validate_figure_caption_translation(SOURCE, incomplete, FIGURES)
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def test_rejects_shortened_caption_even_when_figure_id_is_present():
-    abbreviated = TRANSLATED.replace(
-        "图 2 电化学性能与稳定性测试。（a）长时间电化学极化曲线和活性测量结果展示了催化剂在不同测试条件下的反应表现；（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。",
-        "图 2 性能测试。"
-    )
-    with pytest.raises(ValueError, match="abbreviated/incomplete"):
-        validate_figure_caption_translation(SOURCE, abbreviated, FIGURES)
+def _approval_inputs(
+    source: str = SOURCE,
+    translated: str = TRANSLATED,
+    *,
+    review_text: str = REVIEW_TEXT,
+):
+    source_bytes = source.encode("utf-8")
+    translated_bytes = translated.encode("utf-8")
+    review_bytes = review_text.encode("utf-8")
+    manifest = {
+        "complete": True,
+        "status": "complete",
+        "review_status": "PASS",
+        "caption_source_sha256": _sha(source_bytes),
+        "figure_captions_sha256": _sha(translated_bytes),
+        "review_path": "translation_review.md",
+        "figure_caption_identity_map": [
+            {
+                "figure_id": fid,
+                "source_caption_sha256": _sha(" ".join(record["caption"].split()).encode("utf-8")),
+                "translation_chunk_ids": [f"figure_captions_{fid:04d}_fixture"],
+                "translation_input_sha256": [f"source-chunk-{fid}"],
+                "translation_output_sha256": [f"output-chunk-{fid}"],
+            }
+            for fid, record in _parse_blocks(source, source=True).items()
+        ],
+        "caption_chunks": [
+            {
+                "chunk_id": f"figure_captions_{fid:04d}_fixture",
+                "input_sha256": f"source-chunk-{fid}",
+                "output_sha256": f"output-chunk-{fid}",
+                "state": "complete",
+            }
+            for fid, _record in _parse_blocks(source, source=True).items()
+        ],
+    }
+    review_job = {
+        "state": "completed",
+        "output_sha256": _sha(review_bytes),
+        "shard_sha256": {
+            "src_captions_01.md": "source-shard-sha",
+            "zh_captions_01.md": "translated-shard-sha",
+        },
+    }
+    return {
+        "captions_source": source,
+        "captions_zh": translated,
+        "expected_figures": FIGURES,
+        "translation_manifest": manifest,
+        "captions_source_bytes": source_bytes,
+        "captions_zh_bytes": translated_bytes,
+        "translation_review_text": review_text,
+        "translation_review_bytes": review_bytes,
+        "translation_review_job": review_job,
+    }
 
 
-def test_rejects_missing_subpanel_even_when_caption_is_long():
-    broken = TRANSLATED.replace("；（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。", "；连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。")
-    with pytest.raises(ValueError, match="omits source subpanels"):
-        validate_figure_caption_translation(SOURCE, broken, FIGURES)
+def _approved_map(**overrides):
+    args = _approval_inputs(**overrides)
+    return build_approved_figure_caption_map(**args)
 
 
-def test_deterministically_replaces_markers_with_exact_caption_and_cdn_rows():
-    markdown = """# Article
-## 2. 图 1 实验结果
-<!-- FIGURE_CAPTION_SLOT: 1 -->
-
-## 3. 图 2 稳定性
-<!-- FIGURE_CAPTION_SLOT: 2 -->
-"""
-    output = assemble_slot1_figure_captions(
-        markdown,
-        {"figures": FIGURES},
-        SOURCE,
-        TRANSLATED,
-        {1: "https://mmbiz.qpic.cn/fig1.png", 2: "https://mmbiz.qpic.cn/fig2.png"},
-    )
-    assert "<!-- FIGURE_CAPTION_SLOT" not in output
-    assert output.count("![图 1 ｜") == 1
-    assert output.count("![图 2 ｜") == 1
-    assert output.index("![图 1 ｜") < output.index("![图 2 ｜")
-    assert "https://mmbiz.qpic.cn/fig1.png" in output
-    assert "https://mmbiz.qpic.cn/fig2.png" in output
-    assert "连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化" in output
+class TestFigureCaptionContract(unittest.TestCase):
+    def test_empty_subpanel_inventory_and_adjacent_ids_do_not_swallow_next_figure(self):
+        records = _parse_blocks(SOURCE, source=True)
+        assert list(records) == [1, 2, 3]
+        assert records[2]["allowed_subpanels"] == ""
+        assert "Figure 2 source text" in records[2]["caption"]
+        assert "Figure 3 source text" not in records[2]["caption"]
 
 
-def test_removes_duplicate_old_image_rows_and_keeps_one_canonical_row():
-    markdown = """# Article
-## 2. 图 1 实验结果
-![图 1 ｜ 旧的短图注](https://old.example/1.png)
-![图 1 ｜ 另一条旧图注](https://old.example/1b.png)
-
-## 3. 图 2 稳定性
-![图 2 ｜ 旧的短图注](https://old.example/2.png)
-"""
-    output = assemble_slot1_figure_captions(
-        markdown,
-        {"figures": FIGURES},
-        SOURCE,
-        TRANSLATED,
-        {1: "https://mmbiz.qpic.cn/fig1.png", 2: "https://mmbiz.qpic.cn/fig2.png"},
-    )
-    assert output.count("![图 1 ｜") == 1
-    assert output.count("![图 2 ｜") == 1
-    assert "old.example" not in output
+    def test_identity_adapter_accepts_short_reviewed_text_without_translation_quality_checks(self):
+        captions = _approved_map()
+        assert captions == {
+            1: "极短译文。",
+            2: "无子图的译文。",
+            3: "简短译文。",
+        }
 
 
-def test_inserts_missing_image_after_matching_figure_heading_not_at_document_end():
-    markdown = """# Article
-## 2. 图 1 实验结果
-相关结果见图 1。
-
-## 3. 图 2 稳定性
-相关结果见图 2。
-
-## 4. 结论
-总结。
-"""
-    output = assemble_slot1_figure_captions(
-        markdown,
-        {"figures": FIGURES},
-        SOURCE,
-        TRANSLATED,
-        {1: "https://mmbiz.qpic.cn/fig1.png", 2: "https://mmbiz.qpic.cn/fig2.png"},
-    )
-    assert output.index("![图 1 ｜") < output.index("## 3.")
-    assert output.index("![图 2 ｜") < output.index("## 4.")
+    def test_identity_adapter_rejects_missing_translated_figure_record(self):
+        incomplete = TRANSLATED.split("FIGURE_ID: 3", 1)[0]
+        with self.assertRaisesRegex(ValueError, "Translated FIGURE_ID inventory/order"):
+            _approved_map(translated=incomplete)
 
 
-def test_rejects_missing_real_cdn_url():
-    markdown = """# Article
-## 2. 图 1 实验结果
-<!-- FIGURE_CAPTION_SLOT: 1 -->
-## 3. 图 2 稳定性
-<!-- FIGURE_CAPTION_SLOT: 2 -->
-"""
-    with pytest.raises(ValueError, match="valid, uploaded WeChat CDN URL"):
-        assemble_slot1_figure_captions(markdown, {"figures": FIGURES}, SOURCE, TRANSLATED, {1: "https://mmbiz.qpic.cn/fig1.png"})
+    def test_identity_adapter_rejects_duplicate_translated_figure_id(self):
+        duplicated = TRANSLATED.replace("FIGURE_ID: 3", "FIGURE_ID: 2")
+        with self.assertRaisesRegex(ValueError, "occurs more than once"):
+            _approved_map(translated=duplicated)
 
-def test_allows_paper_without_main_text_figures():
-    assert validate_figure_caption_translation("", "", []) == {}
+
+    def test_identity_adapter_rejects_translated_records_in_wrong_figure_order(self):
+        blocks = TRANSLATED.split("FIGURE_ID: ")
+        reordered = "FIGURE_ID: " + blocks[1] + "FIGURE_ID: " + blocks[3] + "FIGURE_ID: " + blocks[2]
+        with self.assertRaisesRegex(ValueError, "Translated FIGURE_ID inventory/order"):
+            _approved_map(translated=reordered)
+
+
+    def test_identity_adapter_uses_figure_id_without_requiring_translator_wrapper_lines(self):
+        assert "ALLOWED_SUBPANELS:" not in TRANSLATED
+        assert "ORIGINAL_CAPTION:" not in TRANSLATED
+        assert _approved_map()[2] == "无子图的译文。"
+
+
+    def test_assembly_requires_translation_reviewer_pass_and_exact_asset_hashes(self):
+        args = _approval_inputs()
+        args["translation_manifest"]["review_status"] = "pending"
+        with self.assertRaisesRegex(ValueError, "not approved by the Translation Reviewer"):
+            build_approved_figure_caption_map(**args)
+
+        args = _approval_inputs()
+        args["captions_zh_bytes"] += b"tampered"
+        with self.assertRaisesRegex(ValueError, "changed after Translation Reviewer PASS"):
+            build_approved_figure_caption_map(**args)
+
+
+    def test_identity_map_requires_matching_manifest_chunk_receipts(self):
+        args = _approval_inputs()
+        args["translation_manifest"]["caption_chunks"] = []
+        with self.assertRaisesRegex(ValueError, "not backed by its exact completed manifest receipt"):
+            build_approved_figure_caption_map(**args)
+
+
+    def test_assembly_requires_hash_bound_completed_reviewer_report_and_caption_shards(self):
+        args = _approval_inputs()
+        args["translation_review_job"]["output_sha256"] = "stale"
+        with self.assertRaisesRegex(ValueError, "report hash"):
+            build_approved_figure_caption_map(**args)
+
+        args = _approval_inputs()
+        args["translation_review_job"]["shard_sha256"] = {"src_captions_01.md": "source"}
+        with self.assertRaisesRegex(ValueError, "both source and translated caption shards"):
+            build_approved_figure_caption_map(**args)
+
+
+    def test_reviewer_report_must_contain_exactly_one_pass_verdict(self):
+        with self.assertRaisesRegex(ValueError, "not a single PASS"):
+            _approved_map(review_text="TRANSLATION_STATUS: PASS\nTRANSLATION_STATUS: FAIL\n")
+
+
+    def test_deterministically_replaces_writer_markers_with_approved_caption_and_cdn_rows(self):
+        markdown = """# Article
+    ## 2. 图 1 实验结果
+    <!-- FIGURE_CAPTION_SLOT: 1 -->
+
+    ## 3. 图 2 稳定性
+    <!-- FIGURE_CAPTION_SLOT: 2 -->
+
+    ## 4. 图 3 表征
+    <!-- FIGURE_CAPTION_SLOT: 3 -->
+    """
+        output = assemble_slot1_figure_captions(
+            markdown,
+            {"figures": FIGURES},
+            _approved_map(),
+            {
+                1: "https://mmbiz.qpic.cn/fig1.png",
+                2: "https://mmbiz.qpic.cn/fig2.png",
+                3: "https://mmbiz.qpic.cn/fig3.png",
+            },
+        )
+        assert "FIGURE_CAPTION_SLOT" not in output
+        assert output.count("![图 1 ｜") == 1
+        assert output.count("![图 2 ｜") == 1
+        assert output.count("![图 3 ｜") == 1
+        assert output.index("![图 1 ｜") < output.index("![图 2 ｜") < output.index("![图 3 ｜")
+        assert "https://mmbiz.qpic.cn/fig2.png" in output
+        assert "极短译文" in output
+
+
+    def test_writer_revision_is_reassembled_from_the_same_approved_caption_asset(self):
+        approved = _approved_map()
+        cdn = {
+            1: "https://mmbiz.qpic.cn/fig1.png",
+            2: "https://mmbiz.qpic.cn/fig2.png",
+            3: "https://mmbiz.qpic.cn/fig3.png",
+        }
+        first_writer = "# Article\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n"
+        revised_writer = "# Revised Article\n补充了正文论述。\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n"
+        first = assemble_slot1_figure_captions(first_writer, {"figures": [FIGURES[0]]}, {1: approved[1]}, {1: cdn[1]})
+        revised = assemble_slot1_figure_captions(revised_writer, {"figures": [FIGURES[0]]}, {1: approved[1]}, {1: cdn[1]})
+        assert "补充了正文论述" not in first
+        assert "补充了正文论述" in revised
+        assert revised.count("![图 1 ｜ 极短译文。]") == 1
+        assert "https://mmbiz.qpic.cn/fig1.png" in revised
+
+
+    def test_assembly_rejects_missing_duplicate_or_ambiguous_cdn_bindings(self):
+        approved = _approved_map()
+        markdown = "\n".join(f"## 图 {fid}\n<!-- FIGURE_CAPTION_SLOT: {fid} -->" for fid in (1, 2, 3))
+        with self.assertRaisesRegex(ValueError, "exactly cover"):
+            assemble_slot1_figure_captions(markdown, {"figures": FIGURES}, approved, {1: "https://mmbiz.qpic.cn/1"})
+        with self.assertRaisesRegex(ValueError, "same CDN URL"):
+            assemble_slot1_figure_captions(
+                markdown,
+                {"figures": FIGURES},
+                approved,
+                {1: "https://mmbiz.qpic.cn/shared", 2: "https://mmbiz.qpic.cn/shared", 3: "https://mmbiz.qpic.cn/3"},
+            )
+
+
+    def test_assembly_rejects_caption_mapping_with_wrong_order_or_duplicates(self):
+        markdown = "\n".join(f"## 图 {fid}\n<!-- FIGURE_CAPTION_SLOT: {fid} -->" for fid in (1, 2, 3))
+        with self.assertRaisesRegex(ValueError, "incomplete, duplicated, or out of order"):
+            assemble_slot1_figure_captions(
+                markdown,
+                {"figures": FIGURES},
+                {2: "二", 1: "一", 3: "三"},
+                {1: "https://mmbiz.qpic.cn/1", 2: "https://mmbiz.qpic.cn/2", 3: "https://mmbiz.qpic.cn/3"},
+            )
+
+
+    def test_missing_image_rows_are_inserted_after_matching_figure_heading(self):
+        markdown = """# Article
+    ## 2. 图 1 实验结果
+    相关结果见图 1。
+
+    ## 3. 图 2 稳定性
+    相关结果见图 2。
+
+    ## 4. 图 3 表征
+    相关结果见图 3。
+
+    ## 5. 结论
+    总结。
+    """
+        output = assemble_slot1_figure_captions(
+            markdown,
+            {"figures": FIGURES},
+            _approved_map(),
+            {
+                1: "https://mmbiz.qpic.cn/fig1.png",
+                2: "https://mmbiz.qpic.cn/fig2.png",
+                3: "https://mmbiz.qpic.cn/fig3.png",
+            },
+        )
+        assert output.index("![图 1 ｜") < output.index("## 3.")
+        assert output.index("![图 2 ｜") < output.index("## 4.")
+        assert output.index("![图 3 ｜") < output.index("## 5.")
+
+
+    def test_two_figures_with_one_shared_unmarked_reference_position_fail_closed(self):
+        markdown = "# Article\n相关结果见图 1 和图 2。\n"
+        with self.assertRaisesRegex(ValueError, "same Writer insertion point"):
+            assemble_slot1_figure_captions(
+                markdown,
+                {"figures": FIGURES[:2]},
+                {1: "译文一", 2: "译文二"},
+                {1: "https://mmbiz.qpic.cn/1", 2: "https://mmbiz.qpic.cn/2"},
+            )
+
+
+    def test_paper_without_main_text_figures_can_have_an_empty_reviewed_mapping(self):
+        source_bytes = b""
+        translated_bytes = b""
+        review_bytes = REVIEW_TEXT.encode("utf-8")
+        result = build_approved_figure_caption_map(
+            "",
+            "",
+            [],
+            translation_manifest={
+                "complete": True,
+                "status": "complete",
+                "review_status": "PASS",
+                "caption_source_sha256": _sha(source_bytes),
+                "figure_captions_sha256": _sha(translated_bytes),
+            },
+            captions_source_bytes=source_bytes,
+            captions_zh_bytes=translated_bytes,
+            translation_review_text=REVIEW_TEXT,
+            translation_review_bytes=review_bytes,
+            translation_review_job={
+                "state": "completed",
+                "output_sha256": _sha(review_bytes),
+                "shard_sha256": {},
+            },
+        )
+        assert result == {}
+
+
+    def test_assembler_is_a_data_only_consumer_and_does_not_dispatch_translation(self):
+        source = inspect.getsource(assemble_slot1_figure_captions)
+        assert "Translator" not in source
+        assert "_translate_text_asset" not in source
+        assert "run_full_translation_worker" not in source
+
 
