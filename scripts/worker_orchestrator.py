@@ -5350,6 +5350,20 @@ def _translate_text_asset(
                 time.sleep(sleep_s)
             _run_candidate_pass(transient_retry_pool, pass_num=2)
 
+        if success_record is None and asset_name == "figure_captions":
+            raise SourceRecoveryRequiredError(
+                f"Structured figure-caption translation failed for chunk {chunk_id}; "
+                "the legacy free-form PDF-vision fallback is intentionally not used for caption records.",
+                details={
+                    "asset_name": asset_name,
+                    "chunk_id": chunk_id,
+                    "input_sha256": input_sha,
+                    "validation_failure": _serialize_validation_failure(chunk_numeric_failure or best_validation),
+                    "attempts_history": attempt_history,
+                    "recovery_path": "structured_text_translation_only",
+                },
+            )
+
         if success_record is None:
             success_record = _recover_chunk_fine_grained(
                 project_root=project_root,
