@@ -247,3 +247,236 @@ def test_review_gate_rejects_stale_hash_and_passes_current_hash(tmp_path):
     ]
     assert failing_after == ["slot2:HASH_MISMATCH"]
 
+
+
+def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bound_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    target_dir = tmp_path / "run_slot1"
+    target_dir.mkdir()
+    paper_dir = tmp_path / "paper"
+    paper_dir.mkdir()
+    paper_bundle_path = paper_dir / "full_paper_bundle.json"
+    paper_bundle_path.write_text(
+        json.dumps({
+            "figures": [{
+                "fig_id": 1,
+                "label": "Fig. 1",
+                "subpanels_detected": ["a"],
+                "full_caption": "Figure 1 source caption.",
+            }]
+        }),
+        encoding="utf-8",
+    )
+
+    translation_dir = tmp_path / "translation"
+    review_shard_dir = translation_dir / "review_shards"
+    review_shard_dir.mkdir(parents=True)
+    captions_source = (
+        "FIGURE_ID: 1\\n"
+        "ALLOWED_SUBPANELS: a\\n"
+        "ORIGINAL_CAPTION:\\n"
+        "Figure 1 source caption.\\n"
+    )
+    caption_chunk_text = "图 1（a）经审核的图注翻译。"
+    caption_chunk_path = translation_dir / "caption_chunk_1.md"
+    caption_chunk_path.write_text(caption_chunk_text, encoding="utf-8")
+    translated_captions = "FIGURE_ID: 1\\n" + caption_chunk_text + "\\n"
+    captions_source_path = translation_dir / "figure_captions_source.md"
+    captions_zh_path = translation_dir / "figure_captions_zh.md"
+    captions_source_path.write_text(captions_source, encoding="utf-8")
+    captions_zh_path.write_text(translated_captions, encoding="utf-8")
+
+    source_shard = review_shard_dir / "src_captions_01.md"
+    translated_shard = review_shard_dir / "zh_captions_01.md"
+    source_shard.write_text(captions_source, encoding="utf-8")
+    translated_shard.write_text(translated_captions, encoding="utf-8")
+    shard_hashes = {
+        source_shard.name: _sha256(source_shard),
+        translated_shard.name: _sha256(translated_shard),
+    }
+
+    translation_review_text = "TRANSLATION_STATUS: PASS\\nReviewer approved caption translation.\\n"
+    translation_review_path = translation_dir / "translation_review.md"
+    translation_review_path.write_text(translation_review_text, encoding="utf-8")
+    report_sha = _sha256(translation_review_path)
+    report_text_sha = hashlib.sha256(translation_review_text.encode("utf-8")).hexdigest()
+    caption_source_sha = hashlib.sha256(captions_source.encode("utf-8")).hexdigest()
+    translated_caption_sha = hashlib.sha256(translated_captions.encode("utf-8")).hexdigest()
+    chunk_sha = _sha256(caption_chunk_path)
+    source_caption_sha = hashlib.sha256(b"Figure 1 source caption.").hexdigest()
+    translation_manifest = {
+        "complete": True,
+        "status": "complete",
+        "review_status": "PASS",
+        "caption_source_sha256": caption_source_sha,
+        "figure_captions_sha256": translated_caption_sha,
+        "review_job_id": "translation-review-job",
+        "review_model": "translation-reviewer",
+        "review_input_signature": "translation-review-input",
+        "review_round": 0,
+        "review_report_sha256": report_sha,
+        "review_text_sha256": report_text_sha,
+        "review_shard_sha256": shard_hashes,
+        "review_path": str(translation_review_path),
+        "figure_caption_identity_map": [{
+            "figure_id": 1,
+            "source_caption_sha256": source_caption_sha,
+            "translation_chunk_ids": ["caption-chunk-1"],
+            "translation_input_sha256": [source_caption_sha],
+            "translation_output_sha256": [chunk_sha],
+        }],
+        "caption_chunks": [{
+            "state": "complete",
+            "chunk_id": "caption-chunk-1",
+            "input_sha256": source_caption_sha,
+            "output_path": str(caption_chunk_path),
+            "output_sha256": chunk_sha,
+        }],
+    }
+    translation_manifest_path = translation_dir / "translation_manifest.json"
+    translation_manifest_path.write_text(
+        json.dumps(translation_manifest, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    translation_review_job_path = translation_dir / "translation_review_job.json"
+    translation_review_job_path.write_text(
+        json.dumps({
+            "state": "completed",
+            "job_id": "translation-review-job",
+            "model_id": "translation-reviewer",
+            "input_signature": "translation-review-input",
+            "review_round": 0,
+            "output_sha256": report_sha,
+            "report_sha256": report_text_sha,
+            "shard_sha256": shard_hashes,
+        }),
+        encoding="utf-8",
+    )
+
+    initial_body = "初始科研论述内容" * 320
+    slot1_path = target_dir / "slot1.md"
+    slot1_path.write_text(
+        "# 初始文章标题\\n\\n"
+        + initial_body
+        + "\\n\\n## 图 1 实验结果\\n<!-- FIGURE_CAPTION_SLOT: 1 -->\\n",
+        encoding="utf-8",
+    )
+    slot1_manifest_path = target_dir / "slot1.manifest.json"
+    slot1_manifest_path.write_text(
+        json.dumps({"slot": 1, "output_sha256": _sha256(slot1_path)}),
+        encoding="utf-8",
+    )
+
+    class Snapshot:
+        source = "fixture"
+
+    routes = {
+        "writer": [{"model_id": "writer-fixture"}],
+        "reviewer": [{"model_id": "editor-reviewer-fixture"}],
+    }
+    writer_bundle_result = {
+        "slots": [{}],
+        "full_translation_path": str(translation_dir / "full_translation.md"),
+        "translated_captions_path": str(captions_zh_path),
+        "_runtime": {
+            "snapshot": Snapshot(),
+            "routes": routes,
+            "allow_over_limit": False,
+            "full_translation_path": translation_dir / "full_translation.md",
+            "translated_captions_path": captions_zh_path,
+        },
+    }
+
+    reviewer_events = []
+    def fake_reviewer(project_root, run_dir, **kwargs):
+        article_sha = _sha256(slot1_path)
+        writer_manifest_sha = _sha256(slot1_manifest_path)
+        expected_inputs = {
+            "prompt_version": "wechat-review-v3",
+            "reviewer_models": ["editor-reviewer-fixture"],
+            "slot_outputs": [{
+                "slot": 1,
+                "markdown_sha256": article_sha,
+                "writer_manifest_sha256": writer_manifest_sha,
+            }],
+            "translation_manifest_sha256": _sha256(translation_manifest_path),
+        }
+        review_signature = hashlib.sha256(
+            json.dumps(
+                expected_inputs,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        expected_attempt_signature = hashlib.sha256(
+            f"{review_signature}:output_retry:0".encode("utf-8")
+        ).hexdigest()
+        assert kwargs["resume_signature"] == expected_attempt_signature
+        reviewer_events.append({
+            "article_sha256": article_sha,
+            "writer_manifest_sha256": writer_manifest_sha,
+            "review_input_signature": kwargs["resume_signature"],
+        })
+        (run_dir / "review_report.md").write_text(
+            f"EDITOR_REVIEW_ATTEMPT: {len(reviewer_events)}\\n",
+            encoding="utf-8",
+        )
+        return {
+            "success": True,
+            "job_id": f"editor-review-job-{len(reviewer_events)}",
+            "model": "editor-reviewer-fixture",
+            "terminal_state": "completed",
+            "usage": {},
+        }
+
+    def fake_writer(project_root, item, slot_file, **kwargs):
+        slot_file.write_text(
+            "# 修订后的文章标题\\n\\n"
+            + ("修订后完整科研论述与结果分析" * 320)
+            + "\\n\\n## 图 1 实验结果\\n<!-- FIGURE_CAPTION_SLOT: 1 -->\\n",
+            encoding="utf-8",
+        )
+        return {
+            "success": True,
+            "job_id": "writer-repair-job",
+            "model": "writer-fixture",
+            "terminal_state": "completed",
+        }
+
+    parse_calls = {"count": 0}
+    def fake_parse(_raw_text, **kwargs):
+        parse_calls["count"] += 1
+        if parse_calls["count"] == 1:
+            return {"status": "VALID_FAIL", "slot_issues": {1: ["Slot 1 needs a targeted correction."]}}
+        return {"status": "VALID_PASS", "slot_issues": {}}
+
+    with patch.object(wo, "run_free_reviewer_worker", side_effect=fake_reviewer), \\
+         patch.object(wo, "run_free_writer_worker", side_effect=fake_writer), \\
+         patch.object(wo, "parse_structured_review_json", side_effect=fake_parse), \\
+         patch.object(wo, "_slot_cache_signature", return_value="fixture-slot-signature"):
+        result = wo.orchestrate_editor_review(
+            project_root=str(tmp_path),
+            bundle_plan=[{
+                "slot": 1,
+                "topic_id": "paper-topic",
+                "topic_name": "Paper topic",
+                "slot_type": "header",
+            }],
+            target_dir=target_dir,
+            writer_bundle_result=writer_bundle_result,
+            paper_bundle_path=paper_bundle_path,
+            figures_cdn_map={1: "https://mmbiz.qpic.cn/figure-1.png"},
+        )
+
+    assert result["reviewer"]["review_status"] == "REVIEW_PASS"
+    assert len(reviewer_events) == 2
+    assert reviewer_events[0]["article_sha256"] != reviewer_events[1]["article_sha256"]
+    assert reviewer_events[0]["review_input_signature"] != reviewer_events[1]["review_input_signature"]
+    assert reviewer_events[1]["article_sha256"] == _sha256(slot1_path)
+    assert reviewer_events[1]["writer_manifest_sha256"] == _sha256(slot1_manifest_path)
+    assert "修订后的文章标题" in slot1_path.read_text(encoding="utf-8")
+    assert "![图 1 ｜" in slot1_path.read_text(encoding="utf-8")
+    final_review_state = json.loads((target_dir / "review_state.json").read_text(encoding="utf-8"))
+    assert final_review_state["slots"]["1"]["article_sha256"] == reviewer_events[1]["article_sha256"]
