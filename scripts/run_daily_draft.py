@@ -162,8 +162,8 @@ def extract_meta_from_markdown(md_text: str, fallback_title: str) -> tuple[str, 
         if stripped.startswith("<!--") and "COLLECTION_PILLAR_ID:" in stripped:
             continue
         if stripped.startswith("> ") and not digest:
+            # The first blockquote also seeds the WeChat digest, but remains article content.
             digest = stripped[2:].strip()
-            continue
         body_lines.append(line)
 
     body_md = "\n".join(body_lines)
