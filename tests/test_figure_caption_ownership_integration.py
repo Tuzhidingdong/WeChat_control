@@ -14,7 +14,6 @@ def test_figure_caption_uses_the_shared_translator_prompt_without_a_private_form
         output_path=tmp_path / "caption.zh.md",
         artifact_instruction="Write only the translation to the supplied output.",
         source_chunk=(
-            "FIGURE_ID: 1\n"
             "Figure 1 (a) A source caption."
         ),
     )
@@ -32,7 +31,7 @@ def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shar
     # This string stands for the actual output returned by the shared PR14
     # PDF-vision recovery path; the shard builder must not filter it by recovery mode.
     vision_recovered_caption = (
-        "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\n"
+        "FIGURE_ID: 1\n"
         "图 1（a）经 PDF 页面视觉恢复得到的真实译文。"
     )
     shards = wo._build_translation_review_shards(
@@ -64,9 +63,9 @@ def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shar
 
 def test_controller_binds_freeform_translator_chunks_to_figure_ids_by_provenance(tmp_path: Path):
     source = (
-        "FIGURE_ID: 1\\nALLOWED_SUBPANELS: a\\nORIGINAL_CAPTION:\\n"
-        "Figure 1 source caption for panel (a).\\n\\n"
-        "FIGURE_ID: 2\\nALLOWED_SUBPANELS:\\nORIGINAL_CAPTION:\\n"
+        "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\n"
+        "Figure 1 source caption for panel (a).\n\n"
+        "FIGURE_ID: 2\nALLOWED_SUBPANELS:\nORIGINAL_CAPTION:\n"
         "Figure 2 source caption without panels."
     )
     translated_outputs = [
@@ -90,7 +89,7 @@ def test_controller_binds_freeform_translator_chunks_to_figure_ids_by_provenance
         })
 
     asset, identity_map = _build_identity_bound_figure_caption_asset(source, inputs, records)
-    assert asset == "FIGURE_ID: 1\\n极短的第一条译文。\\n\\nFIGURE_ID: 2\\n第二条译文。\\n"
+    assert asset == "FIGURE_ID: 1\n极短的第一条译文。\n\nFIGURE_ID: 2\n第二条译文。\n"
     assert [entry["figure_id"] for entry in identity_map] == [1, 2]
     assert "ALLOWED_SUBPANELS" not in asset
     assert "ORIGINAL_CAPTION" not in asset
