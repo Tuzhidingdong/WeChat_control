@@ -37,16 +37,10 @@ Figure 3 source text for panels (a) and (b).
 # Short translations with no reproduced panel labels are intentional: the
 # adapter must not become a second translation-quality validator.
 TRANSLATED = """FIGURE_ID: 1
-ALLOWED_SUBPANELS: a
-ORIGINAL_CAPTION:
 图 1 极短译文。
 FIGURE_ID: 2
-ALLOWED_SUBPANELS:
-ORIGINAL_CAPTION:
 无子图的译文。
 FIGURE_ID: 3
-ALLOWED_SUBPANELS: a, b
-ORIGINAL_CAPTION:
 图 3 简短译文。
 """
 
@@ -136,10 +130,10 @@ def test_identity_adapter_rejects_translated_records_in_wrong_figure_order():
         _approved_map(translated=reordered)
 
 
-def test_identity_adapter_rejects_changed_source_subpanel_association():
-    changed = TRANSLATED.replace("ALLOWED_SUBPANELS: a, b", "ALLOWED_SUBPANELS: a, c")
-    with pytest.raises(ValueError, match="ambiguous subpanel metadata association"):
-        _approved_map(translated=changed)
+def test_identity_adapter_uses_figure_id_without_requiring_translator_wrapper_lines():
+    assert "ALLOWED_SUBPANELS:" not in TRANSLATED
+    assert "ORIGINAL_CAPTION:" not in TRANSLATED
+    assert _approved_map()[2] == "无子图的译文。"
 
 
 def test_assembly_requires_translation_reviewer_pass_and_exact_asset_hashes():
