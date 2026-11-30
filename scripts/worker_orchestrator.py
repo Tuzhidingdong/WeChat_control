@@ -10286,7 +10286,7 @@ def orchestrate_editor_review(
             if isinstance(item, dict):
                 key = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
                 diagnostic_by_key[key] = item
-        slot_manifest["figure_caption_assembly"] = {
+        assembly_record = {
             "assembly_mode": "translation-review-approved-data-map",
             "figure_ids": list(approved_caption_map),
             "translation_manifest_sha256": _sha256_bytes(translation_manifest_bytes),
@@ -10296,8 +10296,10 @@ def orchestrate_editor_review(
                 {str(fid): figures_cdn_map[fid] for fid in approved_caption_map},
                 sort_keys=True, ensure_ascii=False, separators=(",", ":"),
             ).encode("utf-8")),
-            "diagnostics": list(diagnostic_by_key.values()),
         }
+        if diagnostic_by_key:
+            assembly_record["diagnostics"] = list(diagnostic_by_key.values())
+        slot_manifest["figure_caption_assembly"] = assembly_record
         _atomic_write_json(slot1_manifest_path, slot_manifest)
 
     def _slot_sha256(slot_idx: int) -> str:
