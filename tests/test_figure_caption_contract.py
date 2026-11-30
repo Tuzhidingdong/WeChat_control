@@ -1,0 +1,137 @@
+import pytest
+
+from scripts.figure_caption_contract import (
+    assemble_slot1_figure_captions,
+    validate_figure_caption_translation,
+)
+
+
+FIGURES = [
+    {"fig_id": 1, "label": "Fig. 1", "subpanels_detected": ["a", "b"], "full_caption": "Fig. 1 (a) Transmission electron microscopy image of catalyst. (b) Elemental mapping."},
+    {"fig_id": 2, "label": "Fig. 2", "subpanels_detected": ["a", "b"], "full_caption": "Fig. 2 (a) Long electrochemical polarization curves and activity measurements. (b) Stability tests under continuous operation."},
+]
+SOURCE = """FIGURE_ID: 1
+ALLOWED_SUBPANELS: a, b
+ORIGINAL_CAPTION:
+Fig. 1 (a) Transmission electron microscopy image of catalyst. (b) Elemental mapping.
+
+FIGURE_ID: 2
+ALLOWED_SUBPANELS: a, b
+ORIGINAL_CAPTION:
+Fig. 2 (a) Long electrochemical polarization curves and activity measurements. (b) Stability tests under continuous operation.
+"""
+TRANSLATED = """FIGURE_ID: 1
+ALLOWED_SUBPANELS: a, b
+ORIGINAL_CAPTION:
+图 1 催化剂的微观形貌表征。（a）透射电子显微镜图像展示了催化剂的整体形貌与颗粒分布；（b）元素映射结果显示各组成元素在材料中的空间分布。
+
+FIGURE_ID: 2
+ALLOWED_SUBPANELS: a, b
+ORIGINAL_CAPTION:
+图 2 电化学性能与稳定性测试。（a）长时间电化学极化曲线和活性测量结果展示了催化剂在不同测试条件下的反应表现；（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。
+"""
+
+
+def test_validates_complete_per_figure_chinese_caption_and_panel_inventory():
+    captions = validate_figure_caption_translation(SOURCE, TRANSLATED, FIGURES)
+    assert set(captions) == {1, 2}
+    assert len(captions[2]) > 100
+
+
+def test_rejects_missing_figure_translation():
+    incomplete = TRANSLATED.split("\n\nFIGURE_ID: 2", 1)[0]
+    with pytest.raises(ValueError, match="Translated FIGURE_ID inventory"):
+        validate_figure_caption_translation(SOURCE, incomplete, FIGURES)
+
+
+def test_rejects_shortened_caption_even_when_figure_id_is_present():
+    abbreviated = TRANSLATED.replace(
+        "图 2 电化学性能与稳定性测试。（a）长时间电化学极化曲线和活性测量结果展示了催化剂在不同测试条件下的反应表现；（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。",
+        "图 2 性能测试。"
+    )
+    with pytest.raises(ValueError, match="abbreviated/incomplete"):
+        validate_figure_caption_translation(SOURCE, abbreviated, FIGURES)
+
+
+def test_rejects_missing_subpanel_even_when_caption_is_long():
+    broken = TRANSLATED.replace("；（b）连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。", "；连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化。")
+    with pytest.raises(ValueError, match="omits source subpanels"):
+        validate_figure_caption_translation(SOURCE, broken, FIGURES)
+
+
+def test_deterministically_replaces_markers_with_exact_caption_and_cdn_rows():
+    markdown = """# Article
+## 2. 图 1 实验结果
+<!-- FIGURE_CAPTION_SLOT: 1 -->
+
+## 3. 图 2 稳定性
+<!-- FIGURE_CAPTION_SLOT: 2 -->
+"""
+    output = assemble_slot1_figure_captions(
+        markdown,
+        {"figures": FIGURES},
+        SOURCE,
+        TRANSLATED,
+        {1: "https://mmbiz.qpic.cn/fig1.png", 2: "https://mmbiz.qpic.cn/fig2.png"},
+    )
+    assert "<!-- FIGURE_CAPTION_SLOT" not in output
+    assert output.count("![图 1 ｜") == 1
+    assert output.count("![图 2 ｜") == 1
+    assert output.index("![图 1 ｜") < output.index("![图 2 ｜")
+    assert "https://mmbiz.qpic.cn/fig1.png" in output
+    assert "https://mmbiz.qpic.cn/fig2.png" in output
+    assert "连续运行稳定性测试进一步比较了材料在持续工作过程中的性能变化" in output
+
+
+def test_removes_duplicate_old_image_rows_and_keeps_one_canonical_row():
+    markdown = """# Article
+## 2. 图 1 实验结果
+![图 1 ｜ 旧的短图注](https://old.example/1.png)
+![图 1 ｜ 另一条旧图注](https://old.example/1b.png)
+
+## 3. 图 2 稳定性
+![图 2 ｜ 旧的短图注](https://old.example/2.png)
+"""
+    output = assemble_slot1_figure_captions(
+        markdown,
+        {"figures": FIGURES},
+        SOURCE,
+        TRANSLATED,
+        {1: "https://mmbiz.qpic.cn/fig1.png", 2: "https://mmbiz.qpic.cn/fig2.png"},
+    )
+    assert output.count("![图 1 ｜") == 1
+    assert output.count("![图 2 ｜") == 1
+    assert "old.example" not in output
+
+
+def test_inserts_missing_image_after_matching_figure_heading_not_at_document_end():
+    markdown = """# Article
+## 2. 图 1 实验结果
+相关结果见图 1。
+
+## 3. 图 2 稳定性
+相关结果见图 2。
+
+## 4. 结论
+总结。
+"""
+    output = assemble_slot1_figure_captions(
+        markdown,
+        {"figures": FIGURES},
+        SOURCE,
+        TRANSLATED,
+        {1: "https://mmbiz.qpic.cn/fig1.png", 2: "https://mmbiz.qpic.cn/fig2.png"},
+    )
+    assert output.index("![图 1 ｜") < output.index("## 3.")
+    assert output.index("![图 2 ｜") < output.index("## 4.")
+
+
+def test_rejects_missing_real_cdn_url():
+    markdown = """# Article
+## 2. 图 1 实验结果
+<!-- FIGURE_CAPTION_SLOT: 1 -->
+## 3. 图 2 稳定性
+<!-- FIGURE_CAPTION_SLOT: 2 -->
+"""
+    with pytest.raises(ValueError, match="valid, uploaded WeChat CDN URL"):
+        assemble_slot1_figure_captions(markdown, {"figures": FIGURES}, SOURCE, TRANSLATED, {1: "https://mmbiz.qpic.cn/fig1.png"})
