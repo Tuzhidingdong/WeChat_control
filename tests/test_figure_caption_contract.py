@@ -345,6 +345,16 @@ class TestFigureCaptionContract(unittest.TestCase):
                 "review_status": "PASS",
                 "caption_source_sha256": _sha(source_bytes),
                 "figure_captions_sha256": _sha(translated_bytes),
+                "review_job_id": "empty-paper-review-job",
+                "review_model": "reviewer-fixture",
+                "review_input_signature": "empty-paper-input",
+                "review_round": 0,
+                "review_report_sha256": _sha(review_bytes),
+                "review_text_sha256": _sha(REVIEW_TEXT.encode("utf-8")),
+                "review_shard_sha256": {
+                    "src_body_01.md": "source-body-shard",
+                    "zh_body_01.md": "translated-body-shard",
+                },
             },
             captions_source_bytes=source_bytes,
             captions_zh_bytes=translated_bytes,
@@ -352,8 +362,16 @@ class TestFigureCaptionContract(unittest.TestCase):
             translation_review_bytes=review_bytes,
             translation_review_job={
                 "state": "completed",
+                "job_id": "empty-paper-review-job",
+                "model_id": "reviewer-fixture",
+                "input_signature": "empty-paper-input",
+                "review_round": 0,
+                "report_sha256": _sha(REVIEW_TEXT.encode("utf-8")),
                 "output_sha256": _sha(review_bytes),
-                "shard_sha256": {},
+                "shard_sha256": {
+                    "src_body_01.md": "source-body-shard",
+                    "zh_body_01.md": "translated-body-shard",
+                },
             },
         )
         assert result == {}
