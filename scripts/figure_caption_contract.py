@@ -78,10 +78,10 @@ def validate_figure_caption_translation(
     src = _parse_blocks(captions_source, source=True)
     zh = _parse_blocks(captions_zh, source=False)
     errors: list[str] = []
-    if list(sorted(src)) != expected_ids:
-        errors.append(f"Source FIGURE_ID inventory {sorted(src)} does not match PDF inventory {expected_ids}.")
-    if list(sorted(zh)) != expected_ids:
-        errors.append(f"Translated FIGURE_ID inventory {sorted(zh)} does not match PDF inventory {expected_ids}.")
+    if list(src) != expected_ids:
+        errors.append(f"Source FIGURE_ID order/inventory {list(src)} does not match PDF order {expected_ids}.")
+    if list(zh) != expected_ids:
+        errors.append(f"Translated FIGURE_ID order/inventory {list(zh)} does not match PDF order {expected_ids}.")
 
     translated: dict[int, str] = {}
     for fig in figures:
@@ -93,6 +93,9 @@ def validate_figure_caption_translation(
             continue
         if not translated_record:
             errors.append(f"FIGURE_ID {fid} has no translated caption.")
+            continue
+        if translated_record["allowed_subpanels"] != source_record["allowed_subpanels"]:
+            errors.append(f"FIGURE_ID {fid} changed the ALLOWED_SUBPANELS metadata.")
             continue
         caption = translated_record["caption"].strip()
         if not caption:
