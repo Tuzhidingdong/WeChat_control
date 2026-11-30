@@ -224,7 +224,14 @@ def validate_figure_caption_chunk_translation(
     masked_source = source_text or ""
     masked_translation = translated
     for index, label in enumerate(sorted(source_labels)):
-        token = f"MATERIALIDENTIFIER{index:03d}"
+        number = index
+        suffix = ""
+        while True:
+            suffix = chr(65 + (number % 26)) + suffix
+            number = number // 26 - 1
+            if number < 0:
+                break
+        token = f"MATERIALIDENTIFIER{suffix}"
         masked_source = masked_source.replace(label, token)
         masked_translation = masked_translation.replace(label, token)
     return validate_translation_chunk(masked_source, masked_translation)
