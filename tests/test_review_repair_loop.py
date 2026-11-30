@@ -484,7 +484,7 @@ def _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_ha
     assert final_review_state["slots"]["1"]["article_sha256"] == reviewer_events[1]["article_sha256"]
 
 
-class Slot1EditorReviewRegressionTests(unittest.TestCase):
+class TestSlot1EditorReviewRegression(unittest.TestCase):
     def test_writer_repair_is_reassembled_and_reviewed_with_the_current_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bound_input(
