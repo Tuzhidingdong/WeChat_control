@@ -7679,6 +7679,11 @@ def run_full_translation_worker(
             or old_manifest.get("prompt_version") != TRANSLATION_PROMPT_VERSION
         ):
             old_manifest = {}
+            previous_body_records = []
+            previous_caption_records = []
+        elif old_manifest.get("figure_caption_contract_version") != FIGURE_CAPTION_CONTRACT_VERSION:
+            # Old caption chunks predate deterministic FIGURE_ID validation.
+            previous_caption_records = []
     except (OSError, json.JSONDecodeError):
         old_manifest = {}
 
@@ -7822,7 +7827,7 @@ def run_full_translation_worker(
                 catalog_source=catalog_source,
                 allow_over_limit=allow_over_limit,
                 timeout_seconds=timeout_seconds,
-                previous_records=old_manifest.get("caption_chunks", []),
+                previous_records=previous_caption_records,
                 context_translation_enabled=context_translation_enabled,
                 translation_dir=translation_dir,
                 paper_context=paper_context,
