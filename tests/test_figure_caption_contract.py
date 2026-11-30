@@ -2,6 +2,7 @@ import pytest
 
 from scripts.figure_caption_contract import (
     assemble_slot1_figure_captions,
+    _material_identifier_counts,
     validate_figure_caption_chunk_translation,
     validate_figure_caption_translation,
 )
@@ -228,4 +229,11 @@ def test_rejects_legacy_free_form_caption_rows_in_worker_asset_validation():
     result = validate_figure_caption_chunk_translation(SOURCE, legacy_output)
     assert not result.is_valid
     assert result.reason_code == "FIGURE_CAPTION_CONTRACT"
+
+def test_material_identifier_check_does_not_capture_unit_negative_exponents():
+    from collections import Counter
+
+    assert _material_identifier_counts(
+        "HAF-0.4 and IHAF-0.4 measured at 500 mA cm-2 for 200 h"
+    ) == Counter({"HAF-0.4": 1, "IHAF-0.4": 1})
 
