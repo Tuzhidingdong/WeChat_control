@@ -7357,10 +7357,10 @@ Source body shards (draft target scope: main paper only; References & SI exclude
 Chinese body translation shards (draft target scope: main paper only, in order):
 {zh_shard_list}
 
-Original figure-caption shards/file (main paper figures only):
+Original figure-caption source shards (main-text figure identity is supplied by the controller):
 {cap_src_list}
 
-Chinese figure-caption shards/file (main paper figures only):
+Chinese figure-caption translation shards (review the actual output, without a formatting-only gate):
 {cap_zh_list}
 
 (Reference full paths: source={source_path.resolve()}, translation={full_translation_path.resolve()})
@@ -7370,7 +7370,7 @@ Audit (check the same core translation quality criteria on every round):
 2. No truncation, incomplete sentences, or erroneous splicing.
 3. No mistranslation that alters the original meaning or scientific claims.
 4. No unsupported additions not present in the English source.
-5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or Figure/Table/Scheme identifiers. Every FIGURE_ID and ALLOWED_SUBPANELS inventory is retained without omitting, reordering, or inventing panels.
+5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or scientific Figure/Table/Scheme references. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced.
 6. No context-coherence defects that impair comprehension.
 7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
 8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
