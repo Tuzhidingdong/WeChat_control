@@ -630,19 +630,147 @@ def auto_repair_and_verify_grounding(
     bundle: dict,
     md_text: str,
     fig_cdn_map: Optional[Dict[int, str]] = None,
+    *,
+    approved_captions: Optional[Dict[int, str]] = None,
 ) -> str:
-    """Self-healing wrapper around `verify_grounding_assertions`:
-    If any figure is missing or any caption has a subpanel mismatch, deterministically
-    repairs the caption/image embedding from Stage 2 ground-truth `bundle['figures']`
-    before running the strict 3-Gate assertion check.
+    """Reuse the established Stage-2 grounding gate and deterministic repair path.
+
+    When approved_captions is supplied, the existing repair path consumes Writer
+    placement markers and binds reviewed caption text to the real CDN URL.
+    Legacy callers retain the original deterministic synthesis behavior below.
     """
+    figures = sorted(bundle.get("figures", []), key=lambda f: int(f["fig_id"]))
+
+    if approved_captions is not None:
+        expected_ids = [int(fig["fig_id"]) for fig in figures]
+        approved_ids = sorted(int(fid) for fid in approved_captions)
+        if approved_ids != expected_ids:
+            raise ValueError(
+                f"Approved caption IDs {approved_ids} do not match PDF figure IDs {expected_ids}."
+            )
+
+        marker_re = re.compile(r"^\s*<!--\s*FIGURE_CAPTION_SLOT:\s*(\d+)\s*-->\s*$")
+        image_re = re.compile(r"^\s*!\[(.*?)\]\((https?://[^)\s]+)\)\s*$")
+        alt_id_re = re.compile(r"(?i)^\s*(?:图\s*|Fig(?:ure)?\.?\s*)(\d+)\b")
+        marker_lines: Dict[int, List[int]] = {fid: [] for fid in expected_ids}
+        image_lines: Dict[int, List[int]] = {fid: [] for fid in expected_ids}
+        lines = (md_text or "").splitlines()
+
+        for index, line in enumerate(lines):
+            marker = marker_re.match(line)
+            if marker:
+                fid = int(marker.group(1))
+                if fid not in marker_lines:
+                    raise ValueError(f"Writer emitted unexpected FIGURE_CAPTION_SLOT marker {fid}.")
+                marker_lines[fid].append(index)
+                continue
+            image = image_re.match(line)
+            if image:
+                match = alt_id_re.match(image.group(1))
+                if match:
+                    fid = int(match.group(1))
+                    if fid in image_lines:
+                        image_lines[fid].append(index)
+
+        replacements: Dict[int, str] = {}
+        insertions: Dict[int, str] = {}
+        removals: set[int] = set()
+        for fid in expected_ids:
+            caption = str(approved_captions.get(fid) or "").replace("]", "&#93;").strip()
+            if not caption:
+                raise ValueError(f"FIGURE_ID {fid} has an empty approved Chinese caption.")
+            cdn_url = str((fig_cdn_map or {}).get(fid) or "").strip()
+            if not re.match(r"^https?://[^\s)]+$", cdn_url):
+                raise ValueError(f"FIGURE_ID {fid} has no valid, uploaded WeChat CDN URL.")
+            canonical_row = f"![图 {fid} ｜ {caption.replace(chr(10), ' ')}]({cdn_url})"
+
+            # Prefer the new Writer marker; older Writer versions can still be repaired in place.
+            candidates = marker_lines[fid] or image_lines[fid]
+            if candidates:
+                keep = candidates[0]
+                replacements[keep] = canonical_row
+                removals.update(marker_lines[fid] + image_lines[fid])
+                removals.discard(keep)
+            else:
+                heading_re = re.compile(
+                    rf"^\s{{0,3}}#{{1,6}}\s+.*(?:图\s*{fid}\b|Fig(?:ure)?\.?\s*{fid}\b)",
+                    re.I,
+                )
+                anchor = next((i for i, line in enumerate(lines) if heading_re.search(line)), None)
+                if anchor is None:
+                    mention_re = re.compile(rf"(?i)(?:图\s*{fid}\b|Fig(?:ure)?\.?\s*{fid}\b)")
+                    anchor = next(
+                        (
+                            i for i, line in enumerate(lines)
+                            if mention_re.search(line)
+                            and not image_re.match(line)
+                            and not marker_re.match(line)
+                        ),
+                        None,
+                    )
+                    if anchor is None:
+                        raise ValueError(
+                            f"FIGURE_ID {fid} has no placement marker, existing image row, or matching "
+                            "figure reference; refusing to append it at an unrelated location."
+                        )
+                    while anchor + 1 < len(lines) and lines[anchor + 1].strip():
+                        anchor += 1
+                insert_at = anchor + 1
+                while insert_at < len(lines) and not lines[insert_at].strip():
+                    insert_at += 1
+                insertions[insert_at] = canonical_row
+
+        assembled: List[str] = []
+        for index, line in enumerate(lines):
+            if index in insertions:
+                assembled.extend((insertions[index], ""))
+            if index in removals:
+                continue
+            if index in replacements:
+                assembled.append(replacements[index])
+            elif not marker_re.match(line):
+                assembled.append(line)
+        if len(lines) in insertions:
+            assembled.extend((insertions[len(lines)], ""))
+
+        output = "\n".join(assembled).strip() + "\n"
+        actual_ids: List[int] = []
+        actual_urls: Dict[int, List[str]] = {fid: [] for fid in expected_ids}
+        for line in output.splitlines():
+            if marker_re.match(line):
+                raise ValueError("Unresolved FIGURE_CAPTION_SLOT marker remains after assembly.")
+            image = image_re.match(line)
+            if not image:
+                continue
+            match = alt_id_re.match(image.group(1))
+            if not match:
+                continue
+            fid = int(match.group(1))
+            if fid not in actual_urls:
+                raise ValueError(f"Unexpected figure image row after assembly: {line[:100]}")
+            actual_ids.append(fid)
+            actual_urls[fid].append(image.group(2))
+
+        if actual_ids != expected_ids:
+            raise ValueError(
+                f"Assembled figure order/coverage {actual_ids} does not equal PDF order {expected_ids}."
+            )
+        for fid in expected_ids:
+            if actual_urls[fid] != [str(fig_cdn_map[fid]).strip()]:
+                raise ValueError(
+                    f"FIGURE_ID {fid} does not have exactly one image bound to its expected CDN URL."
+                )
+
+        verify_grounding_assertions({"figures": figures}, output)
+        return output
+
+    # Existing legacy behavior: validate first, then repair incomplete legacy image rows.
     try:
         verify_grounding_assertions(bundle, md_text)
         return md_text
     except AssertionError as err:
         print(f"  [Grounding Auto-Repair] Detected gate mismatch ({err}); executing deterministic Stage 2 alignment...")
 
-    figures = sorted(bundle.get("figures", []), key=lambda f: int(f["fig_id"]))
     repaired_md = md_text
 
     def _resolve_allowed_subpanels(fig_obj: dict) -> set[str]:
@@ -670,12 +798,11 @@ def auto_repair_and_verify_grounding(
         cdn_url = (fig_cdn_map or {}).get(fid, f"https://mmbiz.qpic.cn/fig_{fid}.png")
 
         pat = re.compile(rf"^!\[图\s*{fid}\s*[｜|：:][^\]]*\]\((https?://[^\)\s]+)\)\s*$", flags=re.MULTILINE)
-        m = pat.search(repaired_md)
-        if m:
-            existing_url = m.group(1)
-            # Check if this specific figure's caption violates Gate 2
-            cur_alt_m = re.match(r"^!\[(.+)\]\(", m.group(0).strip())
-            cur_alt = cur_alt_m.group(1) if cur_alt_m else ""
+        match = pat.search(repaired_md)
+        if match:
+            existing_url = match.group(1)
+            cur_alt_match = re.match(r"^!\[(.+)\]\(", match.group(0).strip())
+            cur_alt = cur_alt_match.group(1) if cur_alt_match else ""
             found_sub = set(_extract_caption_subpanels(cur_alt))
             illegal = found_sub - allowed
             missing_tail = bool(allowed and max(allowed) not in found_sub)
@@ -683,14 +810,12 @@ def auto_repair_and_verify_grounding(
             if illegal or missing_tail or bad_prefix:
                 repaired_md = pat.sub(f"![{grounded_cap}]({existing_url})", repaired_md, count=1)
         else:
-            # Insert missing figure before the reference footer
             insert_block = f"\n\n![{grounded_cap}]({cdn_url})\n\n"
             if "文献信息：" in repaired_md:
                 repaired_md = repaired_md.replace("文献信息：", insert_block + "文献信息：", 1)
             else:
                 repaired_md += insert_block
 
-    # Re-verify strictly after repair
     verify_grounding_assertions(bundle, repaired_md)
     return repaired_md
 
