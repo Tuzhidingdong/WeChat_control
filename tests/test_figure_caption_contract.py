@@ -222,3 +222,10 @@ def test_legacy_writer_image_rows_are_repaired_by_existing_grounding_entrypoint(
     assert output.count("![图 2 ｜") == 1
     assert "old.example" not in output
 
+def test_rejects_legacy_free_form_caption_rows_in_worker_asset_validation():
+    legacy_output = """图 1 | 催化剂中孪晶结构的构建策略。（a）热冲击策略示意图。（b）我们的构建策略示意图。
+"""
+    result = validate_figure_caption_chunk_translation(SOURCE, legacy_output)
+    assert not result.is_valid
+    assert result.reason_code == "FIGURE_CAPTION_CONTRACT"
+
