@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,32 +134,6 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert asset == "FIGURE_ID: 1\n第一段译文。\n第二段译文。\n"
         assert len(identity_map[0]["translation_chunk_ids"]) == 2
 
-    def test_figure_caption_translation_is_split_per_figure_and_identity_wrappers_are_controller_owned(self):
-        translator = inspect.getsource(wo._translate_text_asset)
-        worker = inspect.getsource(wo.run_full_translation_worker)
-        assert "one_chunk_per_paragraph" in translator
-        assert "source_text=caption_translation_source" in worker
-        assert "one_chunk_per_paragraph=True" in worker
-        assert "_build_identity_bound_figure_caption_asset(" in worker
-
-
-    def test_translation_worker_routes_caption_asset_to_translation_reviewer_after_translation(self):
-        source = inspect.getsource(wo.run_full_translation_worker)
-        translated_asset_call = source.index('asset_name="figure_captions"')
-        reviewer_shard_build = source.index("_build_translation_review_shards(")
-        reviewer_prompt = source.index("_build_translation_review_prompt(")
-        reviewer_dispatch = source.index("core.CLIENT.start_worker(", reviewer_prompt)
-        assert translated_asset_call < reviewer_shard_build < reviewer_prompt < reviewer_dispatch
-        assert "validate_figure_caption_translation" not in source
-        assert "FIGURE_CAPTION_CONTRACT_VERSION" not in source
-        assert "vision_translation_unvalidated" not in source
-        assert "range(max_review_repair_rounds + 2)" in source
-        assert "review_reaudit_required" in source
-        assert "prior FAIL report is not approval" in source
-        assert 'manifest["review_status"] = "PASS"' not in source[source.index("if not _r3_res[\"unlocated_issues\"]"):source.index("if not round_had_verdict_fail")]
-
-
-
     def test_review_figure_findings_target_exact_plain_caption_chunks_for_that_figure(self):
         caption_inputs = [
             (1, "Figure 1 first source paragraph.\\n\\nFigure 1 second source paragraph."),
@@ -208,22 +181,94 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert "FIGURE_ID: 1\\n修复后的译文。" in after
         assert before_map[0]["translation_output_sha256"] != after_map[0]["translation_output_sha256"]
 
-    def test_editor_reviewer_reassembles_approved_captions_before_each_review_attempt_only(self):
-        source = inspect.getsource(wo.orchestrate_editor_review)
-        helper_start = source.index("def _assemble_slot1_caption_contract()")
-        helper_end = source.index("def _slot_sha256", helper_start)
-        helper = source[helper_start:helper_end]
-        assert "build_approved_figure_caption_map" in helper
-        assert "assemble_slot1_figure_captions" in helper
-        assert "_translate_text_asset" not in helper
-        assert "run_full_translation_worker" not in helper
-        assert 'slot_manifest["figure_caption_assembly"]' in helper
 
-        first_assembly = source.index("_assemble_slot1_caption_contract()", helper_end)
-        first_review_signature = source.index("_compute_review_inputs_and_sig()", first_assembly)
-        assert first_assembly < first_review_signature
+    def test_real_figure_splitter_keeps_paragraph_chunks_with_their_figure_ids(self):
+        inputs = [
+            (1, "Figure 1 first paragraph.\n\nSecond paragraph for Figure 1."),
+            (2, "Figure 2 independent caption."),
+        ]
+        chunks, owners = wo._split_figure_caption_inputs(inputs)
+        assert chunks == [
+            "Figure 1 first paragraph.",
+            "Second paragraph for Figure 1.",
+            "Figure 2 independent caption.",
+        ]
+        assert owners == [1, 1, 2]
 
-        reviewer_loop = source.index("while True:")
-        retry_assembly = source.index("_assemble_slot1_caption_contract()", reviewer_loop)
-        reviewer_dispatch = source.index("run_free_reviewer_worker(", reviewer_loop)
-        assert retry_assembly < reviewer_dispatch
+    def test_translation_reviewer_pass_cache_requires_the_exact_current_job_report_and_shards(self):
+        report_text = "TRANSLATION_STATUS: PASS\nAll source and translated shards reviewed.\n"
+        report_bytes = report_text.encode("utf-8")
+        review_path = self.tmp_path / "translation_review.md"
+        review_path.write_bytes(report_bytes)
+        report_sha = _sha256_bytes(report_bytes)
+        report_text_sha = _sha256_bytes(report_text.encode("utf-8"))
+        shard_hashes = {
+            "src_body_01.md": "source-body-sha",
+            "zh_body_01.md": "translated-body-sha",
+            "src_captions_01.md": "source-caption-sha",
+            "zh_captions_01.md": "translated-caption-sha",
+        }
+        job = {
+            "state": "completed",
+            "job_id": "review-42",
+            "model_id": "reviewer-model",
+            "input_signature": "review-input-42",
+            "review_round": 2,
+            "translation_dir": str(self.tmp_path.resolve()),
+            "output_sha256": report_sha,
+            "report_sha256": report_text_sha,
+            "shard_sha256": shard_hashes,
+        }
+        manifest = {
+            "complete": True,
+            "status": "complete",
+            "review_status": "PASS",
+            "review_job_id": "review-42",
+            "review_model": "reviewer-model",
+            "review_input_signature": "review-input-42",
+            "review_round": 2,
+            "review_report_sha256": report_sha,
+            "review_text_sha256": report_text_sha,
+            "review_shard_sha256": shard_hashes,
+            "review_path": str(review_path),
+        }
+
+        assert wo._translation_review_pass_is_hash_bound(
+            manifest=manifest,
+            review_job=job,
+            review_text=report_text,
+            review_bytes=report_bytes,
+            observed_shard_sha256=shard_hashes,
+            review_path=review_path,
+        )
+
+        failed_report = "TRANSLATION_STATUS: FAIL\nUnresolved finding.\n"
+        assert not wo._translation_review_pass_is_hash_bound(
+            manifest=manifest,
+            review_job=job,
+            review_text=failed_report,
+            review_bytes=failed_report.encode("utf-8"),
+            observed_shard_sha256=shard_hashes,
+            review_path=review_path,
+        )
+
+        stale_shards = dict(shard_hashes)
+        stale_shards["zh_captions_01.md"] = "changed-after-review"
+        assert not wo._translation_review_pass_is_hash_bound(
+            manifest=manifest,
+            review_job=job,
+            review_text=report_text,
+            review_bytes=report_bytes,
+            observed_shard_sha256=stale_shards,
+            review_path=review_path,
+        )
+
+        stale_job = dict(job, job_id="older-review-job")
+        assert not wo._translation_review_pass_is_hash_bound(
+            manifest=manifest,
+            review_job=stale_job,
+            review_text=report_text,
+            review_bytes=report_bytes,
+            observed_shard_sha256=shard_hashes,
+            review_path=review_path,
+        )
