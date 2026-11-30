@@ -228,14 +228,22 @@ def build_approved_figure_caption_map(
                 raise ValueError(f"FIGURE_ID {fid} translation provenance does not match its source caption.")
             chunk_ids = item.get("translation_chunk_ids")
             input_shas = item.get("translation_input_sha256")
-            if not chunk_ids or not input_shas or len(chunk_ids) != len(input_shas):
+            output_shas = item.get("translation_output_sha256")
+            if (
+                not chunk_ids
+                or not input_shas
+                or not output_shas
+                or len(chunk_ids) != len(input_shas)
+                or len(chunk_ids) != len(output_shas)
+            ):
                 raise ValueError(f"FIGURE_ID {fid} translation chunk provenance is incomplete.")
-            for chunk_id, input_sha in zip(chunk_ids, input_shas):
+            for chunk_id, input_sha, output_sha in zip(chunk_ids, input_shas, output_shas):
                 record = chunk_records_by_id.get(str(chunk_id))
                 if (
                     record is None
                     or record.get("state") not in {"complete", "completed"}
                     or record.get("input_sha256") != input_sha
+                    or record.get("output_sha256") != output_sha
                 ):
                     raise ValueError(
                         f"FIGURE_ID {fid} translation chunk {chunk_id} is not backed by its exact completed manifest receipt."
