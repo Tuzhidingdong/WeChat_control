@@ -1,0 +1,96 @@
+{
+  "accounts": {
+    "research_subscription": {
+      "error": "RuntimeError: [Research Engine] Complete translation failed its required gate: Translation Reviewer still returned FAIL after the final repair; the repaired caption/body assets remain unapproved.",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "label": "成核生长",
+      "pipeline_run_id": "20261130T214221-223fa2a1",
+      "result": null,
+      "status": "RECOVERY_REQUIRED"
+    }
+  },
+  "controller_run_id": "20261130T214221-8f6bd826",
+  "failed_account_count": 1,
+  "finished_at": "2026-12-01T00:35:19.228135+08:00",
+  "publication_performed": false,
+  "recovery_summary": {
+    "chunk_events": [],
+    "reviewer_recoveries": 0,
+    "total_recoveries": 0,
+    "translation_recoveries": 0,
+    "writer_recoveries": 0
+  },
+  "skip_collections": false,
+  "status": "NEEDS_RECOVERY",
+  "succeeded_account_count": 0,
+  "unresolved_worker_job_count": 0,
+  "worker_jobs": [],
+  "worker_usage_summary": {
+    "by_role_model": [
+      {
+        "cache_read_tokens": 2459648,
+        "cache_write_tokens": 16668,
+        "calls": 5,
+        "completed": 5,
+        "duration_seconds": 1044.516,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 572591,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 14665,
+        "reasoning_tokens": 39288,
+        "role": "reviewer"
+      },
+      {
+        "cache_read_tokens": 7289594,
+        "cache_write_tokens": 32873,
+        "calls": 59,
+        "completed": 59,
+        "duration_seconds": 5831.847,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 637232,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 91629,
+        "reasoning_tokens": 40328,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 73216,
+        "cache_write_tokens": 5048,
+        "calls": 3,
+        "completed": 3,
+        "duration_seconds": 354.766,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 45629,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 8812,
+        "reasoning_tokens": 3876,
+        "role": "writer"
+      }
+    ],
+    "completed_calls": 67,
+    "completed_usage": {
+      "cache_read_tokens": 9822458,
+      "cache_write_tokens": 54589,
+      "input_tokens": 1255452,
+      "output_tokens": 115106,
+      "reasoning_tokens": 83492
+    },
+    "failed_or_recovered_calls": 0,
+    "known_usage_calls": 67,
+    "total_cache_read_tokens": 9822458,
+    "total_cache_write_tokens": 54589,
+    "total_calls": 67,
+    "total_estimated_cost_usd": 0.0,
+    "total_input_tokens": 1255452,
+    "total_output_tokens": 115106,
+    "total_reasoning_tokens": 83492,
+    "unconfirmed_usage": {
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "reasoning_tokens": 0
+    },
+    "unknown_usage_calls": 0
+  }
+}

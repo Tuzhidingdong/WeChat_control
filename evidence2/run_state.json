@@ -1,0 +1,304 @@
+{
+  "schema_version": 1,
+  "run_id": "20261130T214221-223fa2a1",
+  "account_key": "research_subscription",
+  "status": "FAILED",
+  "current_stage": null,
+  "stages": {
+    "SOURCE_ACQUISITION": {
+      "status": "COMPLETED",
+      "input_signature": "69adb9478e8f7acd75de6754f8353e0180b049d46e280859d0ef4f400b644027",
+      "attempt": 1,
+      "started_at": "2026-11-30T21:42:40.172036+08:00",
+      "details": {
+        "doi": "10.1002/aenm.71872",
+        "pdf_path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\paper.pdf",
+        "pdf_sha256": "6082315d6359fa35e3367bccd96b579315789e4bc869f4da49cf8829196a5884",
+        "download_channel": "Tier2_UCAS_WebVPN"
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\source_context.json",
+          "sha256": "605ad3d979e744b2697d1ba1da61c06c4855f15cf69e5e1ec5b77fd134d1771f",
+          "size_bytes": 7103
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\bundle_plan.json",
+          "sha256": "c8ef56025dc53aa5ea93bbd172059cd7c91faf5f514ba4c9e1571c6cdbbccf49",
+          "size_bytes": 5461
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\paper.pdf",
+          "sha256": "6082315d6359fa35e3367bccd96b579315789e4bc869f4da49cf8829196a5884",
+          "size_bytes": 9686132
+        }
+      ],
+      "completed_at": "2026-11-30T21:43:49.453364+08:00"
+    },
+    "PDF_EXTRACTION": {
+      "status": "COMPLETED",
+      "input_signature": "b2a6a36d4eeb6e642b12ea52697f7cc3da18ea7fa8239897cfb58041adf59fa9",
+      "attempt": 1,
+      "started_at": "2026-11-30T21:43:49.554420+08:00",
+      "details": {
+        "bundle_path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\full_paper_bundle.json",
+        "figures": 10,
+        "words": 29189
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\full_paper_bundle.json",
+          "sha256": "d69ab6b0241b5dbd4f114e15d838ccca4f70c39f2eccc88143d64395f27ea720",
+          "size_bytes": 232716
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\full_text_extracted.md",
+          "sha256": "f6dac97b5faf97b6820753c60dba7e8168f0d0e77d6d6b77056d067adbf7ac18",
+          "size_bytes": 202420
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_1_full_pdf.png",
+          "sha256": "3ce820eb29a4e2f3bfd919c546454eb1dc4c29a161241779843896c2095e98e8",
+          "size_bytes": 1040667
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_2_full_pdf.png",
+          "sha256": "0aa9d841c393547262dc29d5fa9824cff88cf4514442894fa97ace9c01590e81",
+          "size_bytes": 1345526
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_3_full_pdf.png",
+          "sha256": "b27c82bb3280af88cfa55bb758015ec324fe3a9ab47c165504e22229b489abe4",
+          "size_bytes": 1808607
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_4_full_pdf.png",
+          "sha256": "d5097945d67d812c3b2ef908d870787cd404052f26672e029bc1755e30362d17",
+          "size_bytes": 1828725
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_5_full_pdf.png",
+          "sha256": "3fc586ab896c5aa569acd2847a1e7d45d867941c17ade1dc73fee2366614c9ac",
+          "size_bytes": 1683330
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_6_full_pdf.png",
+          "sha256": "d03cdbc2f449607b0c445f1d811deaa415d04d628961bc8e3a36a4ba208e22ce",
+          "size_bytes": 2111903
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_7_full_pdf.png",
+          "sha256": "7e64e04336da455c8182dca91feab4ef287328f8787be0c97653c87859f23f90",
+          "size_bytes": 1459323
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_8_full_pdf.png",
+          "sha256": "b0d3af473b11910264533f8ca2ce2d18e610be8882ab6329b815c617b1ce9dde",
+          "size_bytes": 2073734
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_9_full_pdf.png",
+          "sha256": "d5b1fb840a858eb3afcb0386063cb93ea0d2a4272a91f7d98b637686a1009574",
+          "size_bytes": 1864936
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\figures\\fig_10_full_pdf.png",
+          "sha256": "eeba1050e89a977b1435eaf4b448ff298f7c776e7b289078951557e759c87adc",
+          "size_bytes": 1182592
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\pdf_extraction_manifest.json",
+          "sha256": "b1b02c88bdecbd8ed7c672ffed280bdd0d5d6eaccc62c194683c166a7a39e815",
+          "size_bytes": 1862
+        }
+      ],
+      "completed_at": "2026-11-30T21:43:57.446874+08:00"
+    },
+    "ASSET_GENERATION_UPLOAD": {
+      "status": "COMPLETED",
+      "input_signature": "a2a5708814ebbf366c5045df83b8a207f5620011ef69308732f05beee5cb31a8",
+      "attempt": 1,
+      "started_at": "2026-11-30T21:43:57.538679+08:00",
+      "details": {
+        "manifest_path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\uploaded_assets_manifest.json",
+        "covers": 4,
+        "figures": 10,
+        "remote_media_reconciled": true
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\uploaded_assets_manifest.json",
+          "sha256": "ce26c354ca09b53736113011c6e01580bb40af3df9c7d20e3dd561e53e913960",
+          "size_bytes": 8378
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\staged_covers\\cover_head_chenghue_10_1002_aenm_71872_20261130_v2.png",
+          "sha256": "0a05a46ac4170830b20a475acbb2e14f6e26eb4f93210bb2712abf45cb9478c3",
+          "size_bytes": 42927
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\staged_covers\\cover_sub_chenghue_s2_research_data_10_1002_aenm_71872_20261130.png",
+          "sha256": "9e0d143ff1c48a3fe16249f1a7f7545fe87ecf6a9c1bf4aa389691358d5ab80e",
+          "size_bytes": 38351
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\staged_covers\\cover_sub_chenghue_s3_computational_chemistry_10_1002_aenm_71872_20261130.png",
+          "sha256": "30c157524b1ba27a207d19a1e44c148210796c4d40691c93361261ef0a1630fb",
+          "size_bytes": 34989
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\staged_covers\\cover_sub_chenghue_s4_scientific_ml_10_1002_aenm_71872_20261130.png",
+          "sha256": "f6f07e61ac6e28ad581938a344ac9e29de94f908372ad304b41c30c504fac458",
+          "size_bytes": 40708
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig1.png",
+          "sha256": "3ce820eb29a4e2f3bfd919c546454eb1dc4c29a161241779843896c2095e98e8",
+          "size_bytes": 1040667
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig10.png",
+          "sha256": "eeba1050e89a977b1435eaf4b448ff298f7c776e7b289078951557e759c87adc",
+          "size_bytes": 1182592
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig2.png",
+          "sha256": "0aa9d841c393547262dc29d5fa9824cff88cf4514442894fa97ace9c01590e81",
+          "size_bytes": 1345526
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig3.png",
+          "sha256": "b27c82bb3280af88cfa55bb758015ec324fe3a9ab47c165504e22229b489abe4",
+          "size_bytes": 1808607
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig4.png",
+          "sha256": "d5097945d67d812c3b2ef908d870787cd404052f26672e029bc1755e30362d17",
+          "size_bytes": 1828725
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig5.png",
+          "sha256": "3fc586ab896c5aa569acd2847a1e7d45d867941c17ade1dc73fee2366614c9ac",
+          "size_bytes": 1683330
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig6.png",
+          "sha256": "d03cdbc2f449607b0c445f1d811deaa415d04d628961bc8e3a36a4ba208e22ce",
+          "size_bytes": 2111903
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig7.png",
+          "sha256": "7e64e04336da455c8182dca91feab4ef287328f8787be0c97653c87859f23f90",
+          "size_bytes": 1459323
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig8.png",
+          "sha256": "b0d3af473b11910264533f8ca2ce2d18e610be8882ab6329b815c617b1ce9dde",
+          "size_bytes": 2073734
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\literature_cache\\10_1002_aenm_71872\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1002_aenm_71872_20261130_fig9.png",
+          "sha256": "d5b1fb840a858eb3afcb0386063cb93ea0d2a4272a91f7d98b637686a1009574",
+          "size_bytes": 1864936
+        }
+      ],
+      "completed_at": "2026-11-30T21:44:12.098599+08:00"
+    },
+    "WRITER_AND_REVIEW": {
+      "status": "FAILED",
+      "input_signature": "56250a304ae1f4c92012ee888883803ae2be353c9e463d693e2963db2f591c05",
+      "attempt": 1,
+      "started_at": "2026-11-30T21:44:12.311417+08:00",
+      "details": {
+        "slot_count": 4,
+        "dedup_round": 0,
+        "dual_channel_enabled": true,
+        "context_translation_enabled": true
+      },
+      "outputs": [],
+      "failed_at": "2026-12-01T00:35:12.110284+08:00",
+      "error": "RuntimeError: [Research Engine] Complete translation failed its required gate: Translation Reviewer still returned FAIL after the final repair; the repaired caption/body assets remain unapproved."
+    }
+  },
+  "articles": {
+    "2": {
+      "stages": {
+        "WRITER": {
+          "status": "COMPLETED",
+          "input_signature": "435a46420585ebe223b16914b8221eec3fb873ee289f3dd9a5ab13c63357e444",
+          "updated_at": "2026-11-30T21:46:00.064683+08:00",
+          "outputs": [
+            {
+              "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\slot2.md",
+              "sha256": "89549ba1ef64c6ca53b875c781875185963f319f8756e15b21ad7b122f2ac720",
+              "size_bytes": 6412
+            },
+            {
+              "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\slot2.manifest.json",
+              "sha256": "3bb8993ffc9b9f88fc3f784d5fb6d55ad7f32c1748ebc44901fb37a8d5a25b8b",
+              "size_bytes": 936
+            }
+          ],
+          "details": {
+            "job_id": "cli-2130b6e1939e4786a779aa50840352e7",
+            "model_id": "iceman-contributor-free",
+            "reused_cache": false
+          }
+        }
+      }
+    },
+    "3": {
+      "stages": {
+        "WRITER": {
+          "status": "COMPLETED",
+          "input_signature": "4730d4173cfe583d2324025b66020c7f4c42dcfdbf1a531bf43bb5571e26b616",
+          "updated_at": "2026-11-30T21:47:56.710636+08:00",
+          "outputs": [
+            {
+              "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\slot3.md",
+              "sha256": "4024222b5745a3e46f342d5240943b569b783eca45ff32e1162497ec11c1f7a0",
+              "size_bytes": 9812
+            },
+            {
+              "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\slot3.manifest.json",
+              "sha256": "49c0566e5500bd0e9d6f0e01245a58608b94c55c203868ac57aa6b57ab01d555",
+              "size_bytes": 937
+            }
+          ],
+          "details": {
+            "job_id": "cli-3bb216d1f8184a3890e62b7461382c61",
+            "model_id": "iceman-contributor-free",
+            "reused_cache": false
+          }
+        }
+      }
+    },
+    "4": {
+      "stages": {
+        "WRITER": {
+          "status": "COMPLETED",
+          "input_signature": "f43d67d7447884b9f35eb3dd90b5b48fb1c2ad52737dc2b0c3fba4a736af62a9",
+          "updated_at": "2026-11-30T21:50:08.578397+08:00",
+          "outputs": [
+            {
+              "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\slot4.md",
+              "sha256": "483ee4e8167470783bbce56f4a0602cedb9f5dbc8814e7fe81b13d3c5c71b665",
+              "size_bytes": 12196
+            },
+            {
+              "path": "E:\\Agent\\WeChat_issue24_validation_20261130\\data\\daily_runs\\2026-11-30\\research_subscription\\20261130T214221-223fa2a1\\slot4.manifest.json",
+              "sha256": "da38206d1d9bc104cb659a15981e206693c70abd9e298cc89616d19abb4ac8e2",
+              "size_bytes": 926
+            }
+          ],
+          "details": {
+            "job_id": "cli-fa0a5fd9b3504c41a1d56f133b5d21d7",
+            "model_id": "iceman-contributor-free",
+            "reused_cache": false
+          }
+        }
+      }
+    }
+  },
+  "updated_at": "2026-12-01T00:35:12.110284+08:00"
+}
