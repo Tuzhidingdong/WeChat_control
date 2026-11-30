@@ -48,7 +48,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         )
         self.assertIn("ALLOWED_SUBPANELS inventory", prompt)
         self.assertIn("ordinary Reviewer FAIL/repair path", prompt)
-        self.assertNotIn("separate validation pass", prompt)
+        self.assertIn("do not create a separate validation pass", prompt)
 
     def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shards(self):
         source_caption = (
