@@ -4,6 +4,7 @@ import inspect
 from pathlib import Path
 
 import scripts.worker_orchestrator as wo
+from scripts.worker_orchestrator import _build_identity_bound_figure_caption_asset, _sha256_bytes
 
 
 def test_figure_caption_uses_the_shared_translator_prompt_without_a_private_format_contract(tmp_path: Path):
@@ -25,7 +26,7 @@ def test_figure_caption_uses_the_shared_translator_prompt_without_a_private_form
 
 def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shards(tmp_path: Path):
     source_caption = (
-        "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\n"
+        "FIGURE_ID: 1\n"
         "Figure 1 (a) source caption."
     )
     # This string stands for the actual output returned by the shared PR14
@@ -59,6 +60,49 @@ def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shar
     )
     assert "review the actual translated caption content" in prompt
     assert "FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced" in prompt
+
+
+def test_controller_binds_freeform_translator_chunks_to_figure_ids_by_provenance(tmp_path: Path):
+    source = (
+        "FIGURE_ID: 1\\nALLOWED_SUBPANELS: a\\nORIGINAL_CAPTION:\\n"
+        "Figure 1 source caption for panel (a).\\n\\n"
+        "FIGURE_ID: 2\\nALLOWED_SUBPANELS:\\nORIGINAL_CAPTION:\\n"
+        "Figure 2 source caption without panels."
+    )
+    translated_outputs = [
+        ("caption-one.zh.md", "极短的第一条译文。"),
+        ("caption-two.zh.md", "第二条译文。"),
+    ]
+    inputs = [
+        (1, "Figure 1 source caption for panel (a)."),
+        (2, "Figure 2 source caption without panels."),
+    ]
+    records = []
+    for index, ((figure_id, caption), (filename, translated)) in enumerate(zip(inputs, translated_outputs), 1):
+        output_path = tmp_path / filename
+        output_path.write_text(translated, encoding="utf-8")
+        records.append({
+            "state": "complete",
+            "chunk_id": f"figure_captions_{index:04d}_fixture",
+            "input_sha256": _sha256_bytes(caption.encode("utf-8")),
+            "output_path": str(output_path),
+            "output_sha256": _sha256_bytes(output_path.read_bytes()),
+        })
+
+    asset, identity_map = _build_identity_bound_figure_caption_asset(source, inputs, records)
+    assert asset == "FIGURE_ID: 1\\n极短的第一条译文。\\n\\nFIGURE_ID: 2\\n第二条译文。\\n"
+    assert [entry["figure_id"] for entry in identity_map] == [1, 2]
+    assert "ALLOWED_SUBPANELS" not in asset
+    assert "ORIGINAL_CAPTION" not in asset
+
+
+def test_figure_caption_translation_is_split_per_figure_and_identity_wrappers_are_controller_owned():
+    translator = inspect.getsource(wo._translate_text_asset)
+    worker = inspect.getsource(wo.run_full_translation_worker)
+    assert "one_chunk_per_paragraph" in translator
+    assert "source_text=caption_translation_source" in worker
+    assert "one_chunk_per_paragraph=True" in worker
+    assert "_build_identity_bound_figure_caption_asset(" in worker
 
 
 def test_translation_worker_routes_caption_asset_to_translation_reviewer_after_translation():
