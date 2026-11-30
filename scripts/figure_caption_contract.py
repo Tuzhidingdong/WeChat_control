@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from pathlib import Path
 from typing import Any
 
 
@@ -166,9 +167,31 @@ def build_approved_figure_caption_map(
     job = translation_review_job if isinstance(translation_review_job, dict) else {}
     if job.get("state") != "completed":
         raise ValueError("The Translation Reviewer job is not in a completed state.")
+    if not (
+        job.get("job_id")
+        and job.get("model_id")
+        and job.get("input_signature")
+        and manifest.get("review_job_id") == job.get("job_id")
+        and manifest.get("review_model") == job.get("model_id")
+        and manifest.get("review_input_signature") == job.get("input_signature")
+        and manifest.get("review_round") == job.get("review_round")
+    ):
+        raise ValueError("The Translation Reviewer job does not match the manifest's unique PASS provenance.")
     review_sha = hashlib.sha256(translation_review_bytes).hexdigest()
-    if review_sha != job.get("output_sha256"):
-        raise ValueError("The Translation Reviewer report hash does not match its completed job.")
+    review_text_sha = hashlib.sha256((translation_review_text or "").encode("utf-8")).hexdigest()
+    if (
+        review_sha != job.get("output_sha256")
+        or review_text_sha != job.get("report_sha256")
+        or review_sha != manifest.get("review_report_sha256")
+        or review_text_sha != manifest.get("review_text_sha256")
+    ):
+        raise ValueError("The Translation Reviewer report hash does not match its completed job and manifest.")
+    if (
+        not isinstance(job.get("shard_sha256"), dict)
+        or not job.get("shard_sha256")
+        or job.get("shard_sha256") != manifest.get("review_shard_sha256")
+    ):
+        raise ValueError("The Translation Reviewer shard hashes do not match the manifest's PASS provenance.")
     verdicts = re.findall(
         r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
         translation_review_text or "",
@@ -210,6 +233,7 @@ def build_approved_figure_caption_map(
         if not isinstance(chunk_records, list):
             raise ValueError("The figure-caption translation chunk receipts are missing from the manifest.")
         chunk_records_by_id: dict[str, dict[str, Any]] = {}
+        expected_chunk_ids: list[str] = []
         for record in chunk_records:
             if not isinstance(record, dict):
                 continue
@@ -238,16 +262,23 @@ def build_approved_figure_caption_map(
             ):
                 raise ValueError(f"FIGURE_ID {fid} translation chunk provenance is incomplete.")
             for chunk_id, input_sha, output_sha in zip(chunk_ids, input_shas, output_shas):
-                record = chunk_records_by_id.get(str(chunk_id))
+                normalized_chunk_id = str(chunk_id)
+                expected_chunk_ids.append(normalized_chunk_id)
+                record = chunk_records_by_id.get(normalized_chunk_id)
+                output_path = Path(str((record or {}).get("output_path") or ""))
                 if (
                     record is None
                     or record.get("state") not in {"complete", "completed"}
                     or record.get("input_sha256") != input_sha
                     or record.get("output_sha256") != output_sha
+                    or not output_path.is_file()
+                    or hashlib.sha256(output_path.read_bytes()).hexdigest() != output_sha
                 ):
                     raise ValueError(
-                        f"FIGURE_ID {fid} translation chunk {chunk_id} is not backed by its exact completed manifest receipt."
+                        f"FIGURE_ID {fid} translation chunk {chunk_id} is not backed by its exact completed manifest receipt and output file."
                     )
+        if list(chunk_records_by_id) != expected_chunk_ids:
+            raise ValueError("The figure-caption chunk receipts contain missing, duplicate, extra, or out-of-order chunk IDs.")
     elif identity_map not in ([], None):
         raise ValueError("A paper without main-text figures must not carry a non-empty figure identity map.")
 
