@@ -273,15 +273,15 @@ def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bo
     review_shard_dir = translation_dir / "review_shards"
     review_shard_dir.mkdir(parents=True)
     captions_source = (
-        "FIGURE_ID: 1\\n"
-        "ALLOWED_SUBPANELS: a\\n"
-        "ORIGINAL_CAPTION:\\n"
-        "Figure 1 source caption.\\n"
+        "FIGURE_ID: 1\n"
+        "ALLOWED_SUBPANELS: a\n"
+        "ORIGINAL_CAPTION:\n"
+        "Figure 1 source caption.\n"
     )
     caption_chunk_text = "图 1（a）经审核的图注翻译。"
     caption_chunk_path = translation_dir / "caption_chunk_1.md"
     caption_chunk_path.write_text(caption_chunk_text, encoding="utf-8")
-    translated_captions = "FIGURE_ID: 1\\n" + caption_chunk_text + "\\n"
+    translated_captions = "FIGURE_ID: 1\n" + caption_chunk_text + "\n"
     captions_source_path = translation_dir / "figure_captions_source.md"
     captions_zh_path = translation_dir / "figure_captions_zh.md"
     captions_source_path.write_text(captions_source, encoding="utf-8")
@@ -296,7 +296,7 @@ def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bo
         translated_shard.name: _sha256(translated_shard),
     }
 
-    translation_review_text = "TRANSLATION_STATUS: PASS\\nReviewer approved caption translation.\\n"
+    translation_review_text = "TRANSLATION_STATUS: PASS\nReviewer approved caption translation.\n"
     translation_review_path = translation_dir / "translation_review.md"
     translation_review_path.write_text(translation_review_text, encoding="utf-8")
     report_sha = _sha256(translation_review_path)
@@ -357,9 +357,9 @@ def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bo
     initial_body = "初始科研论述内容" * 320
     slot1_path = target_dir / "slot1.md"
     slot1_path.write_text(
-        "# 初始文章标题\\n\\n"
+        "# 初始文章标题\n\n"
         + initial_body
-        + "\\n\\n## 图 1 实验结果\\n<!-- FIGURE_CAPTION_SLOT: 1 -->\\n",
+        + "\n\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n",
         encoding="utf-8",
     )
     slot1_manifest_path = target_dir / "slot1.manifest.json"
@@ -420,7 +420,7 @@ def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bo
             "review_input_signature": kwargs["resume_signature"],
         })
         (run_dir / "review_report.md").write_text(
-            f"EDITOR_REVIEW_ATTEMPT: {len(reviewer_events)}\\n",
+            f"EDITOR_REVIEW_ATTEMPT: {len(reviewer_events)}\n",
             encoding="utf-8",
         )
         return {
@@ -433,9 +433,9 @@ def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bo
 
     def fake_writer(project_root, item, slot_file, **kwargs):
         slot_file.write_text(
-            "# 修订后的文章标题\\n\\n"
+            "# 修订后的文章标题\n\n"
             + ("修订后完整科研论述与结果分析" * 320)
-            + "\\n\\n## 图 1 实验结果\\n<!-- FIGURE_CAPTION_SLOT: 1 -->\\n",
+            + "\n\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n",
             encoding="utf-8",
         )
         return {
