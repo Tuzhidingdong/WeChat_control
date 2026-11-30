@@ -5968,7 +5968,7 @@ def _build_identity_bound_figure_caption_asset(
             record = caption_records[cursor]
             cursor += 1
             expected_input_sha = _sha256_bytes(source_chunk.encode("utf-8"))
-            if record.get("state") != "complete" or record.get("input_sha256") != expected_input_sha:
+            if record.get("state") not in {"complete", "completed"} or record.get("input_sha256") != expected_input_sha:
                 raise RuntimeError(
                     f"FIGURE_ID {fid} translation chunk does not match its ordered source SHA provenance."
                 )
@@ -5984,7 +5984,10 @@ def _build_identity_bound_figure_caption_asset(
             if not translated_text:
                 raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact is empty.")
             translated_pieces.append(translated_text)
-            chunk_ids.append(str(record.get("chunk_id") or ""))
+            chunk_id = str(record.get("chunk_id") or "")
+            if not chunk_id:
+                raise RuntimeError(f"FIGURE_ID {fid} translation chunk identity is missing.")
+            chunk_ids.append(chunk_id)
             input_shas.append(expected_input_sha)
 
         translated_caption = "\n".join(translated_pieces).strip()
