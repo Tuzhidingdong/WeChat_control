@@ -112,7 +112,7 @@ def validate_figure_caption_translation(
         if missing_panels:
             errors.append(f"FIGURE_ID {fid} translated caption omits source subpanels {missing_panels}.")
             continue
-        translated[fid] = re.sub(r"^图\s*\d+\s*[｜|：:]\s*", "", caption).strip()
+        translated[fid] = re.sub(r"^(?:图\s*\d+|Fig(?:ure)?\.?\s*\d+)\s*(?:[｜|：:、，,。.]\s*)?", "", caption, flags=re.I).strip()
 
     if errors:
         raise ValueError("Figure-caption contract failed: " + " | ".join(errors))
