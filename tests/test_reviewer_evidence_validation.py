@@ -269,7 +269,7 @@ def test_reviewer_report_parser_preserves_chinese_quotes_inside_verbatim_citatio
     report = (
         "TRANSLATION_STATUS: FAIL\n\n"
         "### Issue 1\n"
-        "- **ACTION:** REPLACE\n"
+        "- **ACTION:** `REPLACE`\n"
         "- **Location:** zh_body_01.md line 1\n"
         "- **Original English sentence:** \"Quoted source sentence.\"\n"
         "- **Current Chinese sentence:** \"“这是一句原文。”\"\n"
