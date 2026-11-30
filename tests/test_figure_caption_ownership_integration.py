@@ -103,6 +103,38 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert "ORIGINAL_CAPTION" not in asset
 
 
+    def test_multi_paragraph_figure_caption_uses_the_same_chunk_boundaries_as_translation(self):
+        source = (
+            "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\n"
+            "Figure 1 first source paragraph.\n\n"
+            "Second source paragraph for the same figure."
+        )
+        caption = "Figure 1 first source paragraph.\n\nSecond source paragraph for the same figure."
+        translated_outputs = [
+            ("caption-one-part-a.zh.md", "第一段译文。"),
+            ("caption-one-part-b.zh.md", "第二段译文。"),
+        ]
+        records = []
+        for index, ((filename, translated), source_chunk) in enumerate(
+            zip(translated_outputs, ["Figure 1 first source paragraph.", "Second source paragraph for the same figure."]),
+            1,
+        ):
+            output_path = self.tmp_path / filename
+            output_path.write_text(translated, encoding="utf-8")
+            records.append({
+                "state": "complete",
+                "chunk_id": f"figure_captions_{index:04d}_fixture",
+                "input_sha256": _sha256_bytes(source_chunk.encode("utf-8")),
+                "output_path": str(output_path),
+                "output_sha256": _sha256_bytes(output_path.read_bytes()),
+            })
+
+        asset, identity_map = _build_identity_bound_figure_caption_asset(
+            source, [(1, caption)], records
+        )
+        assert asset == "FIGURE_ID: 1\n第一段译文。\n第二段译文。\n"
+        assert len(identity_map[0]["translation_chunk_ids"]) == 2
+
     def test_figure_caption_translation_is_split_per_figure_and_identity_wrappers_are_controller_owned(self):
         translator = inspect.getsource(wo._translate_text_asset)
         worker = inspect.getsource(wo.run_full_translation_worker)
