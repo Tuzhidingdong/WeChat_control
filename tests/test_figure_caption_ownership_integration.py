@@ -28,7 +28,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert "FIGURE-CAPTION CONTRACT" not in prompt
         assert "FIGURE-CAPTION REPAIR CONTRACT" not in prompt
         assert "Preserve all citation markers and Figure/Table/Scheme/Equation identifiers." in prompt
-        assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v2"
+        assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v1"
 
 
     def test_pdf_vision_recovered_caption_text_is_still_in_translation_reviewer_shards(self):
