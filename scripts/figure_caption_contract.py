@@ -18,7 +18,7 @@ _BLOCK_RE = re.compile(
 )
 _MARKER_RE = re.compile(r"^\s*<!--\s*FIGURE_CAPTION_SLOT:\s*(\d+)\s*-->\s*$")
 _IMAGE_RE = re.compile(r"^\s*!\[(.*?)\]\((https?://[^)\s]+)\)\s*$")
-_FIGURE_ALT_RE = re.compile(r"(?i)(?:图\s*|Fig(?:ure)?\.?\s*)(\d+)\b")
+_FIGURE_ALT_RE = re.compile(r"(?i)^\s*(?:图\s*|Fig(?:ure)?\.?\s*)(\d+)\b")
 
 
 def _non_si_figures(figures: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -150,8 +150,9 @@ def assemble_slot1_figure_captions(
             continue
         image = _IMAGE_RE.match(line)
         if image:
-            ids = [int(x) for x in _FIGURE_ALT_RE.findall(image.group(1))]
-            for fid in ids:
+            id_match = _FIGURE_ALT_RE.match(image.group(1))
+            if id_match:
+                fid = int(id_match.group(1))
                 if fid in figure_lines:
                     figure_lines[fid].append(index)
 
@@ -176,10 +177,16 @@ def assemble_slot1_figure_captions(
             )
             heading_idx = next((i for i, line in enumerate(lines) if heading_pat.search(line)), None)
             if heading_idx is None:
-                raise ValueError(
-                    f"FIGURE_ID {fid} has neither a Writer caption slot/image nor a matching figure-section heading; "
-                    "refusing to append the caption at an unrelated position."
-                )
+                mention_pat = re.compile(rf"(?i)(?:图\s*{fid}\b|Fig(?:ure)?\.?\s*{fid}\b)")
+                mention_idx = next((i for i, line in enumerate(lines) if mention_pat.search(line) and not _IMAGE_RE.match(line)), None)
+                if mention_idx is None:
+                    raise ValueError(
+                        f"FIGURE_ID {fid} has neither a Writer caption slot/image nor a matching figure reference; "
+                        "refusing to append the caption at an unrelated position."
+                    )
+                heading_idx = mention_idx
+                while heading_idx + 1 < len(lines) and lines[heading_idx + 1].strip():
+                    heading_idx += 1
             insert_at = heading_idx + 1
             while insert_at < len(lines) and not lines[insert_at].strip():
                 insert_at += 1
@@ -208,12 +215,12 @@ def assemble_slot1_figure_captions(
             if _MARKER_RE.match(line):
                 raise ValueError("Unresolved FIGURE_CAPTION_SLOT marker remains after assembly.")
             continue
-        ids = [int(x) for x in _FIGURE_ALT_RE.findall(image.group(1))]
-        if not ids:
+        id_match = _FIGURE_ALT_RE.match(image.group(1))
+        if not id_match:
             continue
-        if len(ids) != 1 or ids[0] not in actual_urls:
-            raise ValueError(f"Unexpected or ambiguous figure image row: {line[:100]}")
-        fid = ids[0]
+        fid = int(id_match.group(1))
+        if fid not in actual_urls:
+            raise ValueError(f"Unexpected figure image row: {line[:100]}")
         actual_ids.append(fid)
         actual_urls[fid].append(image.group(2))
     if actual_ids != expected_ids:
