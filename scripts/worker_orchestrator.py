@@ -6136,7 +6136,11 @@ def _validate_reviewer_report(review_report: str) -> dict[str, Any]:
                 errors.append(f"Issue {issue_num}: missing or malformed '- **{fname}:**' field.")
                 extracted[fname] = ""
             else:
-                val = fm.group(1).strip().strip('`"\'“”')
+                val = fm.group(1).strip()
+                # Only remove the explicit ASCII quote wrapper required by the legacy report format.
+                # Never strip Chinese quotation marks that may be part of the actual source sentence.
+                if fname in {"Original English sentence", "Current Chinese sentence"} and len(val) >= 2 and val[0] == val[-1] == '"':
+                    val = val[1:-1]
                 if not val:
                     errors.append(f"Issue {issue_num}: empty '- **{fname}:**' field.")
                 extracted[fname] = val
@@ -7384,7 +7388,7 @@ STRICT OUTPUT FORMAT CONTRACT (MANDATORY — parser will reject any deviation):
 - **ACTION:** REPLACE
 - **Location:** <exact chunk/shard file and line number, or FIGURE_ID>
 - **Original English sentence:** "<exact English source sentence/fragment>"
-- **Current Chinese sentence:** "<verbatim Chinese sentence/line copied character-for-character from the audited Chinese shard, including punctuation>"
+- **Current Chinese sentence:** <verbatim Chinese sentence/line copied character-for-character from the audited Chinese shard, including punctuation; do not add surrounding quotation marks>
 - **Concrete error and reason:** <what is wrong>
 - **Guidance:** <what the revised Chinese sentence should express (for REPLACE) or DELETE_WHOLE_SENTENCE (for DELETE)>
 
