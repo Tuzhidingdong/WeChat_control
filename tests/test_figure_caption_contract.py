@@ -113,227 +113,227 @@ def _approved_map(**overrides):
 
 class TestFigureCaptionContract(unittest.TestCase):
     def test_empty_subpanel_inventory_and_adjacent_ids_do_not_swallow_next_figure(self):
-    records = _parse_blocks(SOURCE, source=True)
-    assert list(records) == [1, 2, 3]
-    assert records[2]["allowed_subpanels"] == ""
-    assert "Figure 2 source text" in records[2]["caption"]
-    assert "Figure 3 source text" not in records[2]["caption"]
+        records = _parse_blocks(SOURCE, source=True)
+        assert list(records) == [1, 2, 3]
+        assert records[2]["allowed_subpanels"] == ""
+        assert "Figure 2 source text" in records[2]["caption"]
+        assert "Figure 3 source text" not in records[2]["caption"]
 
 
     def test_identity_adapter_accepts_short_reviewed_text_without_translation_quality_checks(self):
-    captions = _approved_map()
-    assert captions == {
-        1: "极短译文。",
-        2: "无子图的译文。",
-        3: "简短译文。",
-    }
+        captions = _approved_map()
+        assert captions == {
+            1: "极短译文。",
+            2: "无子图的译文。",
+            3: "简短译文。",
+        }
 
 
     def test_identity_adapter_rejects_missing_translated_figure_record(self):
-    incomplete = TRANSLATED.split("FIGURE_ID: 3", 1)[0]
-    with self.assertRaisesRegex(ValueError, "Translated FIGURE_ID inventory/order"):
-        _approved_map(translated=incomplete)
+        incomplete = TRANSLATED.split("FIGURE_ID: 3", 1)[0]
+        with self.assertRaisesRegex(ValueError, "Translated FIGURE_ID inventory/order"):
+            _approved_map(translated=incomplete)
 
 
     def test_identity_adapter_rejects_duplicate_translated_figure_id(self):
-    duplicated = TRANSLATED.replace("FIGURE_ID: 3", "FIGURE_ID: 2")
-    with self.assertRaisesRegex(ValueError, "occurs more than once"):
-        _approved_map(translated=duplicated)
+        duplicated = TRANSLATED.replace("FIGURE_ID: 3", "FIGURE_ID: 2")
+        with self.assertRaisesRegex(ValueError, "occurs more than once"):
+            _approved_map(translated=duplicated)
 
 
     def test_identity_adapter_rejects_translated_records_in_wrong_figure_order(self):
-    blocks = TRANSLATED.split("FIGURE_ID: ")
-    reordered = "FIGURE_ID: " + blocks[1] + "FIGURE_ID: " + blocks[3] + "FIGURE_ID: " + blocks[2]
-    with self.assertRaisesRegex(ValueError, "Translated FIGURE_ID inventory/order"):
-        _approved_map(translated=reordered)
+        blocks = TRANSLATED.split("FIGURE_ID: ")
+        reordered = "FIGURE_ID: " + blocks[1] + "FIGURE_ID: " + blocks[3] + "FIGURE_ID: " + blocks[2]
+        with self.assertRaisesRegex(ValueError, "Translated FIGURE_ID inventory/order"):
+            _approved_map(translated=reordered)
 
 
     def test_identity_adapter_uses_figure_id_without_requiring_translator_wrapper_lines(self):
-    assert "ALLOWED_SUBPANELS:" not in TRANSLATED
-    assert "ORIGINAL_CAPTION:" not in TRANSLATED
-    assert _approved_map()[2] == "无子图的译文。"
+        assert "ALLOWED_SUBPANELS:" not in TRANSLATED
+        assert "ORIGINAL_CAPTION:" not in TRANSLATED
+        assert _approved_map()[2] == "无子图的译文。"
 
 
     def test_assembly_requires_translation_reviewer_pass_and_exact_asset_hashes(self):
-    args = _approval_inputs()
-    args["translation_manifest"]["review_status"] = "pending"
-    with self.assertRaisesRegex(ValueError, "not approved by the Translation Reviewer"):
-        build_approved_figure_caption_map(**args)
+        args = _approval_inputs()
+        args["translation_manifest"]["review_status"] = "pending"
+        with self.assertRaisesRegex(ValueError, "not approved by the Translation Reviewer"):
+            build_approved_figure_caption_map(**args)
 
-    args = _approval_inputs()
-    args["captions_zh_bytes"] += b"tampered"
-    with self.assertRaisesRegex(ValueError, "changed after Translation Reviewer PASS"):
-        build_approved_figure_caption_map(**args)
+        args = _approval_inputs()
+        args["captions_zh_bytes"] += b"tampered"
+        with self.assertRaisesRegex(ValueError, "changed after Translation Reviewer PASS"):
+            build_approved_figure_caption_map(**args)
 
 
     def test_identity_map_requires_matching_manifest_chunk_receipts(self):
-    args = _approval_inputs()
-    args["translation_manifest"]["caption_chunks"] = []
-    with self.assertRaisesRegex(ValueError, "not backed by its exact completed manifest receipt"):
-        build_approved_figure_caption_map(**args)
+        args = _approval_inputs()
+        args["translation_manifest"]["caption_chunks"] = []
+        with self.assertRaisesRegex(ValueError, "not backed by its exact completed manifest receipt"):
+            build_approved_figure_caption_map(**args)
 
 
     def test_assembly_requires_hash_bound_completed_reviewer_report_and_caption_shards(self):
-    args = _approval_inputs()
-    args["translation_review_job"]["output_sha256"] = "stale"
-    with self.assertRaisesRegex(ValueError, "report hash"):
-        build_approved_figure_caption_map(**args)
+        args = _approval_inputs()
+        args["translation_review_job"]["output_sha256"] = "stale"
+        with self.assertRaisesRegex(ValueError, "report hash"):
+            build_approved_figure_caption_map(**args)
 
-    args = _approval_inputs()
-    args["translation_review_job"]["shard_sha256"] = {"src_captions_01.md": "source"}
-    with self.assertRaisesRegex(ValueError, "both source and translated caption shards"):
-        build_approved_figure_caption_map(**args)
+        args = _approval_inputs()
+        args["translation_review_job"]["shard_sha256"] = {"src_captions_01.md": "source"}
+        with self.assertRaisesRegex(ValueError, "both source and translated caption shards"):
+            build_approved_figure_caption_map(**args)
 
 
     def test_reviewer_report_must_contain_exactly_one_pass_verdict(self):
-    with self.assertRaisesRegex(ValueError, "not a single PASS"):
-        _approved_map(review_text="TRANSLATION_STATUS: PASS\nTRANSLATION_STATUS: FAIL\n")
+        with self.assertRaisesRegex(ValueError, "not a single PASS"):
+            _approved_map(review_text="TRANSLATION_STATUS: PASS\nTRANSLATION_STATUS: FAIL\n")
 
 
     def test_deterministically_replaces_writer_markers_with_approved_caption_and_cdn_rows(self):
-    markdown = """# Article
-## 2. 图 1 实验结果
-<!-- FIGURE_CAPTION_SLOT: 1 -->
+        markdown = """# Article
+    ## 2. 图 1 实验结果
+    <!-- FIGURE_CAPTION_SLOT: 1 -->
 
-## 3. 图 2 稳定性
-<!-- FIGURE_CAPTION_SLOT: 2 -->
+    ## 3. 图 2 稳定性
+    <!-- FIGURE_CAPTION_SLOT: 2 -->
 
-## 4. 图 3 表征
-<!-- FIGURE_CAPTION_SLOT: 3 -->
-"""
-    output = assemble_slot1_figure_captions(
-        markdown,
-        {"figures": FIGURES},
-        _approved_map(),
-        {
-            1: "https://mmbiz.qpic.cn/fig1.png",
-            2: "https://mmbiz.qpic.cn/fig2.png",
-            3: "https://mmbiz.qpic.cn/fig3.png",
-        },
-    )
-    assert "FIGURE_CAPTION_SLOT" not in output
-    assert output.count("![图 1 ｜") == 1
-    assert output.count("![图 2 ｜") == 1
-    assert output.count("![图 3 ｜") == 1
-    assert output.index("![图 1 ｜") < output.index("![图 2 ｜") < output.index("![图 3 ｜")
-    assert "https://mmbiz.qpic.cn/fig2.png" in output
-    assert "极短译文" in output
+    ## 4. 图 3 表征
+    <!-- FIGURE_CAPTION_SLOT: 3 -->
+    """
+        output = assemble_slot1_figure_captions(
+            markdown,
+            {"figures": FIGURES},
+            _approved_map(),
+            {
+                1: "https://mmbiz.qpic.cn/fig1.png",
+                2: "https://mmbiz.qpic.cn/fig2.png",
+                3: "https://mmbiz.qpic.cn/fig3.png",
+            },
+        )
+        assert "FIGURE_CAPTION_SLOT" not in output
+        assert output.count("![图 1 ｜") == 1
+        assert output.count("![图 2 ｜") == 1
+        assert output.count("![图 3 ｜") == 1
+        assert output.index("![图 1 ｜") < output.index("![图 2 ｜") < output.index("![图 3 ｜")
+        assert "https://mmbiz.qpic.cn/fig2.png" in output
+        assert "极短译文" in output
 
 
     def test_writer_revision_is_reassembled_from_the_same_approved_caption_asset(self):
-    approved = _approved_map()
-    cdn = {
-        1: "https://mmbiz.qpic.cn/fig1.png",
-        2: "https://mmbiz.qpic.cn/fig2.png",
-        3: "https://mmbiz.qpic.cn/fig3.png",
-    }
-    first_writer = "# Article\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n"
-    revised_writer = "# Revised Article\n补充了正文论述。\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n"
-    first = assemble_slot1_figure_captions(first_writer, {"figures": [FIGURES[0]]}, {1: approved[1]}, {1: cdn[1]})
-    revised = assemble_slot1_figure_captions(revised_writer, {"figures": [FIGURES[0]]}, {1: approved[1]}, {1: cdn[1]})
-    assert "补充了正文论述" not in first
-    assert "补充了正文论述" in revised
-    assert revised.count("![图 1 ｜ 极短译文。]") == 1
-    assert "https://mmbiz.qpic.cn/fig1.png" in revised
-
-
-    def test_assembly_rejects_missing_duplicate_or_ambiguous_cdn_bindings(self):
-    approved = _approved_map()
-    markdown = "\n".join(f"## 图 {fid}\n<!-- FIGURE_CAPTION_SLOT: {fid} -->" for fid in (1, 2, 3))
-    with self.assertRaisesRegex(ValueError, "exactly cover"):
-        assemble_slot1_figure_captions(markdown, {"figures": FIGURES}, approved, {1: "https://mmbiz.qpic.cn/1"})
-    with self.assertRaisesRegex(ValueError, "same CDN URL"):
-        assemble_slot1_figure_captions(
-            markdown,
-            {"figures": FIGURES},
-            approved,
-            {1: "https://mmbiz.qpic.cn/shared", 2: "https://mmbiz.qpic.cn/shared", 3: "https://mmbiz.qpic.cn/3"},
-        )
-
-
-    def test_assembly_rejects_caption_mapping_with_wrong_order_or_duplicates(self):
-    markdown = "\n".join(f"## 图 {fid}\n<!-- FIGURE_CAPTION_SLOT: {fid} -->" for fid in (1, 2, 3))
-    with self.assertRaisesRegex(ValueError, "incomplete, duplicated, or out of order"):
-        assemble_slot1_figure_captions(
-            markdown,
-            {"figures": FIGURES},
-            {2: "二", 1: "一", 3: "三"},
-            {1: "https://mmbiz.qpic.cn/1", 2: "https://mmbiz.qpic.cn/2", 3: "https://mmbiz.qpic.cn/3"},
-        )
-
-
-    def test_missing_image_rows_are_inserted_after_matching_figure_heading(self):
-    markdown = """# Article
-## 2. 图 1 实验结果
-相关结果见图 1。
-
-## 3. 图 2 稳定性
-相关结果见图 2。
-
-## 4. 图 3 表征
-相关结果见图 3。
-
-## 5. 结论
-总结。
-"""
-    output = assemble_slot1_figure_captions(
-        markdown,
-        {"figures": FIGURES},
-        _approved_map(),
-        {
+        approved = _approved_map()
+        cdn = {
             1: "https://mmbiz.qpic.cn/fig1.png",
             2: "https://mmbiz.qpic.cn/fig2.png",
             3: "https://mmbiz.qpic.cn/fig3.png",
-        },
-    )
-    assert output.index("![图 1 ｜") < output.index("## 3.")
-    assert output.index("![图 2 ｜") < output.index("## 4.")
-    assert output.index("![图 3 ｜") < output.index("## 5.")
+        }
+        first_writer = "# Article\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n"
+        revised_writer = "# Revised Article\n补充了正文论述。\n## 图 1 实验结果\n<!-- FIGURE_CAPTION_SLOT: 1 -->\n"
+        first = assemble_slot1_figure_captions(first_writer, {"figures": [FIGURES[0]]}, {1: approved[1]}, {1: cdn[1]})
+        revised = assemble_slot1_figure_captions(revised_writer, {"figures": [FIGURES[0]]}, {1: approved[1]}, {1: cdn[1]})
+        assert "补充了正文论述" not in first
+        assert "补充了正文论述" in revised
+        assert revised.count("![图 1 ｜ 极短译文。]") == 1
+        assert "https://mmbiz.qpic.cn/fig1.png" in revised
+
+
+    def test_assembly_rejects_missing_duplicate_or_ambiguous_cdn_bindings(self):
+        approved = _approved_map()
+        markdown = "\n".join(f"## 图 {fid}\n<!-- FIGURE_CAPTION_SLOT: {fid} -->" for fid in (1, 2, 3))
+        with self.assertRaisesRegex(ValueError, "exactly cover"):
+            assemble_slot1_figure_captions(markdown, {"figures": FIGURES}, approved, {1: "https://mmbiz.qpic.cn/1"})
+        with self.assertRaisesRegex(ValueError, "same CDN URL"):
+            assemble_slot1_figure_captions(
+                markdown,
+                {"figures": FIGURES},
+                approved,
+                {1: "https://mmbiz.qpic.cn/shared", 2: "https://mmbiz.qpic.cn/shared", 3: "https://mmbiz.qpic.cn/3"},
+            )
+
+
+    def test_assembly_rejects_caption_mapping_with_wrong_order_or_duplicates(self):
+        markdown = "\n".join(f"## 图 {fid}\n<!-- FIGURE_CAPTION_SLOT: {fid} -->" for fid in (1, 2, 3))
+        with self.assertRaisesRegex(ValueError, "incomplete, duplicated, or out of order"):
+            assemble_slot1_figure_captions(
+                markdown,
+                {"figures": FIGURES},
+                {2: "二", 1: "一", 3: "三"},
+                {1: "https://mmbiz.qpic.cn/1", 2: "https://mmbiz.qpic.cn/2", 3: "https://mmbiz.qpic.cn/3"},
+            )
+
+
+    def test_missing_image_rows_are_inserted_after_matching_figure_heading(self):
+        markdown = """# Article
+    ## 2. 图 1 实验结果
+    相关结果见图 1。
+
+    ## 3. 图 2 稳定性
+    相关结果见图 2。
+
+    ## 4. 图 3 表征
+    相关结果见图 3。
+
+    ## 5. 结论
+    总结。
+    """
+        output = assemble_slot1_figure_captions(
+            markdown,
+            {"figures": FIGURES},
+            _approved_map(),
+            {
+                1: "https://mmbiz.qpic.cn/fig1.png",
+                2: "https://mmbiz.qpic.cn/fig2.png",
+                3: "https://mmbiz.qpic.cn/fig3.png",
+            },
+        )
+        assert output.index("![图 1 ｜") < output.index("## 3.")
+        assert output.index("![图 2 ｜") < output.index("## 4.")
+        assert output.index("![图 3 ｜") < output.index("## 5.")
 
 
     def test_two_figures_with_one_shared_unmarked_reference_position_fail_closed(self):
-    markdown = "# Article\n相关结果见图 1 和图 2。\n"
-    with self.assertRaisesRegex(ValueError, "same Writer insertion point"):
-        assemble_slot1_figure_captions(
-            markdown,
-            {"figures": FIGURES[:2]},
-            {1: "译文一", 2: "译文二"},
-            {1: "https://mmbiz.qpic.cn/1", 2: "https://mmbiz.qpic.cn/2"},
-        )
+        markdown = "# Article\n相关结果见图 1 和图 2。\n"
+        with self.assertRaisesRegex(ValueError, "same Writer insertion point"):
+            assemble_slot1_figure_captions(
+                markdown,
+                {"figures": FIGURES[:2]},
+                {1: "译文一", 2: "译文二"},
+                {1: "https://mmbiz.qpic.cn/1", 2: "https://mmbiz.qpic.cn/2"},
+            )
 
 
     def test_paper_without_main_text_figures_can_have_an_empty_reviewed_mapping(self):
-    source_bytes = b""
-    translated_bytes = b""
-    review_bytes = REVIEW_TEXT.encode("utf-8")
-    result = build_approved_figure_caption_map(
-        "",
-        "",
-        [],
-        translation_manifest={
-            "complete": True,
-            "status": "complete",
-            "review_status": "PASS",
-            "caption_source_sha256": _sha(source_bytes),
-            "figure_captions_sha256": _sha(translated_bytes),
-        },
-        captions_source_bytes=source_bytes,
-        captions_zh_bytes=translated_bytes,
-        translation_review_text=REVIEW_TEXT,
-        translation_review_bytes=review_bytes,
-        translation_review_job={
-            "state": "completed",
-            "output_sha256": _sha(review_bytes),
-            "shard_sha256": {},
-        },
-    )
-    assert result == {}
+        source_bytes = b""
+        translated_bytes = b""
+        review_bytes = REVIEW_TEXT.encode("utf-8")
+        result = build_approved_figure_caption_map(
+            "",
+            "",
+            [],
+            translation_manifest={
+                "complete": True,
+                "status": "complete",
+                "review_status": "PASS",
+                "caption_source_sha256": _sha(source_bytes),
+                "figure_captions_sha256": _sha(translated_bytes),
+            },
+            captions_source_bytes=source_bytes,
+            captions_zh_bytes=translated_bytes,
+            translation_review_text=REVIEW_TEXT,
+            translation_review_bytes=review_bytes,
+            translation_review_job={
+                "state": "completed",
+                "output_sha256": _sha(review_bytes),
+                "shard_sha256": {},
+            },
+        )
+        assert result == {}
 
 
     def test_assembler_is_a_data_only_consumer_and_does_not_dispatch_translation(self):
-    source = inspect.getsource(assemble_slot1_figure_captions)
-    assert "Translator" not in source
-    assert "_translate_text_asset" not in source
-    assert "run_full_translation_worker" not in source
+        source = inspect.getsource(assemble_slot1_figure_captions)
+        assert "Translator" not in source
+        assert "_translate_text_asset" not in source
+        assert "run_full_translation_worker" not in source
 
 
