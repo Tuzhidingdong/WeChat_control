@@ -8149,7 +8149,7 @@ def run_full_translation_worker(
                     if _current_shard_hashes != review_shard_sha256:
                         evidence_correction_blocked = True
                         last_error = "Reviewer shard snapshot changed while the review job was running; evidence correction is unsafe."
-                        _evidence_meta = {
+                        evidence_correction_meta = {
                             "status": "SHARD_SNAPSHOT_CHANGED",
                             "expected_sha256": review_shard_sha256,
                             "observed_sha256": _current_shard_hashes,
@@ -8219,6 +8219,7 @@ def run_full_translation_worker(
                         "review_round": review_round,
                         "translation_dir": str(translation_dir.resolve()),
                         "report_sha256": _sha256_bytes(report_text.encode("utf-8")),
+                        "evidence_correction": evidence_correction_meta,
                         "model_id": model_id, "job_id": job_id,
                         "session_id": review_session_id,
                         "output_sha256": _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else _sha256_bytes(report_text.encode("utf-8")),
@@ -8228,6 +8229,8 @@ def run_full_translation_worker(
                         attempt_started, catalog_source, candidate, usage,
                     )
                     manifest["review_status"] = "PASS"
+                    if evidence_correction_meta:
+                        manifest["review_evidence_correction"] = evidence_correction_meta
                     manifest["review_model"] = model_id
                     manifest["review_job_id"] = job_id
                     manifest["review_path"] = str(review_path)
