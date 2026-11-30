@@ -7760,19 +7760,25 @@ def run_full_translation_worker(
         key=lambda item: int(item.get("fig_id", item.get("fig_num", 0))),
     )
     caption_source_parts = []
+    figure_caption_inputs: list[tuple[int, str]] = []
     resolved_caption_texts: list[str] = []
     for figure in figures:
         figure_id = int(figure.get("fig_id", figure.get("fig_num", 0)))
         allowed = figure.get("subpanels_detected", [])
-        caption = _resolve_figure_caption(figure, source_text)
-        if caption and caption.strip():
-            resolved_caption_texts.append(caption.strip())
+        caption = _resolve_figure_caption(figure, source_text).strip()
+        if not caption:
+            raise RuntimeError(f"FIGURE_ID {figure_id} has no source caption; translation cannot be identity-bound.")
+        figure_caption_inputs.append((figure_id, caption))
+        resolved_caption_texts.append(caption)
         caption_source_parts.append(
             f"FIGURE_ID: {figure_id}\n"
             f"ALLOWED_SUBPANELS: {', '.join(allowed)}\n"
             f"ORIGINAL_CAPTION:\n{caption}"
         )
     captions_source = "\n\n".join(caption_source_parts)
+    # The Translator receives only the actual caption text. Figure identity is
+    # carried by ordered source/chunk SHA provenance and restored by the controller.
+    caption_translation_source = "\n\n".join(caption for _fid, caption in figure_caption_inputs)
     caption_source_sha = _sha256_bytes(captions_source.encode("utf-8"))
 
     paper_context: dict | None = None
@@ -7812,8 +7818,33 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     _atomic_write_text(captions_source_path, captions_source)
 
+    expected_caption_identity = [
+        {
+            "figure_id": fid,
+            "source_caption_sha256": _sha256_bytes(
+                re.sub(r"\\s+", " ", caption).strip().encode("utf-8")
+            ),
+        }
+        for fid, caption in figure_caption_inputs
+    ]
+    cached_caption_identity = old_manifest.get("figure_caption_identity_map")
+    cached_caption_identity_ok = (
+        isinstance(cached_caption_identity, list)
+        and [
+            {
+                "figure_id": item.get("figure_id"),
+                "source_caption_sha256": item.get("source_caption_sha256"),
+            }
+            for item in cached_caption_identity if isinstance(item, dict)
+        ] == expected_caption_identity
+        and all(
+            isinstance(item, dict) and item.get("translation_chunk_ids")
+            for item in cached_caption_identity
+        )
+    )
     can_reuse_complete_manifest = (
-        old_manifest.get("complete") is True
+        cached_caption_identity_ok
+        and old_manifest.get("complete") is True
         and old_manifest.get("status") == "complete"
         and old_manifest.get("review_status") == "PASS"
         and full_translation_path.is_file()
@@ -7962,8 +7993,12 @@ def run_full_translation_worker(
             }
     else:
         translated_captions, caption_records = "", []
+    translated_captions, caption_identity_map = _build_identity_bound_figure_caption_asset(
+        captions_source, figure_caption_inputs, caption_records
+    )
     _atomic_write_text(captions_translation_path, translated_captions)
     manifest["caption_chunks"] = caption_records
+    manifest["figure_caption_identity_map"] = caption_identity_map
     if context_translation_enabled and paper_context is not None:
         manifest["context_version"] = paper_context.get("context_version")
         manifest["context_sha256"] = paper_context.get("context_sha256")
@@ -8723,7 +8758,7 @@ def run_full_translation_worker(
                 translated_captions, caption_records = _translate_text_asset(
                     project_root=project_root,
                     asset_name="figure_captions",
-                    source_text=captions_source,
+                    source_text=caption_translation_source,
                     output_dir=captions_dir,
                     model_candidates=translator_candidates,
                     catalog_source=catalog_source,
