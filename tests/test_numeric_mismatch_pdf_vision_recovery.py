@@ -1548,7 +1548,7 @@ def _exercise_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recov
     assert str(shards["zh_captions"][0].resolve()) in prompt
 
 
-class FigureCaptionVisionRecoveryRegressionTests(unittest.TestCase):
+class TestFigureCaptionVisionRecoveryRegression(unittest.TestCase):
     def test_numeric_unit_recovery_flows_into_caption_identity_and_reviewer_shard(self):
         with tempfile.TemporaryDirectory() as tmp:
             monkeypatch = pytest.MonkeyPatch()
