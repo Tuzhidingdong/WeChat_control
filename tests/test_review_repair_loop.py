@@ -1,6 +1,8 @@
 import hashlib
 import json
 import sys
+import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -249,8 +251,8 @@ def test_review_gate_rejects_stale_hash_and_passes_current_hash(tmp_path):
 
 
 
-def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bound_input(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bound_input(
+    tmp_path: Path
 ):
     target_dir = tmp_path / "run_slot1"
     target_dir.mkdir()
@@ -480,3 +482,11 @@ def test_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bo
     assert "![图 1 ｜" in slot1_path.read_text(encoding="utf-8")
     final_review_state = json.loads((target_dir / "review_state.json").read_text(encoding="utf-8"))
     assert final_review_state["slots"]["1"]["article_sha256"] == reviewer_events[1]["article_sha256"]
+
+
+class Slot1EditorReviewRegressionTests(unittest.TestCase):
+    def test_writer_repair_is_reassembled_and_reviewed_with_the_current_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_hash_bound_input(
+                Path(tmp)
+            )
