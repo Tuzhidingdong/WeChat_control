@@ -72,11 +72,15 @@ def validate_figure_caption_translation(
     """Return canonical translated caption bodies or raise on any ID/coverage defect."""
     figures = _non_si_figures(expected_figures)
     expected_ids = [int(f.get("fig_id", f.get("fig_num", 0))) for f in figures]
-    if not expected_ids or any(fid <= 0 for fid in expected_ids):
-        raise ValueError("The PDF bundle has no valid main-text FIGURE_ID inventory.")
+    if any(fid <= 0 for fid in expected_ids):
+        raise ValueError("The PDF bundle contains an invalid main-text FIGURE_ID.")
 
     src = _parse_blocks(captions_source, source=True)
     zh = _parse_blocks(captions_zh, source=False)
+    if not expected_ids:
+        if src or zh:
+            raise ValueError("Caption records exist, but the PDF bundle has no main-text figures.")
+        return {}
     errors: list[str] = []
     if list(src) != expected_ids:
         errors.append(f"Source FIGURE_ID order/inventory {list(src)} does not match PDF order {expected_ids}.")
