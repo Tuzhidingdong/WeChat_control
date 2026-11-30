@@ -206,17 +206,40 @@ def build_approved_figure_caption_map(
         }
         if [int(item.get("figure_id")) for item in identity_map if isinstance(item, dict)] != expected_ids:
             raise ValueError("The source FIGURE_ID to translation-chunk provenance map is incomplete or out of order.")
+        chunk_records = manifest.get("caption_chunks")
+        if not isinstance(chunk_records, list):
+            raise ValueError("The figure-caption translation chunk receipts are missing from the manifest.")
+        chunk_records_by_id: dict[str, dict[str, Any]] = {}
+        for record in chunk_records:
+            if not isinstance(record, dict):
+                continue
+            chunk_id = str(record.get("chunk_id") or "")
+            if chunk_id:
+                if chunk_id in chunk_records_by_id:
+                    raise ValueError(f"Duplicate figure-caption translation chunk receipt: {chunk_id}.")
+                chunk_records_by_id[chunk_id] = record
+
         for fid in expected_ids:
             item = identity_by_id.get(fid) or {}
             source_caption_sha = hashlib.sha256(
-                re.sub(r"\\s+", " ", source_records[fid]["caption"]).strip().encode("utf-8")
+                re.sub(r"\s+", " ", source_records[fid]["caption"]).strip().encode("utf-8")
             ).hexdigest()
             if item.get("source_caption_sha256") != source_caption_sha:
                 raise ValueError(f"FIGURE_ID {fid} translation provenance does not match its source caption.")
-            if not item.get("translation_chunk_ids") or not item.get("translation_input_sha256"):
+            chunk_ids = item.get("translation_chunk_ids")
+            input_shas = item.get("translation_input_sha256")
+            if not chunk_ids or not input_shas or len(chunk_ids) != len(input_shas):
                 raise ValueError(f"FIGURE_ID {fid} translation chunk provenance is incomplete.")
-            if len(item["translation_chunk_ids"]) != len(item["translation_input_sha256"]):
-                raise ValueError(f"FIGURE_ID {fid} translation chunk provenance lengths do not match.")
+            for chunk_id, input_sha in zip(chunk_ids, input_shas):
+                record = chunk_records_by_id.get(str(chunk_id))
+                if (
+                    record is None
+                    or record.get("state") not in {"complete", "completed"}
+                    or record.get("input_sha256") != input_sha
+                ):
+                    raise ValueError(
+                        f"FIGURE_ID {fid} translation chunk {chunk_id} is not backed by its exact completed manifest receipt."
+                    )
     elif identity_map not in ([], None):
         raise ValueError("A paper without main-text figures must not carry a non-empty figure identity map.")
 
