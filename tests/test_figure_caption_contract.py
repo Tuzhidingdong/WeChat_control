@@ -60,28 +60,53 @@ def _approval_inputs(
     source_bytes = source.encode("utf-8")
     translated_bytes = translated.encode("utf-8")
     review_bytes = review_text.encode("utf-8")
+    fixture_dir = Path(tempfile.gettempdir()) / "wechat-caption-contract-fixtures"
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    chunk_fixtures = {}
+    for fid in _parse_blocks(source, source=True):
+        output_path = fixture_dir / f"caption-chunk-{fid}.md"
+        output_text = f"fixture translated chunk {fid}"
+        output_path.write_text(output_text, encoding="utf-8")
+        chunk_fixtures[fid] = {
+            "chunk_id": f"figure_captions_{fid:04d}_fixture",
+            "input_sha256": f"source-chunk-{fid}",
+            "output_sha256": _sha(output_path.read_bytes()),
+            "output_path": str(output_path),
+        }
+
+    shard_hashes = {
+        "src_captions_01.md": "source-shard-sha",
+        "zh_captions_01.md": "translated-shard-sha",
+    }
+    report_sha = _sha(review_bytes)
+    report_text_sha = _sha(review_text.encode("utf-8"))
     manifest = {
         "complete": True,
         "status": "complete",
         "review_status": "PASS",
         "caption_source_sha256": _sha(source_bytes),
         "figure_captions_sha256": _sha(translated_bytes),
+        "review_job_id": "review-job-fixture",
+        "review_model": "reviewer-fixture",
+        "review_input_signature": "review-input-fixture",
+        "review_round": 0,
+        "review_report_sha256": report_sha,
+        "review_text_sha256": report_text_sha,
+        "review_shard_sha256": shard_hashes,
         "review_path": "translation_review.md",
         "figure_caption_identity_map": [
             {
                 "figure_id": fid,
                 "source_caption_sha256": _sha(" ".join(record["caption"].split()).encode("utf-8")),
-                "translation_chunk_ids": [f"figure_captions_{fid:04d}_fixture"],
-                "translation_input_sha256": [f"source-chunk-{fid}"],
-                "translation_output_sha256": [f"output-chunk-{fid}"],
+                "translation_chunk_ids": [chunk_fixtures[fid]["chunk_id"]],
+                "translation_input_sha256": [chunk_fixtures[fid]["input_sha256"]],
+                "translation_output_sha256": [chunk_fixtures[fid]["output_sha256"]],
             }
             for fid, record in _parse_blocks(source, source=True).items()
         ],
         "caption_chunks": [
             {
-                "chunk_id": f"figure_captions_{fid:04d}_fixture",
-                "input_sha256": f"source-chunk-{fid}",
-                "output_sha256": f"output-chunk-{fid}",
+                **chunk_fixtures[fid],
                 "state": "complete",
             }
             for fid, _record in _parse_blocks(source, source=True).items()
@@ -89,11 +114,13 @@ def _approval_inputs(
     }
     review_job = {
         "state": "completed",
-        "output_sha256": _sha(review_bytes),
-        "shard_sha256": {
-            "src_captions_01.md": "source-shard-sha",
-            "zh_captions_01.md": "translated-shard-sha",
-        },
+        "job_id": "review-job-fixture",
+        "model_id": "reviewer-fixture",
+        "input_signature": "review-input-fixture",
+        "review_round": 0,
+        "report_sha256": report_text_sha,
+        "output_sha256": report_sha,
+        "shard_sha256": shard_hashes,
     }
     return {
         "captions_source": source,
