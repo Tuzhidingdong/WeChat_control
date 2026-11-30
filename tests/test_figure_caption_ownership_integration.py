@@ -13,7 +13,7 @@ def test_figure_caption_uses_the_shared_translator_prompt_without_a_private_form
         output_path=tmp_path / "caption.zh.md",
         artifact_instruction="Write only the translation to the supplied output.",
         source_chunk=(
-            "FIGURE_ID: 1\nALLOWED_SUBPANELS: a\nORIGINAL_CAPTION:\n"
+            "FIGURE_ID: 1\n"
             "Figure 1 (a) A source caption."
         ),
     )
