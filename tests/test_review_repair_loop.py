@@ -457,9 +457,9 @@ def _exercise_slot1_writer_repair_reassembles_before_editor_reviewer_with_new_ha
             return {"status": "VALID_FAIL", "slot_issues": {1: ["Slot 1 needs a targeted correction."]}}
         return {"status": "VALID_PASS", "slot_issues": {}}
 
-    with patch.object(wo, "run_free_reviewer_worker", side_effect=fake_reviewer), \\
-         patch.object(wo, "run_free_writer_worker", side_effect=fake_writer), \\
-         patch.object(wo, "parse_structured_review_json", side_effect=fake_parse), \\
+    with patch.object(wo, "run_free_reviewer_worker", side_effect=fake_reviewer), \
+         patch.object(wo, "run_free_writer_worker", side_effect=fake_writer), \
+         patch.object(wo, "parse_structured_review_json", side_effect=fake_parse), \
          patch.object(wo, "_slot_cache_signature", return_value="fixture-slot-signature"):
         result = wo.orchestrate_editor_review(
             project_root=str(tmp_path),
