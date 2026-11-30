@@ -67,6 +67,15 @@ def _approval_inputs(
         "caption_source_sha256": _sha(source_bytes),
         "figure_captions_sha256": _sha(translated_bytes),
         "review_path": "translation_review.md",
+        "figure_caption_identity_map": [
+            {
+                "figure_id": fid,
+                "source_caption_sha256": _sha(" ".join(record["caption"].split()).encode("utf-8")),
+                "translation_chunk_ids": [f"figure_captions_{fid:04d}_fixture"],
+                "translation_input_sha256": [f"source-chunk-{fid}"],
+            }
+            for fid, record in _parse_blocks(source, source=True).items()
+        ],
     }
     review_job = {
         "state": "completed",
