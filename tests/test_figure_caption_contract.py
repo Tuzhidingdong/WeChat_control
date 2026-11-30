@@ -73,6 +73,7 @@ def _approval_inputs(
                 "source_caption_sha256": _sha(" ".join(record["caption"].split()).encode("utf-8")),
                 "translation_chunk_ids": [f"figure_captions_{fid:04d}_fixture"],
                 "translation_input_sha256": [f"source-chunk-{fid}"],
+                "translation_output_sha256": [f"output-chunk-{fid}"],
             }
             for fid, record in _parse_blocks(source, source=True).items()
         ],
@@ -80,6 +81,7 @@ def _approval_inputs(
             {
                 "chunk_id": f"figure_captions_{fid:04d}_fixture",
                 "input_sha256": f"source-chunk-{fid}",
+                "output_sha256": f"output-chunk-{fid}",
                 "state": "complete",
             }
             for fid, _record in _parse_blocks(source, source=True).items()
