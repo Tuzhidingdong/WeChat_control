@@ -1,0 +1,77 @@
+{
+  "success": true,
+  "account": "成核生长",
+  "appmsgid": 100001070,
+  "articles_count": 4,
+  "delivery_state": "DRAFT_CREATED_COLLECTION_CONFIGURED",
+  "collection_state": "DRAFT_SELECTION_VERIFIED",
+  "native_album_membership": "PENDING_PUBLICATION",
+  "collection_targets": [
+    {
+      "slot": 1,
+      "title": "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈",
+      "pillar_id": "literature_manuscript",
+      "album_id": "4776717084934225921",
+      "collection_name": "文献研究与论文工作流",
+      "status": "DRAFT_SELECTION_VERIFIED"
+    },
+    {
+      "slot": 2,
+      "title": "【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解",
+      "pillar_id": "research_data",
+      "album_id": "4776717450895638534",
+      "collection_name": "科研数据处理与证据链",
+      "status": "DRAFT_SELECTION_VERIFIED"
+    },
+    {
+      "slot": 3,
+      "title": "三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议",
+      "pillar_id": "computational_chemistry",
+      "album_id": "4776718530358493186",
+      "collection_name": "计算化学与原子尺度模拟",
+      "status": "DRAFT_SELECTION_VERIFIED"
+    },
+    {
+      "slot": 4,
+      "title": "固态电池软短路假象识别与数据诚信实践指南",
+      "pillar_id": "scientific_ml",
+      "album_id": "4776717847458693120",
+      "collection_name": "科学机器学习与材料信息学",
+      "status": "DRAFT_SELECTION_VERIFIED"
+    }
+  ],
+  "collection_error": null,
+  "draft_readback_verification": {
+    "verified": true,
+    "appmsgid": "100001070",
+    "article_count_expected": 4,
+    "expected_titles": [
+      "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈",
+      "【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解",
+      "三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议",
+      "固态电池软短路假象识别与数据诚信实践指南"
+    ],
+    "screenshot": "data\\runtime\\delivery_screenshots\\research_subscription_100001070.png",
+    "backend_cards": [
+      "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈\n【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解\n三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议\n固态电池软短路假象识别与数据诚信实践指南\n更新于 07:55"
+    ],
+    "matched_titles_in_draft_box": [
+      "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈",
+      "【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解",
+      "三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议",
+      "固态电池软短路假象识别与数据诚信实践指南"
+    ],
+    "matched_title_count": 4,
+    "editor_readback_url_has_appmsgid": true,
+    "editor_titles_observed": [
+      "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈",
+      "【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解",
+      "三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议",
+      "固态电池软短路假象识别与数据诚信实践指南"
+    ]
+  },
+  "screenshot": "data\\runtime\\delivery_screenshots\\research_subscription_100001070.png",
+  "backend_cards": [
+    "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈\n【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解\n三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议\n固态电池软短路假象识别与数据诚信实践指南\n更新于 07:55"
+  ]
+}

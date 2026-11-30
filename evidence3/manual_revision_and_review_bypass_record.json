@@ -1,0 +1,96 @@
+{
+  "record_type": "manual_local_revision_and_audit_bypass_ledger",
+  "created_at_local": "2026-12-01T08:10:00+08:00",
+  "account": "research_subscription",
+  "account_label": "成核生长",
+  "product_head": "d4adde129e8cf0f67967485cf903cea9402f9dd6",
+  "pipeline_run_id": "20261130T214221-223fa2a1",
+  "controller_run_id": "20261130T214221-8f6bd826",
+  "directive": {
+    "source": "GitHub issue #24 comment",
+    "comment_id": 7295530807,
+    "url": "https://github.com/Tuzhidingdong/WeChat_control/issues/24#issuecomment-7295530807",
+    "instruction": "Reuse completed assets, apply only minimal local corrections to explicitly located defects, bypass the reviewer loop, and directly assemble/save one new draft. Do not forge REVIEW_PASS/PASS provenance.",
+    "review_skipped_by_user_directive": true,
+    "user_authorized_review_bypass": true,
+    "reviewer_rerun": false,
+    "translator_rerun": false,
+    "writer_rerun": false,
+    "asset_reupload": false
+  },
+  "historical_reviewer_state_preserved": {
+    "path": "data/literature_cache/10_1002_aenm_71872/translation/translation_review.md",
+    "sha256": "4462781F223454777FA4EF6951CD7A12AD3206275ADD0597C2144D619B2A9DEE",
+    "first_line": "TRANSLATION_STATUS: FAIL",
+    "modified": false,
+    "forged_pass": false,
+    "note": "The earlier FAIL verdict and unresolved markers remain intact. This ledger is the only authorization record for skipping the reviewer gate; no REVIEW_PASS, reviewer signature, PASS provenance or hash rewriting was produced."
+  },
+  "minimal_local_revisions": [
+    {
+      "file": "data/literature_cache/10_1002_aenm_71872/translation/review_shards/zh_body_02.md",
+      "lines": "40-51",
+      "backup": "review_shards/zh_body_02.md.pre_manual_fix_20261201",
+      "sha256_before": "A6D44FB759EF304C1F9C3EF523B48CBD3CF2137B569ED59B3C8B178BBA1D70D3",
+      "sha256_after": "81A2516FD2A6AFF01A28FEFA88A92CB75D0512BF722E2F7E7AA06EC0086BE4DE",
+      "change": "Merged the broken/duplicated fragment into one complete sentence covering H3PW12O40 up to 24 electrons, ~2880 g mol-1 molecular weight limit, intrinsic insulation, reduced conductive-additive proportion with higher loading, sharply increased charge-transfer resistance, and the commercialization bottleneck [57]. Removed isolated duplicate residuals at old lines 41/44/45/51.",
+      "source": "translation_review.md Issue 1-5 guidance + src_body source shard; no new translation"
+    },
+    {
+      "file": "data/literature_cache/10_1002_aenm_71872/translation/review_shards/zh_body_07.md",
+      "lines": "67-68 (CoCoW12/NCP row of Table 5)",
+      "backup": "review_shards/zh_body_07.md.pre_manual_fix_20261201",
+      "sha256_before": "10D85DBDBE49DFB18860853F124333B04C0DD3D565602B5C403C908B027FC7E9",
+      "sha256_after": "D559A059F4634FDCB4332F90280E89B69D834B117353123A9040CA52BE9AE309",
+      "change": "Peak power density 55 mW cm-2 -> 1009 Wh kg-1; 100 mA cm-2 -> 20 mA cm-2.",
+      "source": "translation_review.md Issue 6-7; source line src_body_13.md L221-L222; no new translation"
+    },
+    {
+      "file": "data/literature_cache/10_1002_aenm_71872/translation/full_translation.md",
+      "lines": "390-401 and 2167-2168",
+      "backup": "full_translation.md.pre_manual_fix_20261201",
+      "sha256_before": "02D3AB10EA4587A7634934029695D5FC379ABE4D8D3EF5E4802BDC23723B7D0D",
+      "sha256_after": "F7CA50EA42F85510A95FF29E2AE7D6C574CB7462893B2C63258B66BC67AEEC4A",
+      "change": "Propagated the same two minimal corrections into the canonical full translation so the manually assembled headline article uses the corrected text."
+    }
+  ],
+  "manual_headline_assembly": {
+    "file": "data/daily_runs/2026-11-30/research_subscription/20261130T214221-223fa2a1/slot1.md",
+    "reason": "The failed run produced slot2/slot3/slot4 but no slot1.md; the directive required manual assembly from already completed translation assets.",
+    "worker_called": false,
+    "chinese_chars": 1724,
+    "in_article_figures": 3,
+    "figure_ids_used": [1, 2, 4],
+    "grounding": "Figure captions taken verbatim from the completed figure_captions_zh.md; CDN URLs from uploaded_assets_manifest.json; no new upload"
+  },
+  "reused_assets": {
+    "slot2_md_sha256": "reused unchanged from run 20261130T214221-223fa2a1",
+    "slot3_md_sha256": "reused unchanged from run 20261130T214221-223fa2a1",
+    "slot4_md_sha256": "reused unchanged from run 20261130T214221-223fa2a1",
+    "covers": {
+      "slot1_file_id": 100001036,
+      "slot2_file_id": 100001037,
+      "slot3_file_id": 100001038,
+      "slot4_file_id": 100001039
+    },
+    "figures_cdn_count": 10,
+    "asset_manifest": "data/daily_runs/2026-11-30/research_subscription/20261130T214221-223fa2a1/uploaded_assets_manifest.json"
+  },
+  "safety_rechecked": {
+    "session_reused": true,
+    "session_preflight": "SESSION_READY_ACCOUNT_VERIFIED",
+    "publication_enabled": false,
+    "paid_fallback_enabled": false,
+    "allow_api_publish": false,
+    "allow_api_mass_send": false,
+    "allow_scheduled_publish": false,
+    "require_manual_approval": true,
+    "new_drafts_to_create": 1,
+    "publish": false,
+    "mass_send": false,
+    "scheduled_publish": false,
+    "delete_or_overwrite_historical_drafts": false,
+    "historical_appmsgid_untouched": "100001054",
+    "credentials_uploaded": false
+  }
+}

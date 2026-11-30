@@ -1,0 +1,39 @@
+{
+  "article_count": 4,
+  "titles": [
+    "顶刊精读｜多金属氧酸盐在电化学储能与转化中的应用与挑战：从分子设计到器件瓶颈",
+    "【基金指南】长寿命高比能储能电池基础科学中心申报避坑与考核指标拆解",
+    "三维原子探针纳米析出相成分重构的标准流程与假阳性排除协议",
+    "固态电池软短路假象识别与数据诚信实践指南"
+  ],
+  "chinese_chars": [
+    1709,
+    1762,
+    2816,
+    3414
+  ],
+  "in_article_figures": [
+    3,
+    0,
+    0,
+    0
+  ],
+  "all_covers_explicit": true,
+  "cover_names": [
+    "cover_head_chenghue_10_1002_aenm_71872_20261130_v2.png",
+    "cover_sub_chenghue_s2_research_data_10_1002_aenm_71872_20261130.png",
+    "cover_sub_chenghue_s3_computational_chemistry_10_1002_aenm_71872_20261130.png",
+    "cover_sub_chenghue_s4_scientific_ml_10_1002_aenm_71872_20261130.png"
+  ],
+  "pillar_ids": [
+    "literature_manuscript",
+    "research_data",
+    "computational_chemistry",
+    "scientific_ml"
+  ],
+  "no_forged_pass": true,
+  "slot1_chars_ok": true,
+  "slot1_figures_ok": true,
+  "slots2to4_chars_ok": true,
+  "pass": true
+}
