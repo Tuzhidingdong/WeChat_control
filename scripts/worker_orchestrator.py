@@ -6137,10 +6137,14 @@ def _validate_reviewer_report(review_report: str) -> dict[str, Any]:
                 extracted[fname] = ""
             else:
                 val = fm.group(1).strip()
-                # Only remove the explicit ASCII quote wrapper required by the legacy report format.
-                # Never strip Chinese quotation marks that may be part of the actual source sentence.
-                if fname in {"Original English sentence", "Current Chinese sentence"} and len(val) >= 2 and val[0] == val[-1] == '"':
+                # Remove only balanced formatting wrappers; preserve Chinese quotation marks inside the source text.
+                if fname == "ACTION" and len(val) >= 2 and val[0] == val[-1] == "`":
                     val = val[1:-1]
+                elif fname in {"Original English sentence", "Current Chinese sentence"}:
+                    for _left, _right in (('"', '"'), ("`", "`")):
+                        if len(val) >= 2 and val.startswith(_left) and val.endswith(_right):
+                            val = val[len(_left):-len(_right)]
+                            break
                 if not val:
                     errors.append(f"Issue {issue_num}: empty '- **{fname}:**' field.")
                 extracted[fname] = val
