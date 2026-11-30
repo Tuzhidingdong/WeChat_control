@@ -5689,7 +5689,7 @@ def run_full_translation_worker(
         {
             "figure_id": fid,
             "source_caption_sha256": _sha256_bytes(
-                re.sub(r"\\s+", " ", caption).strip().encode("utf-8")
+                re.sub(r"\s+", " ", caption).strip().encode("utf-8")
             ),
         }
         for fid, caption in figure_caption_inputs
@@ -7822,7 +7822,7 @@ def run_full_translation_worker(
         {
             "figure_id": fid,
             "source_caption_sha256": _sha256_bytes(
-                re.sub(r"\\s+", " ", caption).strip().encode("utf-8")
+                re.sub(r"\s+", " ", caption).strip().encode("utf-8")
             ),
         }
         for fid, caption in figure_caption_inputs
