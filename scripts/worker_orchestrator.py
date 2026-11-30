@@ -8982,7 +8982,8 @@ def run_free_writer_worker(
             f"  At the exact position where each figure belongs in the article narrative, emit exactly one standalone marker line with literal form <!-- FIGURE_CAPTION_SLOT: N -->, replacing N with that FIGURE_ID.\n"
             f"  Emit all {len(figs)} markers exactly once, in ascending native PDF order. Do NOT create Markdown image rows, copy captions, translate captions, shorten captions, or add alt text. Python inserts the complete approved translated caption and real CDN URL deterministically.\n"
             f"  Do not move markers to the document footer. Place each marker immediately after the heading/paragraph that discusses that figure. The figure inventory below is context only; do not author captions yourself:\n"
-            + "\n".join(fig_lines) + "\n\n"            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read-only file tools before drafting):\n"
+            + "\n".join(fig_lines) + "\n\n"
+            f"COMPLETE CHINESE ACADEMIC TRANSLATION (read the whole file using read-only file tools before drafting):\n"
             f"{full_translation_path.resolve() if full_translation_path else '[MISSING TRANSLATION — DO NOT WRITE]'}\n"
             f"{shard_hint}"
             f"COMPLETE CHINESE FIGURE-CAPTION TRANSLATION (use the matching FIGURE_ID and ALLOWED_SUBPANELS entries):\n"
@@ -10323,20 +10324,20 @@ def orchestrate_editor_review(
         )
         if assembled != original:
             _atomic_write_text(slot1_path, assembled)
-            if not slot1_manifest_path.is_file():
-                raise RuntimeError("[Figure Caption Assembly] Slot 1 manifest is missing; cannot bind assembled output hash.")
-            slot_manifest = json.loads(slot1_manifest_path.read_text(encoding="utf-8"))
-            slot_manifest["output_sha256"] = _sha256_bytes(slot1_path.read_bytes())
-            slot_manifest["figure_caption_assembly"] = {
-                "contract_version": FIGURE_CAPTION_CONTRACT_VERSION,
-                "figure_ids": sorted(
-                    int(f.get("fig_id", f.get("fig_num", 0)))
-                    for f in bundle.get("figures", [])
-                    if not _is_si_figure_record(f)
-                ),
-                "captions_sha256": _sha256_bytes(translated_captions_path.read_bytes()),
-            }
-            _atomic_write_json(slot1_manifest_path, slot_manifest)
+        if not slot1_manifest_path.is_file():
+            raise RuntimeError("[Figure Caption Assembly] Slot 1 manifest is missing; cannot bind assembled output hash.")
+        slot_manifest = json.loads(slot1_manifest_path.read_text(encoding="utf-8"))
+        slot_manifest["output_sha256"] = _sha256_bytes(slot1_path.read_bytes())
+        slot_manifest["figure_caption_assembly"] = {
+            "contract_version": FIGURE_CAPTION_CONTRACT_VERSION,
+            "figure_ids": sorted(
+                int(f.get("fig_id", f.get("fig_num", 0)))
+                for f in bundle.get("figures", [])
+                if not _is_si_figure_record(f)
+            ),
+            "captions_sha256": _sha256_bytes(translated_captions_path.read_bytes()),
+        }
+        _atomic_write_json(slot1_manifest_path, slot_manifest)
 
     def _slot_sha256(slot_idx: int):
         p = target_dir / f"slot{slot_idx}.md"
