@@ -195,6 +195,31 @@ def build_approved_figure_caption_map(
             f"Translated FIGURE_ID inventory/order {list(translated_records)} does not match PDF figures {expected_ids}."
         )
 
+    identity_map = manifest.get("figure_caption_identity_map")
+    if expected_ids:
+        if not isinstance(identity_map, list):
+            raise ValueError("The source FIGURE_ID to translation-chunk provenance map is missing.")
+        identity_by_id = {
+            int(item.get("figure_id")): item
+            for item in identity_map
+            if isinstance(item, dict) and str(item.get("figure_id", "")).isdigit()
+        }
+        if [int(item.get("figure_id")) for item in identity_map if isinstance(item, dict)] != expected_ids:
+            raise ValueError("The source FIGURE_ID to translation-chunk provenance map is incomplete or out of order.")
+        for fid in expected_ids:
+            item = identity_by_id.get(fid) or {}
+            source_caption_sha = hashlib.sha256(
+                re.sub(r"\\s+", " ", source_records[fid]["caption"]).strip().encode("utf-8")
+            ).hexdigest()
+            if item.get("source_caption_sha256") != source_caption_sha:
+                raise ValueError(f"FIGURE_ID {fid} translation provenance does not match its source caption.")
+            if not item.get("translation_chunk_ids") or not item.get("translation_input_sha256"):
+                raise ValueError(f"FIGURE_ID {fid} translation chunk provenance is incomplete.")
+            if len(item["translation_chunk_ids"]) != len(item["translation_input_sha256"]):
+                raise ValueError(f"FIGURE_ID {fid} translation chunk provenance lengths do not match.")
+    elif identity_map not in ([], None):
+        raise ValueError("A paper without main-text figures must not carry a non-empty figure identity map.")
+
     caption_map: dict[int, str] = {}
     for fid in expected_ids:
         source_record = source_records[fid]
