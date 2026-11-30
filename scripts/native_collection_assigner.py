@@ -208,7 +208,7 @@ def _select_one_collection(page, selectors: dict, target: dict, unassigned_text:
         raise NativeCollectionAssignmentError("Local browser config is missing selectors.collection_search.")
     page.locator(search_selector).wait_for(state="visible", timeout=10000)
     search = _one_visible(page, search_selector, "collection_search")
-    search.click(timeout=8000)
+    search.fill(expected, timeout=8000)
 
     option_selector = selectors.get("collection_option", "")
     if not option_selector:
@@ -381,6 +381,9 @@ def assign_native_collections_on_page(
             if screenshot:
                 msg += f" (screenshot: {screenshot})"
             slot_errors.append(msg)
+            # Do not navigate to another article while a failed picker/dialog may still
+            # cover the editor. Abort the batch before any further UI interaction.
+            break
 
     if slot_errors:
         raise NativeCollectionAssignmentError(
