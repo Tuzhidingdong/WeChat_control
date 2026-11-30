@@ -5982,6 +5982,7 @@ def _build_identity_bound_figure_caption_asset(
         translated_pieces: list[str] = []
         chunk_ids: list[str] = []
         input_shas: list[str] = []
+        output_shas: list[str] = []
         for source_chunk in source_chunks:
             record = caption_records[cursor]
             cursor += 1
@@ -6007,6 +6008,7 @@ def _build_identity_bound_figure_caption_asset(
                 raise RuntimeError(f"FIGURE_ID {fid} translation chunk identity is missing.")
             chunk_ids.append(chunk_id)
             input_shas.append(expected_input_sha)
+            output_shas.append(output_sha)
 
         translated_caption = "\n".join(translated_pieces).strip()
         if not translated_caption:
@@ -6019,6 +6021,7 @@ def _build_identity_bound_figure_caption_asset(
             ),
             "translation_chunk_ids": chunk_ids,
             "translation_input_sha256": input_shas,
+            "translation_output_sha256": output_shas,
         })
 
     return "\n\n".join(translated_blocks).strip() + ("\n" if translated_blocks else ""), identity_map
@@ -8714,7 +8717,7 @@ def run_full_translation_worker(
         caption_targets = issue_map["caption_targets"]
         if context_translation_enabled and paper_context is not None:
             _b_chunks = _split_translation_chunks(source_text)
-            _c_chunks = _split_translation_chunks(captions_source) if captions_source.strip() else []
+            _c_chunks, _c_chunk_owners = _split_figure_caption_inputs(figure_caption_inputs)
             paper_context, term_body_targets, term_cap_targets = apply_reviewer_term_updates(
                 translation_dir,
                 paper_context,
