@@ -214,8 +214,8 @@ class NativeCollectionAssignerTests(unittest.TestCase):
                 if selector == "option":
                     return CandidateSet()
                 return Locator(selector)
-            def wait_for_function(self, _script, args, **_kwargs):
-                self.expected = args["expected"]
+            def wait_for_function(self, _script, arg=None, **_kwargs):
+                self.expected = arg["expected"]
                 self.asserted = selected.value
 
         page = Page()
