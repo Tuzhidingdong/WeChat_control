@@ -11,39 +11,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Compile
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          import sys
-
-          errors = []
-          scanned = 0
-          for root in (Path("scripts"), Path("tests")):
-              for path in sorted(root.rglob("*.py")):
-                  scanned += 1
-                  try:
-                      source = path.read_text(encoding="utf-8", errors="replace")
-                      compile(source, str(path), "exec")
-                  except (SyntaxError, UnicodeError, OSError) as exc:
-                      if isinstance(exc, SyntaxError):
-                          location = f"{path}:{exc.lineno or 0}:{exc.offset or 0}"
-                          errors.append(f"{location}: {exc.msg}")
-                      else:
-                          errors.append(f"{path}: {type(exc).__name__}: {exc}")
-
-          report = "\n".join(errors) if errors else f"Compiled {scanned} Python files successfully."
-          Path("compile-diagnostics.txt").write_text(report + "\n", encoding="utf-8")
-          print(report)
-          if errors:
-              sys.exit(1)
-          PY
-      - name: Upload compile diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: compile-diagnostics
-          path: compile-diagnostics.txt
-          if-no-files-found: warn
+        run: python -m compileall -q scripts tests
   unit-tests:
     needs: compile
     runs-on: ubuntu-latest
