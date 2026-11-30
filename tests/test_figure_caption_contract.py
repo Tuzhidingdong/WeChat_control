@@ -135,3 +135,7 @@ def test_rejects_missing_real_cdn_url():
 """
     with pytest.raises(ValueError, match="valid, uploaded WeChat CDN URL"):
         assemble_slot1_figure_captions(markdown, {"figures": FIGURES}, SOURCE, TRANSLATED, {1: "https://mmbiz.qpic.cn/fig1.png"})
+
+def test_allows_paper_without_main_text_figures():
+    assert validate_figure_caption_translation("", "", []) == {}
+
