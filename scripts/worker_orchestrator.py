@@ -183,7 +183,7 @@ def _record_model_attempt(
         },
     )
 
-TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v2"
+TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v1"
 
 
 _LAST_WORKER_DISPATCH_MONO = 0.0
@@ -5945,7 +5945,17 @@ def _build_identity_bound_figure_caption_asset(
         source_caption = re.sub(r"\s+", " ", source_records[fid]["caption"]).strip()
         if not normalized_caption or normalized_caption != source_caption:
             raise RuntimeError(f"FIGURE_ID {fid} has missing or mismatched source caption provenance.")
-        chunks = _split_translation_chunks(str(caption_text))
+        normalized_source = str(caption_text).replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = [
+            paragraph.strip()
+            for paragraph in re.split(r"\n[ \t]*\n", normalized_source)
+            if paragraph.strip()
+        ]
+        chunks = [
+            chunk
+            for paragraph in paragraphs
+            for chunk in _split_translation_chunks(paragraph)
+        ]
         if not chunks:
             raise RuntimeError(f"FIGURE_ID {fid} did not produce a translatable source chunk.")
         chunks_by_figure.append(chunks)
