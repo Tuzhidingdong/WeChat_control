@@ -1531,7 +1531,7 @@ def test_figure_caption_numeric_unit_failure_runs_existing_pdf_vision_recovery_i
         source_asset,
         reviewer_caption_asset,
     )
-    reviewer_caption_text = "\\n".join(
+    reviewer_caption_text = "\n".join(
         path.read_text(encoding="utf-8") for path in shards["zh_captions"]
     )
     assert visual_zh in reviewer_caption_text
