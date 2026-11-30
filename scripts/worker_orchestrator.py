@@ -10339,7 +10339,7 @@ def orchestrate_editor_review(
         }
         _atomic_write_json(slot1_manifest_path, slot_manifest)
 
-    def _slot_sha256(slot_idx: int):
+    def _slot_sha256(slot_idx: int) -> str:
         p = target_dir / f"slot{slot_idx}.md"
         return _sha256_bytes(p.read_bytes()) if p.is_file() else ""
 
