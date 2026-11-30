@@ -76,6 +76,14 @@ def _approval_inputs(
             }
             for fid, record in _parse_blocks(source, source=True).items()
         ],
+        "caption_chunks": [
+            {
+                "chunk_id": f"figure_captions_{fid:04d}_fixture",
+                "input_sha256": f"source-chunk-{fid}",
+                "state": "complete",
+            }
+            for fid, _record in _parse_blocks(source, source=True).items()
+        ],
     }
     review_job = {
         "state": "completed",
@@ -154,6 +162,13 @@ def test_assembly_requires_translation_reviewer_pass_and_exact_asset_hashes():
     args = _approval_inputs()
     args["captions_zh_bytes"] += b"tampered"
     with pytest.raises(ValueError, match="changed after Translation Reviewer PASS"):
+        build_approved_figure_caption_map(**args)
+
+
+def test_identity_map_requires_matching_manifest_chunk_receipts():
+    args = _approval_inputs()
+    args["translation_manifest"]["caption_chunks"] = []
+    with pytest.raises(ValueError, match="not backed by its exact completed manifest receipt"):
         build_approved_figure_caption_map(**args)
 
 
