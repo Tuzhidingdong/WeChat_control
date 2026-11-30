@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "E:\Agent\WeChat_pr16_caption_contract_20261201\evidence\run_caption_regen_prep_20261201.py", line 3, in <module>
+    from scripts.worker_orchestrator import HAS_OPENCODE, _load_runtime_model_routes, run_full_translation_worker
+ModuleNotFoundError: No module named 'scripts.worker_orchestrator'

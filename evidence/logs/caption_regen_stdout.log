@@ -1,0 +1,38 @@
+  [强制视觉恢复] body 块 1/7 (body_0001_1dc34d6d52) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [细粒度恢复] body 块 (body_0001_1dc34d6d52) 整块翻译未通过，拆分为 4 个语义子块逐一恢复...
+    [子块复用] body_0001_1dc34d6d52__sub_01_c9304998 (1/4) 证据与输出 SHA 已核对，直接复用。
+    [子块复用] body_0001_1dc34d6d52__sub_02_539182b9 (2/4) 证据与输出 SHA 已核对，直接复用。
+    [子块复用] body_0001_1dc34d6d52__sub_03_95d83451 (3/4) 证据与输出 SHA 已核对，直接复用。
+    [子块复用] body_0001_1dc34d6d52__sub_04_49ede064 (4/4) 证据与输出 SHA 已核对，直接复用。
+  [细粒度恢复成功] body 块 (body_0001_1dc34d6d52) | 子块=4 完成；视觉译文未执行内容校验。
+  [强制视觉恢复] body 块 2/7 (body_0002_009d81421d) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [翻译进度] body 块 3/7 (body_0003_e4f514cdf7) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [翻译进度] body 块 3/7 (body_0003_e4f514cdf7) | 模型=iceman-contributor-free | 状态=校验通过 | 自动恢复次数=0
+  [翻译进度] body 块 4/7 (body_0004_f77a4f20d4) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [强制视觉恢复] body 块 4/7 (body_0004_f77a4f20d4) initial阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [翻译进度] body 块 5/7 (body_0005_1efa8a5ec0) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [强制视觉恢复] body 块 5/7 (body_0005_1efa8a5ec0) initial阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [翻译进度] body 块 6/7 (body_0006_d43a0f603c) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [翻译进度] body 块 6/7 (body_0006_d43a0f603c) | 模型=iceman-contributor-free | 状态=校验通过 | 自动恢复次数=0
+  [翻译进度] body 块 7/7 (body_0007_3ce3115c97) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [翻译进度] body 块 7/7 (body_0007_3ce3115c97) | 模型=iceman-contributor-free | 状态=校验通过 | 自动恢复次数=0
+  [文章质量门禁] body | allow_draft=True | uncertain=0/7 (0.0%) | needs_spot_check=False
+  [翻译进度] figure_captions 块 1/1 (figure_captions_0001_112f668010) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [强制视觉恢复] figure_captions 块 1/1 (figure_captions_0001_112f668010) initial阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [文章质量门禁] figure_captions | allow_draft=True | uncertain=0/1 (0.0%) | needs_spot_check=False
+  [图注完整性恢复] 首轮逐图校验失败，定向重译图注分块: ['figure_captions_0001_112f668010']
+  [翻译进度] figure_captions 块 1/1 (figure_captions_0001_112f668010) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [强制视觉恢复] figure_captions 块 1/1 (figure_captions_0001_112f668010) initial阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [文章质量门禁] figure_captions | allow_draft=True | uncertain=0/1 (0.0%) | needs_spot_check=False
+{
+  "success": false,
+  "reused_cache": null,
+  "status": "FIGURE_CAPTION_CONTRACT_FAILED",
+  "error": "Initial validation: Figure-caption contract failed: Source FIGURE_ID order/inventory [1, 2, 4, 5, 6] does not match PDF order [1, 2, 3, 4, 5, 6]. | Translated FIGURE_ID order/inventory [] does not match PDF order [1, 2, 3, 4, 5, 6]. | FIGURE_ID 1 has no translated caption. | FIGURE_ID 2 has no translated caption. | FIGURE_ID 3 has no complete source caption. | FIGURE_ID 4 has no translated caption. | FIGURE_ID 5 has no translated caption. | FIGURE_ID 6 has no translated caption.; targeted retranslation: Figure-caption contract failed: Source FIGURE_ID order/inventory [1, 2, 4, 5, 6] does not match PDF order [1, 2, 3, 4, 5, 6]. | Translated FIGURE_ID order/inventory [] does not match PDF order [1, 2, 3, 4, 5, 6]. | FIGURE_ID 1 has no translated caption. | FIGURE_ID 2 has no translated caption. | FIGURE_ID 3 has no complete source caption. | FIGURE_ID 4 has no translated caption. | FIGURE_ID 5 has no translated caption. | FIGURE_ID 6 has no translated caption.",
+  "figure_captions_path": "E:\\Agent\\WeChat_pr16_caption_contract_20261201\\data\\literature_cache\\10_1002_adfm_79939\\translation\\figure_captions_zh.md",
+  "manifest_path": "E:\\Agent\\WeChat_pr16_caption_contract_20261201\\data\\literature_cache\\10_1002_adfm_79939\\translation\\translation_manifest.json",
+  "review_path": null,
+  "caption_chunks": null,
+  "model": null,
+  "job_id": null
+}
