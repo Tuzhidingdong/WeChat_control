@@ -4034,6 +4034,7 @@ def _translate_text_asset(
     full_paper_source_sha: str | None = None,
     extra_verified_texts: list[str] | None = None,
     pdf_path: Path | None = None,
+    one_chunk_per_paragraph: bool = False,
 ) -> tuple[str, list[dict]]:
     if context_translation_enabled:
         if translation_dir is None or not isinstance(paper_context, dict) or not paper_context.get("paper_meta"):
@@ -4042,7 +4043,20 @@ def _translate_text_asset(
                 "but translation_dir or initialized paper_context is missing."
             )
 
-    chunks = _split_translation_chunks(source_text)
+    if one_chunk_per_paragraph:
+        normalized_source = (source_text or "").replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = [
+            paragraph.strip()
+            for paragraph in re.split(r"\n[ \t]*\n", normalized_source)
+            if paragraph.strip()
+        ]
+        chunks = [
+            chunk
+            for paragraph in paragraphs
+            for chunk in _split_translation_chunks(paragraph)
+        ]
+    else:
+        chunks = _split_translation_chunks(source_text)
     if not chunks:
         return "", []
 
@@ -5871,6 +5885,87 @@ def _split_lines_into_shards(
         _atomic_write_text(p, content)
         paths.append(p)
     return paths
+
+
+def _build_identity_bound_figure_caption_asset(
+    captions_source: str,
+    figure_caption_inputs: list[tuple[int, str]],
+    caption_records: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]]]:
+    """Bind free-form per-figure Translator chunks to source FIGURE_IDs by order and SHA."""
+    from scripts.figure_caption_contract import _parse_blocks
+
+    source_records = _parse_blocks(captions_source, source=True)
+    expected_ids = [int(fid) for fid, _caption in figure_caption_inputs]
+    if list(source_records) != expected_ids:
+        raise RuntimeError(
+            f"Figure-caption source identity order {list(source_records)} does not match translator inputs {expected_ids}."
+        )
+    if len(expected_ids) != len(set(expected_ids)):
+        raise RuntimeError("Figure-caption translator inputs contain duplicate FIGURE_ID values.")
+
+    chunks_by_figure: list[list[str]] = []
+    for fid, caption_text in figure_caption_inputs:
+        normalized_caption = re.sub(r"\s+", " ", str(caption_text or "")).strip()
+        source_caption = re.sub(r"\s+", " ", source_records[fid]["caption"]).strip()
+        if not normalized_caption or normalized_caption != source_caption:
+            raise RuntimeError(f"FIGURE_ID {fid} has missing or mismatched source caption provenance.")
+        chunks = _split_translation_chunks(str(caption_text))
+        if not chunks:
+            raise RuntimeError(f"FIGURE_ID {fid} did not produce a translatable source chunk.")
+        chunks_by_figure.append(chunks)
+
+    expected_chunk_count = sum(len(group) for group in chunks_by_figure)
+    if expected_chunk_count != len(caption_records):
+        raise RuntimeError(
+            f"Figure-caption chunk provenance is incomplete: expected {expected_chunk_count} outputs, "
+            f"received {len(caption_records)} records."
+        )
+
+    cursor = 0
+    translated_blocks: list[str] = []
+    identity_map: list[dict[str, Any]] = []
+    for (fid, caption_text), source_chunks in zip(figure_caption_inputs, chunks_by_figure):
+        translated_pieces: list[str] = []
+        chunk_ids: list[str] = []
+        input_shas: list[str] = []
+        for source_chunk in source_chunks:
+            record = caption_records[cursor]
+            cursor += 1
+            expected_input_sha = _sha256_bytes(source_chunk.encode("utf-8"))
+            if record.get("state") != "complete" or record.get("input_sha256") != expected_input_sha:
+                raise RuntimeError(
+                    f"FIGURE_ID {fid} translation chunk does not match its ordered source SHA provenance."
+                )
+            output_raw = str(record.get("output_path") or "")
+            output_path = Path(output_raw)
+            if not output_raw or not output_path.is_file():
+                raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact is missing.")
+            output_bytes = output_path.read_bytes()
+            output_sha = _sha256_bytes(output_bytes)
+            if not record.get("output_sha256") or record.get("output_sha256") != output_sha:
+                raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact hash is not verified.")
+            translated_text = output_bytes.decode("utf-8", errors="replace").strip()
+            if not translated_text:
+                raise RuntimeError(f"FIGURE_ID {fid} translated chunk artifact is empty.")
+            translated_pieces.append(translated_text)
+            chunk_ids.append(str(record.get("chunk_id") or ""))
+            input_shas.append(expected_input_sha)
+
+        translated_caption = "\n".join(translated_pieces).strip()
+        if not translated_caption:
+            raise RuntimeError(f"FIGURE_ID {fid} has no translated caption content.")
+        translated_blocks.append(f"FIGURE_ID: {fid}\n{translated_caption}")
+        identity_map.append({
+            "figure_id": fid,
+            "source_caption_sha256": _sha256_bytes(
+                re.sub(r"\s+", " ", str(caption_text)).strip().encode("utf-8")
+            ),
+            "translation_chunk_ids": chunk_ids,
+            "translation_input_sha256": input_shas,
+        })
+
+    return "\n\n".join(translated_blocks).strip() + ("\n" if translated_blocks else ""), identity_map
 
 
 def _build_translation_review_shards(
