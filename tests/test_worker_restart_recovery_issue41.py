@@ -43,6 +43,7 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
             "exit_code": 0 if state == "completed" else None,
             "artifact_path": str(artifact_path.resolve()) if artifact_path else None,
             "result_path": None,
+            "events_path": str(paths["events"].resolve()),
             "exit_code": None,
             "session_id": None,
         }

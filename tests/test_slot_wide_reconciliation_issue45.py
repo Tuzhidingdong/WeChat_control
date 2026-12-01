@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import opencode_cli_runner as cli
-from scripts.worker_artifacts import prepare_worker_artifact
+from scripts.worker_artifacts import consume_worker_artifact, prepare_worker_artifact
 from scripts.worker_lifecycle import (
     ACTION_BLOCK_UNKNOWN,
     reconcile_chunk_intent,
@@ -328,8 +328,44 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
                 model_id="provider/new-model",
                 worker_slot="writer_slot_1",
                 input_signature="new-input",
-                result_path=str(new_output),
+                artifact_path=str(new_output),
             )
+        # Simulate the new Worker returning a final answer. No CLI/model process
+        # is launched; we only exercise the existing file-drop protocol.
+        simulated_text = "simulated slot-wide recovery output"
+        marker = prepare_worker_artifact(
+            new_output,
+            content=simulated_text,
+            role="writer",
+            model_id="provider/new-model",
+            input_signature="new-input",
+        )
+        receipt = consume_worker_artifact(
+            new_output,
+            role="writer",
+            model_id="provider/new-model",
+            input_signature="new-input",
+            job_id=started["job_id"],
+            remote_job_state="completed",
+        )
+        self.assertIsNotNone(receipt)
+        new_record_path = self.jobs / started["job_id"] / "job.json"
+        new_record = json.loads(new_record_path.read_text(encoding="utf-8"))
+        new_record.update({
+            "state": "completed",
+            "exit_code": 0,
+            "final_text_sha256": receipt["output_sha256"],
+        })
+        new_record_path.write_text(json.dumps(new_record), encoding="utf-8")
+        new_sidecar_path = self.jobs / started["job_id"] / f"{started['job_id']}.supervisor.json"
+        new_sidecar = json.loads(new_sidecar_path.read_text(encoding="utf-8"))
+        new_sidecar.update({
+            "child_exit_code": 0,
+            "remote_state": "completed",
+            "local_state": "result_collected",
+            "updated_at": "2026-12-01T08:01:00+00:00",
+        })
+        new_sidecar_path.write_text(json.dumps(new_sidecar), encoding="utf-8")
         records = list(self.jobs.glob("*/job.json"))
         old_record = json.loads((old_dir / "job.json").read_text(encoding="utf-8"))
         self.assertEqual(started["state"], "running")
@@ -337,8 +373,19 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         self.assertEqual(len(records), 2)
         self.assertEqual(old_record["state"], "interrupted")
         self.assertEqual(dispatch.call_count, 1)
-        self.assertFalse(new_output.exists())
-        self.assertFalse(new_output.with_name(new_output.name + ".worker.tmp").exists())
+        self.assertEqual(new_output.read_text(encoding="utf-8"), simulated_text)
+        self.assertEqual(
+            receipt["output_sha256"],
+            hashlib.sha256(simulated_text.encode("utf-8")).hexdigest(),
+        )
+        self.assertEqual(marker["content_sha256"], receipt["output_sha256"])
+        self.assertEqual(len(list(self.root.glob("*.worker_result.json"))), 1)
+        self.assertEqual(len(list(self.root.glob("*.worker.ready.json"))), 1)
+        self.assertEqual(new_record["artifact_path"], str(new_output.resolve()))
+        # The old Job had no output path and was interrupted before this single
+        # new Job wrote its own isolated result.
+        self.assertIsNone(old_record.get("artifact_path"))
+        self.assertFalse((old_dir / "result.md").exists())
 
     def test_process_enumeration_failure_keeps_slot_blocked(self):
         self._job("e")
