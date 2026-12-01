@@ -1668,6 +1668,112 @@ class OpenCodeCLIClient:
             "engine": "opencode_cli",
         }
 
+    def _recover_result_path_before_termination(
+        self,
+        *,
+        root: Path,
+        paths: dict[str, Path],
+        record: dict[str, Any],
+        job_id: str,
+    ) -> dict[str, Any] | None:
+        """Preserve a completed result_path-only Worker before process termination.
+
+        Reviewer jobs may use result_path without the staging/ready artifact
+        protocol. A result is accepted only when its hash was previously bound
+        to this exact Job, or when this Job's own events/Session Export contain
+        a terminal final answer that can be atomically persisted now.
+        """
+        if (
+            str(record.get("state") or "") in {"failed", "interrupted"}
+            or record.get("artifact_path")
+            or not record.get("result_path")
+            or not all(str(record.get(key) or "").strip() for key in (
+                "role", "model_id", "task_sha256", "input_signature"
+            ))
+        ):
+            return None
+        try:
+            result_path = Path(
+                _resolve_project_output_path(root, record["result_path"], "result_path")
+            )
+        except (OSError, ValueError, OpenCodeCLIError):
+            return None
+
+        expected_sha = str(record.get("recovered_final_text_sha256") or "")
+        if expected_sha and record.get("recovery_note") == (
+            "complete_final_response_preserved_before_process_reconciliation"
+        ):
+            try:
+                existing = result_path.read_bytes()
+                existing.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                existing = b""
+            if existing.strip() and _sha256(existing) == expected_sha:
+                return {
+                    "job_id": job_id,
+                    "state": str(record.get("state") or "outcome_unknown"),
+                    "terminated": False,
+                    "result_recovered": True,
+                    "result_path": str(result_path),
+                    "result_sha256": expected_sha,
+                }
+
+        events = _read_events(paths["events"])
+        session_id = _session_id(events) or record.get("session_id")
+        requested_session_id = record.get("requested_session_id")
+        last_message_id = _last_message_id(events) or record.get("last_message_id")
+        exported: dict[str, Any] = {}
+        if session_id:
+            try:
+                exported = _session_export_summary(
+                    resolve_cli() or "",
+                    session_id,
+                    project_root=root,
+                    target_message_id=last_message_id if requested_session_id else None,
+                )
+            except Exception:
+                exported = {}
+
+        events_final_text = _final_text(events)
+        if requested_session_id:
+            final_text = events_final_text or (
+                exported.get("final_text") if last_message_id else ""
+            )
+        else:
+            final_text = exported.get("final_text") or events_final_text
+        terminal_reason = (
+            exported.get("finish")
+            if (not requested_session_id or last_message_id)
+            else None
+        ) or _terminal_reason(events)
+        if not final_text or not str(final_text).strip():
+            return None
+        if terminal_reason not in {"stop", "complete", "completed"}:
+            return None
+
+        final_text = str(final_text)
+        try:
+            _atomic_text(result_path, final_text)
+        except OSError:
+            return None
+        output_sha = _sha256(final_text.encode("utf-8"))
+        record.update({
+            "session_id": session_id or record.get("session_id"),
+            "last_message_id": last_message_id,
+            "recovered_final_text_sha256": output_sha,
+            "recovery_note": "complete_final_response_preserved_before_process_reconciliation",
+            "result_recovered_at": _now(),
+        })
+        _atomic_json(paths["record"], record)
+        return {
+            "job_id": job_id,
+            "state": str(record.get("state") or "outcome_unknown"),
+            "terminated": False,
+            "result_recovered": True,
+            "result_path": str(result_path),
+            "result_sha256": output_sha,
+        }
+
     def cancel_worker(self, *, job_id: str, raw_root: str, **_ignored: Any) -> dict[str, Any]:
         """Recover any completed artifact, then stop only processes proved to belong to this Job."""
         root = Path(raw_root).resolve()
@@ -1678,6 +1784,15 @@ class OpenCodeCLIClient:
 
         if state == "completed":
             return {"job_id": job_id, "state": state, "terminated": False, "result_recovered": True}
+
+        # Reviewer Jobs may persist a result_path without a staging/ready
+        # artifact. Recover a hash-bound result or a terminal final answer from
+        # this Job's own events/Session Export before touching its process tree.
+        recovered_result = self._recover_result_path_before_termination(
+            root=root, paths=paths, record=record, job_id=job_id
+        )
+        if recovered_result is not None:
+            return recovered_result
 
         # A Python-ready artifact is stronger evidence than a CLI exit code or
         # a Session ID. Validate its exact role/model/input signature and SHA

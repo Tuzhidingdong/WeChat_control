@@ -166,6 +166,69 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         self.assertTrue(worker_artifact_paths(final)["receipt"].is_file())
         self.assertEqual(json.loads(paths["record"].read_text(encoding="utf-8"))["state"], "running")
 
+    def test_hash_bound_result_path_is_recovered_before_process_termination(self):
+        job_id = "cli-" + "b" * 32
+        result_path = self.root / "review-result.md"
+        result_text = "已完成的审核结果"
+        result_path.write_text(result_text, encoding="utf-8")
+        record, paths = self._job_fixture(job_id=job_id, pid=715, state="outcome_unknown")
+        record.update({
+            "role": "reviewer",
+            "artifact_path": None,
+            "result_path": str(result_path),
+            "task_sha256": "review-task-sha",
+            "input_signature": "review-input-sha",
+            "recovered_final_text_sha256": cli._sha256(result_text.encode("utf-8")),
+            "recovery_note": "complete_final_response_preserved_before_process_reconciliation",
+        })
+        paths["record"].write_text(json.dumps(record), encoding="utf-8")
+        client = cli.OpenCodeCLIClient()
+        with (
+            patch.object(client, "_refresh", return_value=(paths, record)),
+            patch.object(cli, "_list_job_processes", side_effect=AssertionError("verified result must be recovered first")),
+            patch.object(cli.os, "kill", side_effect=AssertionError("verified result must not be killed")),
+            patch.object(cli.subprocess, "run", side_effect=AssertionError("verified result must not be killed")),
+        ):
+            result = client.cancel_worker(job_id=job_id, raw_root=str(self.root))
+        self.assertTrue(result["result_recovered"])
+        self.assertFalse(result["terminated"])
+        self.assertEqual(result_path.read_text(encoding="utf-8"), result_text)
+        self.assertEqual(result["result_sha256"], cli._sha256(result_text.encode("utf-8")))
+
+    def test_terminal_session_export_is_saved_to_result_path_before_termination(self):
+        job_id = "cli-" + "c" * 32
+        result_path = self.root / "review-session-export.md"
+        record, paths = self._job_fixture(job_id=job_id, pid=716, state="outcome_unknown")
+        record.update({
+            "role": "reviewer",
+            "artifact_path": None,
+            "result_path": str(result_path),
+            "task_sha256": "review-task-sha",
+            "input_signature": "review-input-sha",
+        })
+        paths["record"].write_text(json.dumps(record), encoding="utf-8")
+        client = cli.OpenCodeCLIClient()
+        with (
+            patch.object(client, "_refresh", return_value=(paths, record)),
+            patch.object(cli, "_read_events", return_value=[]),
+            patch.object(cli, "_session_id", return_value="ses-test"),
+            patch.object(cli, "_last_message_id", return_value="msg-final"),
+            patch.object(cli, "_session_export_summary", return_value={
+                "final_text": "Session Export 审核结论",
+                "finish": "stop",
+            }),
+            patch.object(cli, "resolve_cli", return_value="opencode"),
+            patch.object(cli, "_list_job_processes", side_effect=AssertionError("terminal result must be recovered first")),
+            patch.object(cli.os, "kill", side_effect=AssertionError("terminal result must not be killed")),
+        ):
+            result = client.cancel_worker(job_id=job_id, raw_root=str(self.root))
+        self.assertTrue(result["result_recovered"])
+        self.assertFalse(result["terminated"])
+        self.assertEqual(result_path.read_text(encoding="utf-8"), "Session Export 审核结论")
+        saved = json.loads(paths["record"].read_text(encoding="utf-8"))
+        self.assertEqual(saved["recovered_final_text_sha256"], result["result_sha256"])
+        self.assertEqual(saved["recovery_note"], "complete_final_response_preserved_before_process_reconciliation")
+
     def test_pid_reuse_or_creation_token_mismatch_is_never_killed(self):
         job_id = "cli-" + "5" * 32
         record, paths = self._job_fixture(job_id=job_id, pid=710)
