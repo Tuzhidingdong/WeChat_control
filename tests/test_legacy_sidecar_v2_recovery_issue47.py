@@ -357,6 +357,111 @@ class LegacySidecarV2RecoveryIssue47Tests(unittest.TestCase):
         self.assertFalse(formal_result.exists())
         self.assertTrue((directory / "recovered_result.md").is_file())
 
+    def test_different_identity_legacy_completed_job_is_preserved_and_dispatches_exactly_once(self):
+        old_formal_artifact = self.root / "formal" / "old-model-output.md"
+        new_formal_artifact = self.root / "formal" / "new-model-output.md"
+        job_id, directory, *_ = self._job(
+            "f",
+            role="writer",
+            artifact_path=old_formal_artifact,
+            text="old model result must remain isolated",
+        )
+        agent = self.root / ".opencode" / "agents" / "wechat-worker.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text(
+            "---\ndescription: test fixture\nmode: primary\npermissions:\n"
+            + "".join(
+                f'  - action: "{action}"\n    resource: "{resource}"\n    effect: {effect}\n'
+                for action, resource, effect in cli._EXPECTED_AGENT_RULES
+            )
+            + "---\nRead-only fixture.\n",
+            encoding="utf-8",
+        )
+        client = cli.OpenCodeCLIClient()
+
+        def fake_supervisor(**kwargs):
+            new_id = kwargs["job_id"]
+            state_dir = Path(kwargs["state_dir"])
+            event_path = Path(kwargs["stdout_path"])
+            sidecar = {
+                "schema_version": 3,
+                "job_id": new_id,
+                "attempt_id": new_id,
+                "chunk_id": new_id,
+                "supervisor_pid": 70001,
+                "child_pid": 70002,
+                "supervisor_start_token": "new-supervisor-token",
+                "child_start_token": "new-child-token",
+                "child_exit_code": None,
+                "remote_state": "running",
+                "local_state": "waiting",
+                "output_path": str(event_path.resolve()),
+                "updated_at": "2026-12-01T08:00:00+00:00",
+            }
+            (state_dir / f"{new_id}.supervisor.json").write_text(
+                json.dumps(sidecar), encoding="utf-8"
+            )
+            return {"dispatched": True, "supervisor_pid": 70001}
+
+        with patch.object(cli, "resolve_cli", return_value="opencode"), \\
+             patch.object(cli, "load_runtime_model_routes", return_value=(None, {}, {
+                 "writer": [{"model_id": "provider/new-model"}]
+             })), \\
+             patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \\
+             patch.object(cli, "_process_start_token", return_value="new-supervisor-token"), \\
+             patch.object(cli, "run_supervised_cli_job", side_effect=fake_supervisor) as dispatch, \\
+             patch.object(cli, "_pid_running", return_value=False), \\
+             patch.object(cli, "_list_job_processes", return_value={}):
+            started = client.start_worker(
+                raw_root=str(self.root),
+                role="writer",
+                task="Write a new, distinct article output.",
+                model_id="provider/new-model",
+                worker_slot="writer_slot_1",
+                input_signature="new-input",
+                artifact_path=str(new_formal_artifact),
+            )
+
+        old_receipt = json.loads((directory / "recovery_receipt.json").read_text(encoding="utf-8"))
+        old_record = json.loads((directory / "job.json").read_text(encoding="utf-8"))
+        self.assertEqual(started["state"], "running")
+        self.assertNotEqual(started["job_id"], job_id)
+        self.assertEqual(dispatch.call_count, 1)
+        self.assertEqual(old_receipt["job_id"], job_id)
+        self.assertEqual(old_receipt["model_id"], "iceman-contributor-free")
+        self.assertEqual(old_record["artifact_path"], str(old_formal_artifact.resolve()))
+        self.assertTrue((directory / "recovered_result.md").is_file())
+        self.assertFalse(old_formal_artifact.exists())
+        self.assertFalse(new_formal_artifact.exists())
+        self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 2)
+
+    def test_different_identity_with_shared_output_target_is_blocked_before_dispatch(self):
+        shared_target = self.root / "formal" / "shared-output.md"
+        job_id, directory, *_ = self._job(
+            "1",
+            model=None,
+            artifact_path=shared_target,
+            text="old model result remains in its own Job directory",
+        )
+        client = cli.OpenCodeCLIClient()
+        with patch.object(cli, "_pid_running", return_value=False), \\
+             patch.object(cli, "_list_job_processes", return_value={}):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "output path overlaps this request"):
+                client._find_active_worker(
+                    self.root,
+                    role="translator",
+                    worker_slot="translator_slot_1",
+                    model_id="provider/new-model",
+                    input_signature="new-input",
+                    task_sha256="task-new",
+                    agent_policy_sha256="agent-new",
+                    artifact_path=str(shared_target.resolve()),
+                    result_path=None,
+                )
+        self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 1)
+        self.assertTrue((directory / "recovered_result.md").is_file())
+        self.assertFalse(shared_target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
