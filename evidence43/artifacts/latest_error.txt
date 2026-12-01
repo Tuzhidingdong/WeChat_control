@@ -1,0 +1,41 @@
+WECHAT DRAFT AUTOMATION FAILED
+Mode: manual
+Account scope: research_subscription
+Started: 2026-12-01T16:11:35+08:00
+Finished: 2026-12-01T16:11:46+08:00
+Exit code: 2
+Controller status: NOT_STARTED
+==================== 任务失败汇总 ====================
+总体状态: FAILED (PREFLIGHT_FAILED)
+Controller Run ID: 未生成
+失败阶段: 阶段 1/8：环境检查
+明确错误: RuntimeError: OpenCode CLI/model preflight failed: invalid syntax (worker_orchestrator.py, line 1367)
+退出码: 2
+
+保留日志与诊断文件:
+  - 错误诊断: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt
+  - 运行日志: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T161135-research_subscription-11180.log
+  - 前置检查报告: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+======================================================
+Launcher log: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T161135-research_subscription-11180.log
+Preflight report: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+
+---- Sanitized log tail ----
+[Launcher] mode=manual started_at=2026-12-01T16:11:35+08:00
+[Launcher] python=D:\Anaconda\python.exe
+[Launcher] command=D:\Anaconda\python.exe -u E:\Agent\WeChat_issue26_qa\scripts\run_autonomous.py --preflight-only --accounts research_subscription
+{
+  "status": "PREFLIGHT_FAILED",
+  "account_scope": "research_subscription",
+  "target_accounts": [
+    "research_subscription"
+  ],
+  "failed_stage": "阶段 1/8：环境检查",
+  "checked_at": "2026-12-01T16:11:46.492640+08:00",
+  "worker_dispatch_performed": false,
+  "draft_creation_performed": false,
+  "skip_collections": false,
+  "use_api_draft": false,
+  "error": "RuntimeError: OpenCode CLI/model preflight failed: invalid syntax (worker_orchestrator.py, line 1367)",
+  "report_path": "E:\\Agent\\WeChat_issue26_qa\\data\\autonomous_runs\\preflight_last.research_subscription.json"
+}

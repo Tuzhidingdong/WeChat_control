@@ -1,0 +1,586 @@
+{
+  "accounts": {
+    "research_subscription": {
+      "error": "RuntimeError: Translation chunk body_0004_3869667323 failed across all authorized models (recovery_attempts=4, repairs_attempted=0, diagnostics=E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323): iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country); iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country)",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "finished_at": "2026-12-01T09:54:00.240158+08:00",
+      "label": "成核生长",
+      "pipeline_run_id": "20261201T093908-523ab243",
+      "preflight_ok": true,
+      "preflight_status": "SESSION_READY_ACCOUNT_VERIFIED",
+      "started_at": "2026-12-01T09:39:21.346838+08:00",
+      "status": "RECOVERY_REQUIRED"
+    }
+  },
+  "controller_run_id": "20261201T093908-a0f3579e",
+  "controller_scope": "research_subscription",
+  "created_at": "2026-12-01T09:39:08.269105+08:00",
+  "final_report_path": "E:\\Agent\\WeChat_issue26_qa\\data\\autonomous_runs\\2026-12-01\\20261201T093908-a0f3579e\\final_report.json",
+  "finished_at": "2026-12-01T09:54:00.555931+08:00",
+  "preflight": {
+    "accounts": {
+      "research_subscription": {
+        "draft_transport": "authenticated_edge_session",
+        "label": "成核生长",
+        "preflight_error": null,
+        "preflight_ok": true,
+        "preflight_status": "SESSION_READY_ACCOUNT_VERIFIED",
+        "profile_check": {
+          "account_identity": "matched",
+          "account_selector_matched": ".weui-desktop-account__info",
+          "authenticated": true,
+          "profile_available": true,
+          "token_present": true
+        },
+        "profile_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\browser-profiles\\research_subscription"
+      }
+    },
+    "collection_assets": {
+      "guoke_lowcarbon": {
+        "collections": [
+          {
+            "album_id": "4776729754450182146",
+            "collection_name": "科研智能体与 AI for Science",
+            "pillar_id": "scientific_agents"
+          },
+          {
+            "album_id": "4776729493530918914",
+            "collection_name": "计算化学与原子尺度模拟",
+            "pillar_id": "computational_chemistry"
+          },
+          {
+            "album_id": "4776729227427495940",
+            "collection_name": "多尺度模拟与材料计算",
+            "pillar_id": "multiscale_simulation"
+          },
+          {
+            "album_id": "4776728955955363844",
+            "collection_name": "科学机器学习与材料信息学",
+            "pillar_id": "scientific_ml"
+          },
+          {
+            "album_id": "4776728326692323336",
+            "collection_name": "科研数据处理与证据链",
+            "pillar_id": "research_data"
+          },
+          {
+            "album_id": "4776728083624017921",
+            "collection_name": "文献研究与论文工作流",
+            "pillar_id": "literature_manuscript"
+          },
+          {
+            "album_id": "4776727780023517189",
+            "collection_name": "产业研发与技术转化",
+            "pillar_id": "industrial_rd"
+          }
+        ],
+        "display_name": "国科低碳视界",
+        "profile_card_path": "E:\\Agent\\WeChat_issue26_qa\\data\\profile-cards\\guoke_lowcarbon.html",
+        "validated_collection_count": 7
+      },
+      "research_subscription": {
+        "collections": [
+          {
+            "album_id": "4776718770272681987",
+            "collection_name": "科研智能体与 AI for Science",
+            "pillar_id": "scientific_agents"
+          },
+          {
+            "album_id": "4776718530358493186",
+            "collection_name": "计算化学与原子尺度模拟",
+            "pillar_id": "computational_chemistry"
+          },
+          {
+            "album_id": "4776718231791157252",
+            "collection_name": "多尺度模拟与材料计算",
+            "pillar_id": "multiscale_simulation"
+          },
+          {
+            "album_id": "4776717847458693120",
+            "collection_name": "科学机器学习与材料信息学",
+            "pillar_id": "scientific_ml"
+          },
+          {
+            "album_id": "4776717450895638534",
+            "collection_name": "科研数据处理与证据链",
+            "pillar_id": "research_data"
+          },
+          {
+            "album_id": "4776717084934225921",
+            "collection_name": "文献研究与论文工作流",
+            "pillar_id": "literature_manuscript"
+          },
+          {
+            "album_id": "4776716658943934465",
+            "collection_name": "产业研发与技术转化",
+            "pillar_id": "industrial_rd"
+          }
+        ],
+        "display_name": "成核生长",
+        "profile_card_path": "E:\\Agent\\WeChat_issue26_qa\\data\\profile-cards\\research_subscription.html",
+        "validated_collection_count": 7
+      }
+    },
+    "collections_skipped": false,
+    "model_catalog_fetched_at": "2026-12-01T01:39:21+00:00",
+    "model_catalog_sha256": "b315576c9a5137660b717cb118aef19a85adb2802ec615b3fceb966a4df213b6",
+    "model_catalog_source": "live",
+    "model_order": {
+      "reviewer": [
+        "iceman-contributor-free",
+        "beam-free"
+      ],
+      "translator": [
+        "iceman-contributor-free",
+        "beam-free"
+      ],
+      "writer": [
+        "iceman-contributor-free",
+        "beam-free"
+      ]
+    },
+    "opencode_cli_available": true,
+    "paid_fallback_enabled": false,
+    "project_root": "E:\\Agent\\WeChat_issue26_qa",
+    "publication_enabled": false,
+    "runtime": {
+      "edge": {
+        "available": true,
+        "channel": "msedge",
+        "connection_mode": "headless_persistent_profile",
+        "headless": true,
+        "version": "158.0.4370.45"
+      },
+      "opencode_cli": {
+        "agent_id": "wechat-worker",
+        "agent_path": "E:\\Agent\\WeChat_issue26_qa\\.opencode\\agents\\wechat-worker.md",
+        "agent_policy_sha256": "bca3547920c85e21ecd08ec914c2b21a9f1612f90e7ddfcd4889ba1b095f4105",
+        "engine": "opencode_cli",
+        "executable": "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\opencode.cmd",
+        "minimum_version": "2.2.5",
+        "provider": "opencode-go",
+        "provider_auth_configured": true,
+        "provider_auth_live_verified": false,
+        "standalone": true,
+        "structured_output": "jsonl",
+        "version": "2.2.6"
+      },
+      "platform": "Windows-10-10.0.19044-SP0",
+      "playwright_version": "1.64.1",
+      "python_executable": "D:\\Anaconda\\python.exe",
+      "python_version": "3.12.4",
+      "worker_engine": "opencode_cli"
+    },
+    "use_api_draft": false,
+    "wechat_sessions": {
+      "research_subscription": "SESSION_READY_ACCOUNT_VERIFIED"
+    },
+    "worker_authorization": {
+      "allow_over_limit": false,
+      "authorized_models": {
+        "reviewer": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "translator": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "writer": [
+          "iceman-contributor-free",
+          "beam-free"
+        ]
+      },
+      "catalog_fetched_at": "2026-12-01T01:39:21+00:00",
+      "catalog_sha256": "b315576c9a5137660b717cb118aef19a85adb2802ec615b3fceb966a4df213b6",
+      "catalog_source": "live",
+      "dispatch_allowed_only_for": "authorized OpenCode CLI jobs under current project policy; draft-only",
+      "paid_fallback_enabled": false,
+      "roles": {
+        "reviewer": {
+          "authorized_model_ids": [
+            "iceman-contributor-free",
+            "beam-free"
+          ],
+          "candidates": [
+            {
+              "availability": "available",
+              "estimated_cost_usd": 0.0,
+              "estimated_tokens": {
+                "cache_read": 0,
+                "cache_write": 0,
+                "input": 30000,
+                "output": 4000
+              },
+              "is_primary": true,
+              "model_id": "iceman-contributor-free",
+              "model_name": "Iceman Contributor Free",
+              "order": 1,
+              "prices_per_million_tokens_usd": {
+                "cache_read": 0.0,
+                "cache_write": 0.0,
+                "input": 0.0,
+                "output": 0.0
+              },
+              "pricing_class": "free",
+              "status": "listed"
+            },
+            {
+              "availability": "available",
+              "estimated_cost_usd": 0.0,
+              "estimated_tokens": {
+                "cache_read": 0,
+                "cache_write": 0,
+                "input": 30000,
+                "output": 4000
+              },
+              "is_primary": false,
+              "model_id": "beam-free",
+              "model_name": "Beam Free",
+              "order": 2,
+              "prices_per_million_tokens_usd": {
+                "cache_read": 0.0,
+                "cache_write": 0.0,
+                "input": 0.0,
+                "output": 0.0
+              },
+              "pricing_class": "free",
+              "status": "listed"
+            }
+          ],
+          "estimated_tokens": {
+            "cache_read": 0,
+            "cache_write": 0,
+            "input": 30000,
+            "output": 4000
+          },
+          "fallback_order": [
+            "iceman-contributor-free",
+            "beam-free"
+          ],
+          "paid_fallback_enabled_for_role": false,
+          "primary_model": {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": true,
+            "model_id": "iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "order": 1,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "listed"
+          },
+          "role": "reviewer"
+        },
+        "translator": {
+          "authorized_model_ids": [
+            "iceman-contributor-free",
+            "beam-free"
+          ],
+          "candidates": [
+            {
+              "availability": "available",
+              "estimated_cost_usd": 0.0,
+              "estimated_tokens": {
+                "cache_read": 0,
+                "cache_write": 0,
+                "input": 30000,
+                "output": 30000
+              },
+              "is_primary": true,
+              "model_id": "iceman-contributor-free",
+              "model_name": "Iceman Contributor Free",
+              "order": 1,
+              "prices_per_million_tokens_usd": {
+                "cache_read": 0.0,
+                "cache_write": 0.0,
+                "input": 0.0,
+                "output": 0.0
+              },
+              "pricing_class": "free",
+              "status": "listed"
+            },
+            {
+              "availability": "available",
+              "estimated_cost_usd": 0.0,
+              "estimated_tokens": {
+                "cache_read": 0,
+                "cache_write": 0,
+                "input": 30000,
+                "output": 30000
+              },
+              "is_primary": false,
+              "model_id": "beam-free",
+              "model_name": "Beam Free",
+              "order": 2,
+              "prices_per_million_tokens_usd": {
+                "cache_read": 0.0,
+                "cache_write": 0.0,
+                "input": 0.0,
+                "output": 0.0
+              },
+              "pricing_class": "free",
+              "status": "listed"
+            }
+          ],
+          "estimated_tokens": {
+            "cache_read": 0,
+            "cache_write": 0,
+            "input": 30000,
+            "output": 30000
+          },
+          "fallback_order": [
+            "iceman-contributor-free",
+            "beam-free"
+          ],
+          "paid_fallback_enabled_for_role": false,
+          "primary_model": {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": true,
+            "model_id": "iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "order": 1,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "listed"
+          },
+          "role": "translator"
+        },
+        "writer": {
+          "authorized_model_ids": [
+            "iceman-contributor-free",
+            "beam-free"
+          ],
+          "candidates": [
+            {
+              "availability": "available",
+              "estimated_cost_usd": 0.0,
+              "estimated_tokens": {
+                "cache_read": 0,
+                "cache_write": 0,
+                "input": 40000,
+                "output": 6000
+              },
+              "is_primary": true,
+              "model_id": "iceman-contributor-free",
+              "model_name": "Iceman Contributor Free",
+              "order": 1,
+              "prices_per_million_tokens_usd": {
+                "cache_read": 0.0,
+                "cache_write": 0.0,
+                "input": 0.0,
+                "output": 0.0
+              },
+              "pricing_class": "free",
+              "status": "listed"
+            },
+            {
+              "availability": "available",
+              "estimated_cost_usd": 0.0,
+              "estimated_tokens": {
+                "cache_read": 0,
+                "cache_write": 0,
+                "input": 40000,
+                "output": 6000
+              },
+              "is_primary": false,
+              "model_id": "beam-free",
+              "model_name": "Beam Free",
+              "order": 2,
+              "prices_per_million_tokens_usd": {
+                "cache_read": 0.0,
+                "cache_write": 0.0,
+                "input": 0.0,
+                "output": 0.0
+              },
+              "pricing_class": "free",
+              "status": "listed"
+            }
+          ],
+          "estimated_tokens": {
+            "cache_read": 0,
+            "cache_write": 0,
+            "input": 40000,
+            "output": 6000
+          },
+          "fallback_order": [
+            "iceman-contributor-free",
+            "beam-free"
+          ],
+          "paid_fallback_enabled_for_role": false,
+          "primary_model": {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": true,
+            "model_id": "iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "order": 1,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "listed"
+          },
+          "role": "writer"
+        }
+      }
+    }
+  },
+  "project_root": "E:\\Agent\\WeChat_issue26_qa",
+  "recovery_summary": {
+    "chunk_events": [
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "beam-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "beam-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0004_3869667323",
+        "diagnostic_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323",
+        "model_id": null,
+        "recovery_count": 4,
+        "repair_count": 0,
+        "state": "failed"
+      }
+    ],
+    "reviewer_recoveries": 0,
+    "total_recoveries": 4,
+    "translation_recoveries": 4,
+    "writer_recoveries": 0
+  },
+  "schema_version": 1,
+  "skip_collections": false,
+  "status": "NEEDS_RECOVERY",
+  "target_accounts": [
+    "research_subscription"
+  ],
+  "updated_at": "2026-12-01T09:54:01.761025+08:00",
+  "use_api_draft": false,
+  "worker_jobs": [],
+  "worker_usage_summary": {
+    "by_role_model": [
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 3,
+        "completed": 0,
+        "duration_seconds": 47.562,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "beam-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 99328,
+        "cache_write_tokens": 12310,
+        "calls": 7,
+        "completed": 4,
+        "duration_seconds": 347.718,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 75602,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 15075,
+        "reasoning_tokens": 8697,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 18432,
+        "cache_write_tokens": 6798,
+        "calls": 3,
+        "completed": 3,
+        "duration_seconds": 473.781,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 30613,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 8887,
+        "reasoning_tokens": 7215,
+        "role": "writer"
+      }
+    ],
+    "completed_calls": 7,
+    "completed_usage": {
+      "cache_read_tokens": 71680,
+      "cache_write_tokens": 14648,
+      "input_tokens": 75636,
+      "output_tokens": 16661,
+      "reasoning_tokens": 13126
+    },
+    "failed_or_recovered_calls": 6,
+    "known_usage_calls": 13,
+    "total_cache_read_tokens": 117760,
+    "total_cache_write_tokens": 19108,
+    "total_calls": 13,
+    "total_estimated_cost_usd": 0.0,
+    "total_input_tokens": 106215,
+    "total_output_tokens": 23962,
+    "total_reasoning_tokens": 15912,
+    "unconfirmed_usage": {
+      "cache_read_tokens": 46080,
+      "cache_write_tokens": 4460,
+      "input_tokens": 30579,
+      "output_tokens": 7301,
+      "reasoning_tokens": 2786
+    },
+    "unknown_usage_calls": 0
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "account_scope": "research_subscription",
+  "checked_at": "2026-12-01T16:11:46.492640+08:00",
+  "draft_creation_performed": false,
+  "error": "RuntimeError: OpenCode CLI/model preflight failed: invalid syntax (worker_orchestrator.py, line 1367)",
+  "failed_stage": "阶段 1/8：环境检查",
+  "report_path": "E:\\Agent\\WeChat_issue26_qa\\data\\autonomous_runs\\preflight_last.research_subscription.json",
+  "skip_collections": false,
+  "status": "PREFLIGHT_FAILED",
+  "target_accounts": [
+    "research_subscription"
+  ],
+  "use_api_draft": false,
+  "worker_dispatch_performed": false
+}

@@ -1,0 +1,18 @@
+[Launcher] mode=manual started_at=2026-12-01T16:11:35+08:00
+[Launcher] python=D:\Anaconda\python.exe
+[Launcher] command=D:\Anaconda\python.exe -u E:\Agent\WeChat_issue26_qa\scripts\run_autonomous.py --preflight-only --accounts research_subscription
+{
+  "status": "PREFLIGHT_FAILED",
+  "account_scope": "research_subscription",
+  "target_accounts": [
+    "research_subscription"
+  ],
+  "failed_stage": "阶段 1/8：环境检查",
+  "checked_at": "2026-12-01T16:11:46.492640+08:00",
+  "worker_dispatch_performed": false,
+  "draft_creation_performed": false,
+  "skip_collections": false,
+  "use_api_draft": false,
+  "error": "RuntimeError: OpenCode CLI/model preflight failed: invalid syntax (worker_orchestrator.py, line 1367)",
+  "report_path": "E:\\Agent\\WeChat_issue26_qa\\data\\autonomous_runs\\preflight_last.research_subscription.json"
+}
