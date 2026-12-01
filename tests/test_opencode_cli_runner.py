@@ -70,6 +70,7 @@ def _write_cli_job_record(
         "result_path": str(Path(result_path).resolve()) if result_path else None,
         "events_path": str(paths["events"].resolve()),
         "state": state,
+        "created_at": "2026-12-01T08:00:00+00:00",
         "agent_policy_sha256": cli._validate_worker_agent(
             root / ".opencode" / "agents" / "wechat-worker.md"
         ),
@@ -90,8 +91,10 @@ def _write_cli_job_record(
         "supervisor_start_token": token,
         "child_start_token": None,
         "child_exit_code": 0 if state == "completed" else (1 if state in {"failed", "interrupted"} else None),
-        "remote_state": "completed" if state == "completed" else state,
+        "remote_state": "completed" if state == "completed" else ("cancelled" if state == "interrupted" else ("unknown" if state == "outcome_unknown" else state)),
         "local_state": "result_collected" if state == "completed" else "waiting",
+        "output_path": str(paths["events"].resolve()),
+        "updated_at": "2026-12-01T08:00:00+00:00",
     }
     (paths["directory"] / f"{job_id}.supervisor.json").write_text(
         json.dumps(sidecar), encoding="utf-8"

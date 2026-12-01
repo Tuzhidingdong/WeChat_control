@@ -39,10 +39,12 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
             "supervisor_pid": pid,
             "process_start_token": "sup-token" if pid else None,
             "state": state,
+            "created_at": "2026-12-01T08:00:00+00:00",
+            "exit_code": 0 if state == "completed" else None,
             "artifact_path": str(artifact_path.resolve()) if artifact_path else None,
             "result_path": None,
             "exit_code": None,
-            "session_id": "ses-test",
+            "session_id": None,
         }
         paths["record"].write_text(json.dumps(record), encoding="utf-8")
         paths["events"].write_text("", encoding="utf-8")
@@ -55,8 +57,10 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
             "supervisor_start_token": "sup-token" if pid else None,
             "child_start_token": None,
             "child_exit_code": 0 if state == "completed" else None,
-            "remote_state": state,
+            "remote_state": "completed" if state == "completed" else ("cancelled" if state == "interrupted" else ("unknown" if state == "outcome_unknown" else state)),
             "local_state": "result_collected" if state == "completed" else "waiting",
+            "output_path": str(paths["events"].resolve()),
+            "updated_at": "2026-12-01T08:00:00+00:00",
         }
         (paths["directory"] / f"{job_id}.supervisor.json").write_text(
             json.dumps(sidecar), encoding="utf-8"
@@ -147,6 +151,8 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
             "chunk_id": job_id, "attempt_id": job_id, "job_id": job_id,
             "supervisor_pid": 510, "child_pid": 511,
             "supervisor_start_token": "sup-token", "child_start_token": "child-token",
+            "child_exit_code": None, "remote_state": "running", "local_state": "waiting",
+            "output_path": str(paths["events"].resolve()), "updated_at": "2026-12-01T08:00:00+00:00",
         }), encoding="utf-8")
         paths["events"].write_text(
             json.dumps({"type": "tool_use", "part": {"tool": "glob", "state": {"status": "completed"}}}) + "\n",

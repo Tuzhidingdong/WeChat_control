@@ -69,7 +69,7 @@ def _scan_local_cli_jobs_with_status(
     model_id: str | None = None,
     role: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Scan Job records; slot-wide callers intentionally omit model/input filters."""
+    """Scan Job records; slot-wide callers omit model/input filters."""
     cli_jobs_dir = project_root / "data" / "runtime" / "opencode" / "cli_jobs"
     if not cli_jobs_dir.is_dir():
         return [], False
@@ -83,10 +83,17 @@ def _scan_local_cli_jobs_with_status(
         try:
             data = json.loads(record_path.read_text(encoding="utf-8", errors="strict"))
         except Exception:
-            # An unreadable record might be from the requested physical slot.
             scan_ok = False
             continue
         if not isinstance(data, dict):
+            scan_ok = False
+            continue
+        if (
+            not str(data.get("job_id") or "")
+            or str(data.get("job_id")) != record_path.parent.name
+            or not str(data.get("role") or "").strip()
+            or not str(data.get("worker_slot") or "").strip()
+        ):
             scan_ok = False
             continue
         if worker_slot and data.get("worker_slot") != worker_slot:
@@ -262,34 +269,9 @@ def reconcile_chunk_intent(
                 submission_stage=STAGE_UNKNOWN,
                 evidence=details[:700],
             )
-        if active_jobs:
-            active_job = active_jobs[0]
-            active_record = active_job.get("record") or {}
-            same_identity = _intent_matches_cli_job(
-                record, active_record, model_id=model_id, input_signature=input_sig
-            )
-            if same_identity:
-                return ReconciliationDecision(
-                    action=ACTION_RESUME_JOB,
-                    reason="ACTIVE_VERIFIED_SLOT_JOB",
-                    job_id=str(active_job.get("job_id")),
-                    reconciled_state="running",
-                    submission_stage=STAGE_SUBMITTED,
-                    evidence=f"same-slot Job {active_job.get('job_id')} has a verified live process tree",
-                )
-            return ReconciliationDecision(
-                action=ACTION_BLOCK_UNKNOWN,
-                reason="SLOT_OCCUPIED_BY_DIFFERENT_ACTIVE_IDENTITY",
-                job_id=str(active_job.get("job_id")),
-                reconciled_state="running",
-                submission_stage=STAGE_UNKNOWN,
-                evidence=(
-                    f"verified active Job {active_job.get('job_id')} occupies worker_slot={worker_slot!r} "
-                    f"with model_id={active_record.get('model_id')!r}, "
-                    f"input_signature={active_record.get('input_signature')!r}; no second Worker may start"
-                )[:700],
-            )
 
+        retry_candidate: dict[str, Any] | None = None
+        completed_candidate: dict[str, Any] | None = None
         for observation in observations:
             observed_state = observation.get("state")
             observed_record = observation.get("record") or {}
@@ -297,6 +279,9 @@ def reconcile_chunk_intent(
             same_identity = _intent_matches_cli_job(
                 record, observed_record, model_id=model_id, input_signature=input_sig
             )
+            if observed_state in {"DEAD_NO_OUTPUT", "DEAD_OUTPUT_AMBIGUOUS"}:
+                observation = recover_cli_job_session_export(root, observation)
+                observed_state = observation.get("state")
             if observed_state == "DEAD_NO_OUTPUT":
                 retired = mark_cli_job_interrupted(root, observed_id, observation)
                 if not retired.get("reconciled"):
@@ -309,25 +294,11 @@ def reconcile_chunk_intent(
                         evidence=str(retired.get("reason") or "Job changed during finalization")[:500],
                     )
                 if str(job_id or "") == observed_id and same_identity:
-                    return ReconciliationDecision(
-                        action=ACTION_RETRY_NEW_ATTEMPT,
-                        reason="DEAD_NO_OUTPUT_SLOT_WIDE_CONFIRMED",
-                        job_id=observed_id,
-                        reconciled_state="interrupted",
-                        submission_stage=STAGE_FAILED,
-                        evidence="the persisted Job and its Supervisor/CLI process tree are confirmed absent; no output handoff exists",
-                    )
+                    retry_candidate = observation
             elif observed_state == "COMPLETED_RESULT_RECOVERED":
                 if same_identity:
-                    return ReconciliationDecision(
-                        action=ACTION_RESUME_JOB,
-                        reason="COMPLETED_SLOT_JOB_RESULT_RECOVERED",
-                        job_id=observed_id,
-                        reconciled_state="completed",
-                        submission_stage=STAGE_SUBMITTED,
-                        evidence=f"same-identity Job {observed_id} has a job-bound result with a verified SHA-256",
-                    )
-                if _cli_job_output_conflicts_intent(record, observed_record):
+                    completed_candidate = observation
+                elif _cli_job_output_conflicts_intent(record, observed_record):
                     return ReconciliationDecision(
                         action=ACTION_BLOCK_UNKNOWN,
                         reason="COMPLETED_DIFFERENT_IDENTITY_OUTPUT_PATH_CONFLICT",
@@ -336,7 +307,7 @@ def reconcile_chunk_intent(
                         submission_stage=STAGE_UNKNOWN,
                         evidence="different-identity result is valid but its output path overlaps this intent",
                     )
-                if not persist_observed_job_result(root, observation):
+                elif not persist_observed_job_result(root, observation):
                     return ReconciliationDecision(
                         action=ACTION_BLOCK_UNKNOWN,
                         reason="COMPLETED_OLD_JOB_RESULT_PRESERVATION_FAILED",
@@ -360,6 +331,62 @@ def reconcile_chunk_intent(
                     )
             elif observed_state in {"TERMINAL_FAILED", "TERMINAL_INTERRUPTED", "TERMINAL_CANCELLED"}:
                 continue
+
+        if active_jobs:
+            active_job = active_jobs[0]
+            active_record = active_job.get("record") or {}
+            same_identity = _intent_matches_cli_job(
+                record, active_record, model_id=model_id, input_signature=input_sig
+            )
+            if completed_candidate is not None:
+                return ReconciliationDecision(
+                    action=ACTION_BLOCK_UNKNOWN,
+                    reason="ACTIVE_AND_COMPLETED_SAME_SLOT_IDENTITY_CONFLICT",
+                    job_id=str(active_job.get("job_id")),
+                    reconciled_state="running",
+                    submission_stage=STAGE_UNKNOWN,
+                    evidence=f"active Job {active_job.get('job_id')} coexists with completed same-identity Job {completed_candidate.get('job_id')}",
+                )
+            if same_identity:
+                return ReconciliationDecision(
+                    action=ACTION_RESUME_JOB,
+                    reason="ACTIVE_VERIFIED_SLOT_JOB",
+                    job_id=str(active_job.get("job_id")),
+                    reconciled_state="running",
+                    submission_stage=STAGE_SUBMITTED,
+                    evidence=f"same-slot Job {active_job.get('job_id')} has a verified live process tree",
+                )
+            return ReconciliationDecision(
+                action=ACTION_BLOCK_UNKNOWN,
+                reason="SLOT_OCCUPIED_BY_DIFFERENT_ACTIVE_IDENTITY",
+                job_id=str(active_job.get("job_id")),
+                reconciled_state="running",
+                submission_stage=STAGE_UNKNOWN,
+                evidence=(
+                    f"verified active Job {active_job.get('job_id')} occupies worker_slot={worker_slot!r} "
+                    f"with model_id={active_record.get('model_id')!r}, "
+                    f"input_signature={active_record.get('input_signature')!r}; no second Worker may start"
+                )[:700],
+            )
+
+        if completed_candidate is not None:
+            return ReconciliationDecision(
+                action=ACTION_RESUME_JOB,
+                reason="COMPLETED_SLOT_JOB_RESULT_RECOVERED",
+                job_id=str(completed_candidate.get("job_id")),
+                reconciled_state="completed",
+                submission_stage=STAGE_SUBMITTED,
+                evidence=f"same-identity Job {completed_candidate.get('job_id')} has a job-bound result with a verified SHA-256",
+            )
+        if retry_candidate is not None:
+            return ReconciliationDecision(
+                action=ACTION_RETRY_NEW_ATTEMPT,
+                reason="DEAD_NO_OUTPUT_SLOT_WIDE_CONFIRMED",
+                job_id=str(retry_candidate.get("job_id")),
+                reconciled_state="interrupted",
+                submission_stage=STAGE_FAILED,
+                evidence="the persisted Job and its Supervisor/CLI process tree are confirmed absent; no output handoff exists",
+            )
 
     # Case 1: Persisted job_id exists (SUBMITTED). This remains a compatibility
     # path for remote/dummy clients when no local cli_jobs directory exists.
@@ -588,15 +615,13 @@ def reconcile_dead_no_output_attempt(
         from scripts.opencode_cli_runner import (
             inspect_cli_job_lifecycle,
             mark_cli_job_interrupted,
+            recover_cli_job_session_export,
         )
     except Exception:
         return {"reconciled": False, "state": "outcome_unknown", "reason": "slot_observer_unavailable"}
-
-    observation = inspect_cli_job_lifecycle(
-        project_root,
-        job_id,
-        pid_running_fn=pid_running_fn,
-    )
+    observation = inspect_cli_job_lifecycle(project_root, job_id, pid_running_fn=pid_running_fn)
+    if observation.get("state") in {"DEAD_NO_OUTPUT", "DEAD_OUTPUT_AMBIGUOUS"}:
+        observation = recover_cli_job_session_export(project_root, observation)
     if observation.get("state") != "DEAD_NO_OUTPUT":
         return {
             "reconciled": False,
@@ -604,13 +629,7 @@ def reconcile_dead_no_output_attempt(
             "reason": str(observation.get("reason") or observation.get("state") or "job_not_dead_no_output"),
             "observation_state": observation.get("state"),
         }
-
-    result = mark_cli_job_interrupted(
-        project_root,
-        job_id,
-        observation,
-        pid_running_fn=pid_running_fn,
-    )
+    result = mark_cli_job_interrupted(project_root, job_id, observation, pid_running_fn=pid_running_fn)
     if not result.get("reconciled"):
         return {
             "reconciled": False,

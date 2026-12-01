@@ -66,6 +66,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             "supervisor_pid": supervisor_pid or None,
             "process_start_token": supervisor_token if supervisor_pid else None,
             "state": state,
+            "created_at": "2026-12-01T08:00:00+00:00",
             "exit_code": None,
             "requested_session_id": None,
         }
@@ -81,6 +82,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             "child_exit_code": None,
             "remote_state": "running",
             "local_state": "waiting",
+            "output_path": str(event_path.resolve()),
             "updated_at": "2026-12-01T08:00:00+00:00",
         }
         (directory / f"{job_id}.supervisor.json").write_text(json.dumps(sidecar), encoding="utf-8")
@@ -227,6 +229,119 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
                 self._find(client)
 
+    def test_supervisor_live_but_child_dead_still_occupies_slot(self):
+        job_id, _, _ = self._job("d")
+        client = cli.OpenCodeCLIClient()
+        alive = {41001: True, 41002: False}
+        tokens = {41001: "sup-token"}
+        listed = {41001: f"python --state-dir /data/runtime/opencode/cli_jobs/{job_id}"}
+        p1, p2, p3 = self._probe(alive, tokens, listed)
+        with p1, p2, p3:
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
+                self._find(client)
+
+    def test_dead_old_job_session_export_is_recovered_before_slot_release(self):
+        result_path = self.root / "old-result.md"
+        job_id, directory, record = self._job("e", result_path=result_path)
+        record["session_id"] = "ses-old"
+        (directory / "job.json").write_text(json.dumps(record), encoding="utf-8")
+        client = cli.OpenCodeCLIClient()
+        with patch.object(cli, "_pid_running", return_value=False), \
+             patch.object(cli, "_list_job_processes", return_value={}), \
+             patch.object(cli, "resolve_cli", return_value="opencode"), \
+             patch.object(cli, "_session_id", return_value="ses-old"), \
+             patch.object(cli, "_last_message_id", return_value="msg-final"), \
+             patch.object(cli, "_session_export_summary", return_value={
+                 "final_text": "old verified session answer",
+                 "finish": "stop",
+             }):
+            found = self._find(
+                client,
+                model="provider/new-model",
+                signature="new-input",
+                result=self.root / "new-result.md",
+            )
+        saved = json.loads((directory / "job.json").read_text(encoding="utf-8"))
+        self.assertIsNone(found)
+        self.assertEqual(saved["state"], "completed")
+        self.assertEqual(saved["recovery_status"], "COMPLETED_RESULT_RECOVERED")
+        self.assertEqual(result_path.read_text(encoding="utf-8"), "old verified session answer")
+        self.assertEqual(
+            saved["final_text_sha256"],
+            hashlib.sha256(b"old verified session answer").hexdigest(),
+        )
+
+    def test_start_worker_dispatches_exactly_one_new_job_after_dead_old_identity(self):
+        from scripts import local_worker_supervisor
+
+        agent = self.root / ".opencode" / "agents" / "wechat-worker.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text(
+            "---\ndescription: test fixture\nmode: primary\npermissions:\n"
+            + "".join(
+                f'  - action: "{action}"\n    resource: "{resource}"\n    effect: {effect}\n'
+                for action, resource, effect in cli._EXPECTED_AGENT_RULES
+            )
+            + "---\nRead-only fixture.\n",
+            encoding="utf-8",
+        )
+        old_id, old_dir, _ = self._job(
+            "f",
+            role="writer",
+            slot="writer_slot_1",
+        )
+        new_output = self.root / "new-result.md"
+        client = cli.OpenCodeCLIClient()
+
+        def fake_supervisor(**kwargs):
+            new_id = kwargs["job_id"]
+            directory = Path(kwargs["state_dir"])
+            event_path = Path(kwargs["stdout_path"])
+            sidecar = {
+                "job_id": new_id,
+                "attempt_id": new_id,
+                "chunk_id": new_id,
+                "supervisor_pid": 70001,
+                "child_pid": 70002,
+                "supervisor_start_token": "new-supervisor-token",
+                "child_start_token": "new-child-token",
+                "child_exit_code": None,
+                "remote_state": "running",
+                "local_state": "waiting",
+                "output_path": str(event_path.resolve()),
+                "updated_at": "2026-12-01T08:00:00+00:00",
+            }
+            (directory / f"{new_id}.supervisor.json").write_text(json.dumps(sidecar), encoding="utf-8")
+            return {"dispatched": True, "supervisor_pid": 70001}
+
+        with patch.object(cli, "resolve_cli", return_value="opencode"), \
+             patch.object(cli, "load_runtime_model_routes", return_value=(None, {}, {
+                 "writer": [{"model_id": "provider/new-model"}]
+             })), \
+             patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \
+             patch.object(cli, "_process_start_token", return_value="new-supervisor-token"), \
+             patch.object(local_worker_supervisor, "run_supervised_cli_job", side_effect=fake_supervisor) as dispatch, \
+             patch.object(cli, "_pid_running", return_value=False), \
+             patch.object(cli, "_list_job_processes", return_value={}):
+            started = client.start_worker(
+                raw_root=str(self.root),
+                role="writer",
+                task="Write changed article once.",
+                model_id="provider/new-model",
+                worker_slot="writer_slot_1",
+                input_signature="new-input",
+                result_path=str(new_output),
+            )
+        records = list(self.jobs.glob("*/job.json"))
+        old_record = json.loads((old_dir / "job.json").read_text(encoding="utf-8"))
+        self.assertEqual(started["state"], "running")
+        self.assertNotEqual(started["job_id"], old_id)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(old_record["state"], "interrupted")
+        self.assertEqual(dispatch.call_count, 1)
+        self.assertFalse(new_output.exists())
+        self.assertFalse(new_output.with_name(new_output.name + ".worker.tmp").exists())
+
     def test_sidecar_attempt_chunk_mismatch_fails_closed(self):
         _, directory, _ = self._job("c")
         sidecar_path = next(directory.glob("*.supervisor.json"))
@@ -267,7 +382,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         with patch.object(cli, "_pid_running", side_effect=lambda pid: alive.get(pid, False)), \
              patch.object(cli, "_process_start_token", side_effect=lambda pid: tokens.get(pid)), \
              patch.object(cli, "_list_job_processes", side_effect=list_for_job):
-            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Multiple verified active Jobs"):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
                 self._find(client)
         # The first dead Job was safely retired; the second active Job still blocks
         # dispatch. Candidate order cannot hide the active process tree.
