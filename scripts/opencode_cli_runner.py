@@ -1553,6 +1553,13 @@ def recover_cli_job_session_export(
         return observation
     result_path = Path(result_path_raw) if result_path_raw else None
     artifact_path = Path(artifact_path_raw) if artifact_path_raw else None
+    if result_path is None and artifact_path is None:
+        result_path = Path(str(observation["record_path"])).parent / "recovered_result.md"
+        try:
+            result_path.resolve().relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            return observation
+        record["result_path"] = str(result_path.resolve())
 
     for target in (result_path, artifact_path):
         if target is not None and target.is_file():
@@ -1594,8 +1601,14 @@ def recover_cli_job_session_export(
                     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
                     if (
                         not isinstance(receipt, dict)
+                        or receipt.get("protocol") != PROTOCOL
                         or receipt.get("job_id") != job_id
+                        or receipt.get("role") != record.get("role")
+                        or receipt.get("model_id") != record.get("model_id")
+                        or receipt.get("input_signature") != record.get("input_signature")
                         or receipt.get("output_sha256") != output_sha
+                        or receipt.get("size_bytes") != len(final_bytes)
+                        or _resolved_path_key(receipt.get("output_path")) != _resolved_path_key(artifact_path)
                     ):
                         return observation
                 artifact_marker_ready = True
@@ -1776,8 +1789,14 @@ class OpenCodeCLIClient:
                 and record.get("input_signature") == input_signature
                 and record.get("task_sha256") == task_sha256
                 and record.get("agent_policy_sha256") == agent_policy_sha256
-                and _resolved_path_key(record.get("artifact_path")) == _resolved_path_key(expected_artifact)
-                and _resolved_path_key(record.get("result_path")) == _resolved_path_key(expected_result)
+                and (
+                    expected_artifact is None
+                    or _resolved_path_key(record.get("artifact_path")) == _resolved_path_key(expected_artifact)
+                )
+                and (
+                    expected_result is None
+                    or _resolved_path_key(record.get("result_path")) == _resolved_path_key(expected_result)
+                )
                 and record.get("requested_session_id") == requested_session_id
             )
             if state == "DEAD_NO_OUTPUT":
@@ -1824,8 +1843,14 @@ class OpenCodeCLIClient:
                 and record.get("input_signature") == input_signature
                 and record.get("task_sha256") == task_sha256
                 and record.get("agent_policy_sha256") == agent_policy_sha256
-                and _resolved_path_key(record.get("artifact_path")) == _resolved_path_key(expected_artifact)
-                and _resolved_path_key(record.get("result_path")) == _resolved_path_key(expected_result)
+                and (
+                    expected_artifact is None
+                    or _resolved_path_key(record.get("artifact_path")) == _resolved_path_key(expected_artifact)
+                )
+                and (
+                    expected_result is None
+                    or _resolved_path_key(record.get("result_path")) == _resolved_path_key(expected_result)
+                )
                 and record.get("requested_session_id") == requested_session_id
             )
             if completed_matches:
@@ -2037,6 +2062,8 @@ class OpenCodeCLIClient:
             record["finished_at"] = _now()
             record["start_failed"] = True
             _atomic_json(paths["record"], record)
+            _atomic_text(paths["events"], "")
+            _atomic_text(paths["stderr"], "")
             _atomic_json(paths["directory"] / f"{job_id}.supervisor.json", {
                 "schema_version": 3,
                 "job_id": job_id,

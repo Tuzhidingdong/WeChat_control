@@ -12,8 +12,6 @@ from scripts import opencode_cli_runner as cli
 from scripts.worker_artifacts import prepare_worker_artifact
 from scripts.worker_lifecycle import (
     ACTION_BLOCK_UNKNOWN,
-    ACTION_RESUME_JOB,
-    ACTION_RETRY_NEW_ATTEMPT,
     reconcile_chunk_intent,
 )
 
@@ -341,6 +339,13 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         self.assertEqual(dispatch.call_count, 1)
         self.assertFalse(new_output.exists())
         self.assertFalse(new_output.with_name(new_output.name + ".worker.tmp").exists())
+
+    def test_process_enumeration_failure_keeps_slot_blocked(self):
+        self._job("e")
+        client = cli.OpenCodeCLIClient()
+        with patch.object(cli, "_list_job_processes", return_value=None):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "job_process_scan_unavailable"):
+                self._find(client)
 
     def test_sidecar_attempt_chunk_mismatch_fails_closed(self):
         _, directory, _ = self._job("c")
