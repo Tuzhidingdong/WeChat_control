@@ -266,7 +266,7 @@ class TestFigureCaptionContract(unittest.TestCase):
         }
         manifest["finalization_proof"] = proof
         archive = translation_dir / "review_history" / "round_3"
-        archive.mkdir(parents=True)
+        archive.mkdir(parents=True, exist_ok=True)
         for name, raw in shard_bytes.items():
             (archive / name).write_bytes(raw)
 
