@@ -1491,6 +1491,79 @@ def mark_cli_job_interrupted(
     }
 
 
+def _preserve_job_result_to_isolated_copy(project_root: str | Path, observation: dict[str, Any]) -> bool:
+    """Write a recovered legacy answer into that Job's own evidence copy only.
+
+    The official artifact path stays untouched so a new attempt for the same
+    chunk/input can write it. Returns False if the text cannot be bound to the
+    verified Job identity.
+    """
+    record = dict(observation.get("record") or {})
+    job_id = str(observation.get("job_id") or "")
+    final_text = str(observation.get("final_text") or "")
+    output_sha = str(observation.get("result_sha256") or "")
+    if not job_id or not final_text.strip():
+        return False
+    final_bytes = final_text.encode("utf-8")
+    final_sha = _sha256(final_bytes)
+    if output_sha and output_sha != final_sha:
+        return False
+    root = Path(project_root).resolve()
+    job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+    sidecar_path = Path(str(observation.get("sidecar_path") or (job_dir / f"{job_id}.supervisor.json")))
+    try:
+        sidecar_path.resolve().relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    sidecar = {}
+    if sidecar_path.is_file():
+        try:
+            sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            sidecar = {}
+        if not isinstance(sidecar, dict):
+            sidecar = {}
+    try:
+        recovered_path = job_dir / "recovered_final_text.md"
+        if recovered_path.exists() and _sha256(recovered_path.read_bytes()) != final_sha:
+            return False
+        if not recovered_path.exists():
+            _atomic_text(recovered_path, final_text)
+        receipt_path = job_dir / "recovered_result_receipt.json"
+        receipt = {
+            "schema_version": 1,
+            "job_id": job_id,
+            "protocol": "recovered-legacy-result-isolated-copy-v1",
+            "role": str(record.get("role") or ""),
+            "worker_slot": str(record.get("worker_slot") or ""),
+            "model_id": str(record.get("model_id") or ""),
+            "input_signature": str(record.get("input_signature") or ""),
+            "original_artifact_path": str(record.get("artifact_path") or ""),
+            "recovered_path": str(recovered_path),
+            "size_bytes": len(final_bytes),
+            "output_sha256": final_sha,
+            "final_text_sha256": str(record.get("final_text_sha256") or ""),
+            "recovered_at": _now(),
+        }
+        if receipt_path.is_file():
+            existing = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict) and str(existing.get("output_sha256") or "") == final_sha:
+                return True
+            return False
+        _atomic_json(receipt_path, receipt)
+        sidecar = dict(sidecar)
+        sidecar.update({
+            "recovered_artifact_path": str(recovered_path),
+            "recovered_artifact_sha256": final_sha,
+            "recovered_receipt_path": str(receipt_path),
+            "recovered_at": receipt["recovered_at"],
+        })
+        _atomic_json(sidecar_path, sidecar)
+    except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
+        return False
+    return True
+
+
 def persist_observed_job_result(project_root: str | Path, observation: dict[str, Any]) -> bool:
     """Preserve a verified Job-local final answer without overwriting existing evidence."""
     if observation.get("state") != "COMPLETED_RESULT_RECOVERED":
@@ -1866,13 +1939,28 @@ class OpenCodeCLIClient:
                 if same_input:
                     completed_matches.append(observation)
                 else:
+                    identity_conflict = (
+                        record.get("model_id") != model_id
+                        or record.get("input_signature") != input_signature
+                        or record.get("task_sha256") != task_sha256
+                        or record.get("agent_policy_sha256") != agent_policy_sha256
+                    )
                     if _job_output_paths_conflict(
                         record, expected_artifact=expected_artifact, expected_result=expected_result
                     ):
-                        raise OpenCodeCLIError(
-                            f"Completed CLI Job {job_id} has a verified result for a different identity, "
-                            "but its output path overlaps this request. No output was overwritten."
-                        )
+                        if identity_conflict:
+                            raise OpenCodeCLIError(
+                                f"Completed CLI Job {job_id} has a verified result for a different identity, "
+                                "but its output path overlaps this request. No output was overwritten."
+                            )
+                        # Same chunk/input, different authorized model: preserve the
+                        # historical answer in the Job's own isolated evidence copy so
+                        # the official artifact path stays free for this request.
+                        if not _preserve_job_result_to_isolated_copy(root, observation):
+                            raise OpenCodeCLIError(
+                                f"Completed CLI Job {job_id} was verified but its result could not be "
+                                "preserved in an isolated evidence copy. No Worker was dispatched."
+                            )
                     if not persist_observed_job_result(root, observation):
                         raise OpenCodeCLIError(
                             f"Completed CLI Job {job_id} was verified but its original result could not be "
@@ -1962,6 +2050,122 @@ class OpenCodeCLIClient:
             }
         return None
 
+    def _promote_matching_ready_artifact(
+        self,
+        root: Path,
+        *,
+        role: str,
+        model_id: str,
+        input_signature: str,
+        agent_policy_sha256: str,
+        artifact_path: str,
+        result_path: str | None,
+        requested_session_id: str | None,
+    ) -> dict[str, Any] | None:
+        """Promote an identity-matched ready artifact left by a prior attempt.
+
+        Read-only unless the staging file and its ready marker both validate
+        against this exact request identity. Returns a Worker-shaped result so
+        the caller treats it as a recovered attempt instead of a new dispatch.
+        """
+        target = Path(artifact_path).resolve()
+        if not target.is_relative_to(root):
+            return None
+        from scripts.worker_artifacts import (
+            PROTOCOL,
+            consume_worker_artifact,
+            worker_artifact_paths,
+        )
+
+        paths = worker_artifact_paths(target)
+        if not paths["ready"].is_file() or not paths["staging"].is_file():
+            return None
+        try:
+            marker = json.loads(paths["ready"].read_text(encoding="utf-8"))
+            data = paths["staging"].read_bytes()
+            data.decode("utf-8")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(marker, dict):
+            return None
+        expected = {
+            "protocol": PROTOCOL,
+            "schema_version": 1,
+            "ready": True,
+            "role": role,
+            "model_id": model_id,
+            "input_signature": input_signature,
+        }
+        if (
+            any(marker.get(key) != value for key, value in expected.items())
+            or marker.get("content_sha256") != _sha256(data)
+            or marker.get("size_bytes") != len(data)
+            or not data.strip()
+        ):
+            return None
+        # Only reuse a staged artifact that no live Worker is still producing.
+        try:
+            jobs_root = root / "data" / "runtime" / "opencode" / "cli_jobs"
+            observations = []
+            if jobs_root.is_dir():
+                for record_path in sorted(jobs_root.glob("*/job.json")):
+                    try:
+                        rec = json.loads(record_path.read_text(encoding="utf-8"))
+                    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                        continue
+                    if not isinstance(rec, dict):
+                        continue
+                    if (
+                        str(rec.get("role") or "") != role
+                        or str(rec.get("model_id") or "") != model_id
+                        or str(rec.get("input_signature") or "") != input_signature
+                    ):
+                        continue
+                    candidate_id = str(rec.get("job_id") or "")
+                    if not _JOB_ID_RE.fullmatch(candidate_id):
+                        continue
+                    try:
+                        observations.append(
+                            inspect_cli_job_lifecycle(root, candidate_id)
+                        )
+                    except Exception:
+                        continue
+        except Exception:
+            observations = []
+        if any(obs.get("state") == "ACTIVE_VERIFIED" for obs in observations):
+            return None
+        job_id = str(marker.get("job_id") or "")
+        if job_id and not _JOB_ID_RE.fullmatch(job_id):
+            job_id = ""
+        receipt = consume_worker_artifact(
+            target,
+            role=role,
+            model_id=model_id,
+            input_signature=input_signature,
+            job_id=job_id or None,
+            remote_job_state="recovered_ready_artifact",
+            session_id=None,
+        )
+        if not receipt:
+            return None
+        return {
+            "job_id": job_id,
+            "session_id": None,
+            "sessionId": None,
+            "requested_session_id": requested_session_id,
+            "session_continued": False,
+            "session_mismatch": False,
+            "last_message_id": None,
+            "pid": None,
+            "state": "completed",
+            "engine": "opencode_cli",
+            "recovered_existing": True,
+            "recovered_from": "identity_matched_ready_artifact",
+            "artifact_receipt": receipt,
+            "start_failed": False,
+            "error": None,
+        }
+
     def start_worker(
         self,
         *,
@@ -2006,6 +2210,24 @@ class OpenCodeCLIClient:
         _snapshot, _policy, role_routes = load_runtime_model_routes(root)
         authorized_ids = (item["model_id"] for item in role_routes.get(str(role).strip().lower(), []))
         selected_model = cli_model_id(model_id, authorized_ids)
+
+        # A previous attempt may have written a complete, identity-matched
+        # staged artifact plus ready marker but died before the caller promoted
+        # it (for example when the Controller was interrupted mid-poll). Promote
+        # that existing evidence instead of dispatching a duplicate Worker.
+        if artifact_target is not None and input_signature:
+            promoted = self._promote_matching_ready_artifact(
+                root,
+                role=str(role),
+                model_id=str(model_id),
+                input_signature=str(input_signature),
+                agent_policy_sha256=agent_policy_sha256,
+                artifact_path=artifact_target,
+                result_path=result_target,
+                requested_session_id=requested_session_id,
+            )
+            if promoted is not None:
+                return promoted
 
         existing = self._find_active_worker(
             root,
