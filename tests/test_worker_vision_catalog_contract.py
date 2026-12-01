@@ -198,7 +198,7 @@ class WorkerVisionCatalogContractTests(unittest.TestCase):
             patch.object(
                 wo,
                 "load_model_catalog",
-                side_effect=wo.ModelCatalogError("catalog unavailable"),
+                side_effect=RuntimeError("catalog unavailable"),
             ),
             patch.object(
                 pvf,
@@ -220,7 +220,7 @@ class WorkerVisionCatalogContractTests(unittest.TestCase):
         self.assertIsNone(record)
         self.assertIsNone(translated)
         self.assertIsNone(visual_source)
-        self.assertEqual(failure["reason"], "VISION_SETUP_FAILED:ModelCatalogError")
+        self.assertEqual(failure["reason"], "VISION_SETUP_FAILED:RuntimeError")
         self.assertEqual(vision_calls, [])
 
         catalog_calls: list[dict[str, Any]] = []
