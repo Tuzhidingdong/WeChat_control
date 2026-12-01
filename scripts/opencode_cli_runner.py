@@ -1037,12 +1037,36 @@ def inspect_cli_job_lifecycle(
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_job_id_mismatch", "job_id": job_id}
     if not str(sidecar.get("attempt_id") or "").strip() or not str(sidecar.get("chunk_id") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_attempt_or_chunk_identity_missing", "job_id": job_id}
+    sidecar_schema = sidecar.get("schema_version")
+    if sidecar_schema is not None and (
+        isinstance(sidecar_schema, bool) or sidecar_schema not in {2, 3}
+    ):
+        return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_schema_unsupported", "job_id": job_id}
     required_sidecar_fields = (
-        "supervisor_pid", "child_pid", "supervisor_start_token", "child_start_token",
-        "child_exit_code", "remote_state", "local_state", "output_path", "updated_at",
+        "supervisor_pid", "child_pid", "child_exit_code",
+        "remote_state", "local_state", "output_path", "updated_at",
     )
     if any(key not in sidecar for key in required_sidecar_fields):
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_fields_missing", "job_id": job_id}
+    missing_token_fields = {
+        key for key in ("supervisor_start_token", "child_start_token")
+        if key not in sidecar
+    }
+    # v2 predates persisted per-process start tokens. Its Supervisor identity
+    # may be proven by job.json; the child must still be probed independently.
+    if missing_token_fields and sidecar_schema != 2:
+        return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_fields_missing", "job_id": job_id}
+    for identity_key in (
+        "role", "worker_slot", "model_id", "input_signature",
+        "task_sha256", "agent_policy_sha256",
+    ):
+        if identity_key in sidecar and sidecar.get(identity_key) not in (None, ""):
+            if sidecar.get(identity_key) != record.get(identity_key):
+                return {
+                    "state": "PROCESS_IDENTITY_UNKNOWN",
+                    "reason": f"supervisor_{identity_key}_mismatch",
+                    "job_id": job_id,
+                }
     if not str(sidecar.get("updated_at") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_updated_at_missing", "job_id": job_id}
     if sidecar.get("remote_state") not in {"queued", "running", "completed", "failed", "cancelled", "unknown"}:
