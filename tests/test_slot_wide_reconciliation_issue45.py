@@ -133,7 +133,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         }
         p1, p2, p3 = self._probe(alive, tokens, listed)
         with p1, p2, p3, patch.object(client, "_refresh", side_effect=AssertionError("different identity must not refresh")):
-            with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                 self._find(client)
         self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 1)
 
@@ -224,7 +224,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         listed = {41002: f"opencode run --file /data/runtime/opencode/cli_jobs/{job_id}/task.md"}
         p1, p2, p3 = self._probe(alive, tokens, listed)
         with p1, p2, p3:
-            with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                 self._find(client)
 
     def test_supervisor_live_but_child_dead_still_occupies_slot(self):
@@ -235,7 +235,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         listed = {41001: f"python --state-dir /data/runtime/opencode/cli_jobs/{job_id}"}
         p1, p2, p3 = self._probe(alive, tokens, listed)
         with p1, p2, p3:
-            with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                 self._find(client)
 
     def test_dead_old_job_session_export_is_recovered_before_slot_release(self):
@@ -432,8 +432,14 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 2)
 
     def test_two_distinct_active_process_trees_are_reported_as_multiple_active(self):
-        first_id, _, _ = self._job("1", supervisor_pid=42001, child_pid=42002)
-        second_id, _, _ = self._job("2", supervisor_pid=43001, child_pid=43002)
+        first_id, _, _ = self._job(
+            "1", supervisor_pid=42001, child_pid=42002,
+            supervisor_token="sup-1", child_token="child-1",
+        )
+        second_id, _, _ = self._job(
+            "2", supervisor_pid=43001, child_pid=43002,
+            supervisor_token="sup-2", child_token="child-2",
+        )
         client = cli.OpenCodeCLIClient()
         alive = {42001: True, 42002: True, 43001: True, 43002: True}
         tokens = {
@@ -480,7 +486,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         with patch.object(cli, "_pid_running", side_effect=lambda pid: alive.get(pid, False)), \
              patch.object(cli, "_process_start_token", side_effect=lambda pid: tokens.get(pid)), \
              patch.object(cli, "_list_job_processes", side_effect=list_for_job):
-            with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                 self._find(client)
         # The first dead Job was safely retired; the second active Job still blocks
         # dispatch. Candidate order cannot hide the active process tree.
