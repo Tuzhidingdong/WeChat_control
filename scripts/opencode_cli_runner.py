@@ -534,6 +534,58 @@ def _terminal_reason(events: list[dict[str, Any]]) -> str | None:
                 reasons.append(reason.casefold())
     return reasons[-1] if reasons else None
 
+def _final_event_result(
+    events: list[dict[str, Any]],
+) -> tuple[str, str | None, str | None]:
+    """Return one ordered, terminal assistant result or an explicit ambiguity."""
+    text_items: list[tuple[int, str, str | None]] = []
+    terminal_items: list[tuple[int, str, str | None]] = []
+    for index, event in enumerate(events):
+        part = event.get("part") if isinstance(event.get("part"), dict) else {}
+        if event.get("type") == "text":
+            value = part.get("text")
+            if isinstance(value, str) and value.strip():
+                message_id = part.get("messageID") or part.get("message_id")
+                text_items.append((
+                    index, value,
+                    message_id if isinstance(message_id, str) and message_id else None,
+                ))
+        elif event.get("type") == "step_finish":
+            reason = part.get("reason")
+            if isinstance(reason, str):
+                message_id = part.get("messageID") or part.get("message_id")
+                terminal_items.append((
+                    index, reason.casefold(),
+                    message_id if isinstance(message_id, str) and message_id else None,
+                ))
+
+    if not text_items:
+        terminal = terminal_items[-1] if terminal_items else None
+        return "", terminal[1] if terminal else None, None
+    message_ids = {item[2] for item in text_items}
+    if len(message_ids) != 1:
+        return _final_text(events), _terminal_reason(events), "multiple_final_text_message_ids"
+    only_message_id = next(iter(message_ids))
+    if only_message_id is None and len(text_items) != 1:
+        return _final_text(events), _terminal_reason(events), "text_events_without_message_identity"
+    if not terminal_items:
+        return _final_text(events), None, "terminal_step_finish_missing"
+    terminal_index, terminal_reason, terminal_message_id = terminal_items[-1]
+    last_text_index = text_items[-1][0]
+    if terminal_reason not in {"stop", "complete", "completed"}:
+        return _final_text(events), terminal_reason, "terminal_reason_not_successful"
+    if terminal_index <= last_text_index:
+        return _final_text(events), terminal_reason, "terminal_event_precedes_final_text"
+    if only_message_id and terminal_message_id and terminal_message_id != only_message_id:
+        return _final_text(events), terminal_reason, "terminal_message_id_mismatch"
+    for index in range(terminal_index + 1, len(events)):
+        if events[index].get("type") in {"text", "step_start", "step_finish", "error"}:
+            return _final_text(events), terminal_reason, "events_after_terminal_step"
+    final_text = _final_text(events)
+    if not final_text.strip():
+        return "", terminal_reason, "final_text_empty"
+    return final_text, terminal_reason, None
+
 
 
 def _session_export_summary(
@@ -1150,10 +1202,16 @@ def inspect_cli_job_lifecycle(
                 return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "events_path_not_bound_to_job_directory", "job_id": job_id}
         except (OSError, RuntimeError):
             return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "events_path_unresolvable", "job_id": job_id}
+    events_raw = b""
+    events: list[dict[str, Any]] = []
+    events_error: str | None = None
     try:
+        if not events_path.is_file():
+            raise FileNotFoundError(str(events_path))
         events_raw = events_path.read_bytes()
         events_text = events_raw.decode("utf-8")
-        events: list[dict[str, Any]] = []
+        if events_raw and not events_raw.endswith(b"\n"):
+            raise ValueError("events_stream_missing_final_newline")
         for line in events_text.splitlines():
             if not line.strip():
                 continue
@@ -1161,16 +1219,11 @@ def inspect_cli_job_lifecycle(
             if not isinstance(event, dict):
                 raise ValueError("event_not_object")
             events.append(event)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return {
-            "state": "PROCESS_IDENTITY_UNKNOWN",
-            "reason": "events_missing_or_corrupt",
-            "job_id": job_id,
-            "record": record,
-            "sidecar": sidecar,
-            "record_sha256": _sha256(record_raw),
-            "sidecar_sha256": _sha256(sidecar_raw),
-        }
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        # Defer classification until after process-tree verification. A corrupt
+        # stream with a proven-dead tree is ambiguous output, not DEAD_NO_OUTPUT.
+        events_error = f"events_missing_or_corrupt:{type(exc).__name__}"
+        events = []
 
     # Observe every recorded PID and every process found by this Job's unique
     # command-line directory. PID liveness alone is never ownership proof.
