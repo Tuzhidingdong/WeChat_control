@@ -70,16 +70,19 @@ Every long-running Worker task follows this order:
 
 1. Atomically persist a `starting` intent with the input signature and selected model before dispatch.
 2. After dispatch returns, persist the exact `job_id` and `running` state.
-3. Poll that same job. Do not create a replacement because a local timeout or process interruption occurred.
-4. Persist the output hash and terminal state before marking the higher-level stage complete.
-5. On resume, reattach to the same job when its signature still matches.
+3. On resume, first recover a matching Python-ready artifact (role, model, input signature and SHA-256); validate its contents before accepting it.
+4. When no usable artifact exists, reconcile the exact Job and its Supervisor sidecar. Terminate only processes whose Job ownership is proved by PID + process-creation token, or by the unique Job-specific command line plus a live creation token for legacy child records.
+5. Confirm both Supervisor and CLI child are stopped before marking the Job `interrupted` and releasing the chunk slot. If identity or termination is uncertain, keep the slot occupied and fail closed.
+6. Retry the same chunk with the same input signature using a new Job ID only after the old process tree is confirmed stopped. Never run two Workers against one chunk.
+7. Persist the output hash and terminal state before marking the higher-level stage complete.
 
 The rules apply to translation chunks, the translation Reviewer, individual Writer slots and the final article Reviewer.
 
 | Worker state | Recovery action |
 |---|---|
 | `completed` + valid output hash | Reuse the output; do not call the model again. |
-| `running` / `outcome_unknown` + job ID | Reattach to that exact job and wait for its terminal state. |
+| `running` / `outcome_unknown` + matching ready artifact | Recover and validate that exact result first; do not dispatch a replacement. |
+| `running` / `outcome_unknown` + no usable result | Safely stop the verified Supervisor + CLI process tree. Retry only after both are confirmed stopped; otherwise retain the chunk lock. |
 | `starting` without job ID | Stop for local CLI Job reconciliation. The process may have started before the controller lost its response. |
 | `failed` / `interrupted` | Record the terminal result, then use the authorized fallback route or retry policy. |
 | Input signature or authorized model route changed while a job is active | Stop; do not redirect the active task to a different input/model. |

@@ -246,7 +246,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
 
             def start_worker(
                 self, raw_root, role, task, model_id, worker_slot,
-                session_strategy, allow_over_limit, artifact_path=None, input_signature=None,
+                session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
             ):
                 self.calls.append((model_id, worker_slot, task))
                 if len(self.calls) == 1:
@@ -344,7 +344,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
 
             def start_worker(
                 self, raw_root, role, task, model_id, worker_slot,
-                session_strategy, allow_over_limit, artifact_path=None, input_signature=None,
+                session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
             ):
                 self.calls.append(model_id)
                 idx = len(self.calls)
@@ -421,7 +421,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
 
             def start_worker(
                 self, raw_root, role, task, model_id, worker_slot,
-                session_strategy, allow_over_limit, artifact_path=None, input_signature=None,
+                session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
             ):
                 self.calls += 1
                 prepare_worker_artifact(
@@ -560,7 +560,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                 self._jobs = {}
                 self._seq = 0
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None):
                 self._seq += 1
                 job_id = f"job-surg-{self._seq}"
                 self.calls.append({"model_id": model_id, "worker_slot": worker_slot, "task": task})
@@ -743,7 +743,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                 self._seq = 0
                 self.beam_calls = 0
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None):
                 self._seq += 1
                 job_id = f"job-tr-{self._seq}"
                 self.calls.append((model_id, worker_slot))
@@ -836,7 +836,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                 self._seq = 0
                 self.fail_second = True
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None):
                 self._seq += 1
                 job_id = f"job-res-{self._seq}"
                 self.calls.append(worker_slot)
