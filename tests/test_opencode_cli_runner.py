@@ -485,7 +485,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             root = Path(temp)
             client = cli.OpenCodeCLIClient()
             with patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "session_strategy='new' only"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "explicit session_id only"):
                     client.start_worker(
                         raw_root=str(root), role="writer", task="Do not run",
                         model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",

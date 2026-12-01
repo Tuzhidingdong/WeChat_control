@@ -86,7 +86,7 @@ class TestWorkerLifecycleRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / "cli-local1"
             job_dir.mkdir(parents=True)
-            (job_dir / "record.json").write_text(
+            (job_dir / "job.json").write_text(
                 json.dumps({
                     "job_id": "cli-local1",
                     "worker_slot": "paper:c1",
@@ -109,7 +109,7 @@ class TestWorkerLifecycleRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / "cli-local2"
             job_dir.mkdir(parents=True)
-            (job_dir / "record.json").write_text(
+            (job_dir / "job.json").write_text(
                 json.dumps({
                     "job_id": "cli-local2",
                     "worker_slot": "paper:c2",
