@@ -439,7 +439,6 @@ class LegacySidecarV2RecoveryIssue47Tests(unittest.TestCase):
         shared_target = self.root / "formal" / "shared-output.md"
         job_id, directory, *_ = self._job(
             "1",
-            model=None,
             artifact_path=shared_target,
             text="old model result remains in its own Job directory",
         )
