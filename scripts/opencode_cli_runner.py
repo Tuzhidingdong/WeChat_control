@@ -983,6 +983,18 @@ def _job_output_paths_conflict(
     return bool(old_paths & new_paths)
 
 
+def _listed_process_has_pid(listed_processes: dict, pid: int) -> bool:
+    """Membership test that tolerates str/int PID keys in the Job process scan."""
+    return pid in listed_processes or str(pid) in listed_processes
+
+
+def _listed_process_command(listed_processes: dict, pid: int) -> str | None:
+    """Lookup that tolerates str/int PID keys in the Job process scan."""
+    if pid in listed_processes:
+        return listed_processes.get(pid)
+    return listed_processes.get(str(pid))
+
+
 def inspect_cli_job_lifecycle(
     project_root: str | Path,
     job_id: str,
@@ -1185,28 +1197,34 @@ def inspect_cli_job_lifecycle(
     observed_pids: set[int] = set()
     for pid, expected_token in expected_tokens.items():
         try:
-            alive = bool(is_alive(pid))
-        except Exception:
-            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"pid_liveness_unavailable:{pid}", "job_id": job_id}
-        if not alive:
-            if pid in listed_processes:
-                return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_scan_pid_liveness_conflict:{pid}", "job_id": job_id}
-            continue
-        observed_pids.add(pid)
+            pid_key = int(pid)
+        except (TypeError, ValueError):
+            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "invalid_pid_in_expected_tokens", "job_id": job_id}
         try:
-            current_token = _process_start_token(pid)
+            alive = bool(is_alive(pid_key))
+        except OSError as exc:
+            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"pid_liveness_oserror:{pid_key}:{getattr(exc, 'winerror', '')}", "job_id": job_id}
+        except Exception:
+            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"pid_liveness_unavailable:{pid_key}", "job_id": job_id}
+        if not alive:
+            if _listed_process_has_pid(listed_processes, pid_key):
+                return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_scan_pid_liveness_conflict:{pid_key}", "job_id": job_id}
+            continue
+        observed_pids.add(pid_key)
+        try:
+            current_token = _process_start_token(pid_key)
         except Exception:
             current_token = None
         if not current_token:
-            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_creation_token_unavailable:{pid}", "job_id": job_id}
+            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_creation_token_unavailable:{pid_key}", "job_id": job_id}
         if expected_token:
             if current_token != expected_token:
-                return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_creation_token_mismatch:{pid}", "job_id": job_id}
+                return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_creation_token_mismatch:{pid_key}", "job_id": job_id}
         else:
-            command_line = listed_processes.get(pid) or _process_command_line(pid)
+            command_line = _listed_process_command(listed_processes, pid_key) or _process_command_line(pid_key)
             if not _job_command_line_matches(root, job_id, command_line):
-                return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_ownership_unverified:{pid}", "job_id": job_id}
-        active_pids.append(pid)
+                return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"process_ownership_unverified:{pid_key}", "job_id": job_id}
+        active_pids.append(pid_key)
 
     for raw_pid, command_line in listed_processes.items():
         try:
@@ -1217,11 +1235,16 @@ def inspect_cli_job_lifecycle(
             continue
         try:
             alive = bool(is_alive(pid))
+        except OSError as exc:
+            return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"listed_pid_liveness_oserror:{pid}:{getattr(exc, 'winerror', '')}", "job_id": job_id}
         except Exception:
             return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"listed_pid_liveness_unavailable:{pid}", "job_id": job_id}
         if not alive:
             continue
-        current_token = _process_start_token(pid)
+        try:
+            current_token = _process_start_token(pid)
+        except Exception:
+            current_token = None
         if not current_token or not _job_command_line_matches(root, job_id, command_line):
             return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": f"listed_process_ownership_unverified:{pid}", "job_id": job_id}
         active_pids.append(pid)
