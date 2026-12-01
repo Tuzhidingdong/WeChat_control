@@ -361,8 +361,9 @@ def record_vision_outcome(
         provider is not None
         and not _registry_entry_provider_matches(entry, provider, require_provider=False)
     ):
-        entry = {}
-    elif not entry and provider is not None:
+        entry = None
+
+    if entry is None and provider is not None:
         legacy = reg_models.get(local_id)
         if isinstance(legacy, dict) and _registry_entry_provider_matches(
             legacy, provider, require_provider=True
