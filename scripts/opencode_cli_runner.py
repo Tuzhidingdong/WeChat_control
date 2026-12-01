@@ -1584,7 +1584,14 @@ def persist_observed_job_result(project_root: str | Path, observation: dict[str,
     job_id = str(observation.get("job_id") or "")
     final_text = str(observation.get("final_text") or "")
     output_sha = str(observation.get("result_sha256") or "")
-    if not _JOB_ID_RE.fullmatch(job_id) or not final_text.strip() or not output_sha:
+    if not _JOB_ID_RE.fullmatch(job_id) or not output_sha:
+        return False
+    # An already existing, independently hash-bound formal handoff is directly
+    # consumable. Preserve the legacy completed-result behavior; isolated
+    # recovered_result.md is needed only when no such handoff exists.
+    if observation.get("artifact_ready") or observation.get("result_path_ready"):
+        return True
+    if not final_text.strip():
         return False
 
     final_bytes = final_text.encode("utf-8")
