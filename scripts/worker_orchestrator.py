@@ -183,7 +183,16 @@ def _record_model_attempt(
         },
     )
 
-TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v1"
+TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v2-no-inline-citations"
+
+BIBLIOGRAPHIC_CITATION_POLICY = """INLINE BIBLIOGRAPHIC CITATION POLICY (MANDATORY):
+- The translated article body must contain NO in-text bibliographic citation numbers or citation markers. Remove the bibliographic marker itself while keeping the surrounding sentence, claim, and scientific meaning intact.
+- Omit clear bibliographic callouts such as [57], [12, 13], [57–60], bracketed reference-number lists, superscript citation numerals, and author-year citation callouts when they function as literature references. Do not replace them with another citation style or explanatory text.
+- A missing in-text bibliographic citation marker is intentional and MUST NOT be reported as an omission, quality defect, or reason for FAIL. Never ask the Translator or Writer to restore it. Conversely, flag any remaining or newly invented in-text bibliographic marker for removal.
+- This rule is NOT a blanket bracket/number deletion rule. Preserve scientific square-bracket notation and chemical formulae/complex ions (for example [PMo12O40]3− and [Co4(PW9O34)2]10−), sample identifiers, variables, matrices, numerical values, percentages, units, equations, DOI strings, and scientific facts.
+- Preserve Figure/Table/Scheme/Equation identifiers and genuine scientific cross-references. Preserve DOI metadata where supplied; do not turn a DOI into an in-text citation marker.
+- Never use indiscriminate regex stripping or remove bracketed content unless it is clearly an in-text bibliographic reference marker.
+"""
 
 
 _LAST_WORKER_DISPATCH_MONO = 0.0
@@ -1610,11 +1619,12 @@ def _build_initial_translation_prompt(
 Translate the complete source chunk below into precise, natural Chinese academic language.
 
 Non-negotiable rules:
-- Translate or preserve EVERY line in the source chunk in order, including headings, author names, institutional affiliations, footnotes, dates, acknowledgments, and reference entries. Do not omit or skip any paragraph or footnote.
+- Translate or preserve EVERY supplied body line in order, including headings, author names, institutional affiliations, footnotes, dates, and acknowledgments. Do not omit or skip any supplied body paragraph or footnote.
 - Preserve paragraph order, headings, logical relations, uncertainty and limitations.
-- Preserve all numeric values, effective digits, signs, units, variables, chemical formulae, subscripts/superscripts, equations, citation numbers, DOIs, and reference numbers verbatim.
+- Preserve all scientific numeric values, effective digits, signs, units, variables, chemical formulae, subscripts/superscripts, equations, DOIs, and sample identifiers verbatim.
 - When translating month names (e.g., January, October), write them in Chinese characters (一月、十月) rather than converting them into Arabic numerals.
-- Preserve all citation markers and Figure/Table/Scheme/Equation identifiers.
+- Preserve Figure/Table/Scheme/Equation identifiers and genuine scientific cross-references; apply the mandatory inline bibliographic citation policy below.
+{BIBLIOGRAPHIC_CITATION_POLICY}
 - Keep technical terms consistent with the PAPER CONTINUITY CONTEXT below. Retain standard acronyms where appropriate and translate their surrounding explanation.
 - NEVER insert internal placeholders or diagnostic notes (such as '[原文无法辨认/需核验]', '[待确认]', '[原文片段位置存疑/需核验]', or '[原文在此处截断/需核验]') into the Chinese translation text.
 - If any source span is unreadable or genuinely ambiguous due to PDF extraction damage: do NOT guess or invent replacement content, and do NOT emit placeholders in the translation body. Omit the unverifiable fragment/sentence from the Chinese translation and report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block (e.g. `[{{"source_span": "...", "reason": "...", "status": "uncertain"}}]`).
@@ -1950,7 +1960,8 @@ Non-negotiable repair rules:
 - Compare the SOURCE CHUNK against the PREVIOUS DRAFT carefully and fix EVERY listed issue.
 - For CLEAR_ERROR issues (unambiguous translation errors): revise ONLY the problematic complete Chinese sentence(s).
 - For UNCERTAIN_DELETE issues (ambiguous structure/configuration/quantity/condition or incomplete source extraction where fixing would require guessing): DELETE the ENTIRE problematic Chinese sentence (set <<<REPLACE>>> to empty). NEVER delete only one number/variable/phrase, NEVER guess a replacement, and NEVER ask the user to verify. Check that surrounding sentences remain grammatically coherent after deletion.
-- Restore every omitted number, percentage, unit, DOI, citation marker, and Figure/Table/Equation identifier verbatim (except when deleting an entire UNCERTAIN_DELETE / DELETE sentence).
+- Restore omitted scientific numeric values, percentages, units, DOI strings, sample identifiers, and Figure/Table/Equation identifiers verbatim. Do NOT restore omitted inline bibliographic citation markers.
+{BIBLIOGRAPHIC_CITATION_POLICY}
 - Keep scientific notation in the exact source format (e.g., '8.94 × 10^-7' rather than rewriting to '8.94e-7'). NEVER insert or retain internal placeholders or diagnostic notes such as '[原文无法辨认/需核验]' or '[待确认]' in the Chinese translation; if a garbled/unverifiable source fragment makes a sentence unreliable, delete the entire problematic sentence instead of leaving placeholders.
 - If any source span remains unverifiable, report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block rather than inside the Chinese text.
 - Remove any duplicated figure caption or duplicated numeric token if it was accidentally repeated.
@@ -6051,12 +6062,13 @@ def _build_reviewer_format_reoutput_prompt(
     """Build a strict format-correction prompt when Reviewer output violated the fixed contract."""
     err_lines = "\n".join(f"- {e}" for e in (parse_errors or ["Invalid format"]))
     return f"""Your previous translation review output failed strict format validation and could not be parsed.
-Do NOT change your substantive review findings unless correcting missing required fields; re-output the COMPLETE report strictly in the canonical fixed format below.
+Do NOT change substantive review findings unless correcting missing required fields; however, remove any finding whose sole complaint is that an in-text bibliographic citation marker is absent. Do NOT request that such a marker be restored. Re-output the COMPLETE report strictly in the canonical fixed format below.
 
 Validation errors detected:
 {err_lines}
 
 CANONICAL FIXED FORMAT CONTRACT:
+{BIBLIOGRAPHIC_CITATION_POLICY}
 - Line 1 MUST be EXACTLY `TRANSLATION_STATUS: PASS` or `TRANSLATION_STATUS: FAIL`.
 - If `PASS`: do NOT include any `### Issue` or `**ACTION:**` blocks.
 - If `FAIL`: every issue MUST start with `### Issue N` (exact 3-hash heading) and include ALL 6 fields with leading `- ` list markers:
@@ -6317,7 +6329,7 @@ def _build_reviewer_evidence_correction_prompt(
 
 Your previous report failed deterministic source-evidence validation. This is NOT a request to rewrite the article or repeat the whole review.
 
-For each listed Issue ID, use ONLY the supplied authoritative excerpt and the already-read source context:
+For each listed Issue ID, use ONLY the supplied authoritative excerpt and the already-read source context. This is an evidence-quotation correction only: “citation” and “Location” refer to verbatim issue evidence, not bibliographic references. Do not edit the underlying translation or add/remove any text:
 1. Do not reconstruct Chinese text from memory, paraphrase it, normalize punctuation, or silently repair spelling.
 2. If the original finding is still valid, return CONFIRMED and copy the exact problematic Chinese substring from the authoritative excerpt character-for-character. Give the exact file and starting line.
 3. If the cited problem is not present in the authoritative text, return WITHDRAW. Do not invent a replacement issue.
@@ -6705,7 +6717,9 @@ Rules:
 - Do NOT output FIND, REPLACE, PATCH_START, PATCH_END, file paths, or any commentary/explanation.
 - Do NOT include internal placeholders such as '[原文无法辨认/需核验]'.
 - Fix the error accurately using only facts supported by the English source and surrounding context.
-- Preserve all valid scientific terms, numbers, units, and citations from the original sentence, and follow the PAPER CONTINUITY CONTEXT terminology.
+- Preserve all valid scientific terms, numerical values, units, chemical formulae, DOI strings, sample identifiers, and Figure/Table/Scheme/Equation identifiers from the original sentence.
+- Remove any inline bibliographic citation marker from the replacement sentence; never restore one.
+{BIBLIOGRAPHIC_CITATION_POLICY}
 {context_block}
 ENGLISH SOURCE:
 {original_en}
@@ -7237,12 +7251,13 @@ Chinese figure-caption translation shards (review the actual output, without a f
 
 (Reference full paths: source={source_path.resolve()}, translation={full_translation_path.resolve()})
 {ctx_block}{ev_block}{note_block}
+{BIBLIOGRAPHIC_CITATION_POLICY}
 Audit (check the same core translation quality criteria on every round):
 1. No body omission: every substantive main-paper sentence and paragraph is translated in order (translation, not summary).
 2. No truncation, incomplete sentences, or erroneous splicing.
 3. No mistranslation that alters the original meaning or scientific claims.
 4. No unsupported additions not present in the English source.
-5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or scientific Figure/Table/Scheme references. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced. For each FIGURE_ID, use its source-side ALLOWED_SUBPANELS inventory as translation evidence: report a genuine omission of an identified panel label or an invented panel label through this same ordinary Reviewer FAIL/repair path. Do not require wrapper lines to be reproduced in Chinese, and do not create a separate validation pass.
+5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, DOIs, sample identifiers, or scientific Figure/Table/Scheme references. Inline bibliographic citation markers are deliberately excluded: do NOT flag their absence or request that they be restored; flag any remaining or newly added bibliographic marker for removal. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced. For each FIGURE_ID, use its source-side ALLOWED_SUBPANELS inventory as translation evidence: report a genuine omission of an identified panel label or an invented panel label through this same ordinary Reviewer FAIL/repair path. Do not require wrapper lines to be reproduced in Chinese, and do not create a separate validation pass.
 6. No context-coherence defects that impair comprehension.
 7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
 8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
@@ -8966,6 +8981,7 @@ Angle: {micro_tags.get('angle', '')}
 Headline Syntax: {micro_tags.get('headline_syntax', '')}
 Sentiment: {micro_tags.get('sentiment_archetype', '')}
 {custom_topic_block}{secondary_source_block}{anti_reuse_block}{stage2_grounding_block}{repair_feedback_block}
+{BIBLIOGRAPHIC_CITATION_POLICY}
 Write a comprehensive, professional Chinese WeChat article in Markdown format.
 CRITICAL WORD COUNT INVARIANT:
 - This is a {slot_type.upper()} article.
@@ -9575,7 +9591,9 @@ Do NOT execute shell or terminal commands and do not write, edit, or patch files
 
 Inspect all slot markdown files in {run_dir.resolve()} (slot1.md, slot2.md, slot3.md, slot4.md).
 If any `read` tool output shows `[Output truncated. Continue reading with offset: ...]`, you MUST continue reading with `offset` until EOF before judging.
-Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory dimensions:
+Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory dimensions.
+{BIBLIOGRAPHIC_CITATION_POLICY}
+In the final article audit, missing bibliographic citation markers are NOT defects; any remaining or newly inserted in-text bibliographic marker is a defect and must be removed before draft delivery.
 
 1. 微信内容安全与合规词审查 (CONTENT SAFETY & COMPLIANCE)
 2. 事实忠实度与严防虚构编造 (GROUNDING & ZERO-HALLUCINATION):

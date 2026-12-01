@@ -28,8 +28,11 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         )
         assert "FIGURE-CAPTION CONTRACT" not in prompt
         assert "FIGURE-CAPTION REPAIR CONTRACT" not in prompt
-        assert "Preserve all citation markers and Figure/Table/Scheme/Equation identifiers." in prompt
-        assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v1"
+        assert "NO in-text bibliographic citation numbers or citation markers" in prompt
+        assert "Preserve Figure/Table/Scheme/Equation identifiers" in prompt
+        assert "[PMo12O40]3−" in prompt
+        assert "Never restore one" in prompt
+        assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v2-no-inline-citations"
 
 
     def test_existing_translation_reviewer_owns_subpanel_semantic_findings(self):
