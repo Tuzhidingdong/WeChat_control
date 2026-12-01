@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "asset_name": "body",
+  "prompt_version": "academic-zh-chunk-v2-no-inline-citations",
+  "chunks": [
+    {
+      "chunk_id": "body_0004_3869667323__sub_02_ae991716",
+      "attempt_id": "att-665a0a6939e4495b",
+      "input_sha256": "ae9917160906726678c8694552c0f222367c29efac6fff324be56cd8025b43ad",
+      "attempt_input_sha": "7cc1bd478da7910c5576687b7a6786a4e59dda5e8d8f39a1f17e86a46b90f1ce",
+      "output_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\subchunks\\body_0004_3869667323__sub_02_ae991716.zh.md",
+      "model_id": "beam-free",
+      "requested_session_id": null,
+      "attempt": 2,
+      "attempt_kind": "subchunk_initial",
+      "repair_round": 0,
+      "worker_slot": "translator_body_body_0004_3869667323__sub_02_ae991716_d5cad2c1",
+      "state": "running",
+      "submission_stage": "SUBMITTED",
+      "job_id": "cli-9306589d72334e5089b4dd6f0f1ddc31",
+      "session_id": null,
+      "pid": 20560,
+      "process_started": true
+    }
+  ]
+}

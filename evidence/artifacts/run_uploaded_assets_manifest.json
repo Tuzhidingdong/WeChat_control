@@ -1,0 +1,72 @@
+{
+  "figures_cdn": {
+    "1": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NCheGEC7XZKehNZUZoY0B5xSLQ9Dm9iadTLXK3qEick3ibVHahSibZDkibMIuCibmFXKUicfO7bMncHhwDEMNHKVM3vHCQrJDu6V71XQ9R4/0?wx_fmt=png&from=appmsg",
+    "2": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChcYbMQLibZscEXMh9KAMdib3CibybarxDIJfrjZ7fLgmaaLToapC3swpb6uRUjSwT0kToIR3VtRbibhmHVd9pEfEvrCVFLLupicR8aw/0?wx_fmt=png&from=appmsg",
+    "3": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChfYz5zJGls6Kd82ribibQRO9znO0d79jCZTh8hek2NWCoyLVOlVRJtibVCiccKzs38A0qWsbGXicxsO3ZecJcIXAfWFEcz90TaVpjicM/0?wx_fmt=png&from=appmsg",
+    "4": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChcT0m104GnzuMNnedlbRibrqpX3zvRzSn7rmo0719BmLIiaZL3bIibX5NW2oLyQ1jXCvka8hYur7GyIJ63IV0SUPVCiaY6j9ztQmkM/0?wx_fmt=png&from=appmsg"
+  },
+  "covers": {
+    "slot1": {
+      "file_id": 100001072,
+      "cdn_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/GmRRXy1NCheDcxib8Lr7gUH9d5pFX0tqoibib1SDe1bJM94saRlNCJ5zNcTrx543BauE3BvxMpPXun3Prq283zfq8Kfia8uHFzudI4xgQ8KDztg/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_head_chenghue_10_1038_s41467-026-79383-y_20261201_v2.png"
+    },
+    "slot2": {
+      "file_id": 100001073,
+      "cdn_url": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChc9iaeSGTx85Y3VbUiav8rmkCPCrVibW1icB7CMlapZWWkJGNQQSUVxOYqXH3H42Dq9BtCyJK3KI35suxQ60ibH6RDouD4FJUMiawyyg/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_sub_chenghue_s2_research_data_10_1038_s41467-026-79383-y_20261201.png"
+    },
+    "slot3": {
+      "file_id": 100001074,
+      "cdn_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/GmRRXy1NChdb96mzJfqOgOZwM8vmTP29HehjB6C82633SgJrloaY76s3MYfuFGVrWOw6ZhW3NGjRBPhbT0aGicgpIjaPEvOQqM9jFJzZiagXw/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_sub_chenghue_s3_computational_chemistry_10_1038_s41467-026-79383-y_20261201.png"
+    },
+    "slot4": {
+      "file_id": 100001075,
+      "cdn_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/GmRRXy1NChe9Pnacu7DEVqKSPZSibYsJ7bYxPm0C8qBKnAtJ7xWhInIn7sk4CCf81kSJ9gv9PcM1hwGNUz28Nxc3spicFlQTkGsSeaHHMAsDY/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_sub_chenghue_s4_scientific_ml_10_1038_s41467-026-79383-y_20261201.png"
+    }
+  },
+  "all_assets": {
+    "cover_head_chenghue_10_1038_s41467-026-79383-y_20261201_v2.png": {
+      "file_id": 100001072,
+      "cdn_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/GmRRXy1NCheDcxib8Lr7gUH9d5pFX0tqoibib1SDe1bJM94saRlNCJ5zNcTrx543BauE3BvxMpPXun3Prq283zfq8Kfia8uHFzudI4xgQ8KDztg/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_head_chenghue_10_1038_s41467-026-79383-y_20261201_v2.png"
+    },
+    "cover_sub_chenghue_s2_research_data_10_1038_s41467-026-79383-y_20261201.png": {
+      "file_id": 100001073,
+      "cdn_url": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChc9iaeSGTx85Y3VbUiav8rmkCPCrVibW1icB7CMlapZWWkJGNQQSUVxOYqXH3H42Dq9BtCyJK3KI35suxQ60ibH6RDouD4FJUMiawyyg/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_sub_chenghue_s2_research_data_10_1038_s41467-026-79383-y_20261201.png"
+    },
+    "cover_sub_chenghue_s3_computational_chemistry_10_1038_s41467-026-79383-y_20261201.png": {
+      "file_id": 100001074,
+      "cdn_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/GmRRXy1NChdb96mzJfqOgOZwM8vmTP29HehjB6C82633SgJrloaY76s3MYfuFGVrWOw6ZhW3NGjRBPhbT0aGicgpIjaPEvOQqM9jFJzZiagXw/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_sub_chenghue_s3_computational_chemistry_10_1038_s41467-026-79383-y_20261201.png"
+    },
+    "cover_sub_chenghue_s4_scientific_ml_10_1038_s41467-026-79383-y_20261201.png": {
+      "file_id": 100001075,
+      "cdn_url": "https://mmbiz.qpic.cn/sz_mmbiz_png/GmRRXy1NChe9Pnacu7DEVqKSPZSibYsJ7bYxPm0C8qBKnAtJ7xWhInIn7sk4CCf81kSJ9gv9PcM1hwGNUz28Nxc3spicFlQTkGsSeaHHMAsDY/0?wx_fmt=png&from=appmsg",
+      "cover_name": "cover_sub_chenghue_s4_scientific_ml_10_1038_s41467-026-79383-y_20261201.png"
+    },
+    "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig1.png": {
+      "file_id": 100001076,
+      "cdn_url": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NCheGEC7XZKehNZUZoY0B5xSLQ9Dm9iadTLXK3qEick3ibVHahSibZDkibMIuCibmFXKUicfO7bMncHhwDEMNHKVM3vHCQrJDu6V71XQ9R4/0?wx_fmt=png&from=appmsg",
+      "cover_name": "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig1.png"
+    },
+    "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig2.png": {
+      "file_id": 100001077,
+      "cdn_url": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChcYbMQLibZscEXMh9KAMdib3CibybarxDIJfrjZ7fLgmaaLToapC3swpb6uRUjSwT0kToIR3VtRbibhmHVd9pEfEvrCVFLLupicR8aw/0?wx_fmt=png&from=appmsg",
+      "cover_name": "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig2.png"
+    },
+    "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig3.png": {
+      "file_id": 100001078,
+      "cdn_url": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChfYz5zJGls6Kd82ribibQRO9znO0d79jCZTh8hek2NWCoyLVOlVRJtibVCiccKzs38A0qWsbGXicxsO3ZecJcIXAfWFEcz90TaVpjicM/0?wx_fmt=png&from=appmsg",
+      "cover_name": "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig3.png"
+    },
+    "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig4.png": {
+      "file_id": 100001079,
+      "cdn_url": "https://mmbiz.qpic.cn/mmbiz_png/GmRRXy1NChcT0m104GnzuMNnedlbRibrqpX3zvRzSn7rmo0719BmLIiaZL3bIibX5NW2oLyQ1jXCvka8hYur7GyIJ63IV0SUPVCiaY6j9ztQmkM/0?wx_fmt=png&from=appmsg",
+      "cover_name": "paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig4.png"
+    }
+  }
+}

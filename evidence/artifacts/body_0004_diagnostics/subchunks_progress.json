@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "parent_chunk_id": "body_0004_3869667323",
+  "input_sha256": "3869667323e213c7b2e9f666db853c2f0424221927d7a1aef9effad6e23aab30",
+  "subchunks": [
+    {
+      "sub_id": "body_0004_3869667323__sub_01_ca7db359",
+      "state": "SOURCE_RECOVERY_REQUIRED",
+      "input_sha256": "ca7db359f49e5eb7a4db11061768853154e4c50797d822aeff243a92194c3286",
+      "source_recovery_required_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\subchunks\\body_0004_3869667323__sub_01_ca7db359.source_recovery_required.json",
+      "original_validation_failure": {
+        "is_valid": false,
+        "reason_code": "NUMERIC_MISMATCH",
+        "summary": "数值/编号保留校验未通过: missing={'54': 1}, extra={}",
+        "missing_numbers": {
+          "54": 1
+        },
+        "extra_numbers": {},
+        "unit_mismatches": [],
+        "percentage_mismatches": {},
+        "scientific_notation_mismatches": {},
+        "blocking_errors": [
+          "NUMERIC_MISMATCH: sci=['54'], unclassified=[]"
+        ]
+      },
+      "vision_failure": {
+        "reason": "NO_VISION_MODELS_AVAILABLE",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "page_numbers": [
+          6
+        ],
+        "attempts": []
+      }
+    }
+  ]
+}

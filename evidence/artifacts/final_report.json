@@ -1,0 +1,136 @@
+{
+  "accounts": {
+    "research_subscription": {
+      "error": "RuntimeError: Translation chunk body_0004_3869667323 failed across all authorized models (recovery_attempts=4, repairs_attempted=0, diagnostics=E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323): iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country); iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country)",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "label": "成核生长",
+      "pipeline_run_id": "20261201T093908-523ab243",
+      "result": null,
+      "status": "RECOVERY_REQUIRED"
+    }
+  },
+  "controller_run_id": "20261201T093908-a0f3579e",
+  "failed_account_count": 1,
+  "finished_at": "2026-12-01T09:54:00.555931+08:00",
+  "publication_performed": false,
+  "recovery_summary": {
+    "chunk_events": [
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "beam-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "beam-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0004_3869667323",
+        "diagnostic_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323",
+        "model_id": null,
+        "recovery_count": 4,
+        "repair_count": 0,
+        "state": "failed"
+      }
+    ],
+    "reviewer_recoveries": 0,
+    "total_recoveries": 4,
+    "translation_recoveries": 4,
+    "writer_recoveries": 0
+  },
+  "skip_collections": false,
+  "status": "NEEDS_RECOVERY",
+  "succeeded_account_count": 0,
+  "unresolved_worker_job_count": 0,
+  "worker_jobs": [],
+  "worker_usage_summary": {
+    "by_role_model": [
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 3,
+        "completed": 0,
+        "duration_seconds": 47.562,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "beam-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 99328,
+        "cache_write_tokens": 12310,
+        "calls": 7,
+        "completed": 4,
+        "duration_seconds": 347.718,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 75602,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 15075,
+        "reasoning_tokens": 8697,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 18432,
+        "cache_write_tokens": 6798,
+        "calls": 3,
+        "completed": 3,
+        "duration_seconds": 473.781,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 30613,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 8887,
+        "reasoning_tokens": 7215,
+        "role": "writer"
+      }
+    ],
+    "completed_calls": 7,
+    "completed_usage": {
+      "cache_read_tokens": 71680,
+      "cache_write_tokens": 14648,
+      "input_tokens": 75636,
+      "output_tokens": 16661,
+      "reasoning_tokens": 13126
+    },
+    "failed_or_recovered_calls": 6,
+    "known_usage_calls": 13,
+    "total_cache_read_tokens": 117760,
+    "total_cache_write_tokens": 19108,
+    "total_calls": 13,
+    "total_estimated_cost_usd": 0.0,
+    "total_input_tokens": 106215,
+    "total_output_tokens": 23962,
+    "total_reasoning_tokens": 15912,
+    "unconfirmed_usage": {
+      "cache_read_tokens": 46080,
+      "cache_write_tokens": 4460,
+      "input_tokens": 30579,
+      "output_tokens": 7301,
+      "reasoning_tokens": 2786
+    },
+    "unknown_usage_calls": 0
+  }
+}

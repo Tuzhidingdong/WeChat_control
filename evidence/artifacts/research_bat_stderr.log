@@ -1,0 +1,24 @@
+
+==================== 任务失败汇总 ====================
+总体状态: FAILED (NEEDS_RECOVERY)
+Controller Run ID: 20261201T093908-a0f3579e
+失败阶段: 阶段 6/8：文章审核与排版
+明确错误: RuntimeError: Translation chunk body_0004_3869667323 failed across all authorized models (recovery_attempts=4, repairs_attempted=0, diagnostics=E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\translation\diagnostics\body_0004_3869667323): iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country); iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country)
+退出码: 2
+账号统计: 成功 0 / 失败 1 (共 1 个账号)
+  - research_subscription (成核生长): 状态=RECOVERY_REQUIRED | AppMsgId=无 | 阶段=阶段 6/8：文章审核与排版 | 错误=RuntimeError: Translation chunk body_0004_3869667323 failed across all authorized models (recovery_attempts=4, repairs_attempted=0, diagnostics=E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\translation\diagnostics\body_0004_3869667323): iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country); iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country)
+
+Worker 模型与用量: 总调用=13 次 (成功=7, 失败/重调度=6) | Tokens(输入=106215, 输出=23962, 推理=15912) | 估算费用=$0.0000
+  - [translator] beam-free: 调用=3 (成功=0), 输入=0, 输出=0, 耗时=47.6s
+  - [translator] iceman-contributor-free: 调用=7 (成功=4), 输入=75602, 输出=15075, 耗时=347.7s
+  - [writer] iceman-contributor-free: 调用=3 (成功=3), 输入=30613, 输出=8887, 耗时=473.8s
+自动恢复统计: 合计=4 次 (翻译=4, 撰文=0, 审核=0)
+  - 块 body_0004_3869667323 (body): 状态=failed, 最终模型=无, 恢复次数=4, 诊断目录=E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\translation\diagnostics\body_0004_3869667323
+
+保留日志与诊断文件:
+  - 错误诊断: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt
+  - 运行日志: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T093855-research_subscription-22056.log
+  - 前置检查报告: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+  - Controller 目录: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\2026-12-01\20261201T093908-a0f3579e
+======================================================
+[Launcher] FAILED. Diagnostics: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt

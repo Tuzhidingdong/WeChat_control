@@ -1,0 +1,45 @@
+that of the pristine material, with its major framework-related vibra tional bands well retained (Supplementary Fig. 19). Together with the retained adsorption capacity and desorption efficiency, these results demonstrate the preservation of the key chemical functionalities and the good operational stability of TAM-DTDA-AMM during repeated use. Finally, the practical feasibility of this environment-adaptive strategy was examined in complex matrices. In simulated uraniumcontaining mine wastewater (pH 5.87)54, TAM-DTDA-AMM removed 94.4% of uranium within 6 h, reducing the residual uranium con centration to 5.9 ppb, below the WHO drinking water guideline value for uranium (Fig. 3f, and Supplementary Table 11). Furthermore, in 100 L of natural seawater, uranium uptake increased nearly linearly with time and reached 13.13 mg g−1 after 14 days, confirming stable long-term performance (Fig. 3f). As shown in Fig. 3g, TAM-DTDA-AMM exhibited substantially higher removal efficiency and adsorption performance for uranium than for the coexisting metal ions in both simulated uranium-containing mine wastewater and natural seawater. To further quantify its uranium selectivity, the distribution coeffi cients (Kd) of uranium and coexisting ions were determined in simu lated uranium-containing mine wastewater and natural seawater (Supplementary Fig. 20). In simulated mine wastewater, TAM-DTDAAMM exhibited a uranium Kd value of 1.68 × 106 mL g−1, whereas those of the competing ions were below 0.35 × 105 mL g−1, indicating the strong preferential recognition of uranium over coexisting metal ions. In natural seawater, the uranium Kd reached 4.69 × 106 mL g−1, further demonstrating the strong preferential recognition and enrichment of uranium by TAM-DTDA-AMM in high-salinity and compositionally complex aqueous matrices. To further verify the role of the tailored functional design in the environment-adaptive capture mechanism, the selectivity of the control framework TAM-Dp was evaluated in simulated uranium-containing mine wastewater and natural seawater. In both complex matrices, TAM-Dp showed no preferential capture of uranium over coexisting ions (Supplementary Fig. 21). These results indicate that the COF framework alone is insufficient for selective uranium recognition and highlight the essential role of the carbox ylate/ammonium-enabled adaptive binding microenvironment in TAM-DTDA-AMM.
+
+In addition, anion-interference experiments were conducted to
+
+evaluate the adsorption performance of TAM-DTDA-AMM in the presence of representative coexisting anions. The TAM-DTDA-AMM maintained removal rates above 93% for both (UO2)3(OH)5
+
++ and
+
+[UO2(CO3)3]4−, demonstrating its strong resistance to anionic inter ference in complex aqueous environments (Supplementary Fig. 22). To further assess its practical applicability, TAM-DTDA-AMM was tested in lake water and tap water spiked with 100 ppb uranium (Supplementary Fig. 23). The material achieved removal efficiencies of 91.3% and 93.7%, respectively, demonstrating effective uranium removal in realistic aqueous matrices. Together, these results demonstrate that TAM-DTDA-AMM integrates high capacity, fast kinetics, recyclability and strong anti-interference capacity, while its dynamic, environment-driven recognition mechanism continuously adapts pore-surface interactions to prevailing uranium speciation in real waters.
+
+Environment-adaptive uranium adsorption mechanism of TAMDTDA-AMM To elucidate the environment-adaptive capture mechanism of TAMDTDA-AMM toward environmentally relevant uranyl species, we combined multi-scale spectroscopic characterization with theoretical calculations to probe the post-adsorption chemical states and local binding structures. EDS elemental mapping reveals a uniform dis tribution of uranium throughout TAM-DTDA-AMM after exposure to either [UO2(CO3)3]4− or (UO2)3(OH)5
+
++ solutions, confirming effective
+
+enrichment and immobilization of uranium species within the fra mework (Supplementary Fig. 24). Correspondingly, FT-IR spectra
+
+display a strong band at approximately 922.0 cm−1, attributed to the characteristic U=O stretching vibration54. Notably, after adsorption of (UO2)3(OH)5
+
++ under weakly acidic conditions, ammonium-related
+
+vibrational features disappear, indicating a reversible reconfigura tion of the pore-surface chemistry. In this process, ammoniumcarboxylate motifs convert into protonated carboxylic acids accord ing to the equilibrium of −COO−···NH4
+
++ ↔ −COOH + NH4 | +. In contrast,
+
+adsorption of [UO2(CO3)3]4− induces a slight shift of the N–H stretching vibration from 3176.5 cm−1 to 3181.4 cm−1, consistent with stabilizing electrostatic and hydrogen-bonding interactions between NH4
+
++ sites and the carbonate uranyl anion (Supplementary Fig. 25)55,56.
+
+XPS analysis further corroborates these binding differences. Clear U 4f signals appear after adsorption of both species, and high-resolution spectra confirm that uranium remains in the +6 oxidation state, excluding reductive processes during uptake. In the O 1s region, new peaks around 531.2 eV are observed and assigned to U−O and U=O contributions from the adsorbed uranyl species. Importantly, after adsorption of [UO2(CO3)3]4−, the binding energy of the C=O group remains essentially unchanged, indicating that carboxyl groups do not directly coordinate uranium and that uptake is dominated by electrostatic and hydrogen-bond interactions within the NH4⁺-rich pore environment57. By contrast, adsorption of (UO2)3(OH)5
+
++ leads to
+
+discernible shifts of the C=O and C−O peaks from 532.01/532.85 eV to 532.20/533.40 eV, evidencing direct involvement of carboxyl oxygen atoms in uranium coordination (Supplementary Fig. 26)58–60. These results suggest distinct interaction modes governing the capture of cationic hydrolyzed clusters and anionic carbonate complexes.
+
+To gain direct structural insight into these binding environments,
+
+we combined extended X-ray absorption fine structure (EXAFS) ana lysis with density functional theory (DFT) modelling. U LIII-edge EXAFS fits together with wavelet transform EXAFS (WT-EXAFS) maps show excellent agreement between the simulated and experimental spectra in both k and R spaces (Fig. 4a, and Supplementary Fig. 27). For the [UO2(CO3)3]4−-loaded sample, EXAFS resolves two short axial U=O bonds (1.791 Å, typical range 1.76−1.82 Å) and six longer equa torial U−O bonds at 2.417 Å assigned to carbonate oxygen atoms, consistent with the canonical structure of [UO2(CO3)3]4− (Supple mentary Table 12). DFT modeling based on a pore-wall fragment containing −COO−···NH4⁺ groups shows that the adsorbed
+
+[UO2(CO3)3]4− largely preserves its geometry while exhibiting slightly elongated equatorial U−O bonds (approximately 2.45 Å) compared with the free species (approximately 2.36 Å). This elongation trend agrees with the EXAFS-observed increase in the equatorial U−O shell upon adsorption. The elongated U−O bonds arise from electrostatic and hydrogen-bond coupling between NH4⁺ and carbonate oxygen atoms, indicating a non-coordinative stabilization mechanism domi nated by ion-pair microenvironments rather than direct carboxylate ligation (Supplementary Fig. 28)61–64.
+
+For the (UO2)3(OH)5⁺-loaded sample, EXAFS indicates an appar
+
+ent six-coordinate uranium environment with an average U−O dis tance of 2.399 Å, implying substantial reorganization of the equatorial ligand field (Supplementary Table 13). Accordingly, a near-neutral or weakly acidic structural model containing −COOH groups (reflecting NH4⁺ dissociation) was constructed, and (UO2)3(OH)5
+
++ clusters were

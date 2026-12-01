@@ -1,0 +1,775 @@
+[启动] WeChat 公众号草稿自动工作流 (账号: research_subscription, 模式: manual)...
+[Config] Account=research_subscription | WECHAT_PROVENANCE_GATE_V1=1
+============================================================
+任务名称: WeChat 自动草稿生成与回读验证 [research_subscription]
+启动时间: 2026-12-01T09:38:55+08:00
+运行模式: manual (Headless Edge 持久化配置 | 跳过合集: 否)
+运行日志: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T093855-research_subscription-22056.log
+============================================================
+[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：开始执行...
+{
+  "status": "PREFLIGHT_PASSED",
+  "account_scope": "research_subscription",
+  "target_accounts": [
+    "research_subscription"
+  ],
+  "checked_at": "2026-12-01T09:39:08.051422+08:00",
+  "worker_dispatch_performed": false,
+  "draft_creation_performed": false,
+  "skip_collections": false,
+  "use_api_draft": false,
+  "project_root": "E:\\Agent\\WeChat_issue26_qa",
+  "runtime": {
+    "python_executable": "D:\\Anaconda\\python.exe",
+    "python_version": "3.12.4",
+    "platform": "Windows-10-10.0.19044-SP0",
+    "playwright_version": "1.64.1",
+    "edge": {
+      "channel": "msedge",
+      "version": "158.0.4370.45",
+      "headless": true,
+      "available": true,
+      "connection_mode": "headless_persistent_profile"
+    },
+    "worker_engine": "opencode_cli",
+    "opencode_cli": {
+      "engine": "opencode_cli",
+      "executable": "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\opencode.cmd",
+      "version": "2.2.6",
+      "provider": "opencode-go",
+      "provider_auth_configured": true,
+      "provider_auth_live_verified": false,
+      "agent_id": "wechat-worker",
+      "agent_path": "E:\\Agent\\WeChat_issue26_qa\\.opencode\\agents\\wechat-worker.md",
+      "agent_policy_sha256": "bca3547920c85e21ecd08ec914c2b21a9f1612f90e7ddfcd4889ba1b095f4105",
+      "standalone": true,
+      "structured_output": "jsonl",
+      "minimum_version": "2.2.5"
+    }
+  },
+  "accounts": {
+    "research_subscription": {
+      "label": "成核生长",
+      "profile_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\browser-profiles\\research_subscription",
+      "draft_transport": "authenticated_edge_session",
+      "profile_check": {
+        "profile_available": true,
+        "authenticated": true,
+        "account_identity": "matched",
+        "token_present": true,
+        "account_selector_matched": ".weui-desktop-account__info"
+      },
+      "preflight_ok": true,
+      "preflight_status": "SESSION_READY_ACCOUNT_VERIFIED",
+      "preflight_error": null
+    }
+  },
+  "collection_assets": {
+    "guoke_lowcarbon": {
+      "display_name": "国科低碳视界",
+      "validated_collection_count": 7,
+      "profile_card_path": "E:\\Agent\\WeChat_issue26_qa\\data\\profile-cards\\guoke_lowcarbon.html",
+      "collections": [
+        {
+          "pillar_id": "scientific_agents",
+          "collection_name": "科研智能体与 AI for Science",
+          "album_id": "4776729754450182146"
+        },
+        {
+          "pillar_id": "computational_chemistry",
+          "collection_name": "计算化学与原子尺度模拟",
+          "album_id": "4776729493530918914"
+        },
+        {
+          "pillar_id": "multiscale_simulation",
+          "collection_name": "多尺度模拟与材料计算",
+          "album_id": "4776729227427495940"
+        },
+        {
+          "pillar_id": "scientific_ml",
+          "collection_name": "科学机器学习与材料信息学",
+          "album_id": "4776728955955363844"
+        },
+        {
+          "pillar_id": "research_data",
+          "collection_name": "科研数据处理与证据链",
+          "album_id": "4776728326692323336"
+        },
+        {
+          "pillar_id": "literature_manuscript",
+          "collection_name": "文献研究与论文工作流",
+          "album_id": "4776728083624017921"
+        },
+        {
+          "pillar_id": "industrial_rd",
+          "collection_name": "产业研发与技术转化",
+          "album_id": "4776727780023517189"
+        }
+      ]
+    },
+    "research_subscription": {
+      "display_name": "成核生长",
+      "validated_collection_count": 7,
+      "profile_card_path": "E:\\Agent\\WeChat_issue26_qa\\data\\profile-cards\\research_subscription.html",
+      "collections": [
+        {
+          "pillar_id": "scientific_agents",
+          "collection_name": "科研智能体与 AI for Science",
+          "album_id": "4776718770272681987"
+        },
+        {
+          "pillar_id": "computational_chemistry",
+          "collection_name": "计算化学与原子尺度模拟",
+          "album_id": "4776718530358493186"
+        },
+        {
+          "pillar_id": "multiscale_simulation",
+          "collection_name": "多尺度模拟与材料计算",
+          "album_id": "4776718231791157252"
+        },
+        {
+          "pillar_id": "scientific_ml",
+          "collection_name": "科学机器学习与材料信息学",
+          "album_id": "4776717847458693120"
+        },
+        {
+          "pillar_id": "research_data",
+          "collection_name": "科研数据处理与证据链",
+          "album_id": "4776717450895638534"
+        },
+        {
+          "pillar_id": "literature_manuscript",
+          "collection_name": "文献研究与论文工作流",
+          "album_id": "4776717084934225921"
+        },
+        {
+          "pillar_id": "industrial_rd",
+          "collection_name": "产业研发与技术转化",
+          "album_id": "4776716658943934465"
+        }
+      ]
+    }
+  },
+  "collections_skipped": false,
+  "wechat_sessions": {
+    "research_subscription": "SESSION_READY_ACCOUNT_VERIFIED"
+  },
+  "opencode_cli_available": true,
+  "model_catalog_source": "live",
+  "model_catalog_sha256": "d9be1088463d1bb1d4433e7e778b5e5382810a28a0535a1924123bf77c69cd80",
+  "model_catalog_fetched_at": "2026-12-01T01:39:07+00:00",
+  "model_order": {
+    "translator": [
+      "iceman-contributor-free",
+      "beam-free"
+    ],
+    "writer": [
+      "iceman-contributor-free",
+      "beam-free"
+    ],
+    "reviewer": [
+      "iceman-contributor-free",
+      "beam-free"
+    ]
+  },
+  "worker_authorization": {
+    "catalog_fetched_at": "2026-12-01T01:39:07+00:00",
+    "catalog_source": "live",
+    "catalog_sha256": "d9be1088463d1bb1d4433e7e778b5e5382810a28a0535a1924123bf77c69cd80",
+    "paid_fallback_enabled": false,
+    "allow_over_limit": false,
+    "roles": {
+      "translator": {
+        "role": "translator",
+        "primary_model": {
+          "order": 1,
+          "is_primary": true,
+          "model_id": "iceman-contributor-free",
+          "model_name": "Iceman Contributor Free",
+          "status": "listed",
+          "availability": "available",
+          "pricing_class": "free",
+          "prices_per_million_tokens_usd": {
+            "input": 0.0,
+            "output": 0.0,
+            "cache_read": 0.0,
+            "cache_write": 0.0
+          },
+          "estimated_tokens": {
+            "input": 30000,
+            "output": 30000,
+            "cache_read": 0,
+            "cache_write": 0
+          },
+          "estimated_cost_usd": 0.0
+        },
+        "candidates": [
+          {
+            "order": 1,
+            "is_primary": true,
+            "model_id": "iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "status": "listed",
+            "availability": "available",
+            "pricing_class": "free",
+            "prices_per_million_tokens_usd": {
+              "input": 0.0,
+              "output": 0.0,
+              "cache_read": 0.0,
+              "cache_write": 0.0
+            },
+            "estimated_tokens": {
+              "input": 30000,
+              "output": 30000,
+              "cache_read": 0,
+              "cache_write": 0
+            },
+            "estimated_cost_usd": 0.0
+          },
+          {
+            "order": 2,
+            "is_primary": false,
+            "model_id": "beam-free",
+            "model_name": "Beam Free",
+            "status": "listed",
+            "availability": "available",
+            "pricing_class": "free",
+            "prices_per_million_tokens_usd": {
+              "input": 0.0,
+              "output": 0.0,
+              "cache_read": 0.0,
+              "cache_write": 0.0
+            },
+            "estimated_tokens": {
+              "input": 30000,
+              "output": 30000,
+              "cache_read": 0,
+              "cache_write": 0
+            },
+            "estimated_cost_usd": 0.0
+          }
+        ],
+        "fallback_order": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "authorized_model_ids": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "paid_fallback_enabled_for_role": false,
+        "estimated_tokens": {
+          "input": 30000,
+          "output": 30000,
+          "cache_read": 0,
+          "cache_write": 0
+        }
+      },
+      "writer": {
+        "role": "writer",
+        "primary_model": {
+          "order": 1,
+          "is_primary": true,
+          "model_id": "iceman-contributor-free",
+          "model_name": "Iceman Contributor Free",
+          "status": "listed",
+          "availability": "available",
+          "pricing_class": "free",
+          "prices_per_million_tokens_usd": {
+            "input": 0.0,
+            "output": 0.0,
+            "cache_read": 0.0,
+            "cache_write": 0.0
+          },
+          "estimated_tokens": {
+            "input": 40000,
+            "output": 6000,
+            "cache_read": 0,
+            "cache_write": 0
+          },
+          "estimated_cost_usd": 0.0
+        },
+        "candidates": [
+          {
+            "order": 1,
+            "is_primary": true,
+            "model_id": "iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "status": "listed",
+            "availability": "available",
+            "pricing_class": "free",
+            "prices_per_million_tokens_usd": {
+              "input": 0.0,
+              "output": 0.0,
+              "cache_read": 0.0,
+              "cache_write": 0.0
+            },
+            "estimated_tokens": {
+              "input": 40000,
+              "output": 6000,
+              "cache_read": 0,
+              "cache_write": 0
+            },
+            "estimated_cost_usd": 0.0
+          },
+          {
+            "order": 2,
+            "is_primary": false,
+            "model_id": "beam-free",
+            "model_name": "Beam Free",
+            "status": "listed",
+            "availability": "available",
+            "pricing_class": "free",
+            "prices_per_million_tokens_usd": {
+              "input": 0.0,
+              "output": 0.0,
+              "cache_read": 0.0,
+              "cache_write": 0.0
+            },
+            "estimated_tokens": {
+              "input": 40000,
+              "output": 6000,
+              "cache_read": 0,
+              "cache_write": 0
+            },
+            "estimated_cost_usd": 0.0
+          }
+        ],
+        "fallback_order": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "authorized_model_ids": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "paid_fallback_enabled_for_role": false,
+        "estimated_tokens": {
+          "input": 40000,
+          "output": 6000,
+          "cache_read": 0,
+          "cache_write": 0
+        }
+      },
+      "reviewer": {
+        "role": "reviewer",
+        "primary_model": {
+          "order": 1,
+          "is_primary": true,
+          "model_id": "iceman-contributor-free",
+          "model_name": "Iceman Contributor Free",
+          "status": "listed",
+          "availability": "available",
+          "pricing_class": "free",
+          "prices_per_million_tokens_usd": {
+            "input": 0.0,
+            "output": 0.0,
+            "cache_read": 0.0,
+            "cache_write": 0.0
+          },
+          "estimated_tokens": {
+            "input": 30000,
+            "output": 4000,
+            "cache_read": 0,
+            "cache_write": 0
+          },
+          "estimated_cost_usd": 0.0
+        },
+        "candidates": [
+          {
+            "order": 1,
+            "is_primary": true,
+            "model_id": "iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "status": "listed",
+            "availability": "available",
+            "pricing_class": "free",
+            "prices_per_million_tokens_usd": {
+              "input": 0.0,
+              "output": 0.0,
+              "cache_read": 0.0,
+              "cache_write": 0.0
+            },
+            "estimated_tokens": {
+              "input": 30000,
+              "output": 4000,
+              "cache_read": 0,
+              "cache_write": 0
+            },
+            "estimated_cost_usd": 0.0
+          },
+          {
+            "order": 2,
+            "is_primary": false,
+            "model_id": "beam-free",
+            "model_name": "Beam Free",
+            "status": "listed",
+            "availability": "available",
+            "pricing_class": "free",
+            "prices_per_million_tokens_usd": {
+              "input": 0.0,
+              "output": 0.0,
+              "cache_read": 0.0,
+              "cache_write": 0.0
+            },
+            "estimated_tokens": {
+              "input": 30000,
+              "output": 4000,
+              "cache_read": 0,
+              "cache_write": 0
+            },
+            "estimated_cost_usd": 0.0
+          }
+        ],
+        "fallback_order": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "authorized_model_ids": [
+          "iceman-contributor-free",
+          "beam-free"
+        ],
+        "paid_fallback_enabled_for_role": false,
+        "estimated_tokens": {
+          "input": 30000,
+          "output": 4000,
+          "cache_read": 0,
+          "cache_write": 0
+        }
+      }
+    },
+    "authorized_models": {
+      "translator": [
+        "iceman-contributor-free",
+        "beam-free"
+      ],
+      "writer": [
+        "iceman-contributor-free",
+        "beam-free"
+      ],
+      "reviewer": [
+        "iceman-contributor-free",
+        "beam-free"
+      ]
+    },
+    "dispatch_allowed_only_for": "authorized OpenCode CLI jobs under current project policy; draft-only"
+  },
+  "paid_fallback_enabled": false,
+  "publication_enabled": false,
+  "report_path": "E:\\Agent\\WeChat_issue26_qa\\data\\autonomous_runs\\preflight_last.research_subscription.json"
+}
+
+==================== 前置检查汇总 ====================
+[阶段 1/8] 环境检查 -> 成功
+  - Python: 3.12.4 | Headless Edge: 158.0.4370.45 (headless_persistent_profile)
+  - OpenCode CLI: 2.2.6 | 跳过合集: 否
+[阶段 2/8] 账号会话检查 -> 成功
+  - research_subscription (成核生长): SESSION_READY_ACCOUNT_VERIFIED
+前置检查报告: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+========================================================
+
+=== WeChat Drafts Preflight / Execution Plan ===
+Project (absolute path): E:\Agent\WeChat_issue26_qa
+Accounts to run (1): research_subscription
+  - research_subscription (成核生长): session=SESSION_READY_ACCOUNT_VERIFIED, collections=7, transport=authenticated_edge_session
+Headless Edge: channel=msedge version=158.0.4370.45 headless=True mode=headless_persistent_profile
+OpenCode CLI: 2.2.6
+Collections step: ENABLED (native collection assignment required)
+Model catalog source: live
+Model catalog fetched at: 2026-12-01T01:39:07+00:00
+Model catalog SHA256: d9be1088463d1bb1d4433e7e778b5e5382810a28a0535a1924123bf77c69cd80
+Paid fallback enabled (global): False
+Publication enabled: False
+
+  Worker role: translator
+    Paid fallback enabled for role: False
+    Actual primary model: iceman-contributor-free (Iceman Contributor Free), status=listed, pricing=free
+    Fallback order: iceman-contributor-free, beam-free
+    Authorized models for this run: iceman-contributor-free, beam-free
+      - [1] id=iceman-contributor-free name=Iceman Contributor Free status=listed class=free
+          unit prices USD/M tokens: input=0.000000, output=0.000000, cache_read=0.000000, cache_write=0.000000
+          estimate params (tokens): input=30000, output=30000, cache_read=0, cache_write=0
+          estimated cost USD (by policy params): 0.000000
+      - [2] id=beam-free name=Beam Free status=listed class=free
+          unit prices USD/M tokens: input=0.000000, output=0.000000, cache_read=0.000000, cache_write=0.000000
+          estimate params (tokens): input=30000, output=30000, cache_read=0, cache_write=0
+          estimated cost USD (by policy params): 0.000000
+
+  Worker role: writer
+    Paid fallback enabled for role: False
+    Actual primary model: iceman-contributor-free (Iceman Contributor Free), status=listed, pricing=free
+    Fallback order: iceman-contributor-free, beam-free
+    Authorized models for this run: iceman-contributor-free, beam-free
+      - [1] id=iceman-contributor-free name=Iceman Contributor Free status=listed class=free
+          unit prices USD/M tokens: input=0.000000, output=0.000000, cache_read=0.000000, cache_write=0.000000
+          estimate params (tokens): input=40000, output=6000, cache_read=0, cache_write=0
+          estimated cost USD (by policy params): 0.000000
+      - [2] id=beam-free name=Beam Free status=listed class=free
+          unit prices USD/M tokens: input=0.000000, output=0.000000, cache_read=0.000000, cache_write=0.000000
+          estimate params (tokens): input=40000, output=6000, cache_read=0, cache_write=0
+          estimated cost USD (by policy params): 0.000000
+
+  Worker role: reviewer
+    Paid fallback enabled for role: False
+    Actual primary model: iceman-contributor-free (Iceman Contributor Free), status=listed, pricing=free
+    Fallback order: iceman-contributor-free, beam-free
+    Authorized models for this run: iceman-contributor-free, beam-free
+      - [1] id=iceman-contributor-free name=Iceman Contributor Free status=listed class=free
+          unit prices USD/M tokens: input=0.000000, output=0.000000, cache_read=0.000000, cache_write=0.000000
+          estimate params (tokens): input=30000, output=4000, cache_read=0, cache_write=0
+          estimated cost USD (by policy params): 0.000000
+      - [2] id=beam-free name=Beam Free status=listed class=free
+          unit prices USD/M tokens: input=0.000000, output=0.000000, cache_read=0.000000, cache_write=0.000000
+          estimate params (tokens): input=30000, output=4000, cache_read=0, cache_write=0
+          estimated cost USD (by policy params): 0.000000
+
+Cost/authorization note: estimates use each role's configured token parameters and the live catalog pricing above. Unknown-price models are excluded. Current policy does not allow paid fallback and no paid model will be used silently.
+Worker dispatch permission: only the authorized OpenCode CLI models listed above may be called under current project policy; no publish/schedule/mass-send actions.
+Task status: preflight passed; no draft has been created yet.
+Draft safety: draft creation and collection assignment only, with post-save read-back verification. No publication/mass-send.
+================================================
+
+[Launcher] 已通过 WECHAT_DRAFTS_CONFIRM=YES 自动确认启动完整草稿工作流。
+[Launcher] 已确认，开始执行草稿生产与验证工作流 [research_subscription]...
+[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：正在执行...
+[阶段 1/8] 环境检查 -> 成功
+[阶段 2/8] 账号会话检查 -> 成功 | 会话状态: {'research_subscription': 'SESSION_READY_ACCOUNT_VERIFIED'}
+[模型路由] 已授权免费模型: translator=iceman-contributor-free,beam-free | writer=iceman-contributor-free,beam-free | reviewer=iceman-contributor-free,beam-free
+
+[进度] 开始处理账号 1/2: research_subscription (成核生长) | 预计文章数: 4 篇 | 当前成功=0, 失败=0
+[Resume] Run ID 20261201T093908-523ab243: E:\Agent\WeChat_issue26_qa\data\daily_runs\2026-12-01\research_subscription\20261201T093908-523ab243
+
+========================================================
+  STARTING RESUMABLE WECHAT PIPELINE [2026-12-01]
+  Run ID: 20261201T093908-523ab243
+  Target Account: research_subscription
+  Features: context_translation=True, dual_channel=True
+========================================================
+
+[阶段 3/8] 文章任务生成 | 当前账号: research_subscription | 目标文章数: 4 篇
+[TopicRotator v3.0] Plan generated for 'research_subscription': Slot 1 LOCKED=[最新相关文献翻译与精读], Slots 2-4 UCB=[policy_interpretation:国自然金属材料与无机, domestic_science_news:冷冻电镜(Cryo-, academic_gossip_trends:材料表征图像标注规范]
+  [WebVPN] Institutional session active and verified (libywn.ucas.ac.cn).
+
+[Stage 1 Harvester v3.0] Discovering ultra-recent paper for 'research_subscription' (Excluded ledger DOIs: 58, WebVPN Ready: True)...
+  >>> Executing Pass 1: Hybrid Subscription (WebVPN) + OA [Newest First] <<<
+  [*] Candidate [2026-11-11 | Nature Communications]: 10.1038/s41467-026-79383-y — 'Geometrically and chemically dual-adaptive COFs for selective ...'
+      [Tier 1 Direct] Trying URL: https://www.nature.com/articles/s41467-026-79383-y_reference.pdf...
+  [+] Stage 1 SUCCESS [Tier1_Direct_OA (https://www.nature.com/articles/s41467-026-79383-y_reference.pdf)]: 10.1038/s41467-026-79383-y (2026-11-11) saved to data\literature_cache\10_1038_s41467-026-79383-y\paper.pdf (18,299,748 bytes)
+[阶段 3/8] 文章任务生成 -> 成功 | 当前账号: research_subscription | 文章数: 4 篇 | DOI: 10.1038/s41467-026-79383-y
+
+[阶段 4/8] PDF 和图片素材处理 | 当前账号: research_subscription | 处理文章数: 4 篇
+[*] Opening authentic PDF: paper.pdf (11 pages)
+[+] Deconstructed Fig. 1 (Page 2): BBox=[53.61, 308.44, 547.38, 703.41] Subpanels=['a', 'b', 'c', 'd', 'e'] -> fig_1_full_pdf.png
+[+] Deconstructed Fig. 2 (Page 3): BBox=[53.16, 42.0, 550.49, 594.67] Subpanels=['a', 'b', 'c', 'd', 'e'] -> fig_2_full_pdf.png
+[+] Deconstructed Fig. 3 (Page 5): BBox=[54.23, 42.0, 538.59, 421.81] Subpanels=['a', 'b', 'c', 'd', 'e', 'f', 'g'] -> fig_3_full_pdf.png
+[+] Deconstructed Fig. 4 (Page 7): BBox=[60.58, 42.0, 540.4, 656.52] Subpanels=['a', 'b', 'c', 'd', 'e'] -> fig_4_full_pdf.png
+[+] Wrote 100% full text to physical Markdown: E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\pdf_extracted_v2.2.0\full_text_extracted.md (7760 words)
+[+] Wrote standard ground-truth bundle: E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\pdf_extracted_v2.2.0\full_paper_bundle.json
+  [PDF 解构完成] 4 张插图, 7760 词 -> E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\pdf_extracted_v2.2.0\full_paper_bundle.json
+[阶段 4/8] PDF 和图片素材处理 -> 成功 | 当前账号: research_subscription | 封面: 4 张, 论文插图: 4 张
+
+[阶段 5/8] 素材上传 | 当前账号: research_subscription | 处理文章数: 4 篇
+
+[AssetUploader] Uploading 8 standardized assets for research_subscription (mode=edge_cdp)...
+  [Uploading] cover_head_chenghue_10_1038_s41467-026-79383-y_20261201_v2.png (34,481 bytes)...
+  [Uploaded] cover_head_chenghue_10_1038_s41467-026-79383-y_20261201_v2.png -> fid=100001072
+  [Uploading] cover_sub_chenghue_s2_research_data_10_1038_s41467-026-79383-y_20261201.png (37,492 bytes)...
+  [Uploaded] cover_sub_chenghue_s2_research_data_10_1038_s41467-026-79383-y_20261201.png -> fid=100001073
+  [Uploading] cover_sub_chenghue_s3_computational_chemistry_10_1038_s41467-026-79383-y_20261201.png (33,740 bytes)...
+  [Uploaded] cover_sub_chenghue_s3_computational_chemistry_10_1038_s41467-026-79383-y_20261201.png -> fid=100001074
+  [Uploading] cover_sub_chenghue_s4_scientific_ml_10_1038_s41467-026-79383-y_20261201.png (40,502 bytes)...
+  [Uploaded] cover_sub_chenghue_s4_scientific_ml_10_1038_s41467-026-79383-y_20261201.png -> fid=100001075
+  [Uploading] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig1.png (757,772 bytes)...
+  [Uploaded] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig1.png -> fid=100001076
+  [Uploading] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig2.png (1,404,086 bytes)...
+  [Uploaded] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig2.png -> fid=100001077
+  [Uploading] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig3.png (459,445 bytes)...
+  [Uploaded] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig3.png -> fid=100001078
+  [Uploading] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig4.png (2,308,839 bytes)...
+  [Uploaded] paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig4.png -> fid=100001079
+[阶段 5/8] 素材上传 -> 成功 | 当前账号: research_subscription | 已上传/校验素材: 8 项
+
+[Orchestrator] Starting asymmetric dual-channel generation in E:\Agent\WeChat_issue26_qa\data\daily_runs\2026-12-01\research_subscription\20261201T093908-523ab243 (Channel A: Slot 1 | Channel B: Slot 2->3->4 | context_translation=True)...
+
+[Orchestrator] Dispatching Writer for Slot 2: 科研基金政策与低碳/材料专项指南 — 国自然金属材料与无机非金属晶体生长立项剖析...
+  [Worker Writer Attempt 1/2] Trying free model 'iceman-contributor-free' for Slot 2...
+  [翻译进度] body 块 1/8 (body_0001_80604d5b13) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 14.9s (近60s请求=1/3, Token=[REDACTED] [上限 2000000])...
+  [翻译进度] body 块 1/8 (body_0001_80604d5b13) | 模型=iceman-contributor-free | 状态=校验通过 | 自动恢复次数=0
+  [溯源证据收集] body_0001_80604d5b13 存在待审核溯源异常 (未直接改写正文，交由 Reviewer 裁决): ["PROVENANCE_UNVERIFIED[p6_s4]: NO_FREE_VISION_CANDIDATES tokens=['NH4+']", "PROVENANCE_UNVERIFIED[p11_s5]: NO_FREE_VISION_CANDIDATES tokens=['5+']", "PROVENANCE_UNVERIFIED[p22_s0]: NO_FREE_VISION_CANDIDATES tokens=['5+']"]
+  [翻译进度] body 块 2/8 (body_0002_a2bc36726d) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [Worker Writer SUCCESS] Article authored by iceman-contributor-free (9833 bytes, 2820 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 3: 国内大科学装置与科研方法论 — 冷冻电镜(Cryo-FIB/TEM)电池界面无损制样...
+  [Worker Writer Attempt 1/2] Trying free model 'iceman-contributor-free' for Slot 3...
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 4.8s (近60s请求=1/3, Token=[REDACTED] [上限 2000000])...
+  [翻译进度] body 块 2/8 (body_0002_a2bc36726d) | 模型=iceman-contributor-free | 状态=校验通过 | 自动恢复次数=0
+  [溯源证据收集] body_0002_a2bc36726d 存在待审核溯源异常 (未直接改写正文，交由 Reviewer 裁决): ["PROVENANCE_UNVERIFIED[p0_s0]: NO_FREE_VISION_CANDIDATES tokens=['NH4+', 'O⁻NH4+']", "PROVENANCE_UNVERIFIED[p3_s0]: NO_FREE_VISION_CANDIDATES tokens=['NH4+', 'O⁻NH4+']", "PROVENANCE_UNVERIFIED[p16_s2]: NO_FREE_VISION_CANDIDATES tokens=['4″-', '1″-', '5′-']"]
+  [翻译进度] body 块 3/8 (body_0003_bdaa8fcb2a) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [翻译进度] body 块 3/8 (body_0003_bdaa8fcb2a) | 模型=iceman-contributor-free | 状态=校验通过 | 自动恢复次数=0
+  [溯源证据收集] body_0003_bdaa8fcb2a 存在待审核溯源异常 (未直接改写正文，交由 Reviewer 裁决): ["PROVENANCE_UNVERIFIED[p1_s4]: TOO_MANY_PAGES_FOR_SINGLE_REVIEW(3>2) tokens=['NH4+']", "PROVENANCE_UNVERIFIED[p1_s5]: TOO_MANY_PAGES_FOR_SINGLE_REVIEW(3>2) tokens=['NH4+', '5+']", "PROVENANCE_UNVERIFIED[p2_s2]: TOO_MANY_PAGES_FOR_SINGLE_REVIEW(3>2) tokens=['5+']"]
+  [翻译进度] body 块 4/8 (body_0004_3869667323) | 模型=iceman-contributor-free | 状态=开始翻译 | 自动恢复次数=0
+  [翻译诊断] body 块 4/8 (body_0004_3869667323) | 模型=iceman-contributor-free | 类别=EMPTY_OUTPUT | 原因=EMPTY_OUTPUT | 详情=Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked
+  [翻译进度] body 块 4/8 (body_0004_3869667323) | 模型=beam-free | 状态=开始翻译 | 自动恢复次数=0
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 10.5s (近60s请求=1/3, Token=[REDACTED] [上限 2000000])...
+  [翻译诊断] body 块 4/8 (body_0004_3869667323) | 模型=beam-free | 类别=EMPTY_OUTPUT | 原因=EMPTY_OUTPUT | 详情=This model is not available in your country
+  [瞬态恢复] body 块 4/8 (body_0004_3869667323) | 等待 5.0s 后重试暂时失败的免费模型 (['iceman-contributor-free', 'beam-free'])...
+  [翻译进度] body 块 4/8 (body_0004_3869667323) | 模型=iceman-contributor-free | 状态=重试翻译 | 自动恢复次数=0
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 5.5s (近60s请求=2/3, Token=[REDACTED] [上限 2000000])...
+  [Worker Writer SUCCESS] Article authored by iceman-contributor-free (10968 bytes, 3069 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 4: 学术生态观察与青年科研成长 — 材料表征图像标注规范与学术伦理边界自查...
+  [Worker Writer Attempt 1/2] Trying free model 'iceman-contributor-free' for Slot 4...
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 29.8s (近60s请求=3/3, Token=[REDACTED] [上限 2000000])...
+  [翻译诊断] body 块 4/8 (body_0004_3869667323) | 模型=iceman-contributor-free | 类别=EMPTY_OUTPUT | 原因=EMPTY_OUTPUT | 详情=Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked
+  [翻译进度] body 块 4/8 (body_0004_3869667323) | 模型=beam-free | 状态=重试翻译 | 自动恢复次数=0
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 15.0s (近60s请求=3/3, Token=[REDACTED] [上限 2000000])...
+  [翻译诊断] body 块 4/8 (body_0004_3869667323) | 模型=beam-free | 类别=EMPTY_OUTPUT | 原因=EMPTY_OUTPUT | 详情=This model is not available in your country
+  [细粒度恢复] body 块 (body_0004_3869667323) 整块翻译未通过，拆分为 5 个语义子块逐一恢复...
+    [子块翻译] body_0004_3869667323__sub_01_ca7db359 (1/5) | 模型=iceman-contributor-free | len=1602
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 10.4s (近60s请求=3/3, Token=[REDACTED] [上限 2000000])...
+    [子块翻译] body_0004_3869667323__sub_02_ae991716 (2/5) | 模型=iceman-contributor-free | len=1795
+    [子块翻译] body_0004_3869667323__sub_02_ae991716 (2/5) | 模型=beam-free | len=1795
+  [节流控制] 遵守受控并发与 2M TPM 上限: 等待 8.5s (近60s请求=1/3, Token=[REDACTED] [上限 2000000])...
+    [子块失败] body_0004_3869667323__sub_02_ae991716 (2/5) 状态=failed。
+  [Worker Writer SUCCESS] Article authored by iceman-contributor-free (9429 bytes, 2726 Chinese chars)!
+[进度] 账号 research_subscription (成核生长) 处理结束: 状态=RECOVERY_REQUIRED | AppMsgId=无 | 当前累计: 成功=0, 失败=1
+{
+  "controller_run_id": "20261201T093908-a0f3579e",
+  "status": "NEEDS_RECOVERY",
+  "skip_collections": false,
+  "succeeded_account_count": 0,
+  "failed_account_count": 1,
+  "accounts": {
+    "research_subscription": {
+      "label": "成核生长",
+      "status": "RECOVERY_REQUIRED",
+      "pipeline_run_id": "20261201T093908-523ab243",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "result": null,
+      "error": "RuntimeError: Translation chunk body_0004_3869667323 failed across all authorized models (recovery_attempts=4, repairs_attempted=0, diagnostics=E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323): iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country); iceman-contributor-free[initial]: failed / EMPTY_OUTPUT (Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked); beam-free[initial]: failed / EMPTY_OUTPUT (This model is not available in your country)"
+    }
+  },
+  "worker_jobs": [],
+  "unresolved_worker_job_count": 0,
+  "worker_usage_summary": {
+    "total_calls": 13,
+    "completed_calls": 7,
+    "failed_or_recovered_calls": 6,
+    "known_usage_calls": 13,
+    "unknown_usage_calls": 0,
+    "total_input_tokens": 106215,
+    "total_output_tokens": 23962,
+    "total_reasoning_tokens": 15912,
+    "total_cache_read_tokens": 117760,
+    "total_cache_write_tokens": 19108,
+    "completed_usage": {
+      "input_tokens": 75636,
+      "output_tokens": 16661,
+      "reasoning_tokens": 13126,
+      "cache_read_tokens": 71680,
+      "cache_write_tokens": 14648
+    },
+    "unconfirmed_usage": {
+      "input_tokens": 30579,
+      "output_tokens": 7301,
+      "reasoning_tokens": 2786,
+      "cache_read_tokens": 46080,
+      "cache_write_tokens": 4460
+    },
+    "total_estimated_cost_usd": 0.0,
+    "by_role_model": [
+      {
+        "role": "translator",
+        "model_id": "beam-free",
+        "calls": 3,
+        "completed": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "duration_seconds": 47.562,
+        "estimated_cost_usd": 0.0
+      },
+      {
+        "role": "translator",
+        "model_id": "iceman-contributor-free",
+        "calls": 7,
+        "completed": 4,
+        "input_tokens": 75602,
+        "output_tokens": 15075,
+        "reasoning_tokens": 8697,
+        "cache_read_tokens": 99328,
+        "cache_write_tokens": 12310,
+        "duration_seconds": 347.718,
+        "estimated_cost_usd": 0.0
+      },
+      {
+        "role": "writer",
+        "model_id": "iceman-contributor-free",
+        "calls": 3,
+        "completed": 3,
+        "input_tokens": 30613,
+        "output_tokens": 8887,
+        "reasoning_tokens": 7215,
+        "cache_read_tokens": 18432,
+        "cache_write_tokens": 6798,
+        "duration_seconds": 473.781,
+        "estimated_cost_usd": 0.0
+      }
+    ]
+  },
+  "recovery_summary": {
+    "total_recoveries": 4,
+    "translation_recoveries": 4,
+    "writer_recoveries": 0,
+    "reviewer_recoveries": 0,
+    "chunk_events": [
+      {
+        "asset_name": "body",
+        "chunk_id": "body_0004_3869667323",
+        "state": "failed",
+        "model_id": null,
+        "recovery_count": 4,
+        "repair_count": 0,
+        "diagnostic_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323",
+        "attempts": [
+          {
+            "model_id": "iceman-contributor-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "EMPTY_OUTPUT",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "beam-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "EMPTY_OUTPUT",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "iceman-contributor-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "EMPTY_OUTPUT",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "beam-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "EMPTY_OUTPUT",
+            "next_action": "escalate_next_model"
+          }
+        ]
+      }
+    ]
+  },
+  "publication_performed": false,
+  "finished_at": "2026-12-01T09:54:00.555931+08:00"
+}
+
+[结束] 任务失败 (退出码: 2)，请查看上方失败阶段与诊断文件 logs\launcher\latest_error.research_subscription.txt。
+按任意键退出...

@@ -1,0 +1,1044 @@
+{
+  "schema_version": 1,
+  "paper_bundle": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\full_paper_bundle.json",
+  "source_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\full_text_extracted.md",
+  "source_sha256": "bf80b10091bde47e6827d68288bd5ba50ec6bcfdcca6b60e8e8dfd7ffe45b840",
+  "caption_source_sha256": "1a1ffba2f61149c4b3c606532a62e410aad018798591c87a27e518fbae1399f7",
+  "prompt_version": "academic-zh-chunk-v2-no-inline-citations",
+  "catalog_source": "live",
+  "context_mode": "context_continuous",
+  "context_schema_version": 1,
+  "translation_context_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\translation_context.json",
+  "status": "SOURCE_RECOVERY_REQUIRED",
+  "body_chunks": [],
+  "caption_chunks": [],
+  "review_status": "BLOCKED",
+  "complete": false,
+  "error": "6 translation chunk(s) require PDF source recovery; all remaining chunks were processed and their checkpoints were preserved.",
+  "source_recovery_required": {
+    "schema_version": 1,
+    "status": "SOURCE_RECOVERY_REQUIRED",
+    "asset_name": "body",
+    "chunk_id": "body_0001_80604d5b13",
+    "input_sha256": "80604d5b13738ed534ba6f92994082dfb7249b3b2ecf693fe9a1b8b22dd44332",
+    "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+    "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+    "original_validation_failure": {
+      "is_valid": false,
+      "reason_code": "NUMERIC_MISMATCH",
+      "summary": "数值/编号保留校验未通过: missing={'4': 2, '10': 1, '3': 2, '6': 1, '7': 1, '11': 1, '13': 1, '14': 1, '16': 1, '17': 1, '2': 8, '18': 1, '5': 4, '19': 1, '20': 1, '21': 1, '23': 1, '24': 1, '25': 1, '26': 1, '30.2': 1}, extra={}",
+      "missing_numbers": {
+        "4": 2,
+        "10": 1,
+        "3": 2,
+        "6": 1,
+        "7": 1,
+        "11": 1,
+        "13": 1,
+        "14": 1,
+        "16": 1,
+        "17": 1,
+        "2": 8,
+        "18": 1,
+        "5": 4,
+        "19": 1,
+        "20": 1,
+        "21": 1,
+        "23": 1,
+        "24": 1,
+        "25": 1,
+        "26": 1,
+        "30.2": 1
+      },
+      "extra_numbers": {},
+      "unit_mismatches": [],
+      "percentage_mismatches": {},
+      "scientific_notation_mismatches": {},
+      "blocking_errors": [
+        "NUMERIC_MISMATCH: sci=['30.2'], unclassified=['13', '16', '17', '18', '23', '25', '30.2']"
+      ]
+    },
+    "chunk_vision_failure": {
+      "reason": "NO_VISION_MODELS_AVAILABLE",
+      "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+      "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+      "page_numbers": [
+        1,
+        2
+      ],
+      "attempts": []
+    },
+    "subchunk_source_recovery_required": [
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "chunk_id": "body_0001_80604d5b13",
+        "sub_id": "body_0001_80604d5b13__sub_01_06a3a48c",
+        "input_sha256": "06a3a48cf95a7bae4b22f14def22e9be99bcff6fcf97dd0dd066d25d0b0f25ce",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": {
+          "is_valid": false,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'4': 2, '10': 1, '3': 2, '6': 1, '7': 1, '11': 1, '13': 1, '14': 1, '16': 1, '17': 1, '2': 8, '18': 1, '5': 4, '19': 1, '20': 1, '21': 1, '23': 1, '24': 1, '25': 1, '26': 1, '30.2': 1}, extra={}",
+          "missing_numbers": {
+            "4": 2,
+            "10": 1,
+            "3": 2,
+            "6": 1,
+            "7": 1,
+            "11": 1,
+            "13": 1,
+            "14": 1,
+            "16": 1,
+            "17": 1,
+            "2": 8,
+            "18": 1,
+            "5": 4,
+            "19": 1,
+            "20": 1,
+            "21": 1,
+            "23": 1,
+            "24": 1,
+            "25": 1,
+            "26": 1,
+            "30.2": 1
+          },
+          "extra_numbers": {},
+          "unit_mismatches": [],
+          "percentage_mismatches": {},
+          "scientific_notation_mismatches": {},
+          "blocking_errors": [
+            "NUMERIC_MISMATCH: sci=['30.2'], unclassified=['13', '16', '17', '18', '23', '25', '30.2']"
+          ]
+        },
+        "vision_failure": {
+          "reason": "NO_VISION_MODELS_AVAILABLE",
+          "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "page_numbers": [
+            1
+          ],
+          "attempts": []
+        },
+        "recorded_at": "2026-12-01T01:54:55Z"
+      }
+    ],
+    "attempts_history": [
+      {
+        "attempt_seq": 1,
+        "attempt_kind": "initial",
+        "input_contract_sha256": "add80aa293411863a7116440a71930e102e0e39ab21803eb1cceb031b9270d19",
+        "model_id": "iceman-contributor-free",
+        "job_id": "cli-c6968cb9a59343da9df857c5f6c426fa",
+        "session_id": "ses_dd0b7edf3ffehL8siLgDf9avyF",
+        "remote_state": "completed",
+        "remote_error": null,
+        "error_category": "CONTENT_OR_OTHER",
+        "output_exists": true,
+        "reason_code": "NUMERIC_MISMATCH",
+        "summary": "数值/编号保留校验未通过: missing={'4': 2, '10': 1, '3': 2, '6': 1, '7': 1, '11': 1, '13': 1, '14': 1, '16': 1, '17': 1, '2': 8, '18': 1, '5': 4, '19': 1, '20': 1, '21': 1, '23': 1, '24': 1, '25': 1, '26': 1, '30.2': 1}, extra={}",
+        "usage": {
+          "cache_read_tokens": 8192,
+          "cache_write_tokens": 4460,
+          "cost_source": "session_export",
+          "cost_usd": 0.0,
+          "input_tokens": 15362,
+          "output_tokens": 2606,
+          "reasoning_tokens": 1749,
+          "usage_source": "session_export"
+        },
+        "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0001_80604d5b13\\attempt_01_initial_iceman-contributor-free.validation.json",
+        "candidate_draft_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0001_80604d5b13\\attempt_01_initial_iceman-contributor-free.zh.md",
+        "next_action": "targeted_repair"
+      }
+    ],
+    "recorded_at": "2026-12-01T01:54:55Z",
+    "pending_chunks": [
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "asset_name": "body",
+        "chunk_id": "body_0001_80604d5b13",
+        "input_sha256": "80604d5b13738ed534ba6f92994082dfb7249b3b2ecf693fe9a1b8b22dd44332",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": {
+          "is_valid": false,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'4': 2, '10': 1, '3': 2, '6': 1, '7': 1, '11': 1, '13': 1, '14': 1, '16': 1, '17': 1, '2': 8, '18': 1, '5': 4, '19': 1, '20': 1, '21': 1, '23': 1, '24': 1, '25': 1, '26': 1, '30.2': 1}, extra={}",
+          "missing_numbers": {
+            "4": 2,
+            "10": 1,
+            "3": 2,
+            "6": 1,
+            "7": 1,
+            "11": 1,
+            "13": 1,
+            "14": 1,
+            "16": 1,
+            "17": 1,
+            "2": 8,
+            "18": 1,
+            "5": 4,
+            "19": 1,
+            "20": 1,
+            "21": 1,
+            "23": 1,
+            "24": 1,
+            "25": 1,
+            "26": 1,
+            "30.2": 1
+          },
+          "extra_numbers": {},
+          "unit_mismatches": [],
+          "percentage_mismatches": {},
+          "scientific_notation_mismatches": {},
+          "blocking_errors": [
+            "NUMERIC_MISMATCH: sci=['30.2'], unclassified=['13', '16', '17', '18', '23', '25', '30.2']"
+          ]
+        },
+        "chunk_vision_failure": {
+          "reason": "NO_VISION_MODELS_AVAILABLE",
+          "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "page_numbers": [
+            1,
+            2
+          ],
+          "attempts": []
+        },
+        "subchunk_source_recovery_required": [
+          {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": "body_0001_80604d5b13",
+            "sub_id": "body_0001_80604d5b13__sub_01_06a3a48c",
+            "input_sha256": "06a3a48cf95a7bae4b22f14def22e9be99bcff6fcf97dd0dd066d25d0b0f25ce",
+            "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+            "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+            "original_validation_failure": {
+              "is_valid": false,
+              "reason_code": "NUMERIC_MISMATCH",
+              "summary": "数值/编号保留校验未通过: missing={'4': 2, '10': 1, '3': 2, '6': 1, '7': 1, '11': 1, '13': 1, '14': 1, '16': 1, '17': 1, '2': 8, '18': 1, '5': 4, '19': 1, '20': 1, '21': 1, '23': 1, '24': 1, '25': 1, '26': 1, '30.2': 1}, extra={}",
+              "missing_numbers": {
+                "4": 2,
+                "10": 1,
+                "3": 2,
+                "6": 1,
+                "7": 1,
+                "11": 1,
+                "13": 1,
+                "14": 1,
+                "16": 1,
+                "17": 1,
+                "2": 8,
+                "18": 1,
+                "5": 4,
+                "19": 1,
+                "20": 1,
+                "21": 1,
+                "23": 1,
+                "24": 1,
+                "25": 1,
+                "26": 1,
+                "30.2": 1
+              },
+              "extra_numbers": {},
+              "unit_mismatches": [],
+              "percentage_mismatches": {},
+              "scientific_notation_mismatches": {},
+              "blocking_errors": [
+                "NUMERIC_MISMATCH: sci=['30.2'], unclassified=['13', '16', '17', '18', '23', '25', '30.2']"
+              ]
+            },
+            "vision_failure": {
+              "reason": "NO_VISION_MODELS_AVAILABLE",
+              "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+              "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+              "page_numbers": [
+                1
+              ],
+              "attempts": []
+            },
+            "recorded_at": "2026-12-01T01:54:55Z"
+          }
+        ],
+        "attempts_history": [
+          {
+            "attempt_seq": 1,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "add80aa293411863a7116440a71930e102e0e39ab21803eb1cceb031b9270d19",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-c6968cb9a59343da9df857c5f6c426fa",
+            "session_id": "ses_dd0b7edf3ffehL8siLgDf9avyF",
+            "remote_state": "completed",
+            "remote_error": null,
+            "error_category": "CONTENT_OR_OTHER",
+            "output_exists": true,
+            "reason_code": "NUMERIC_MISMATCH",
+            "summary": "数值/编号保留校验未通过: missing={'4': 2, '10': 1, '3': 2, '6': 1, '7': 1, '11': 1, '13': 1, '14': 1, '16': 1, '17': 1, '2': 8, '18': 1, '5': 4, '19': 1, '20': 1, '21': 1, '23': 1, '24': 1, '25': 1, '26': 1, '30.2': 1}, extra={}",
+            "usage": {
+              "cache_read_tokens": 8192,
+              "cache_write_tokens": 4460,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 15362,
+              "output_tokens": 2606,
+              "reasoning_tokens": 1749,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0001_80604d5b13\\attempt_01_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0001_80604d5b13\\attempt_01_initial_iceman-contributor-free.zh.md",
+            "next_action": "targeted_repair"
+          }
+        ],
+        "recorded_at": "2026-12-01T01:54:55Z"
+      },
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "asset_name": "body",
+        "chunk_id": "body_0002_a2bc36726d",
+        "input_sha256": "a2bc36726d8db0e0ec3f0b87017c55942d7dcebdb42687a9226f888d8331e7bb",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": {
+          "is_valid": false,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'4': 5, '8': 3, '1': 4, '6': 2, '5': 5, '9.9': 1, '7': 1, '3': 1, '2': 3, '31': 1, '35': 1, '36': 1, '37': 1, '38': 1, '39': 3}, extra={}",
+          "missing_numbers": {
+            "4": 5,
+            "8": 3,
+            "1": 4,
+            "6": 2,
+            "5": 5,
+            "9.9": 1,
+            "7": 1,
+            "3": 1,
+            "2": 3,
+            "31": 1,
+            "35": 1,
+            "36": 1,
+            "37": 1,
+            "38": 1,
+            "39": 3
+          },
+          "extra_numbers": {},
+          "unit_mismatches": [],
+          "percentage_mismatches": {},
+          "scientific_notation_mismatches": {},
+          "blocking_errors": [
+            "NUMERIC_MISMATCH: sci=['1', '2', '3', '5', '7', '9.9'], unclassified=['36', '38']"
+          ]
+        },
+        "chunk_vision_failure": {
+          "reason": "NO_VISION_MODELS_AVAILABLE",
+          "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "page_numbers": [
+            3,
+            4
+          ],
+          "attempts": []
+        },
+        "subchunk_source_recovery_required": [
+          {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": "body_0002_a2bc36726d",
+            "sub_id": "body_0002_a2bc36726d__sub_01_8587b852",
+            "input_sha256": "8587b8523314ab35d5dc68b53e16283982f8b26380329c680ec9f367be9e1fe7",
+            "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+            "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+            "original_validation_failure": {
+              "is_valid": false,
+              "reason_code": "NUMERIC_MISMATCH",
+              "summary": "数值/编号保留校验未通过: missing={'4': 5, '8': 3, '1': 4, '6': 2, '5': 5, '9.9': 1, '7': 1, '3': 1, '2': 3, '31': 1, '35': 1, '36': 1, '37': 1, '38': 1, '39': 3}, extra={}",
+              "missing_numbers": {
+                "4": 5,
+                "8": 3,
+                "1": 4,
+                "6": 2,
+                "5": 5,
+                "9.9": 1,
+                "7": 1,
+                "3": 1,
+                "2": 3,
+                "31": 1,
+                "35": 1,
+                "36": 1,
+                "37": 1,
+                "38": 1,
+                "39": 3
+              },
+              "extra_numbers": {},
+              "unit_mismatches": [],
+              "percentage_mismatches": {},
+              "scientific_notation_mismatches": {},
+              "blocking_errors": [
+                "NUMERIC_MISMATCH: sci=['1', '2', '3', '5', '7', '9.9'], unclassified=['36', '38']"
+              ]
+            },
+            "vision_failure": {
+              "reason": "NO_VISION_MODELS_AVAILABLE",
+              "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+              "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+              "page_numbers": [
+                3,
+                4
+              ],
+              "attempts": []
+            },
+            "recorded_at": "2026-12-01T01:56:37Z"
+          }
+        ],
+        "attempts_history": [
+          {
+            "attempt_seq": 1,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "4c33334f1175cb538c1770e1ced51728483d814305891ca6bc4224c7dda3c68a",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-8ce97f1b90b44f99b73a1231b2d46fda",
+            "session_id": "ses_dd0aff021ffew8GBViKo3Wc06h",
+            "remote_state": "completed",
+            "remote_error": null,
+            "error_category": "CONTENT_OR_OTHER",
+            "output_exists": true,
+            "reason_code": "NUMERIC_MISMATCH",
+            "summary": "数值/编号保留校验未通过: missing={'4': 5, '8': 3, '1': 4, '6': 2, '5': 5, '9.9': 1, '7': 1, '3': 1, '2': 3, '31': 1, '35': 1, '36': 1, '37': 1, '38': 1, '39': 3}, extra={}",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 4645,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 23464,
+              "output_tokens": 2797,
+              "reasoning_tokens": 771,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0002_a2bc36726d\\attempt_01_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0002_a2bc36726d\\attempt_01_initial_iceman-contributor-free.zh.md",
+            "next_action": "targeted_repair"
+          }
+        ],
+        "recorded_at": "2026-12-01T01:56:37Z"
+      },
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "asset_name": "body",
+        "chunk_id": "body_0003_bdaa8fcb2a",
+        "input_sha256": "bdaa8fcb2ab789f6903df1b1dea3f6e24e14f8df7a88f563d3e587e61be9589e",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": {
+          "is_valid": false,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'3': 10, '4': 6, '2': 7, '5': 10, '6': 1, '8': 1, '12': 1, '13': 1, '40': 1, '53': 2, '60': 1, '47': 1, '17': 1}, extra={}",
+          "missing_numbers": {
+            "3": 10,
+            "4": 6,
+            "2": 7,
+            "5": 10,
+            "6": 1,
+            "8": 1,
+            "12": 1,
+            "13": 1,
+            "40": 1,
+            "53": 2,
+            "60": 1,
+            "47": 1,
+            "17": 1
+          },
+          "extra_numbers": {},
+          "unit_mismatches": [],
+          "percentage_mismatches": {},
+          "scientific_notation_mismatches": {},
+          "blocking_errors": [
+            "NUMERIC_MISMATCH: sci=['47', '53', '60', '8'], unclassified=[]"
+          ]
+        },
+        "chunk_vision_failure": {
+          "reason": "NO_VISION_MODELS_AVAILABLE",
+          "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "page_numbers": [
+            4,
+            5,
+            6
+          ],
+          "attempts": []
+        },
+        "subchunk_source_recovery_required": [
+          {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": "body_0003_bdaa8fcb2a",
+            "sub_id": "body_0003_bdaa8fcb2a__sub_01_2025dabd",
+            "input_sha256": "2025dabd4836d7b5a38351722963f8087eda63c859b7dc9875e9fe996572f903",
+            "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+            "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+            "original_validation_failure": {
+              "is_valid": false,
+              "reason_code": "NUMERIC_MISMATCH",
+              "summary": "数值/编号保留校验未通过: missing={'3': 10, '4': 6, '2': 7, '5': 10, '6': 1, '8': 1, '12': 1, '13': 1, '40': 1, '53': 2, '60': 1, '47': 1, '17': 1}, extra={}",
+              "missing_numbers": {
+                "3": 10,
+                "4": 6,
+                "2": 7,
+                "5": 10,
+                "6": 1,
+                "8": 1,
+                "12": 1,
+                "13": 1,
+                "40": 1,
+                "53": 2,
+                "60": 1,
+                "47": 1,
+                "17": 1
+              },
+              "extra_numbers": {},
+              "unit_mismatches": [],
+              "percentage_mismatches": {},
+              "scientific_notation_mismatches": {},
+              "blocking_errors": [
+                "NUMERIC_MISMATCH: sci=['47', '53', '60', '8'], unclassified=[]"
+              ]
+            },
+            "vision_failure": {
+              "reason": "NO_VISION_MODELS_AVAILABLE",
+              "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+              "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+              "page_numbers": [
+                4,
+                5
+              ],
+              "attempts": []
+            },
+            "recorded_at": "2026-12-01T01:57:45Z"
+          }
+        ],
+        "attempts_history": [
+          {
+            "attempt_seq": 1,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "21c7eb85bfffbb1c1cb32b8bdf24e7d962f14b55d048c40e839609d7a90817b6",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-26d45b0b2f2646cd8369a66af547a148",
+            "session_id": "ses_dd0ae844dffeWoVHnkC026d6Ow",
+            "remote_state": "completed",
+            "remote_error": null,
+            "error_category": "CONTENT_OR_OTHER",
+            "output_exists": true,
+            "reason_code": "NUMERIC_MISMATCH",
+            "summary": "数值/编号保留校验未通过: missing={'3': 10, '4': 6, '2': 7, '5': 10, '6': 1, '8': 1, '12': 1, '13': 1, '40': 1, '53': 2, '60': 1, '47': 1, '17': 1}, extra={}",
+            "usage": {
+              "cache_read_tokens": 8192,
+              "cache_write_tokens": 4093,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 14349,
+              "output_tokens": 2283,
+              "reasoning_tokens": 700,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0003_bdaa8fcb2a\\attempt_01_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0003_bdaa8fcb2a\\attempt_01_initial_iceman-contributor-free.zh.md",
+            "next_action": "targeted_repair"
+          }
+        ],
+        "recorded_at": "2026-12-01T01:57:45Z"
+      },
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "asset_name": "body",
+        "chunk_id": "body_0004_3869667323",
+        "input_sha256": "3869667323e213c7b2e9f666db853c2f0424221927d7a1aef9effad6e23aab30",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": null,
+        "chunk_vision_failure": {},
+        "subchunk_source_recovery_required": [
+          {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": "body_0004_3869667323",
+            "sub_id": "body_0004_3869667323__sub_01_ca7db359",
+            "input_sha256": "ca7db359f49e5eb7a4db11061768853154e4c50797d822aeff243a92194c3286",
+            "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+            "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+            "original_validation_failure": {
+              "is_valid": false,
+              "reason_code": "NUMERIC_MISMATCH",
+              "summary": "数值/编号保留校验未通过: missing={'54': 1}, extra={}",
+              "missing_numbers": {
+                "54": 1
+              },
+              "extra_numbers": {},
+              "unit_mismatches": [],
+              "percentage_mismatches": {},
+              "scientific_notation_mismatches": {},
+              "blocking_errors": [
+                "NUMERIC_MISMATCH: sci=['54'], unclassified=[]"
+              ]
+            },
+            "vision_failure": {
+              "reason": "NO_VISION_MODELS_AVAILABLE",
+              "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+              "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+              "page_numbers": [
+                6
+              ],
+              "attempts": []
+            },
+            "recorded_at": "2026-12-01T01:59:02Z"
+          }
+        ],
+        "attempts_history": [
+          {
+            "attempt_seq": 1,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-6126fd03f0864bf3a0f0c634350ab125",
+            "session_id": "ses_dd0b7edf3ffehL8siLgDf9avyF",
+            "remote_state": "failed",
+            "remote_error": "Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 46080,
+              "cache_write_tokens": 4460,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 30579,
+              "output_tokens": 7301,
+              "reasoning_tokens": 2786,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_01_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 2,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "beam-free",
+            "job_id": "cli-f1bb689c622b4c918011f2881cb5eba6",
+            "session_id": "ses_dd0b39c6dffe8Sb7VSB2ENBJzC",
+            "remote_state": "failed",
+            "remote_error": "This model is not available in your country",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_02_initial_beam-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 3,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-80ca5ae6434e4f34ba19e96db3381aeb",
+            "session_id": "ses_dd0b36094ffedONqCdCxFLz45s",
+            "remote_state": "failed",
+            "remote_error": "Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_03_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 4,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "beam-free",
+            "job_id": "cli-f31380066e36452590a19caee98d0d79",
+            "session_id": "ses_dd0b2b1d7ffehs4yQAHI61ozPB",
+            "remote_state": "failed",
+            "remote_error": "This model is not available in your country",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_04_initial_beam-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 5,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-7bb5772370be47a7a0bba21eca5a0f43",
+            "session_id": "ses_dd0ad7c31ffeuqj3dD8hUuJp2H",
+            "remote_state": "failed",
+            "remote_error": "Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_05_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 6,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "beam-free",
+            "job_id": "cli-821dc38d0cd04ff1bcb72816209d65bc",
+            "session_id": "ses_dd0ad418affeA65OhVodAQhxA3",
+            "remote_state": "failed",
+            "remote_error": "This model is not available in your country",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_06_initial_beam-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 7,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-f6102825992c4ca3aa753553680564aa",
+            "session_id": "ses_dd0ad05d6ffeM67X5PLJlu6jR7",
+            "remote_state": "failed",
+            "remote_error": "Upstream request failed: [invalid_request_error] Request blocked by content filter: Request blocked by safety: Blocked",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_07_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          },
+          {
+            "attempt_seq": 8,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "8d51db701fff6b0bc4f41d16d99eee5deee7c194814d78b073de61b19edb9b32",
+            "model_id": "beam-free",
+            "job_id": "cli-ddeba26e43104d82b7d0392da2a68e0d",
+            "session_id": "ses_dd0ac915affex9FZjZr2UQd2au",
+            "remote_state": "failed",
+            "remote_error": "This model is not available in your country",
+            "error_category": "EMPTY_OUTPUT",
+            "output_exists": false,
+            "reason_code": "EMPTY_OUTPUT",
+            "summary": "翻译输出为空。",
+            "usage": {
+              "cache_read_tokens": 0,
+              "cache_write_tokens": 0,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 0,
+              "output_tokens": 0,
+              "reasoning_tokens": 0,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\attempt_08_initial_beam-free.validation.json",
+            "candidate_draft_path": null,
+            "next_action": "escalate_next_model"
+          }
+        ],
+        "recorded_at": "2026-12-01T01:59:02Z"
+      },
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "asset_name": "body",
+        "chunk_id": "body_0005_5d3e75a3c4",
+        "input_sha256": "5d3e75a3c48e4b5edcaa4fa4dc55e7a671fdcd514ae9fae16d05acc96cf669df",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": {
+          "is_valid": false,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'47': 1, '49': 1, '65': 1, '66': 1}, extra={}",
+          "missing_numbers": {
+            "47": 1,
+            "49": 1,
+            "65": 1,
+            "66": 1
+          },
+          "extra_numbers": {},
+          "unit_mismatches": [],
+          "percentage_mismatches": {},
+          "scientific_notation_mismatches": {},
+          "blocking_errors": [
+            "NUMERIC_MISMATCH: sci=[], unclassified=['49', '66']"
+          ]
+        },
+        "chunk_vision_failure": {
+          "reason": "NO_VISION_MODELS_AVAILABLE",
+          "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "page_numbers": [
+            7,
+            8
+          ],
+          "attempts": []
+        },
+        "subchunk_source_recovery_required": [
+          {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": "body_0005_5d3e75a3c4",
+            "sub_id": "body_0005_5d3e75a3c4__sub_01_04f01de9",
+            "input_sha256": "04f01de9489174e3938ecd02f6f8a20d6d144130e611646a2db5849f8466c5f0",
+            "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+            "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+            "original_validation_failure": {
+              "is_valid": false,
+              "reason_code": "NUMERIC_MISMATCH",
+              "summary": "数值/编号保留校验未通过: missing={'47': 1, '49': 1, '65': 1, '66': 1}, extra={}",
+              "missing_numbers": {
+                "47": 1,
+                "49": 1,
+                "65": 1,
+                "66": 1
+              },
+              "extra_numbers": {},
+              "unit_mismatches": [],
+              "percentage_mismatches": {},
+              "scientific_notation_mismatches": {},
+              "blocking_errors": [
+                "NUMERIC_MISMATCH: sci=[], unclassified=['49', '66']"
+              ]
+            },
+            "vision_failure": {
+              "reason": "NO_VISION_MODELS_AVAILABLE",
+              "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+              "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+              "page_numbers": [
+                6,
+                7,
+                8
+              ],
+              "attempts": []
+            },
+            "recorded_at": "2026-12-01T02:01:01Z"
+          }
+        ],
+        "attempts_history": [
+          {
+            "attempt_seq": 1,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "35ebb6f118a9510d9ea5c84c942264cd4f40af0f390ac79abc1812ecdca23c1c",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-099b7899dffb40a9a94d3b2bab6d3d98",
+            "session_id": "ses_dd0ac1c03ffeRrPUnccHykXzQF",
+            "remote_state": "completed",
+            "remote_error": null,
+            "error_category": "CONTENT_OR_OTHER",
+            "output_exists": true,
+            "reason_code": "NUMERIC_MISMATCH",
+            "summary": "数值/编号保留校验未通过: missing={'47': 1, '49': 1, '65': 1, '66': 1}, extra={}",
+            "usage": {
+              "cache_read_tokens": 8192,
+              "cache_write_tokens": 4347,
+              "cost_source": "session_export",
+              "cost_usd": 0.0,
+              "input_tokens": 16150,
+              "output_tokens": 2386,
+              "reasoning_tokens": 2138,
+              "usage_source": "session_export"
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0005_5d3e75a3c4\\attempt_01_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0005_5d3e75a3c4\\attempt_01_initial_iceman-contributor-free.zh.md",
+            "next_action": "targeted_repair"
+          }
+        ],
+        "recorded_at": "2026-12-01T02:01:01Z"
+      },
+      {
+        "schema_version": 1,
+        "status": "SOURCE_RECOVERY_REQUIRED",
+        "asset_name": "body",
+        "chunk_id": "body_0007_ae32258676",
+        "input_sha256": "ae32258676d4bb4b7b2becf07aa1fc260d9d75c9d8ecccb625b6eb66ef4b4bd5",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "original_validation_failure": {
+          "is_valid": false,
+          "reason_code": "NUMERIC_MISMATCH",
+          "summary": "数值/编号保留校验未通过: missing={'2010': 1, '4': 1, 'U23A2010': 1}, extra={'20104': 1, 'U23A20104': 1}",
+          "missing_numbers": {
+            "2010": 1,
+            "4": 1,
+            "U23A2010": 1
+          },
+          "extra_numbers": {
+            "20104": 1,
+            "U23A20104": 1
+          },
+          "unit_mismatches": [],
+          "percentage_mismatches": {},
+          "scientific_notation_mismatches": {},
+          "blocking_errors": [
+            "CHEMICAL_FORMULA_MISMATCH: missing={'U23A2010': 1}, extra={'U23A20104': 1}",
+            "NUMERIC_MISMATCH: sci=[], unclassified=['2010', '4', 'U23A2010']"
+          ]
+        },
+        "chunk_vision_failure": {
+          "reason": "NO_VISION_MODELS_AVAILABLE",
+          "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "page_numbers": [
+            10,
+            11
+          ],
+          "attempts": []
+        },
+        "subchunk_source_recovery_required": [
+          {
+            "schema_version": 1,
+            "status": "SOURCE_RECOVERY_REQUIRED",
+            "chunk_id": "body_0007_ae32258676",
+            "sub_id": "body_0007_ae32258676__sub_01_46eb690d",
+            "input_sha256": "46eb690d115347fc6419b65aa0a3eb2a763d92aa618a05157e8f56608e11ef82",
+            "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+            "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+            "original_validation_failure": {
+              "is_valid": false,
+              "reason_code": "NUMERIC_MISMATCH",
+              "summary": "数值/编号保留校验未通过: missing={'2010': 1, '4': 1, 'U23A2010': 1}, extra={'20104': 1, 'U23A20104': 1}",
+              "missing_numbers": {
+                "2010": 1,
+                "4": 1,
+                "U23A2010": 1
+              },
+              "extra_numbers": {
+                "20104": 1,
+                "U23A20104": 1
+              },
+              "unit_mismatches": [],
+              "percentage_mismatches": {},
+              "scientific_notation_mismatches": {},
+              "blocking_errors": [
+                "CHEMICAL_FORMULA_MISMATCH: missing={'U23A2010': 1}, extra={'U23A20104': 1}",
+                "NUMERIC_MISMATCH: sci=[], unclassified=['2010', '4', 'U23A2010']"
+              ]
+            },
+            "vision_failure": {
+              "reason": "NO_VISION_MODELS_AVAILABLE",
+              "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+              "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+              "page_numbers": [
+                10
+              ],
+              "attempts": []
+            },
+            "recorded_at": "2026-12-01T02:02:51Z"
+          }
+        ],
+        "attempts_history": [
+          {
+            "attempt_seq": 1,
+            "attempt_kind": "initial",
+            "input_contract_sha256": "473bf1280d1296281bcf59763fe0591de512d7d93751a326d1beee0be5040353",
+            "model_id": "iceman-contributor-free",
+            "job_id": "cli-5aaf6eff68654d698cdec07dc8579fa1",
+            "session_id": "ses_dd0aa7f3dffePNqJuyu02AdOOv",
+            "remote_state": "completed",
+            "remote_error": null,
+            "error_category": "CONTENT_OR_OTHER",
+            "output_exists": true,
+            "reason_code": "NUMERIC_MISMATCH",
+            "summary": "数值/编号保留校验未通过: missing={'2010': 1, '4': 1, 'U23A2010': 1}, extra={'20104': 1, 'U23A20104': 1}",
+            "usage": {
+              "cache_read_tokens": 15872,
+              "cache_write_tokens": 0,
+              "cost_usd": 0.0,
+              "finish_event_count": 1,
+              "input_tokens": 6715,
+              "output_tokens": 2228,
+              "reasoning_tokens": 409
+            },
+            "diagnostic_report": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0007_ae32258676\\attempt_01_initial_iceman-contributor-free.validation.json",
+            "candidate_draft_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0007_ae32258676\\attempt_01_initial_iceman-contributor-free.zh.md",
+            "next_action": "targeted_repair"
+          }
+        ],
+        "recorded_at": "2026-12-01T02:02:51Z"
+      }
+    ],
+    "completed_chunk_ids": [
+      "body_0006_a8422ce52b",
+      "body_0008_8cbe80be5e"
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "asset_name": "body",
+  "prompt_version": "academic-zh-chunk-v2-no-inline-citations",
+  "chunks": [
+    {
+      "chunk_id": "body_0004_3869667323__sub_01_ca7db359",
+      "attempt_id": "att-87790257f09c4526",
+      "input_sha256": "ca7db359f49e5eb7a4db11061768853154e4c50797d822aeff243a92194c3286",
+      "attempt_input_sha": "7d8ef94b50779b54e59012da7a002cff162b1fa450ef626365f602b141cd667c",
+      "output_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0004_3869667323\\subchunks\\body_0004_3869667323__sub_01_ca7db359.zh.md",
+      "model_id": "iceman-contributor-free",
+      "requested_session_id": null,
+      "attempt": 1,
+      "attempt_kind": "subchunk_initial",
+      "repair_round": 0,
+      "worker_slot": "translator_body_body_0004_3869667323__sub_01_ca7db359_d5cad2c1",
+      "state": "running",
+      "submission_stage": "SUBMITTED",
+      "job_id": "cli-429b547f41d74c67993f546138038213",
+      "session_id": "ses_dd0b27727ffegNR5sXjs0oy1Qt",
+      "pid": 16736,
+      "process_started": true
+    }
+  ]
+}
