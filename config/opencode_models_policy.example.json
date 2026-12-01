@@ -1,10 +1,9 @@
 {
   "schema_version": 1,
   "catalog": {
-    "api_url": "https://opencode.ai/inference/go/v1/models",
     "timeout_seconds": 30,
-    "cache_path": "data/runtime/opencode/go_models_cost.json",
-    "metadata_path": "data/runtime/opencode/go_models_cost.meta.json"
+    "cache_path": "data/runtime/opencode/models.json",
+    "metadata_path": "data/runtime/opencode/models.meta.json"
   },
   "paid_fallback_enabled": false,
   "unknown_price_policy": "exclude",

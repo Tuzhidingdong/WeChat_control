@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import io
+import subprocess
 import json
 import tempfile
 import unittest
@@ -28,89 +28,186 @@ def make_model(model_id, input_rate, output_rate, cache_read=0, cache_write=0):
     }
 
 
-class FakeResponse(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self.close()
+def make_opencode_model(provider, model_id, input_rate=0, output_rate=0, cache_read=0, cache_write=0):
+    return {
+        "id": model_id,
+        "providerID": provider,
+        "name": f"{provider} {model_id}",
+        "type": "chat",
+        "status": "active",
+        "enabled": True,
+        "limit": {"context": 128000, "output": 16000},
+        "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"]},
+        "variants": [],
+        "cost": [{"input": input_rate, "output": output_rate,
+                  "cache": {"read": cache_read, "write": cache_write}}],
+    }
 
 
 class ModelCatalogTests(unittest.TestCase):
-    def test_live_catalog_is_saved_losslessly_with_metadata(self):
+    def test_live_project_catalog_is_lossless_and_uses_provider_qualified_identity(self):
         with tempfile.TemporaryDirectory() as temp:
-            cache = Path(temp) / "go_models_cost.json"
-            meta = Path(temp) / "go_models_cost.meta.json"
+            root = Path(temp)
+            cache, meta = root / "models.json", root / "models.meta.json"
+            payload = {"data": [
+                make_opencode_model("openai", "shared-model"),
+                make_opencode_model("anthropic", "shared-model"),
+            ]}
+            calls = []
+
+            def cli_runner(executable, arguments, timeout, cwd):
+                calls.append((executable, arguments, timeout, cwd))
+                return subprocess.CompletedProcess(arguments, 0, json.dumps(payload), "")
+
+            snapshot = load_model_catalog(
+                cache, meta, project_root=root, timeout_seconds=30,
+                cli_executable="opencode", cli_runner=cli_runner,
+            )
+            self.assertEqual(snapshot.source, "live")
+            self.assertEqual(snapshot.models, payload["data"])
+            self.assertEqual(json.loads(cache.read_text(encoding="utf-8")), payload["data"])
+            metadata = json.loads(meta.read_text(encoding="utf-8"))
+            self.assertEqual(metadata["model_count"], 2)
+            self.assertEqual(metadata["scope"], "project_enabled_chat_models")
+            self.assertEqual(metadata["snapshot_sha256"], snapshot.snapshot_sha256)
+            self.assertEqual(calls[0][0], "opencode")
+            self.assertEqual(calls[0][1][:3], ["api", "--standalone", "GET"])
+            self.assertIn("/api/model?", calls[0][1][3])
+            self.assertIn("location%5Bdirectory%5D=", calls[0][1][3])
+            self.assertEqual(calls[0][3], root.resolve())
+
+    def test_model_cache_strips_raw_credential_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache_path = root / "models.json"
+            metadata_path = root / "models.meta.json"
             payload = {
                 "data": [{
+                    "providerID": "dynamic-provider",
                     "id": "free-model",
-                    "name": "Free",
-                    "context_length": 100000,
-                    "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}},
-                    "extra_price_rule": {"peak": 0.2, "off_peak": 0.1},
+                    "name": "Free model",
+                    "type": "chat",
+                    "cost": [{
+                        "input": 0,
+                        "output": 0,
+                        "cache": {"read": 0, "write": 0},
+                    }],
+                    "capabilities": {"input": ["text", "image"], "output": ["text"]},
+                    "options": {
+                        "apiKey": "raw-api-key-value",
+                        "access_token": "raw-access-token-value",
+                        "headers": {"Authorization": "Bearer raw-header-token"},
+                        "temperature": 0.2,
+                    },
                 }]
             }
 
-            def opener(request, timeout):
-                self.assertEqual(
-                    request.full_url,
-                    "https://opencode.ai/inference/go/v1/models",
+            def fake_runner(_executable, _arguments, **_kwargs):
+                return subprocess.CompletedProcess(
+                    args=["opencode", "api"], returncode=0,
+                    stdout=json.dumps(payload), stderr="",
                 )
-                self.assertEqual(timeout, 30)
-                return FakeResponse(json.dumps(payload).encode("utf-8"))
 
-            snapshot = load_model_catalog(cache, meta, opener=opener)
-            self.assertEqual(snapshot.source, "live")
-            self.assertEqual(json.loads(cache.read_text(encoding="utf-8")), payload["data"])
-            metadata = json.loads(meta.read_text(encoding="utf-8"))
-            self.assertEqual(metadata["model_count"], 1)
-            self.assertEqual(metadata["snapshot_sha256"], snapshot.snapshot_sha256)
-
-    def test_failed_query_reuses_last_valid_cache(self):
-        with tempfile.TemporaryDirectory() as temp:
-            cache = Path(temp) / "go_models_cost.json"
-            meta = Path(temp) / "go_models_cost.meta.json"
-            original = [make_model("cached-free", 0, 0)]
-            cache.write_text(json.dumps(original), encoding="utf-8")
-            meta.write_text(
-                json.dumps({"fetched_at": "2026-11-01T00:00:00+00:00"}),
-                encoding="utf-8",
+            snapshot = load_model_catalog(
+                cache_path=cache_path,
+                metadata_path=metadata_path,
+                project_root=root,
+                cli_executable="opencode",
+                cli_runner=fake_runner,
             )
 
-            def opener(request, timeout):
+            self.assertEqual(snapshot.source, "live")
+            cached_text = cache_path.read_text(encoding="utf-8")
+            for secret in ("raw-api-key-value", "raw-access-token-value", "raw-header-token", "Authorization"):
+                self.assertNotIn(secret, cached_text)
+            self.assertIn('"temperature": 0.2', cached_text)
+            self.assertEqual(snapshot.models[0]["options"], {"temperature": 0.2})
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            self.assertEqual(metadata["redacted_fields_count"], 3)
+
+    def test_failed_query_uses_last_valid_project_cache_for_diagnostics(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache, meta = root / "models.json", root / "models.meta.json"
+            original = [make_opencode_model("openai", "cached-model")]
+            cache.write_text(json.dumps(original), encoding="utf-8")
+            meta.write_text(json.dumps({"fetched_at": "2026-11-01T00:00:00+00:00"}), encoding="utf-8")
+
+            def cli_runner(executable, arguments, timeout, cwd):
                 raise TimeoutError("test timeout")
 
-            snapshot = load_model_catalog(cache, meta, opener=opener)
+            snapshot = load_model_catalog(
+                cache, meta, project_root=root, cli_executable="opencode", cli_runner=cli_runner
+            )
             self.assertEqual(snapshot.source, "stale_cache")
             self.assertEqual(snapshot.models, original)
             self.assertIn("last valid cache", snapshot.warning)
 
-    def test_invalid_live_response_does_not_replace_cache(self):
+    def test_invalid_live_response_does_not_replace_valid_cache(self):
         with tempfile.TemporaryDirectory() as temp:
-            cache = Path(temp) / "go_models_cost.json"
-            meta = Path(temp) / "go_models_cost.meta.json"
-            original = [make_model("cached-free", 0, 0)]
+            root = Path(temp)
+            cache, meta = root / "models.json", root / "models.meta.json"
+            original = [make_opencode_model("openai", "cached-model")]
             cache.write_text(json.dumps(original), encoding="utf-8")
 
-            def opener(request, timeout):
-                return FakeResponse(b'{"data": []}')
+            def cli_runner(executable, arguments, timeout, cwd):
+                return subprocess.CompletedProcess(arguments, 0, json.dumps({"data": [{"id": "missing-provider"}]}), "")
 
-            snapshot = load_model_catalog(cache, meta, opener=opener)
+            snapshot = load_model_catalog(
+                cache, meta, project_root=root, cli_executable="opencode", cli_runner=cli_runner
+            )
             self.assertEqual(snapshot.source, "stale_cache")
             self.assertEqual(json.loads(cache.read_text(encoding="utf-8")), original)
 
-    def test_no_cache_and_failed_query_is_fatal(self):
+    def test_no_cache_and_failed_project_query_is_fatal(self):
         with tempfile.TemporaryDirectory() as temp:
-            cache = Path(temp) / "missing.json"
+            root = Path(temp)
 
-            def opener(request, timeout):
+            def cli_runner(executable, arguments, timeout, cwd):
                 raise OSError("offline")
 
             with self.assertRaises(ModelCatalogError):
-                load_model_catalog(cache, opener=opener)
-
+                load_model_catalog(
+                    root / "missing.json", project_root=root,
+                    cli_executable="opencode", cli_runner=cli_runner,
+                )
 
 class ModelRouterTests(unittest.TestCase):
+    def test_provider_qualified_ids_and_vision_capabilities_are_preserved(self):
+        models = [
+            make_opencode_model("openai", "same-model"),
+            make_opencode_model("anthropic", "same-model"),
+        ]
+        candidates = rank_models(models, "classification", {"roles": {}})
+        self.assertEqual(
+            [item["model_id"] for item in candidates],
+            ["openai/same-model", "anthropic/same-model"],
+        )
+        self.assertEqual(candidates[0]["provider_id"], "openai")
+        self.assertEqual(candidates[0]["input_modalities"], ["text", "image"])
+        self.assertTrue(candidates[0]["capabilities"]["tools"])
+
+    def test_tiered_price_requires_explicit_zero_for_all_components_and_tiers(self):
+        explicit_zero = make_opencode_model("openai", "zero-model")
+        explicit_zero["cost"].append({
+            "tier": {"type": "context", "size": 32000},
+            "input": 0, "output": 0, "cache": {"read": 0, "write": 0},
+        })
+        unknown_cache = make_opencode_model("anthropic", "unknown-cache")
+        unknown_cache["cost"][0]["cache"].pop("write")
+        paid_tier = make_opencode_model("openrouter", "paid-tier")
+        paid_tier["cost"].append({
+            "tier": {"type": "context", "size": 32000},
+            "input": 0.1, "output": 0, "cache": {"read": 0, "write": 0},
+        })
+        candidates = rank_models(
+            [explicit_zero, unknown_cache, paid_tier],
+            "classification", {"roles": {}},
+        )
+        self.assertEqual([item["model_id"] for item in candidates], ["openai/zero-model"])
+        self.assertEqual(candidates[0]["pricing_class"], "free")
+
+
     def test_free_models_first_then_paid_models_by_estimated_cost(self):
         models = [
             make_model("paid-expensive", 2.0, 4.0),
