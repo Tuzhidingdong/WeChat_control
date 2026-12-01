@@ -1,0 +1,46 @@
+
+==================== 任务失败汇总 ====================
+总体状态: FAILED (NEEDS_RECOVERY)
+Controller Run ID: 20261201T093908-a0f3579e
+失败阶段: 阶段 6/8：文章审核与排版
+明确错误: RuntimeError: [Dual-Channel Abort] Channel A failed (Translator dispatch for chunk body_0002_a2bc36726d raised before a job_id was returned; inspect the saved local CLI job record before any retry.) AND Channel B failed (Writer dispatch for Slot 3 raised before returning a job_id; inspect the saved local CLI job record before any retry.)
+退出码: 2
+账号统计: 成功 0 / 失败 1 (共 1 个账号)
+  - research_subscription (成核生长): 状态=RECOVERY_REQUIRED | AppMsgId=无 | 阶段=阶段 6/8：文章审核与排版 | 错误=RuntimeError: [Dual-Channel Abort] Channel A failed (Translator dispatch for chunk body_0002_a2bc36726d raised before a job_id was returned; inspect the saved local CLI job record before any retry.) AND Channel B failed (Writer dispatch for Slot 3 raised before returning a job_id; inspect the saved local CLI job record before any retry.)
+
+Worker 模型与用量: 总调用=108 次 (成功=41, 失败/重调度=67) | Tokens(输入=1145920, 输出=152891, 推理=626482) | 估算费用=$0.0000
+  - [translator] beam-free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=92.6s
+  - [translator] iceman-contributor-free: 调用=15 (成功=10), 输入=164068, 输出=27428, 耗时=759.7s
+  - [translator] nvidia/minimaxai/minimax-m3.1-flash: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.7s
+  - [translator] nvidia/moonshotai/kimi-k3.1-pro: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=60.3s
+  - [translator] opencode-go/crouton-alpha-free: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=47.6s
+  - [translator] opencode-go/iceman-contributor-free: 调用=6 (成功=0), 输入=0, 输出=0, 耗时=160.5s
+  - [translator] opencode/crouton-alpha-free: 调用=2 (成功=0), 输入=49135, 输出=7901, 耗时=48.7s
+  - [translator] opencode/flint-40b-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.1s
+  - [translator] opencode/hy4-flash-free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=44.8s
+  - [translator] opencode/iceman-free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=134.8s
+  - [translator] opencode/pulse-alpha-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] opencode/seaglass-alpha-free: 调用=23 (成功=21), 输入=771474, 输出=49352, 耗时=5845.0s
+  - [translator] opencode/tidepool-alpha-free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=43.3s
+  - [translator] openrouter/baidu/ernie-5.5-flash-preview:free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=89.9s
+  - [translator] openrouter/liquid/lfm-3-1.7b:free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=78.2s
+  - [translator] openrouter/particle-ai/particle-1:free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=91.3s
+  - [translator] openrouter/recursive/flint-v1.0:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] openrouter/stealth/crouton-alpha: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=38.7s
+  - [writer] iceman-contributor-free: 调用=3 (成功=3), 输入=30613, 输出=8887, 耗时=473.8s
+  - [writer] opencode-go/crouton-alpha-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=20.5s
+  - [writer] opencode-go/iceman-contributor-free: 调用=1 (成功=1), 输入=15346, 输出=2610, 耗时=165.2s
+  - [writer] opencode/crouton-alpha-free: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=29.6s
+  - [writer] opencode/pulse-alpha-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=35.3s
+  - [writer] opencode/seaglass-alpha-free: 调用=6 (成功=6), 输入=115284, 输出=56713, 耗时=1510.7s
+  - [writer] openrouter/stealth/crouton-alpha: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=21.6s
+自动恢复统计: 合计=18 次 (翻译=18, 撰文=0, 审核=0)
+  - 块 body_0001_80604d5b13 (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=18
+
+保留日志与诊断文件:
+  - 错误诊断: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt
+  - 运行日志: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T180715-research_subscription-12136.log
+  - 前置检查报告: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+  - Controller 目录: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\2026-12-01\20261201T093908-a0f3579e
+======================================================
+[Launcher] FAILED. Diagnostics: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt

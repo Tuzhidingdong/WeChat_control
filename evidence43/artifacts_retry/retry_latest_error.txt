@@ -1,0 +1,128 @@
+WECHAT DRAFT AUTOMATION FAILED
+Mode: manual
+Account scope: research_subscription
+Started: 2026-12-01T16:22:46+08:00
+Finished: 2026-12-01T17:34:00+08:00
+Exit code: 2
+Controller status: NEEDS_RECOVERY
+==================== 任务失败汇总 ====================
+总体状态: FAILED (NEEDS_RECOVERY)
+Controller Run ID: 20261201T093908-a0f3579e
+失败阶段: 阶段 6/8：文章审核与排版
+明确错误: RuntimeError: Translator dispatch for chunk body_0004_3869667323__sub_05_bb2b4870 raised before a job_id was returned; inspect the saved local CLI job record before any retry.
+退出码: 2
+账号统计: 成功 0 / 失败 1 (共 1 个账号)
+  - research_subscription (成核生长): 状态=RECOVERY_REQUIRED | AppMsgId=无 | 阶段=阶段 6/8：文章审核与排版 | 错误=RuntimeError: Translator dispatch for chunk body_0004_3869667323__sub_05_bb2b4870 raised before a job_id was returned; inspect the saved local CLI job record before any retry.
+
+Worker 模型与用量: 总调用=77 次 (成功=33, 失败/重调度=44) | Tokens(输入=857925, 输出=98572, 推理=486272) | 估算费用=$0.0000
+  - [translator] beam-free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=92.6s
+  - [translator] iceman-contributor-free: 调用=15 (成功=10), 输入=164068, 输出=27428, 耗时=759.7s
+  - [translator] nvidia/moonshotai/kimi-k3.1-pro: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=60.3s
+  - [translator] opencode-go/iceman-contributor-free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=115.6s
+  - [translator] opencode/hy4-flash-free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=29.8s
+  - [translator] opencode/iceman-free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=119.8s
+  - [translator] opencode/seaglass-alpha-free: 调用=19 (成功=17), 输入=597115, 输出=36910, 耗时=5305.6s
+  - [translator] opencode/tidepool-alpha-free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=28.3s
+  - [translator] openrouter/baidu/ernie-5.5-flash-preview:free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=59.9s
+  - [translator] openrouter/liquid/lfm-3-1.7b:free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=60.2s
+  - [translator] openrouter/particle-ai/particle-1:free: 调用=4 (成功=0), 输入=0, 输出=0, 耗时=64.3s
+  - [writer] iceman-contributor-free: 调用=3 (成功=3), 输入=30613, 输出=8887, 耗时=473.8s
+  - [writer] opencode/seaglass-alpha-free: 调用=3 (成功=3), 输入=66129, 输出=25347, 耗时=821.3s
+自动恢复统计: 合计=30 次 (翻译=30, 撰文=0, 审核=0)
+  - 块 body_0001_80604d5b13 (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=10
+  - 块 body_0002_a2bc36726d (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=10
+  - 块 body_0003_bdaa8fcb2a (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=10
+  - 块 body_0004_3869667323 (body): 状态=failed, 最终模型=nvidia/moonshotai/kimi-k3.1-pro, 恢复次数=0
+
+保留日志与诊断文件:
+  - 错误诊断: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt
+  - 运行日志: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T162246-research_subscription-9928.log
+  - 前置检查报告: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+  - Controller 目录: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\2026-12-01\20261201T093908-a0f3579e
+======================================================
+Controller run ID: 20261201T093908-a0f3579e
+Controller run directory: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\2026-12-01\20261201T093908-a0f3579e
+Launcher log: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T162246-research_subscription-9928.log
+Preflight report: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+
+---- Sanitized log tail ----
+          {
+            "model_id": "opencode/seaglass-alpha-free",
+            "attempt_kind": "initial",
+            "remote_state": "completed",
+            "reason_code": "NUMERIC_MISMATCH",
+            "next_action": "targeted_repair"
+          },
+          {
+            "model_id": "opencode/tidepool-alpha-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "EMPTY_OUTPUT",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode/hy4-flash-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode/iceman-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode-go/iceman-contributor-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          }
+        ]
+      },
+      {
+        "asset_name": "body",
+        "chunk_id": "body_0004_3869667323",
+        "state": "failed",
+        "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+        "recovery_count": 0,
+        "repair_count": 0,
+        "diagnostic_dir": null,
+        "attempts": []
+      }
+    ]
+  },
+  "publication_performed": false,
+  "finished_at": "2026-12-01T17:33:59.460952+08:00"
+}

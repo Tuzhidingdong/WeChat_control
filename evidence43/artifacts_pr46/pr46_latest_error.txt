@@ -1,0 +1,181 @@
+WECHAT DRAFT AUTOMATION FAILED
+Mode: manual
+Account scope: research_subscription
+Started: 2026-12-01T21:08:35+08:00
+Finished: 2026-12-01T21:57:58+08:00
+Exit code: 2
+Controller status: NEEDS_RECOVERY
+==================== 任务失败汇总 ====================
+总体状态: FAILED (NEEDS_RECOVERY)
+Controller Run ID: 20261201T093908-a0f3579e
+失败阶段: 阶段 6/8：文章审核与排版
+明确错误: RuntimeError: [Dual-Channel Abort] Channel A failed (Translation chunk body_0006_a8422ce52b failed after attempting ['opencode/seaglass-alpha-free', 'opencode/tidepool-alpha-free', 'opencode/hy4-flash-free', 'openrouter/baidu/ernie-5.5-flash-preview:free', 'opencode/iceman-free', 'openrouter/liquid/lfm-3-1.7b:free', 'openrouter/particle-ai/particle-1:free', 'opencode-go/iceman-contributor-free'] (unattempted=['nvidia/moonshotai/kimi-k3.1-pro', 'opencode/flint-40b-free', 'openrouter/recursive/flint-v1.0:free', 'nvidia/minimaxai/minimax-m3.1-flash', 'opencode/deepseek-v4.1-flash-free', 'opencode/nemotron-3.5-super-vl-free', 'openrouter/nvidia/nemotron-3.5-super-vl:free', 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b', 'opencode/beam-free', 'nvidia/mistralai/mistral-large-4-1t-a52b', 'opencode-go/beam-free', 'opencode/mimo-v2.6-flash-free', 'nvidia/stepfun-ai/step-5-preview', 'nvidia/z-ai/glm-5.3-flash', 'opencode/nemotron-3.5-lightning-free', 'openrouter/nvidia/nemotron-3.5-lightning:free', 'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/poolside/laguna-xs-2.1', 'openrouter/openrouter/fusion', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nvidia/nemotron-3.5-content-safety', 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'openrouter/openrouter/pareto-code', 'openrouter/google/gemma-4-31b-it:free', 'openrouter/google/gemma-4-26b-a4b-it:free', 'google/gemma-4-26b-a4b-it', 'google/gemma-4-31b-it', 'openrouter/openrouter/free', 'openrouter/openrouter/bodybuilder', 'nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3', 'opencode/big-pickle', 'modelscope/ZhipuAI/GLM-4.6', 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct', 'modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507', 'modelscope/ZhipuAI/GLM-4.5', 'modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507', 'nvidia/google/google-paligemma', 'openrouter/openrouter/auto']) (recovery_attempts=8, repairs_attempted=0, diagnostics=E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\translation\diagnostics\body_0006_a8422ce52b): opencode/seaglass-alpha-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/tidepool-alpha-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/hy4-flash-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/baidu/ernie-5.5-flash-preview:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/iceman-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/liquid/lfm-3-1.7b:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/particle-ai/particle-1:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode-go/iceman-contributor-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.)) AND Channel B failed (Writer dispatch for Slot 2 raised before returning a job_id; inspect the saved local CLI job record before any retry.)
+退出码: 2
+账号统计: 成功 0 / 失败 1 (共 1 个账号)
+  - research_subscription (成核生长): 状态=RECOVERY_REQUIRED | AppMsgId=无 | 阶段=阶段 6/8：文章审核与排版 | 错误=RuntimeError: [Dual-Channel Abort] Channel A failed (Translation chunk body_0006_a8422ce52b failed after attempting ['opencode/seaglass-alpha-free', 'opencode/tidepool-alpha-free', 'opencode/hy4-flash-free', 'openrouter/baidu/ernie-5.5-flash-preview:free', 'opencode/iceman-free', 'openrouter/liquid/lfm-3-1.7b:free', 'openrouter/particle-ai/particle-1:free', 'opencode-go/iceman-contributor-free'] (unattempted=['nvidia/moonshotai/kimi-k3.1-pro', 'opencode/flint-40b-free', 'openrouter/recursive/flint-v1.0:free', 'nvidia/minimaxai/minimax-m3.1-flash', 'opencode/deepseek-v4.1-flash-free', 'opencode/nemotron-3.5-super-vl-free', 'openrouter/nvidia/nemotron-3.5-super-vl:free', 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b', 'opencode/beam-free', 'nvidia/mistralai/mistral-large-4-1t-a52b', 'opencode-go/beam-free', 'opencode/mimo-v2.6-flash-free', 'nvidia/stepfun-ai/step-5-preview', 'nvidia/z-ai/glm-5.3-flash', 'opencode/nemotron-3.5-lightning-free', 'openrouter/nvidia/nemotron-3.5-lightning:free', 'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/poolside/laguna-xs-2.1', 'openrouter/openrouter/fusion', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nvidia/nemotron-3.5-content-safety', 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'openrouter/openrouter/pareto-code', 'openrouter/google/gemma-4-31b-it:free', 'openrouter/google/gemma-4-26b-a4b-it:free', 'google/gemma-4-26b-a4b-it', 'google/gemma-4-31b-it', 'openrouter/openrouter/free', 'openrouter/openrouter/bodybuilder', 'nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3', 'opencode/big-pickle', 'modelscope/ZhipuAI/GLM-4.6', 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct', 'modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507', 'modelscope/ZhipuAI/GLM-4.5', 'modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507', 'nvidia/google/google-paligemma', 'openrouter/openrouter/auto']) (recovery_attempts=8, repairs_attempted=0, diagnostics=E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\translation\diagnostics\body_0006_a8422ce52b): opencode/seaglass-alpha-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/tidepool-alpha-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/hy4-flash-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/baidu/ernie-5.5-flash-preview:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/iceman-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/liquid/lfm-3-1.7b:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/particle-ai/particle-1:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode-go/iceman-contributor-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.)) AND Channel B failed (Writer dispatch for Slot 2 raised before returning a job_id; inspect the saved local CLI job record before any retry.)
+
+Worker 模型与用量: 总调用=238 次 (成功=79, 失败/重调度=159) | Tokens(输入=4519370, 输出=229773, 推理=1037216) | 估算费用=$0.0000
+  - [reviewer] opencode/seaglass-alpha-free: 调用=2 (成功=1), 输入=494226, 输出=4687, 耗时=1200.9s
+  - [translator] beam-free: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=92.6s
+  - [translator] google/gemma-4-26b-a4b-it: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.5s
+  - [translator] google/gemma-4-31b-it: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] iceman-contributor-free: 调用=15 (成功=10), 输入=164068, 输出=27428, 耗时=759.7s
+  - [translator] modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.5s
+  - [translator] modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.2s
+  - [translator] modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=33.5s
+  - [translator] modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.2s
+  - [translator] modelscope/ZhipuAI/GLM-4.5: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=11.4s
+  - [translator] modelscope/ZhipuAI/GLM-4.6: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.6s
+  - [translator] nvidia/google/google-paligemma: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.2s
+  - [translator] nvidia/minimaxai/minimax-m3.1-flash: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=48.0s
+  - [translator] nvidia/mistralai/mistral-large-4-1t-a52b: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.1s
+  - [translator] nvidia/moonshotai/kimi-k3.1-pro: 调用=5 (成功=0), 输入=0, 输出=0, 耗时=75.3s
+  - [translator] nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] nvidia/nvidia/nemotron-3-ultra-550b-a55b: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=26.2s
+  - [translator] nvidia/nvidia/nemotron-3.5-content-safety: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.5s
+  - [translator] nvidia/nvidia/nemotron-3.5-lightning-30b-a3b: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.0s
+  - [translator] nvidia/poolside/laguna-xs-2.1: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] nvidia/stepfun-ai/step-5-preview: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.4s
+  - [translator] nvidia/z-ai/glm-5.3-flash: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] opencode-go/beam-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.1s
+  - [translator] opencode-go/crouton-alpha-free: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=47.6s
+  - [translator] opencode-go/iceman-contributor-free: 调用=12 (成功=0), 输入=0, 输出=0, 耗时=276.4s
+  - [translator] opencode/beam-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=30.0s
+  - [translator] opencode/big-pickle: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] opencode/crouton-alpha-free: 调用=2 (成功=0), 输入=49135, 输出=7901, 耗时=48.7s
+  - [translator] opencode/deepseek-v4.1-flash-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=10.8s
+  - [translator] opencode/flint-40b-free: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=30.1s
+  - [translator] opencode/hy4-flash-free: 调用=11 (成功=0), 输入=0, 输出=0, 耗时=150.3s
+  - [translator] opencode/iceman-free: 调用=11 (成功=0), 输入=0, 输出=0, 耗时=251.7s
+  - [translator] opencode/mimo-v2.6-flash-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=30.2s
+  - [translator] opencode/nemotron-3.5-lightning-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.2s
+  - [translator] opencode/nemotron-3.5-super-vl-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=30.0s
+  - [translator] opencode/pulse-alpha-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] opencode/seaglass-alpha-free: 调用=66 (成功=58), 输入=3650698, 输出=121547, 耗时=12824.0s
+  - [translator] opencode/tidepool-alpha-free: 调用=11 (成功=0), 输入=0, 输出=0, 耗时=159.1s
+  - [translator] openrouter/baidu/ernie-5.5-flash-preview:free: 调用=11 (成功=0), 输入=0, 输出=0, 耗时=228.0s
+  - [translator] openrouter/google/gemma-4-26b-a4b-it:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] openrouter/google/gemma-4-31b-it:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] openrouter/liquid/lfm-3-1.7b:free: 调用=11 (成功=0), 输入=0, 输出=0, 耗时=183.7s
+  - [translator] openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.3s
+  - [translator] openrouter/nvidia/nemotron-3-ultra-550b-a55b:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=18.4s
+  - [translator] openrouter/nvidia/nemotron-3.5-lightning:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.5s
+  - [translator] openrouter/nvidia/nemotron-3.5-super-vl:free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.0s
+  - [translator] openrouter/openrouter/auto: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] openrouter/openrouter/bodybuilder: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.5s
+  - [translator] openrouter/openrouter/free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=29.3s
+  - [translator] openrouter/openrouter/fusion: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.4s
+  - [translator] openrouter/openrouter/pareto-code: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=15.5s
+  - [translator] openrouter/particle-ai/particle-1:free: 调用=11 (成功=0), 输入=0, 输出=0, 耗时=229.9s
+  - [translator] openrouter/recursive/flint-v1.0:free: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=46.3s
+  - [translator] openrouter/stealth/crouton-alpha: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=38.7s
+  - [writer] iceman-contributor-free: 调用=3 (成功=3), 输入=30613, 输出=8887, 耗时=473.8s
+  - [writer] opencode-go/crouton-alpha-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=20.5s
+  - [writer] opencode-go/iceman-contributor-free: 调用=1 (成功=1), 输入=15346, 输出=2610, 耗时=165.2s
+  - [writer] opencode/crouton-alpha-free: 调用=2 (成功=0), 输入=0, 输出=0, 耗时=29.6s
+  - [writer] opencode/pulse-alpha-free: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=35.3s
+  - [writer] opencode/seaglass-alpha-free: 调用=7 (成功=6), 输入=115284, 输出=56713, 耗时=1511.5s
+  - [writer] openrouter/stealth/crouton-alpha: 调用=1 (成功=0), 输入=0, 输出=0, 耗时=21.6s
+自动恢复统计: 合计=58 次 (翻译=58, 撰文=0, 审核=0)
+  - 块 body_0001_80604d5b13 (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=18
+  - 块 body_0002_a2bc36726d (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=8
+  - 块 body_0003_bdaa8fcb2a (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=8
+  - 块 body_0004_3869667323 (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=8
+  - 块 body_0005_5d3e75a3c4 (body): 状态=complete, 最终模型=opencode/seaglass-alpha-free, 恢复次数=8
+  - 块 body_0006_a8422ce52b (body): 状态=failed, 最终模型=无, 恢复次数=8, 诊断目录=E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\translation\diagnostics\body_0006_a8422ce52b
+
+保留日志与诊断文件:
+  - 错误诊断: E:\Agent\WeChat_issue26_qa\logs\launcher\latest_error.research_subscription.txt
+  - 运行日志: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T210835-research_subscription-21076.log
+  - 前置检查报告: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+  - Controller 目录: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\2026-12-01\20261201T093908-a0f3579e
+======================================================
+Controller run ID: 20261201T093908-a0f3579e
+Controller run directory: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\2026-12-01\20261201T093908-a0f3579e
+Launcher log: E:\Agent\WeChat_issue26_qa\logs\launcher\20261201T210835-research_subscription-21076.log
+Preflight report: E:\Agent\WeChat_issue26_qa\data\autonomous_runs\preflight_last.research_subscription.json
+
+---- Sanitized log tail ----
+            "model_id": "opencode-go/iceman-contributor-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          }
+        ]
+      },
+      {
+        "asset_name": "body",
+        "chunk_id": "body_0006_a8422ce52b",
+        "state": "failed",
+        "model_id": null,
+        "recovery_count": 8,
+        "repair_count": 0,
+        "diagnostic_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0006_a8422ce52b",
+        "attempts": [
+          {
+            "model_id": "opencode/seaglass-alpha-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode/tidepool-alpha-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode/hy4-flash-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode/iceman-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          },
+          {
+            "model_id": "opencode-go/iceman-contributor-free",
+            "attempt_kind": "initial",
+            "remote_state": "failed",
+            "reason_code": "VALIDATION_MISSING",
+            "next_action": "escalate_next_model"
+          }
+        ]
+      }
+    ]
+  },
+  "publication_performed": false,
+  "finished_at": "2026-12-01T21:57:57.268833+08:00"
+}

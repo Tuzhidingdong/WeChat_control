@@ -1,0 +1,572 @@
+{
+  "accounts": {
+    "research_subscription": {
+      "error": "RuntimeError: Translator dispatch for chunk body_0004_3869667323__sub_05_bb2b4870 raised before a job_id was returned; inspect the saved local CLI job record before any retry.",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "label": "成核生长",
+      "pipeline_run_id": "20261201T093908-523ab243",
+      "result": null,
+      "status": "RECOVERY_REQUIRED"
+    }
+  },
+  "controller_run_id": "20261201T093908-a0f3579e",
+  "failed_account_count": 1,
+  "finished_at": "2026-12-01T17:33:59.460952+08:00",
+  "publication_performed": false,
+  "recovery_summary": {
+    "chunk_events": [
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "PLACEHOLDER_MISMATCH",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0001_80604d5b13",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 10,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0002_a2bc36726d",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 10,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "EMPTY_OUTPUT",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0003_bdaa8fcb2a",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 10,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [],
+        "chunk_id": "body_0004_3869667323",
+        "diagnostic_dir": null,
+        "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+        "recovery_count": 0,
+        "repair_count": 0,
+        "state": "failed"
+      }
+    ],
+    "reviewer_recoveries": 0,
+    "total_recoveries": 30,
+    "translation_recoveries": 30,
+    "writer_recoveries": 0
+  },
+  "skip_collections": false,
+  "status": "NEEDS_RECOVERY",
+  "succeeded_account_count": 0,
+  "unresolved_worker_job_count": 1,
+  "worker_jobs": [
+    {
+      "artifact_state": null,
+      "job_id": "cli-a1da5dac153749f5bf3a22f80de06eb8",
+      "model_id": "opencode/tidepool-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-a1da5dac153749f5bf3a22f80de06eb8\\job.json",
+      "remote_job_state": "failed",
+      "role": "translator",
+      "session_id": "ses_dcf1c086afferRFILZBMbS5o4G",
+      "usage": {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_source": "session_export",
+        "cost_usd": 0.0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "usage_source": "session_export"
+      }
+    },
+    {
+      "artifact_state": null,
+      "job_id": "cli-c871dc4a48f04ecd8948b90e8adef169",
+      "model_id": "opencode/tidepool-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-c871dc4a48f04ecd8948b90e8adef169\\job.json",
+      "remote_job_state": "failed",
+      "role": "translator",
+      "session_id": "ses_dcf4c93e3ffeEAdelws7uNRQ6V",
+      "usage": {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_source": "session_export",
+        "cost_usd": 0.0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "usage_source": "session_export"
+      }
+    },
+    {
+      "artifact_state": null,
+      "job_id": "cli-e17ac66f9e33442ea308813ef67f3bb7",
+      "model_id": "opencode/tidepool-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-e17ac66f9e33442ea308813ef67f3bb7\\job.json",
+      "remote_job_state": "failed",
+      "role": "translator",
+      "session_id": "ses_dcf270fecffeormCgyBqRl7eei",
+      "usage": {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_source": "session_export",
+        "cost_usd": 0.0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "usage_source": "session_export"
+      }
+    },
+    {
+      "artifact_state": null,
+      "job_id": "cli-e36c80bb2b1c4362b19c4569fb153695",
+      "model_id": "opencode/seaglass-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-e36c80bb2b1c4362b19c4569fb153695\\job.json",
+      "remote_job_state": "outcome_unknown",
+      "role": "translator",
+      "session_id": "ses_dcfd93b2dffeLkLgyKBkk8KVDF",
+      "usage": {}
+    },
+    {
+      "artifact_state": null,
+      "job_id": "cli-e718c13e91d5422da9bb02fcc8295162",
+      "model_id": "opencode/tidepool-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-e718c13e91d5422da9bb02fcc8295162\\job.json",
+      "remote_job_state": "failed",
+      "role": "translator",
+      "session_id": "ses_dcf3be388ffeV0RmUTiAQ2JrJR",
+      "usage": {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cost_source": "session_export",
+        "cost_usd": 0.0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "usage_source": "session_export"
+      }
+    }
+  ],
+  "worker_usage_summary": {
+    "by_role_model": [
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 5,
+        "completed": 0,
+        "duration_seconds": 92.578,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "beam-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 150528,
+        "cache_write_tokens": 32945,
+        "calls": 15,
+        "completed": 10,
+        "duration_seconds": 759.686,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 164068,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 27428,
+        "reasoning_tokens": 13506,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 60.283,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 115.58,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode-go/iceman-contributor-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 29.782,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/hy4-flash-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 119.766,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/iceman-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 558464,
+        "cache_write_tokens": 0,
+        "calls": 19,
+        "completed": 17,
+        "duration_seconds": 5305.608,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 597115,
+        "model_id": "opencode/seaglass-alpha-free",
+        "output_tokens": 36910,
+        "reasoning_tokens": 421143,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 28.312,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/tidepool-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 59.936,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 60.203,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 4,
+        "completed": 0,
+        "duration_seconds": 64.265,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/particle-ai/particle-1:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 18432,
+        "cache_write_tokens": 6798,
+        "calls": 3,
+        "completed": 3,
+        "duration_seconds": 473.781,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 30613,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 8887,
+        "reasoning_tokens": 7215,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 1152,
+        "cache_write_tokens": 0,
+        "calls": 3,
+        "completed": 3,
+        "duration_seconds": 821.344,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 66129,
+        "model_id": "opencode/seaglass-alpha-free",
+        "output_tokens": 25347,
+        "reasoning_tokens": 44408,
+        "role": "writer"
+      }
+    ],
+    "completed_calls": 33,
+    "completed_usage": {
+      "cache_read_tokens": 662656,
+      "cache_write_tokens": 35283,
+      "input_tokens": 819494,
+      "output_tokens": 91204,
+      "reasoning_tokens": 469061
+    },
+    "failed_or_recovered_calls": 44,
+    "known_usage_calls": 48,
+    "total_cache_read_tokens": 728576,
+    "total_cache_write_tokens": 39743,
+    "total_calls": 77,
+    "total_estimated_cost_usd": 0.0,
+    "total_input_tokens": 857925,
+    "total_output_tokens": 98572,
+    "total_reasoning_tokens": 486272,
+    "unconfirmed_usage": {
+      "cache_read_tokens": 65920,
+      "cache_write_tokens": 4460,
+      "input_tokens": 38431,
+      "output_tokens": 7368,
+      "reasoning_tokens": 17211
+    },
+    "unknown_usage_calls": 29
+  }
+}

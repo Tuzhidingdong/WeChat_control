@@ -1,0 +1,1394 @@
+{
+  "accounts": {
+    "research_subscription": {
+      "error": "RuntimeError: [Dual-Channel Abort] Channel A failed (Translation chunk body_0006_a8422ce52b failed after attempting ['opencode/seaglass-alpha-free', 'opencode/tidepool-alpha-free', 'opencode/hy4-flash-free', 'openrouter/baidu/ernie-5.5-flash-preview:free', 'opencode/iceman-free', 'openrouter/liquid/lfm-3-1.7b:free', 'openrouter/particle-ai/particle-1:free', 'opencode-go/iceman-contributor-free'] (unattempted=['nvidia/moonshotai/kimi-k3.1-pro', 'opencode/flint-40b-free', 'openrouter/recursive/flint-v1.0:free', 'nvidia/minimaxai/minimax-m3.1-flash', 'opencode/deepseek-v4.1-flash-free', 'opencode/nemotron-3.5-super-vl-free', 'openrouter/nvidia/nemotron-3.5-super-vl:free', 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b', 'opencode/beam-free', 'nvidia/mistralai/mistral-large-4-1t-a52b', 'opencode-go/beam-free', 'opencode/mimo-v2.6-flash-free', 'nvidia/stepfun-ai/step-5-preview', 'nvidia/z-ai/glm-5.3-flash', 'opencode/nemotron-3.5-lightning-free', 'openrouter/nvidia/nemotron-3.5-lightning:free', 'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/poolside/laguna-xs-2.1', 'openrouter/openrouter/fusion', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nvidia/nemotron-3.5-content-safety', 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'openrouter/openrouter/pareto-code', 'openrouter/google/gemma-4-31b-it:free', 'openrouter/google/gemma-4-26b-a4b-it:free', 'google/gemma-4-26b-a4b-it', 'google/gemma-4-31b-it', 'openrouter/openrouter/free', 'openrouter/openrouter/bodybuilder', 'nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3', 'opencode/big-pickle', 'modelscope/ZhipuAI/GLM-4.6', 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct', 'modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507', 'modelscope/ZhipuAI/GLM-4.5', 'modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507', 'nvidia/google/google-paligemma', 'openrouter/openrouter/auto']) (recovery_attempts=8, repairs_attempted=0, diagnostics=E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0006_a8422ce52b): opencode/seaglass-alpha-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/tidepool-alpha-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/hy4-flash-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/baidu/ernie-5.5-flash-preview:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode/iceman-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/liquid/lfm-3-1.7b:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); openrouter/particle-ai/particle-1:free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.); opencode-go/iceman-contributor-free[initial]: failed / VALIDATION_MISSING (Historical CLI Job cli-78094153c67444b9bc9f2f0cedaaa92b in worker slot 'translator_body_6_d5cad2c1' cannot be verified: supervisor_sidecar_fields_missing. No process was touched and no Worker was dispatched.)) AND Channel B failed (Writer dispatch for Slot 2 raised before returning a job_id; inspect the saved local CLI job record before any retry.)",
+      "failed_stage": "阶段 6/8：文章审核与排版",
+      "label": "成核生长",
+      "pipeline_run_id": "20261201T093908-523ab243",
+      "result": null,
+      "status": "RECOVERY_REQUIRED"
+    }
+  },
+  "controller_run_id": "20261201T093908-a0f3579e",
+  "failed_account_count": 1,
+  "finished_at": "2026-12-01T21:57:57.268833+08:00",
+  "publication_performed": false,
+  "recovery_summary": {
+    "chunk_events": [
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "iceman-contributor-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "targeted_repair",
+            "reason_code": "NUMERIC_MISMATCH",
+            "remote_state": "completed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "PLACEHOLDER_MISMATCH",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/crouton-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "PLACEHOLDER_MISMATCH",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/stealth/crouton-alpha",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/crouton-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/pulse-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/flint-40b-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/recursive/flint-v1.0:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "nvidia/minimaxai/minimax-m3.1-flash",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0001_80604d5b13",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 18,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0002_a2bc36726d",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 8,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0003_bdaa8fcb2a",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 8,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0004_3869667323",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 8,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0005_5d3e75a3c4",
+        "diagnostic_dir": null,
+        "model_id": "opencode/seaglass-alpha-free",
+        "recovery_count": 8,
+        "repair_count": 0,
+        "state": "complete"
+      },
+      {
+        "asset_name": "body",
+        "attempts": [
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/seaglass-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/tidepool-alpha-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/hy4-flash-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode/iceman-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          },
+          {
+            "attempt_kind": "initial",
+            "model_id": "opencode-go/iceman-contributor-free",
+            "next_action": "escalate_next_model",
+            "reason_code": "VALIDATION_MISSING",
+            "remote_state": "failed"
+          }
+        ],
+        "chunk_id": "body_0006_a8422ce52b",
+        "diagnostic_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\diagnostics\\body_0006_a8422ce52b",
+        "model_id": null,
+        "recovery_count": 8,
+        "repair_count": 0,
+        "state": "failed"
+      }
+    ],
+    "reviewer_recoveries": 0,
+    "total_recoveries": 58,
+    "translation_recoveries": 58,
+    "writer_recoveries": 0
+  },
+  "skip_collections": false,
+  "status": "NEEDS_RECOVERY",
+  "succeeded_account_count": 0,
+  "unresolved_worker_job_count": 2,
+  "worker_jobs": [
+    {
+      "artifact_state": null,
+      "job_id": "cli-bb83c83657b74ad1a36fd63d3183bddc",
+      "model_id": "opencode/seaglass-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\translation\\translation_review_job.json",
+      "remote_job_state": "RECONCILE_WRITE_FAILED: Completed Worker Job cli-bb83c83657b74ad1a36fd63d3183bddc has no verifiable artifact file/hash.",
+      "role": "reviewer",
+      "session_id": null,
+      "usage": {
+        "cache_read_tokens": 1066368,
+        "cache_write_tokens": 0,
+        "cost_source": "session_export",
+        "cost_usd": 0.0,
+        "input_tokens": 260885,
+        "output_tokens": 3464,
+        "reasoning_tokens": 60202,
+        "usage_source": "session_export"
+      }
+    },
+    {
+      "artifact_state": null,
+      "job_id": "cli-88fc4db9d8974de58c57a0e5ea418f3e",
+      "model_id": "opencode/seaglass-alpha-free",
+      "receipt_path": null,
+      "record_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-88fc4db9d8974de58c57a0e5ea418f3e\\job.json",
+      "remote_job_state": "outcome_unknown",
+      "role": "reviewer",
+      "session_id": "ses_dcea8e808ffeA7VvEU8oeBciIE",
+      "usage": {}
+    }
+  ],
+  "worker_usage_summary": {
+    "by_role_model": [
+      {
+        "cache_read_tokens": 2006784,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 1,
+        "duration_seconds": 1200.922,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 494226,
+        "model_id": "opencode/seaglass-alpha-free",
+        "output_tokens": 4687,
+        "reasoning_tokens": 89628,
+        "role": "reviewer"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 5,
+        "completed": 0,
+        "duration_seconds": 92.578,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "beam-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.485,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "google/gemma-4-26b-a4b-it",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.312,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "google/gemma-4-31b-it",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 150528,
+        "cache_write_tokens": 32945,
+        "calls": 15,
+        "completed": 10,
+        "duration_seconds": 759.686,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 164068,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 27428,
+        "reasoning_tokens": 13506,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.515,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.344,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.203,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 33.453,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.203,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 11.422,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/ZhipuAI/GLM-4.5",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.562,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "modelscope/ZhipuAI/GLM-4.6",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.188,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/google/google-paligemma",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 48.031,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/minimaxai/minimax-m3.1-flash",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.078,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/mistralai/mistral-large-4-1t-a52b",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 5,
+        "completed": 0,
+        "duration_seconds": 75.315,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.344,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.281,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 26.219,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.468,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/nvidia/nemotron-3.5-content-safety",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.297,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 14.969,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.344,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/poolside/laguna-xs-2.1",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.422,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/stepfun-ai/step-5-preview",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.297,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "nvidia/z-ai/glm-5.3-flash",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.062,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode-go/beam-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 47.594,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode-go/crouton-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 12,
+        "completed": 0,
+        "duration_seconds": 276.441,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode-go/iceman-contributor-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 30.032,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/beam-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.266,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/big-pickle",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 98176,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 48.672,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 49135,
+        "model_id": "opencode/crouton-alpha-free",
+        "output_tokens": 7901,
+        "reasoning_tokens": 37724,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 10.812,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/deepseek-v4.1-flash-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 30.094,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/flint-40b-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 11,
+        "completed": 0,
+        "duration_seconds": 150.344,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/hy4-flash-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 11,
+        "completed": 0,
+        "duration_seconds": 251.719,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/iceman-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 30.156,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/mimo-v2.6-flash-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.203,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/nemotron-3.5-lightning-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 30.0,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/nemotron-3.5-super-vl-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.266,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/pulse-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 13943040,
+        "cache_write_tokens": 0,
+        "calls": 66,
+        "completed": 58,
+        "duration_seconds": 12823.954,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 3650698,
+        "model_id": "opencode/seaglass-alpha-free",
+        "output_tokens": 121547,
+        "reasoning_tokens": 808070,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 11,
+        "completed": 0,
+        "duration_seconds": 159.14,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/tidepool-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 11,
+        "completed": 0,
+        "duration_seconds": 227.998,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.281,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/google/gemma-4-26b-a4b-it:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.281,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/google/gemma-4-31b-it:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 11,
+        "completed": 0,
+        "duration_seconds": 183.735,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.313,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 18.375,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.484,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.031,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.344,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/openrouter/auto",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.468,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/openrouter/bodybuilder",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 29.313,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/openrouter/free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.406,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/openrouter/fusion",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 15.516,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/openrouter/pareto-code",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 11,
+        "completed": 0,
+        "duration_seconds": 229.859,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/particle-ai/particle-1:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 46.281,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/recursive/flint-v1.0:free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 38.657,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/stealth/crouton-alpha",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "translator"
+      },
+      {
+        "cache_read_tokens": 18432,
+        "cache_write_tokens": 6798,
+        "calls": 3,
+        "completed": 3,
+        "duration_seconds": 473.781,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 30613,
+        "model_id": "iceman-contributor-free",
+        "output_tokens": 8887,
+        "reasoning_tokens": 7215,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 20.516,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode-go/crouton-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 7040,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 1,
+        "duration_seconds": 165.234,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 15346,
+        "model_id": "opencode-go/iceman-contributor-free",
+        "output_tokens": 2610,
+        "reasoning_tokens": 1792,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 2,
+        "completed": 0,
+        "duration_seconds": 29.594,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/crouton-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 35.297,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "opencode/pulse-alpha-free",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 19712,
+        "cache_write_tokens": 0,
+        "calls": 7,
+        "completed": 6,
+        "duration_seconds": 1511.5,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 115284,
+        "model_id": "opencode/seaglass-alpha-free",
+        "output_tokens": 56713,
+        "reasoning_tokens": 79281,
+        "role": "writer"
+      },
+      {
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "calls": 1,
+        "completed": 0,
+        "duration_seconds": 21.61,
+        "estimated_cost_usd": 0.0,
+        "input_tokens": 0,
+        "model_id": "openrouter/stealth/crouton-alpha",
+        "output_tokens": 0,
+        "reasoning_tokens": 0,
+        "role": "writer"
+      }
+    ],
+    "completed_calls": 79,
+    "completed_usage": {
+      "cache_read_tokens": 15159040,
+      "cache_write_tokens": 35283,
+      "input_tokens": 4206315,
+      "output_tokens": 213348,
+      "reasoning_tokens": 967280
+    },
+    "failed_or_recovered_calls": 159,
+    "known_usage_calls": 100,
+    "total_cache_read_tokens": 16243712,
+    "total_cache_write_tokens": 39743,
+    "total_calls": 238,
+    "total_estimated_cost_usd": 0.0,
+    "total_input_tokens": 4519370,
+    "total_output_tokens": 229773,
+    "total_reasoning_tokens": 1037216,
+    "unconfirmed_usage": {
+      "cache_read_tokens": 1084672,
+      "cache_write_tokens": 4460,
+      "input_tokens": 313055,
+      "output_tokens": 16425,
+      "reasoning_tokens": 69936
+    },
+    "unknown_usage_calls": 138
+  }
+}

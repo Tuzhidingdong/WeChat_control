@@ -1,0 +1,222 @@
+{
+  "schema_version": 1,
+  "run_id": "20261201T093908-523ab243",
+  "account_key": "research_subscription",
+  "status": "FAILED",
+  "current_stage": null,
+  "stages": {
+    "SOURCE_ACQUISITION": {
+      "status": "COMPLETED",
+      "input_signature": "69adb9478e8f7acd75de6754f8353e0180b049d46e280859d0ef4f400b644027",
+      "attempt": 1,
+      "started_at": "2026-12-01T09:39:22.056912+08:00",
+      "details": {
+        "doi": "10.1038/s41467-026-79383-y",
+        "pdf_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+        "pdf_sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+        "download_channel": "Tier1_Direct_OA (https://www.nature.com/articles/s41467-026-79383-y_reference.pdf)"
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\source_context.json",
+          "sha256": "c9413463566b150fc7982dedcf427b4ada141d240326bb3dc898ac7b8b23a0ec",
+          "size_bytes": 7194
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\bundle_plan.json",
+          "sha256": "e4ef0e3f73fd8b4177db5fa63bcee7eef0fac493ca7bc7c92a47bebbd943c046",
+          "size_bytes": 5388
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\paper.pdf",
+          "sha256": "22d7a43bfb33dc35620c0e76832cf45445b74931e0d3e61f96a45728bcbb7b1a",
+          "size_bytes": 18299748
+        }
+      ],
+      "completed_at": "2026-12-01T09:44:31.113878+08:00"
+    },
+    "PDF_EXTRACTION": {
+      "status": "COMPLETED",
+      "input_signature": "ea3d4a1604b40d0eb7d50071f898927a545c7b85b562dad71780ff01fac6abb7",
+      "attempt": 1,
+      "started_at": "2026-12-01T09:44:31.184923+08:00",
+      "details": {
+        "bundle_path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\full_paper_bundle.json",
+        "figures": 4,
+        "words": 7760
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\full_paper_bundle.json",
+          "sha256": "e510a2cdd65d020cdc173ac9b47c30bb9efc7ca41653fe0b24469b6aa6d09bb9",
+          "size_bytes": 68087
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\full_text_extracted.md",
+          "sha256": "f4933fa9fcd76b3ab90680f783b4c81f0c84c569c0b1a41e9634e49fd6d1c979",
+          "size_bytes": 56516
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\figures\\fig_1_full_pdf.png",
+          "sha256": "20efd413202083e3c0e7902b3b11e739288ef63a1a3b880dab5d521fcf7d8891",
+          "size_bytes": 757772
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\figures\\fig_2_full_pdf.png",
+          "sha256": "ac1b75bcea04c1613e2645f1187fdfddb0a987dd19f78e68b952d972b8093cd3",
+          "size_bytes": 1404086
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\figures\\fig_3_full_pdf.png",
+          "sha256": "67877fc60e29558502a74ad4afe80b4a03335cccc4c27926b2d1a16c9fd40973",
+          "size_bytes": 459445
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\figures\\fig_4_full_pdf.png",
+          "sha256": "8db8025a77b6be71d93b8437a0f3a9d86e3024c33f25506309bc9f17b537005e",
+          "size_bytes": 2308839
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\pdf_extraction_manifest.json",
+          "sha256": "05b9309d6716de7131ee0e2745b8f9f89c29b97aaf260966eaff25a3eada5843",
+          "size_bytes": 937
+        }
+      ],
+      "completed_at": "2026-12-01T09:45:04.776301+08:00"
+    },
+    "ASSET_GENERATION_UPLOAD": {
+      "status": "COMPLETED",
+      "input_signature": "f0ad11a9639f5053a42febda7ab18355125abc0b0e935fb86b8b123ad4dc8f3d",
+      "attempt": 1,
+      "started_at": "2026-12-01T09:45:04.825321+08:00",
+      "details": {
+        "manifest_path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\uploaded_assets_manifest.json",
+        "covers": 4,
+        "figures": 4,
+        "remote_media_reconciled": true
+      },
+      "outputs": [
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\uploaded_assets_manifest.json",
+          "sha256": "71279827ceed175ce6c119cc8ffa888527651a3a5a438ebfeea9812736347ac8",
+          "size_bytes": 5283
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\staged_covers\\cover_head_chenghue_10_1038_s41467-026-79383-y_20261201_v2.png",
+          "sha256": "2a4691a4718fc27d18cbd49d47d93bba4f827d2ec7c552299c00053f6f5e450a",
+          "size_bytes": 34481
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\staged_covers\\cover_sub_chenghue_s2_research_data_10_1038_s41467-026-79383-y_20261201.png",
+          "sha256": "9a06f40408c087b6b0f3528f6a5b3e6ed839785951e381bfade3ba4a7ff33f30",
+          "size_bytes": 37492
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\staged_covers\\cover_sub_chenghue_s3_computational_chemistry_10_1038_s41467-026-79383-y_20261201.png",
+          "sha256": "e5c426b50f2ef462673c56dc17f55faa46218792f9d2d8bc7dd071e50e681a99",
+          "size_bytes": 33740
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\staged_covers\\cover_sub_chenghue_s4_scientific_ml_10_1038_s41467-026-79383-y_20261201.png",
+          "sha256": "0daa91b51eb3022acfba0880b593538a3dca37c76e26015ac333d4d2b42e02ab",
+          "size_bytes": 40502
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig1.png",
+          "sha256": "20efd413202083e3c0e7902b3b11e739288ef63a1a3b880dab5d521fcf7d8891",
+          "size_bytes": 757772
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig2.png",
+          "sha256": "ac1b75bcea04c1613e2645f1187fdfddb0a987dd19f78e68b952d972b8093cd3",
+          "size_bytes": 1404086
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig3.png",
+          "sha256": "67877fc60e29558502a74ad4afe80b4a03335cccc4c27926b2d1a16c9fd40973",
+          "size_bytes": 459445
+        },
+        {
+          "path": "E:\\Agent\\WeChat_issue26_qa\\data\\literature_cache\\10_1038_s41467-026-79383-y\\pdf_extracted_v2.2.0\\standard_figures\\paper_chenghue_10_1038_s41467-026-79383-y_20261201_fig4.png",
+          "sha256": "8db8025a77b6be71d93b8437a0f3a9d86e3024c33f25506309bc9f17b537005e",
+          "size_bytes": 2308839
+        }
+      ],
+      "completed_at": "2026-12-01T09:46:04.071735+08:00"
+    },
+    "WRITER_AND_REVIEW": {
+      "status": "FAILED",
+      "input_signature": "ae87f37112c84f3abf05c427c58542a2919cabe1377592196f3d622c14ad1844",
+      "attempt": 14,
+      "started_at": "2026-12-01T21:09:00.136488+08:00",
+      "details": {
+        "slot_count": 4,
+        "dedup_round": 0,
+        "dual_channel_enabled": true,
+        "context_translation_enabled": true
+      },
+      "outputs": [],
+      "failed_at": "2026-12-01T21:57:56.521367+08:00",
+      "error": "RuntimeError: [Dual-Channel Abort] Channel A failed (Translation chunk body_0006_a8422ce52b failed after attempting ['opencode/seaglass-alpha-free', 'opencode/tidepool-alpha-free', 'opencode/hy4-flash-free', 'openrouter/baidu/ernie-5.5-flash-preview:free', 'opencode/iceman-free', 'openrouter/liquid/lfm-3-1.7b:free', 'openrouter/particle-ai/particle-1:free', 'opencode-go/iceman-contributor-free'] (unattempted=['nvidia/moonshotai/kimi-k3.1-pro', 'opencode/flint-40b-free', 'openrouter/recursive/flint-v1.0:free', 'nvidia/minimaxai/minimax-m3.1-flash', 'opencode/deepseek-v4.1-flash-free', 'opencode/nemotron-3.5-super-vl-free', 'openrouter/nvidia/nemotron-3.5-super-vl:free', 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b', 'opencode/beam-free', 'nvidia/mistralai/mistral-large-4-1t-a52b', 'opencode-go/beam-free', 'opencode/mimo-v2.6-flash-free', 'nvidia/stepfun-ai/step-5-preview', 'nvidia/z-ai/glm-5.3-flash', 'opencode/nemotron-3.5-lightning-free', 'openrouter/nvidia/nemotron-3.5-lightning:free', 'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/poolside/laguna-xs-2.1', 'openrouter/openrouter/fusion', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nvidia/nemotron-3.5-content-safety', 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'openrouter/openrouter/pareto-code', 'openrouter/google/gemma-4-31b-it:free', 'openrouter/google/gemma-4-26b-a4b-it:free', 'google/gemma-4-26b-a4b-it', 'google/gemma-4-31b-it', 'openrouter/openrouter/free', 'openrouter/openrouter/bodybuilder', 'nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3', 'opencode/big-pickle', 'modelscope/ZhipuAI/GLM-4.6', 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct', 'modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507', 'modelscope/ZhipuAI/GLM-4.5', 'modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507"
+    }
+  },
+  "articles": {
+    "2": {
+      "stages": {
+        "WRITER": {
+          "status": "FAILED",
+          "input_signature": "e10a946b5d956fbdbda9c76609ffe6cad7d26c282fa7d88bfcb4faf84c5a5233",
+          "updated_at": "2026-12-01T21:09:00.203173+08:00",
+          "outputs": [],
+          "details": {
+            "input_signature": "e10a946b5d956fbdbda9c76609ffe6cad7d26c282fa7d88bfcb4faf84c5a5233"
+          },
+          "failed_at": "2026-12-01T21:57:56.521367+08:00",
+          "error": "RuntimeError: [Dual-Channel Abort] Channel A failed (Translation chunk body_0006_a8422ce52b failed after attempting ['opencode/seaglass-alpha-free', 'opencode/tidepool-alpha-free', 'opencode/hy4-flash-free', 'openrouter/baidu/ernie-5.5-flash-preview:free', 'opencode/iceman-free', 'openrouter/liquid/lfm-3-1.7b:free', 'openrouter/particle-ai/particle-1:free', 'opencode-go/iceman-contributor-free'] (unattempted=['nvidia/moonshotai/kimi-k3.1-pro', 'opencode/flint-40b-free', 'openrouter/recursive/flint-v1.0:free', 'nvidia/minimaxai/minimax-m3.1-flash', 'opencode/deepseek-v4.1-flash-free', 'opencode/nemotron-3.5-super-vl-free', 'openrouter/nvidia/nemotron-3.5-super-vl:free', 'nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b', 'opencode/beam-free', 'nvidia/mistralai/mistral-large-4-1t-a52b', 'opencode-go/beam-free', 'opencode/mimo-v2.6-flash-free', 'nvidia/stepfun-ai/step-5-preview', 'nvidia/z-ai/glm-5.3-flash', 'opencode/nemotron-3.5-lightning-free', 'openrouter/nvidia/nemotron-3.5-lightning:free', 'nvidia/nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/poolside/laguna-xs-2.1', 'openrouter/openrouter/fusion', 'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nvidia/nemotron-3.5-content-safety', 'openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'openrouter/openrouter/pareto-code', 'openrouter/google/gemma-4-31b-it:free', 'openrouter/google/gemma-4-26b-a4b-it:free', 'google/gemma-4-26b-a4b-it', 'google/gemma-4-31b-it', 'openrouter/openrouter/free', 'openrouter/openrouter/bodybuilder', 'nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3', 'opencode/big-pickle', 'modelscope/ZhipuAI/GLM-4.6', 'modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct', 'modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507', 'modelscope/ZhipuAI/GLM-4.5', 'modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507', 'modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507"
+        }
+      }
+    },
+    "3": {
+      "stages": {
+        "WRITER": {
+          "status": "FAILED",
+          "input_signature": "6641a6f1593f6e4963080b30113ab71b1f0ee225cdd4c4e11c9d0619dda8e0a0",
+          "updated_at": "2026-12-01T19:50:02.707093+08:00",
+          "outputs": [],
+          "details": {
+            "input_signature": "6641a6f1593f6e4963080b30113ab71b1f0ee225cdd4c4e11c9d0619dda8e0a0"
+          },
+          "failed_at": "2026-12-01T20:49:16.116940+08:00",
+          "error": "RuntimeError: [Dual-Channel Abort] Channel A failed (Translation Reviewer job cli-bb83c83657b74ad1a36fd63d3183bddc may still be active; preserve it and resume/reconcile the same job.) AND Channel B failed (Writer slot 3 has an in-flight job for different inputs; reconcile/cancel that exact job before changing the slot.)"
+        }
+      }
+    },
+    "4": {
+      "stages": {
+        "WRITER": {
+          "status": "COMPLETED",
+          "input_signature": "54b294fe1612cb4bd4a654b5f3baaec52eb231931e1491b26aee2b55c2c71f68",
+          "updated_at": "2026-12-01T17:56:09.423351+08:00",
+          "outputs": [
+            {
+              "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\slot4.md",
+              "sha256": "9b1865be48625753f765459d880ed1cf42eb3ccb017a24410d036df23f176ae7",
+              "size_bytes": 28206
+            },
+            {
+              "path": "E:\\Agent\\WeChat_issue26_qa\\data\\daily_runs\\2026-12-01\\research_subscription\\20261201T093908-523ab243\\slot4.manifest.json",
+              "sha256": "da61fa4f868132e24927a91863826df35000f7ae8db2ac1395b9be43c55b1131",
+              "size_bytes": 931
+            }
+          ],
+          "details": {
+            "job_id": "cli-de080d3dd21a47519e97d570e7c54291",
+            "model_id": "opencode/seaglass-alpha-free",
+            "reused_cache": false
+          }
+        }
+      }
+    }
+  },
+  "updated_at": "2026-12-01T21:57:56.521367+08:00"
+}

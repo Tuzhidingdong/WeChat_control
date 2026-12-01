@@ -1,0 +1,14 @@
+{
+  "chunk_id": "cli-78094153c67444b9bc9f2f0cedaaa92b",
+  "attempt_id": "cli-78094153c67444b9bc9f2f0cedaaa92b",
+  "job_id": "cli-78094153c67444b9bc9f2f0cedaaa92b",
+  "supervisor_pid": 2244,
+  "child_pid": 17540,
+  "remote_state": "completed",
+  "local_state": "result_collected",
+  "output_path": "E:\\Agent\\WeChat_issue26_qa\\data\\runtime\\opencode\\cli_jobs\\cli-78094153c67444b9bc9f2f0cedaaa92b\\events.jsonl",
+  "updated_at": "2026-12-01T02:01:57.290661+00:00",
+  "child_exit_code": 0,
+  "finished_at": "2026-12-01T02:01:57.290661+00:00",
+  "schema_version": 2
+}

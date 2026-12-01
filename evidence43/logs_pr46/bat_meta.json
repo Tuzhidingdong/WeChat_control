@@ -1,0 +1,11 @@
+﻿{
+    "worktree":  "E:\\Agent\\WeChat_issue26_qa",
+    "branch":  "qa/issue-43-pr46-acceptance",
+    "attempt":  "bat_pr46_acceptance",
+    "started":  "2026-12-01T21:08:35.4795796+08:00",
+    "baseline":  "4dec40a55dbf6759eb0d6033298919bdd7493133",
+    "pr":  "#46",
+    "run_id":  "20261201T093908-523ab243",
+    "account":  "research_subscription",
+    "head":  "423af05dd64054c433f5796ee558527f8665887b"
+}

@@ -1,0 +1,4193 @@
+{
+  "account_scope": "research_subscription",
+  "accounts": {
+    "research_subscription": {
+      "draft_transport": "authenticated_edge_session",
+      "label": "成核生长",
+      "preflight_error": null,
+      "preflight_ok": true,
+      "preflight_status": "SESSION_READY_ACCOUNT_VERIFIED",
+      "profile_check": {
+        "account_identity": "matched",
+        "account_selector_matched": ".weui-desktop-account__info",
+        "authenticated": true,
+        "profile_available": true,
+        "token_present": true
+      },
+      "profile_dir": "E:\\Agent\\WeChat_issue26_qa\\data\\browser-profiles\\research_subscription"
+    }
+  },
+  "checked_at": "2026-12-01T21:08:47.283371+08:00",
+  "collection_assets": {
+    "guoke_lowcarbon": {
+      "collections": [
+        {
+          "album_id": "4776729754450182146",
+          "collection_name": "科研智能体与 AI for Science",
+          "pillar_id": "scientific_agents"
+        },
+        {
+          "album_id": "4776729493530918914",
+          "collection_name": "计算化学与原子尺度模拟",
+          "pillar_id": "computational_chemistry"
+        },
+        {
+          "album_id": "4776729227427495940",
+          "collection_name": "多尺度模拟与材料计算",
+          "pillar_id": "multiscale_simulation"
+        },
+        {
+          "album_id": "4776728955955363844",
+          "collection_name": "科学机器学习与材料信息学",
+          "pillar_id": "scientific_ml"
+        },
+        {
+          "album_id": "4776728326692323336",
+          "collection_name": "科研数据处理与证据链",
+          "pillar_id": "research_data"
+        },
+        {
+          "album_id": "4776728083624017921",
+          "collection_name": "文献研究与论文工作流",
+          "pillar_id": "literature_manuscript"
+        },
+        {
+          "album_id": "4776727780023517189",
+          "collection_name": "产业研发与技术转化",
+          "pillar_id": "industrial_rd"
+        }
+      ],
+      "display_name": "国科低碳视界",
+      "profile_card_path": "E:\\Agent\\WeChat_issue26_qa\\data\\profile-cards\\guoke_lowcarbon.html",
+      "validated_collection_count": 7
+    },
+    "research_subscription": {
+      "collections": [
+        {
+          "album_id": "4776718770272681987",
+          "collection_name": "科研智能体与 AI for Science",
+          "pillar_id": "scientific_agents"
+        },
+        {
+          "album_id": "4776718530358493186",
+          "collection_name": "计算化学与原子尺度模拟",
+          "pillar_id": "computational_chemistry"
+        },
+        {
+          "album_id": "4776718231791157252",
+          "collection_name": "多尺度模拟与材料计算",
+          "pillar_id": "multiscale_simulation"
+        },
+        {
+          "album_id": "4776717847458693120",
+          "collection_name": "科学机器学习与材料信息学",
+          "pillar_id": "scientific_ml"
+        },
+        {
+          "album_id": "4776717450895638534",
+          "collection_name": "科研数据处理与证据链",
+          "pillar_id": "research_data"
+        },
+        {
+          "album_id": "4776717084934225921",
+          "collection_name": "文献研究与论文工作流",
+          "pillar_id": "literature_manuscript"
+        },
+        {
+          "album_id": "4776716658943934465",
+          "collection_name": "产业研发与技术转化",
+          "pillar_id": "industrial_rd"
+        }
+      ],
+      "display_name": "成核生长",
+      "profile_card_path": "E:\\Agent\\WeChat_issue26_qa\\data\\profile-cards\\research_subscription.html",
+      "validated_collection_count": 7
+    }
+  },
+  "collections_skipped": false,
+  "draft_creation_performed": false,
+  "model_catalog_fetched_at": "2026-12-01T13:08:47+00:00",
+  "model_catalog_sha256": "164d425f277093ff7acd4ea8e29e958e72bbf51ac941afbdc8501f5d0dd3fab9",
+  "model_catalog_source": "live",
+  "model_order": {
+    "reviewer": [
+      "opencode/seaglass-alpha-free",
+      "opencode/tidepool-alpha-free",
+      "opencode/hy4-flash-free",
+      "openrouter/baidu/ernie-5.5-flash-preview:free",
+      "opencode/iceman-free",
+      "openrouter/liquid/lfm-3-1.7b:free",
+      "openrouter/particle-ai/particle-1:free",
+      "opencode-go/iceman-contributor-free",
+      "nvidia/moonshotai/kimi-k3.1-pro",
+      "opencode/flint-40b-free",
+      "openrouter/recursive/flint-v1.0:free",
+      "nvidia/minimaxai/minimax-m3.1-flash",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/nemotron-3.5-super-vl-free",
+      "openrouter/nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "opencode/beam-free",
+      "nvidia/mistralai/mistral-large-4-1t-a52b",
+      "opencode-go/beam-free",
+      "opencode/mimo-v2.6-flash-free",
+      "nvidia/stepfun-ai/step-5-preview",
+      "nvidia/z-ai/glm-5.3-flash",
+      "opencode/nemotron-3.5-lightning-free",
+      "openrouter/nvidia/nemotron-3.5-lightning:free",
+      "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+      "nvidia/poolside/laguna-xs-2.1",
+      "openrouter/openrouter/fusion",
+      "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nvidia/nemotron-3.5-content-safety",
+      "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "openrouter/openrouter/pareto-code",
+      "openrouter/google/gemma-4-31b-it:free",
+      "openrouter/google/gemma-4-26b-a4b-it:free",
+      "google/gemma-4-26b-a4b-it",
+      "google/gemma-4-31b-it",
+      "openrouter/openrouter/free",
+      "openrouter/openrouter/bodybuilder",
+      "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+      "opencode/big-pickle",
+      "modelscope/ZhipuAI/GLM-4.6",
+      "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+      "modelscope/ZhipuAI/GLM-4.5",
+      "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+      "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+      "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "nvidia/google/google-paligemma",
+      "openrouter/openrouter/auto"
+    ],
+    "translator": [
+      "opencode/seaglass-alpha-free",
+      "opencode/tidepool-alpha-free",
+      "opencode/hy4-flash-free",
+      "openrouter/baidu/ernie-5.5-flash-preview:free",
+      "opencode/iceman-free",
+      "openrouter/liquid/lfm-3-1.7b:free",
+      "openrouter/particle-ai/particle-1:free",
+      "opencode-go/iceman-contributor-free",
+      "nvidia/moonshotai/kimi-k3.1-pro",
+      "opencode/flint-40b-free",
+      "openrouter/recursive/flint-v1.0:free",
+      "nvidia/minimaxai/minimax-m3.1-flash",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/nemotron-3.5-super-vl-free",
+      "openrouter/nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "opencode/beam-free",
+      "nvidia/mistralai/mistral-large-4-1t-a52b",
+      "opencode-go/beam-free",
+      "opencode/mimo-v2.6-flash-free",
+      "nvidia/stepfun-ai/step-5-preview",
+      "nvidia/z-ai/glm-5.3-flash",
+      "opencode/nemotron-3.5-lightning-free",
+      "openrouter/nvidia/nemotron-3.5-lightning:free",
+      "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+      "nvidia/poolside/laguna-xs-2.1",
+      "openrouter/openrouter/fusion",
+      "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nvidia/nemotron-3.5-content-safety",
+      "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "openrouter/openrouter/pareto-code",
+      "openrouter/google/gemma-4-31b-it:free",
+      "openrouter/google/gemma-4-26b-a4b-it:free",
+      "google/gemma-4-26b-a4b-it",
+      "google/gemma-4-31b-it",
+      "openrouter/openrouter/free",
+      "openrouter/openrouter/bodybuilder",
+      "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+      "opencode/big-pickle",
+      "modelscope/ZhipuAI/GLM-4.6",
+      "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+      "modelscope/ZhipuAI/GLM-4.5",
+      "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+      "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+      "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "nvidia/google/google-paligemma",
+      "openrouter/openrouter/auto"
+    ],
+    "writer": [
+      "opencode/seaglass-alpha-free",
+      "opencode/tidepool-alpha-free",
+      "opencode/hy4-flash-free",
+      "openrouter/baidu/ernie-5.5-flash-preview:free",
+      "opencode/iceman-free",
+      "openrouter/liquid/lfm-3-1.7b:free",
+      "openrouter/particle-ai/particle-1:free",
+      "opencode-go/iceman-contributor-free",
+      "nvidia/moonshotai/kimi-k3.1-pro",
+      "opencode/flint-40b-free",
+      "openrouter/recursive/flint-v1.0:free",
+      "nvidia/minimaxai/minimax-m3.1-flash",
+      "opencode/deepseek-v4.1-flash-free",
+      "opencode/nemotron-3.5-super-vl-free",
+      "openrouter/nvidia/nemotron-3.5-super-vl:free",
+      "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "opencode/beam-free",
+      "nvidia/mistralai/mistral-large-4-1t-a52b",
+      "opencode-go/beam-free",
+      "opencode/mimo-v2.6-flash-free",
+      "nvidia/stepfun-ai/step-5-preview",
+      "nvidia/z-ai/glm-5.3-flash",
+      "opencode/nemotron-3.5-lightning-free",
+      "openrouter/nvidia/nemotron-3.5-lightning:free",
+      "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+      "nvidia/poolside/laguna-xs-2.1",
+      "openrouter/openrouter/fusion",
+      "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nvidia/nemotron-3.5-content-safety",
+      "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "openrouter/openrouter/pareto-code",
+      "openrouter/google/gemma-4-31b-it:free",
+      "openrouter/google/gemma-4-26b-a4b-it:free",
+      "google/gemma-4-26b-a4b-it",
+      "google/gemma-4-31b-it",
+      "openrouter/openrouter/free",
+      "openrouter/openrouter/bodybuilder",
+      "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+      "opencode/big-pickle",
+      "modelscope/ZhipuAI/GLM-4.6",
+      "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+      "modelscope/ZhipuAI/GLM-4.5",
+      "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+      "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+      "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+      "nvidia/google/google-paligemma",
+      "openrouter/openrouter/auto"
+    ]
+  },
+  "opencode_cli_available": true,
+  "paid_fallback_enabled": false,
+  "project_root": "E:\\Agent\\WeChat_issue26_qa",
+  "publication_enabled": false,
+  "report_path": "E:\\Agent\\WeChat_issue26_qa\\data\\autonomous_runs\\preflight_last.research_subscription.json",
+  "runtime": {
+    "edge": {
+      "available": true,
+      "channel": "msedge",
+      "connection_mode": "headless_persistent_profile",
+      "headless": true,
+      "version": "158.0.4370.45"
+    },
+    "opencode_cli": {
+      "agent_id": "wechat-worker",
+      "agent_path": "E:\\Agent\\WeChat_issue26_qa\\.opencode\\agents\\wechat-worker.md",
+      "agent_policy_sha256": "bca3547920c85e21ecd08ec914c2b21a9f1612f90e7ddfcd4889ba1b095f4105",
+      "engine": "opencode_cli",
+      "executable": "C:\\Users\\Administrator\\AppData\\Roaming\\npm\\opencode.cmd",
+      "minimum_version": "2.2.5",
+      "model_catalog": "project_effective_provider_registry",
+      "standalone": true,
+      "structured_output": "jsonl",
+      "version": "2.2.6"
+    },
+    "platform": "Windows-10-10.0.19044-SP0",
+    "playwright_version": "1.64.1",
+    "python_executable": "D:\\Anaconda\\python.exe",
+    "python_version": "3.12.4",
+    "worker_engine": "opencode_cli"
+  },
+  "skip_collections": false,
+  "status": "PREFLIGHT_PASSED",
+  "target_accounts": [
+    "research_subscription"
+  ],
+  "use_api_draft": false,
+  "wechat_sessions": {
+    "research_subscription": "SESSION_READY_ACCOUNT_VERIFIED"
+  },
+  "worker_authorization": {
+    "allow_over_limit": false,
+    "authorized_models": {
+      "reviewer": [
+        "opencode/seaglass-alpha-free",
+        "opencode/tidepool-alpha-free",
+        "opencode/hy4-flash-free",
+        "openrouter/baidu/ernie-5.5-flash-preview:free",
+        "opencode/iceman-free",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/particle-ai/particle-1:free",
+        "opencode-go/iceman-contributor-free",
+        "nvidia/moonshotai/kimi-k3.1-pro",
+        "opencode/flint-40b-free",
+        "openrouter/recursive/flint-v1.0:free",
+        "nvidia/minimaxai/minimax-m3.1-flash",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/nemotron-3.5-super-vl-free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "opencode/beam-free",
+        "nvidia/mistralai/mistral-large-4-1t-a52b",
+        "opencode-go/beam-free",
+        "opencode/mimo-v2.6-flash-free",
+        "nvidia/stepfun-ai/step-5-preview",
+        "nvidia/z-ai/glm-5.3-flash",
+        "opencode/nemotron-3.5-lightning-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/poolside/laguna-xs-2.1",
+        "openrouter/openrouter/fusion",
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nvidia/nemotron-3.5-content-safety",
+        "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "openrouter/openrouter/pareto-code",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-26b-a4b-it",
+        "google/gemma-4-31b-it",
+        "openrouter/openrouter/free",
+        "openrouter/openrouter/bodybuilder",
+        "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+        "opencode/big-pickle",
+        "modelscope/ZhipuAI/GLM-4.6",
+        "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+        "modelscope/ZhipuAI/GLM-4.5",
+        "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+        "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+        "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "nvidia/google/google-paligemma",
+        "openrouter/openrouter/auto"
+      ],
+      "translator": [
+        "opencode/seaglass-alpha-free",
+        "opencode/tidepool-alpha-free",
+        "opencode/hy4-flash-free",
+        "openrouter/baidu/ernie-5.5-flash-preview:free",
+        "opencode/iceman-free",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/particle-ai/particle-1:free",
+        "opencode-go/iceman-contributor-free",
+        "nvidia/moonshotai/kimi-k3.1-pro",
+        "opencode/flint-40b-free",
+        "openrouter/recursive/flint-v1.0:free",
+        "nvidia/minimaxai/minimax-m3.1-flash",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/nemotron-3.5-super-vl-free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "opencode/beam-free",
+        "nvidia/mistralai/mistral-large-4-1t-a52b",
+        "opencode-go/beam-free",
+        "opencode/mimo-v2.6-flash-free",
+        "nvidia/stepfun-ai/step-5-preview",
+        "nvidia/z-ai/glm-5.3-flash",
+        "opencode/nemotron-3.5-lightning-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/poolside/laguna-xs-2.1",
+        "openrouter/openrouter/fusion",
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nvidia/nemotron-3.5-content-safety",
+        "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "openrouter/openrouter/pareto-code",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-26b-a4b-it",
+        "google/gemma-4-31b-it",
+        "openrouter/openrouter/free",
+        "openrouter/openrouter/bodybuilder",
+        "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+        "opencode/big-pickle",
+        "modelscope/ZhipuAI/GLM-4.6",
+        "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+        "modelscope/ZhipuAI/GLM-4.5",
+        "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+        "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+        "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "nvidia/google/google-paligemma",
+        "openrouter/openrouter/auto"
+      ],
+      "writer": [
+        "opencode/seaglass-alpha-free",
+        "opencode/tidepool-alpha-free",
+        "opencode/hy4-flash-free",
+        "openrouter/baidu/ernie-5.5-flash-preview:free",
+        "opencode/iceman-free",
+        "openrouter/liquid/lfm-3-1.7b:free",
+        "openrouter/particle-ai/particle-1:free",
+        "opencode-go/iceman-contributor-free",
+        "nvidia/moonshotai/kimi-k3.1-pro",
+        "opencode/flint-40b-free",
+        "openrouter/recursive/flint-v1.0:free",
+        "nvidia/minimaxai/minimax-m3.1-flash",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/nemotron-3.5-super-vl-free",
+        "openrouter/nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "opencode/beam-free",
+        "nvidia/mistralai/mistral-large-4-1t-a52b",
+        "opencode-go/beam-free",
+        "opencode/mimo-v2.6-flash-free",
+        "nvidia/stepfun-ai/step-5-preview",
+        "nvidia/z-ai/glm-5.3-flash",
+        "opencode/nemotron-3.5-lightning-free",
+        "openrouter/nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/poolside/laguna-xs-2.1",
+        "openrouter/openrouter/fusion",
+        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nvidia/nemotron-3.5-content-safety",
+        "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "openrouter/openrouter/pareto-code",
+        "openrouter/google/gemma-4-31b-it:free",
+        "openrouter/google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-26b-a4b-it",
+        "google/gemma-4-31b-it",
+        "openrouter/openrouter/free",
+        "openrouter/openrouter/bodybuilder",
+        "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+        "opencode/big-pickle",
+        "modelscope/ZhipuAI/GLM-4.6",
+        "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+        "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+        "modelscope/ZhipuAI/GLM-4.5",
+        "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+        "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+        "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+        "nvidia/google/google-paligemma",
+        "openrouter/openrouter/auto"
+      ]
+    },
+    "catalog_fetched_at": "2026-12-01T13:08:47+00:00",
+    "catalog_sha256": "164d425f277093ff7acd4ea8e29e958e72bbf51ac941afbdc8501f5d0dd3fab9",
+    "catalog_source": "live",
+    "dispatch_allowed_only_for": "authorized OpenCode CLI jobs under current project policy; draft-only",
+    "paid_fallback_enabled": false,
+    "roles": {
+      "reviewer": {
+        "authorized_model_ids": [
+          "opencode/seaglass-alpha-free",
+          "opencode/tidepool-alpha-free",
+          "opencode/hy4-flash-free",
+          "openrouter/baidu/ernie-5.5-flash-preview:free",
+          "opencode/iceman-free",
+          "openrouter/liquid/lfm-3-1.7b:free",
+          "openrouter/particle-ai/particle-1:free",
+          "opencode-go/iceman-contributor-free",
+          "nvidia/moonshotai/kimi-k3.1-pro",
+          "opencode/flint-40b-free",
+          "openrouter/recursive/flint-v1.0:free",
+          "nvidia/minimaxai/minimax-m3.1-flash",
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/nemotron-3.5-super-vl-free",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/beam-free",
+          "nvidia/mistralai/mistral-large-4-1t-a52b",
+          "opencode-go/beam-free",
+          "opencode/mimo-v2.6-flash-free",
+          "nvidia/stepfun-ai/step-5-preview",
+          "nvidia/z-ai/glm-5.3-flash",
+          "opencode/nemotron-3.5-lightning-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/poolside/laguna-xs-2.1",
+          "openrouter/openrouter/fusion",
+          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "nvidia/nvidia/nemotron-3.5-content-safety",
+          "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "openrouter/openrouter/pareto-code",
+          "openrouter/google/gemma-4-31b-it:free",
+          "openrouter/google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-26b-a4b-it",
+          "google/gemma-4-31b-it",
+          "openrouter/openrouter/free",
+          "openrouter/openrouter/bodybuilder",
+          "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+          "opencode/big-pickle",
+          "modelscope/ZhipuAI/GLM-4.6",
+          "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+          "modelscope/ZhipuAI/GLM-4.5",
+          "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "nvidia/google/google-paligemma",
+          "openrouter/openrouter/auto"
+        ],
+        "candidates": [
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": true,
+            "model_id": "opencode/seaglass-alpha-free",
+            "model_name": "Seaglass Alpha Free",
+            "order": 1,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/tidepool-alpha-free",
+            "model_name": "Tidepool Alpha Free",
+            "order": 2,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/hy4-flash-free",
+            "model_name": "Hy4 flash Free",
+            "order": 3,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "model_name": "ERNIE-5.5-Flash-Preview (free)",
+            "order": 4,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/iceman-free",
+            "model_name": "Iceman Free",
+            "order": 5,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "model_name": "LFM3-1.7B (free)",
+            "order": 6,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "model_name": "Particle-1 (free)",
+            "order": 7,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode-go/iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "order": 8,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "model_name": "Kimi K3.1 Pro",
+            "order": 9,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/flint-40b-free",
+            "model_name": "Flint 40B Free",
+            "order": 10,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/recursive/flint-v1.0:free",
+            "model_name": "Flint (free)",
+            "order": 11,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/minimaxai/minimax-m3.1-flash",
+            "model_name": "MiniMax-M3.1-Flash",
+            "order": 12,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/deepseek-v4.1-flash-free",
+            "model_name": "DeepSeek V4.1 Flash Free",
+            "order": 13,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/nemotron-3.5-super-vl-free",
+            "model_name": "Nemotron 3.5 Super VL Free",
+            "order": 14,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+            "model_name": "Nemotron 3.5 Super VL (free)",
+            "order": 15,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "model_name": "Nemotron 3.5 Super VL 120B A12B",
+            "order": 16,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/beam-free",
+            "model_name": "Beam Free",
+            "order": 17,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/mistralai/mistral-large-4-1t-a52b",
+            "model_name": "Mistral Large 4",
+            "order": 18,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode-go/beam-free",
+            "model_name": "Beam Free",
+            "order": 19,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/mimo-v2.6-flash-free",
+            "model_name": "MiMo-V2.6-Flash Free",
+            "order": 20,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/stepfun-ai/step-5-preview",
+            "model_name": "Step 5 Preview",
+            "order": 21,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/z-ai/glm-5.3-flash",
+            "model_name": "GLM-5.3-Flash",
+            "order": 22,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/nemotron-3.5-lightning-free",
+            "model_name": "Nemotron 3.5 Lightning Free",
+            "order": 23,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3.5-lightning:free",
+            "model_name": "Nemotron 3.5 Lightning (free)",
+            "order": 24,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+            "model_name": "Nemotron 3.5 Lightning 30B A3B",
+            "order": 25,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/poolside/laguna-xs-2.1",
+            "model_name": "Laguna XS 2.1",
+            "order": 26,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/fusion",
+            "model_name": "Fusion",
+            "order": 27,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+            "model_name": "Nemotron 3 Ultra (free)",
+            "order": 28,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+            "model_name": "Nemotron 3 Ultra 550B A55B",
+            "order": 29,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-content-safety",
+            "model_name": "Nemotron 3.5 Content Safety",
+            "order": 30,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "model_name": "Nemotron 3 Nano Omni (free)",
+            "order": 31,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "model_name": "Nemotron 3 Nano Omni",
+            "order": 32,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/pareto-code",
+            "model_name": "Pareto Code Router",
+            "order": 33,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/google/gemma-4-31b-it:free",
+            "model_name": "Gemma 4 31B (free)",
+            "order": 34,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/google/gemma-4-26b-a4b-it:free",
+            "model_name": "Gemma 4 26B A4B  (free)",
+            "order": 35,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "google/gemma-4-26b-a4b-it",
+            "model_name": "Gemma 4 26B A4B IT",
+            "order": 36,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "google/gemma-4-31b-it",
+            "model_name": "Gemma 4 31B IT",
+            "order": 37,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/free",
+            "model_name": "Free Models Router",
+            "order": 38,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/bodybuilder",
+            "model_name": "Body Builder (beta)",
+            "order": 39,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+            "model_name": "llama-3.1-nemotron-safety-guard-8b-v3",
+            "order": 40,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "opencode/big-pickle",
+            "model_name": "Big Pickle",
+            "order": 41,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/ZhipuAI/GLM-4.6",
+            "model_name": "GLM-4.6",
+            "order": 42,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            "model_name": "Qwen3 Coder 30B A3B Instruct",
+            "order": 43,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+            "model_name": "Qwen3 30B A3B Thinking 2507",
+            "order": 44,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/ZhipuAI/GLM-4.5",
+            "model_name": "GLM-4.5",
+            "order": 45,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+            "model_name": "Qwen3 30B A3B Instruct 2507",
+            "order": 46,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+            "model_name": "Qwen3-235B-A22B-Thinking-2507",
+            "order": 47,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+            "model_name": "Qwen3 235B A22B Instruct 2507",
+            "order": 48,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/google/google-paligemma",
+            "model_name": "paligemma",
+            "order": 49,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 4000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/auto",
+            "model_name": "Auto Router",
+            "order": 50,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          }
+        ],
+        "estimated_tokens": {
+          "cache_read": 0,
+          "cache_write": 0,
+          "input": 30000,
+          "output": 4000
+        },
+        "fallback_order": [
+          "opencode/seaglass-alpha-free",
+          "opencode/tidepool-alpha-free",
+          "opencode/hy4-flash-free",
+          "openrouter/baidu/ernie-5.5-flash-preview:free",
+          "opencode/iceman-free",
+          "openrouter/liquid/lfm-3-1.7b:free",
+          "openrouter/particle-ai/particle-1:free",
+          "opencode-go/iceman-contributor-free",
+          "nvidia/moonshotai/kimi-k3.1-pro",
+          "opencode/flint-40b-free",
+          "openrouter/recursive/flint-v1.0:free",
+          "nvidia/minimaxai/minimax-m3.1-flash",
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/nemotron-3.5-super-vl-free",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/beam-free",
+          "nvidia/mistralai/mistral-large-4-1t-a52b",
+          "opencode-go/beam-free",
+          "opencode/mimo-v2.6-flash-free",
+          "nvidia/stepfun-ai/step-5-preview",
+          "nvidia/z-ai/glm-5.3-flash",
+          "opencode/nemotron-3.5-lightning-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/poolside/laguna-xs-2.1",
+          "openrouter/openrouter/fusion",
+          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "nvidia/nvidia/nemotron-3.5-content-safety",
+          "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "openrouter/openrouter/pareto-code",
+          "openrouter/google/gemma-4-31b-it:free",
+          "openrouter/google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-26b-a4b-it",
+          "google/gemma-4-31b-it",
+          "openrouter/openrouter/free",
+          "openrouter/openrouter/bodybuilder",
+          "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+          "opencode/big-pickle",
+          "modelscope/ZhipuAI/GLM-4.6",
+          "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+          "modelscope/ZhipuAI/GLM-4.5",
+          "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "nvidia/google/google-paligemma",
+          "openrouter/openrouter/auto"
+        ],
+        "paid_fallback_enabled_for_role": false,
+        "primary_model": {
+          "availability": "available",
+          "estimated_cost_usd": 0.0,
+          "estimated_tokens": {
+            "cache_read": 0,
+            "cache_write": 0,
+            "input": 30000,
+            "output": 4000
+          },
+          "is_primary": true,
+          "model_id": "opencode/seaglass-alpha-free",
+          "model_name": "Seaglass Alpha Free",
+          "order": 1,
+          "prices_per_million_tokens_usd": {
+            "cache_read": 0.0,
+            "cache_write": 0.0,
+            "input": 0.0,
+            "output": 0.0
+          },
+          "pricing_class": "free",
+          "status": "active"
+        },
+        "role": "reviewer"
+      },
+      "translator": {
+        "authorized_model_ids": [
+          "opencode/seaglass-alpha-free",
+          "opencode/tidepool-alpha-free",
+          "opencode/hy4-flash-free",
+          "openrouter/baidu/ernie-5.5-flash-preview:free",
+          "opencode/iceman-free",
+          "openrouter/liquid/lfm-3-1.7b:free",
+          "openrouter/particle-ai/particle-1:free",
+          "opencode-go/iceman-contributor-free",
+          "nvidia/moonshotai/kimi-k3.1-pro",
+          "opencode/flint-40b-free",
+          "openrouter/recursive/flint-v1.0:free",
+          "nvidia/minimaxai/minimax-m3.1-flash",
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/nemotron-3.5-super-vl-free",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/beam-free",
+          "nvidia/mistralai/mistral-large-4-1t-a52b",
+          "opencode-go/beam-free",
+          "opencode/mimo-v2.6-flash-free",
+          "nvidia/stepfun-ai/step-5-preview",
+          "nvidia/z-ai/glm-5.3-flash",
+          "opencode/nemotron-3.5-lightning-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/poolside/laguna-xs-2.1",
+          "openrouter/openrouter/fusion",
+          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "nvidia/nvidia/nemotron-3.5-content-safety",
+          "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "openrouter/openrouter/pareto-code",
+          "openrouter/google/gemma-4-31b-it:free",
+          "openrouter/google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-26b-a4b-it",
+          "google/gemma-4-31b-it",
+          "openrouter/openrouter/free",
+          "openrouter/openrouter/bodybuilder",
+          "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+          "opencode/big-pickle",
+          "modelscope/ZhipuAI/GLM-4.6",
+          "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+          "modelscope/ZhipuAI/GLM-4.5",
+          "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "nvidia/google/google-paligemma",
+          "openrouter/openrouter/auto"
+        ],
+        "candidates": [
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": true,
+            "model_id": "opencode/seaglass-alpha-free",
+            "model_name": "Seaglass Alpha Free",
+            "order": 1,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/tidepool-alpha-free",
+            "model_name": "Tidepool Alpha Free",
+            "order": 2,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/hy4-flash-free",
+            "model_name": "Hy4 flash Free",
+            "order": 3,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "model_name": "ERNIE-5.5-Flash-Preview (free)",
+            "order": 4,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/iceman-free",
+            "model_name": "Iceman Free",
+            "order": 5,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "model_name": "LFM3-1.7B (free)",
+            "order": 6,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "model_name": "Particle-1 (free)",
+            "order": 7,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode-go/iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "order": 8,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "model_name": "Kimi K3.1 Pro",
+            "order": 9,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/flint-40b-free",
+            "model_name": "Flint 40B Free",
+            "order": 10,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/recursive/flint-v1.0:free",
+            "model_name": "Flint (free)",
+            "order": 11,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/minimaxai/minimax-m3.1-flash",
+            "model_name": "MiniMax-M3.1-Flash",
+            "order": 12,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/deepseek-v4.1-flash-free",
+            "model_name": "DeepSeek V4.1 Flash Free",
+            "order": 13,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/nemotron-3.5-super-vl-free",
+            "model_name": "Nemotron 3.5 Super VL Free",
+            "order": 14,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+            "model_name": "Nemotron 3.5 Super VL (free)",
+            "order": 15,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "model_name": "Nemotron 3.5 Super VL 120B A12B",
+            "order": 16,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/beam-free",
+            "model_name": "Beam Free",
+            "order": 17,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/mistralai/mistral-large-4-1t-a52b",
+            "model_name": "Mistral Large 4",
+            "order": 18,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode-go/beam-free",
+            "model_name": "Beam Free",
+            "order": 19,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/mimo-v2.6-flash-free",
+            "model_name": "MiMo-V2.6-Flash Free",
+            "order": 20,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/stepfun-ai/step-5-preview",
+            "model_name": "Step 5 Preview",
+            "order": 21,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/z-ai/glm-5.3-flash",
+            "model_name": "GLM-5.3-Flash",
+            "order": 22,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/nemotron-3.5-lightning-free",
+            "model_name": "Nemotron 3.5 Lightning Free",
+            "order": 23,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3.5-lightning:free",
+            "model_name": "Nemotron 3.5 Lightning (free)",
+            "order": 24,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+            "model_name": "Nemotron 3.5 Lightning 30B A3B",
+            "order": 25,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/poolside/laguna-xs-2.1",
+            "model_name": "Laguna XS 2.1",
+            "order": 26,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/fusion",
+            "model_name": "Fusion",
+            "order": 27,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+            "model_name": "Nemotron 3 Ultra (free)",
+            "order": 28,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+            "model_name": "Nemotron 3 Ultra 550B A55B",
+            "order": 29,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-content-safety",
+            "model_name": "Nemotron 3.5 Content Safety",
+            "order": 30,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "model_name": "Nemotron 3 Nano Omni (free)",
+            "order": 31,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "model_name": "Nemotron 3 Nano Omni",
+            "order": 32,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/pareto-code",
+            "model_name": "Pareto Code Router",
+            "order": 33,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/google/gemma-4-31b-it:free",
+            "model_name": "Gemma 4 31B (free)",
+            "order": 34,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/google/gemma-4-26b-a4b-it:free",
+            "model_name": "Gemma 4 26B A4B  (free)",
+            "order": 35,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "google/gemma-4-26b-a4b-it",
+            "model_name": "Gemma 4 26B A4B IT",
+            "order": 36,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "google/gemma-4-31b-it",
+            "model_name": "Gemma 4 31B IT",
+            "order": 37,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/free",
+            "model_name": "Free Models Router",
+            "order": 38,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/bodybuilder",
+            "model_name": "Body Builder (beta)",
+            "order": 39,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+            "model_name": "llama-3.1-nemotron-safety-guard-8b-v3",
+            "order": 40,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "opencode/big-pickle",
+            "model_name": "Big Pickle",
+            "order": 41,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/ZhipuAI/GLM-4.6",
+            "model_name": "GLM-4.6",
+            "order": 42,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            "model_name": "Qwen3 Coder 30B A3B Instruct",
+            "order": 43,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+            "model_name": "Qwen3 30B A3B Thinking 2507",
+            "order": 44,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/ZhipuAI/GLM-4.5",
+            "model_name": "GLM-4.5",
+            "order": 45,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+            "model_name": "Qwen3 30B A3B Instruct 2507",
+            "order": 46,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+            "model_name": "Qwen3-235B-A22B-Thinking-2507",
+            "order": 47,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+            "model_name": "Qwen3 235B A22B Instruct 2507",
+            "order": 48,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/google/google-paligemma",
+            "model_name": "paligemma",
+            "order": 49,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 30000,
+              "output": 30000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/auto",
+            "model_name": "Auto Router",
+            "order": 50,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          }
+        ],
+        "estimated_tokens": {
+          "cache_read": 0,
+          "cache_write": 0,
+          "input": 30000,
+          "output": 30000
+        },
+        "fallback_order": [
+          "opencode/seaglass-alpha-free",
+          "opencode/tidepool-alpha-free",
+          "opencode/hy4-flash-free",
+          "openrouter/baidu/ernie-5.5-flash-preview:free",
+          "opencode/iceman-free",
+          "openrouter/liquid/lfm-3-1.7b:free",
+          "openrouter/particle-ai/particle-1:free",
+          "opencode-go/iceman-contributor-free",
+          "nvidia/moonshotai/kimi-k3.1-pro",
+          "opencode/flint-40b-free",
+          "openrouter/recursive/flint-v1.0:free",
+          "nvidia/minimaxai/minimax-m3.1-flash",
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/nemotron-3.5-super-vl-free",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/beam-free",
+          "nvidia/mistralai/mistral-large-4-1t-a52b",
+          "opencode-go/beam-free",
+          "opencode/mimo-v2.6-flash-free",
+          "nvidia/stepfun-ai/step-5-preview",
+          "nvidia/z-ai/glm-5.3-flash",
+          "opencode/nemotron-3.5-lightning-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/poolside/laguna-xs-2.1",
+          "openrouter/openrouter/fusion",
+          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "nvidia/nvidia/nemotron-3.5-content-safety",
+          "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "openrouter/openrouter/pareto-code",
+          "openrouter/google/gemma-4-31b-it:free",
+          "openrouter/google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-26b-a4b-it",
+          "google/gemma-4-31b-it",
+          "openrouter/openrouter/free",
+          "openrouter/openrouter/bodybuilder",
+          "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+          "opencode/big-pickle",
+          "modelscope/ZhipuAI/GLM-4.6",
+          "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+          "modelscope/ZhipuAI/GLM-4.5",
+          "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "nvidia/google/google-paligemma",
+          "openrouter/openrouter/auto"
+        ],
+        "paid_fallback_enabled_for_role": false,
+        "primary_model": {
+          "availability": "available",
+          "estimated_cost_usd": 0.0,
+          "estimated_tokens": {
+            "cache_read": 0,
+            "cache_write": 0,
+            "input": 30000,
+            "output": 30000
+          },
+          "is_primary": true,
+          "model_id": "opencode/seaglass-alpha-free",
+          "model_name": "Seaglass Alpha Free",
+          "order": 1,
+          "prices_per_million_tokens_usd": {
+            "cache_read": 0.0,
+            "cache_write": 0.0,
+            "input": 0.0,
+            "output": 0.0
+          },
+          "pricing_class": "free",
+          "status": "active"
+        },
+        "role": "translator"
+      },
+      "writer": {
+        "authorized_model_ids": [
+          "opencode/seaglass-alpha-free",
+          "opencode/tidepool-alpha-free",
+          "opencode/hy4-flash-free",
+          "openrouter/baidu/ernie-5.5-flash-preview:free",
+          "opencode/iceman-free",
+          "openrouter/liquid/lfm-3-1.7b:free",
+          "openrouter/particle-ai/particle-1:free",
+          "opencode-go/iceman-contributor-free",
+          "nvidia/moonshotai/kimi-k3.1-pro",
+          "opencode/flint-40b-free",
+          "openrouter/recursive/flint-v1.0:free",
+          "nvidia/minimaxai/minimax-m3.1-flash",
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/nemotron-3.5-super-vl-free",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/beam-free",
+          "nvidia/mistralai/mistral-large-4-1t-a52b",
+          "opencode-go/beam-free",
+          "opencode/mimo-v2.6-flash-free",
+          "nvidia/stepfun-ai/step-5-preview",
+          "nvidia/z-ai/glm-5.3-flash",
+          "opencode/nemotron-3.5-lightning-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/poolside/laguna-xs-2.1",
+          "openrouter/openrouter/fusion",
+          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "nvidia/nvidia/nemotron-3.5-content-safety",
+          "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "openrouter/openrouter/pareto-code",
+          "openrouter/google/gemma-4-31b-it:free",
+          "openrouter/google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-26b-a4b-it",
+          "google/gemma-4-31b-it",
+          "openrouter/openrouter/free",
+          "openrouter/openrouter/bodybuilder",
+          "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+          "opencode/big-pickle",
+          "modelscope/ZhipuAI/GLM-4.6",
+          "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+          "modelscope/ZhipuAI/GLM-4.5",
+          "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "nvidia/google/google-paligemma",
+          "openrouter/openrouter/auto"
+        ],
+        "candidates": [
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": true,
+            "model_id": "opencode/seaglass-alpha-free",
+            "model_name": "Seaglass Alpha Free",
+            "order": 1,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/tidepool-alpha-free",
+            "model_name": "Tidepool Alpha Free",
+            "order": 2,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/hy4-flash-free",
+            "model_name": "Hy4 flash Free",
+            "order": 3,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/baidu/ernie-5.5-flash-preview:free",
+            "model_name": "ERNIE-5.5-Flash-Preview (free)",
+            "order": 4,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/iceman-free",
+            "model_name": "Iceman Free",
+            "order": 5,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/liquid/lfm-3-1.7b:free",
+            "model_name": "LFM3-1.7B (free)",
+            "order": 6,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/particle-ai/particle-1:free",
+            "model_name": "Particle-1 (free)",
+            "order": 7,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode-go/iceman-contributor-free",
+            "model_name": "Iceman Contributor Free",
+            "order": 8,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/moonshotai/kimi-k3.1-pro",
+            "model_name": "Kimi K3.1 Pro",
+            "order": 9,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/flint-40b-free",
+            "model_name": "Flint 40B Free",
+            "order": 10,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/recursive/flint-v1.0:free",
+            "model_name": "Flint (free)",
+            "order": 11,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/minimaxai/minimax-m3.1-flash",
+            "model_name": "MiniMax-M3.1-Flash",
+            "order": 12,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/deepseek-v4.1-flash-free",
+            "model_name": "DeepSeek V4.1 Flash Free",
+            "order": 13,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/nemotron-3.5-super-vl-free",
+            "model_name": "Nemotron 3.5 Super VL Free",
+            "order": 14,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+            "model_name": "Nemotron 3.5 Super VL (free)",
+            "order": 15,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "model_name": "Nemotron 3.5 Super VL 120B A12B",
+            "order": 16,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/beam-free",
+            "model_name": "Beam Free",
+            "order": 17,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/mistralai/mistral-large-4-1t-a52b",
+            "model_name": "Mistral Large 4",
+            "order": 18,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode-go/beam-free",
+            "model_name": "Beam Free",
+            "order": 19,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/mimo-v2.6-flash-free",
+            "model_name": "MiMo-V2.6-Flash Free",
+            "order": 20,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/stepfun-ai/step-5-preview",
+            "model_name": "Step 5 Preview",
+            "order": 21,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/z-ai/glm-5.3-flash",
+            "model_name": "GLM-5.3-Flash",
+            "order": 22,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/nemotron-3.5-lightning-free",
+            "model_name": "Nemotron 3.5 Lightning Free",
+            "order": 23,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3.5-lightning:free",
+            "model_name": "Nemotron 3.5 Lightning (free)",
+            "order": 24,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+            "model_name": "Nemotron 3.5 Lightning 30B A3B",
+            "order": 25,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/poolside/laguna-xs-2.1",
+            "model_name": "Laguna XS 2.1",
+            "order": 26,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/fusion",
+            "model_name": "Fusion",
+            "order": 27,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+            "model_name": "Nemotron 3 Ultra (free)",
+            "order": 28,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+            "model_name": "Nemotron 3 Ultra 550B A55B",
+            "order": 29,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3.5-content-safety",
+            "model_name": "Nemotron 3.5 Content Safety",
+            "order": 30,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            "model_name": "Nemotron 3 Nano Omni (free)",
+            "order": 31,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "model_name": "Nemotron 3 Nano Omni",
+            "order": 32,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/pareto-code",
+            "model_name": "Pareto Code Router",
+            "order": 33,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/google/gemma-4-31b-it:free",
+            "model_name": "Gemma 4 31B (free)",
+            "order": 34,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/google/gemma-4-26b-a4b-it:free",
+            "model_name": "Gemma 4 26B A4B  (free)",
+            "order": 35,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "google/gemma-4-26b-a4b-it",
+            "model_name": "Gemma 4 26B A4B IT",
+            "order": 36,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "google/gemma-4-31b-it",
+            "model_name": "Gemma 4 31B IT",
+            "order": 37,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/free",
+            "model_name": "Free Models Router",
+            "order": 38,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/bodybuilder",
+            "model_name": "Body Builder (beta)",
+            "order": 39,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+            "model_name": "llama-3.1-nemotron-safety-guard-8b-v3",
+            "order": 40,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "opencode/big-pickle",
+            "model_name": "Big Pickle",
+            "order": 41,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/ZhipuAI/GLM-4.6",
+            "model_name": "GLM-4.6",
+            "order": 42,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            "model_name": "Qwen3 Coder 30B A3B Instruct",
+            "order": 43,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+            "model_name": "Qwen3 30B A3B Thinking 2507",
+            "order": 44,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/ZhipuAI/GLM-4.5",
+            "model_name": "GLM-4.5",
+            "order": 45,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+            "model_name": "Qwen3 30B A3B Instruct 2507",
+            "order": 46,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+            "model_name": "Qwen3-235B-A22B-Thinking-2507",
+            "order": 47,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+            "model_name": "Qwen3 235B A22B Instruct 2507",
+            "order": 48,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "nvidia/google/google-paligemma",
+            "model_name": "paligemma",
+            "order": 49,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          },
+          {
+            "availability": "available",
+            "estimated_cost_usd": 0.0,
+            "estimated_tokens": {
+              "cache_read": 0,
+              "cache_write": 0,
+              "input": 40000,
+              "output": 6000
+            },
+            "is_primary": false,
+            "model_id": "openrouter/openrouter/auto",
+            "model_name": "Auto Router",
+            "order": 50,
+            "prices_per_million_tokens_usd": {
+              "cache_read": 0.0,
+              "cache_write": 0.0,
+              "input": 0.0,
+              "output": 0.0
+            },
+            "pricing_class": "free",
+            "status": "active"
+          }
+        ],
+        "estimated_tokens": {
+          "cache_read": 0,
+          "cache_write": 0,
+          "input": 40000,
+          "output": 6000
+        },
+        "fallback_order": [
+          "opencode/seaglass-alpha-free",
+          "opencode/tidepool-alpha-free",
+          "opencode/hy4-flash-free",
+          "openrouter/baidu/ernie-5.5-flash-preview:free",
+          "opencode/iceman-free",
+          "openrouter/liquid/lfm-3-1.7b:free",
+          "openrouter/particle-ai/particle-1:free",
+          "opencode-go/iceman-contributor-free",
+          "nvidia/moonshotai/kimi-k3.1-pro",
+          "opencode/flint-40b-free",
+          "openrouter/recursive/flint-v1.0:free",
+          "nvidia/minimaxai/minimax-m3.1-flash",
+          "opencode/deepseek-v4.1-flash-free",
+          "opencode/nemotron-3.5-super-vl-free",
+          "openrouter/nvidia/nemotron-3.5-super-vl:free",
+          "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "opencode/beam-free",
+          "nvidia/mistralai/mistral-large-4-1t-a52b",
+          "opencode-go/beam-free",
+          "opencode/mimo-v2.6-flash-free",
+          "nvidia/stepfun-ai/step-5-preview",
+          "nvidia/z-ai/glm-5.3-flash",
+          "opencode/nemotron-3.5-lightning-free",
+          "openrouter/nvidia/nemotron-3.5-lightning:free",
+          "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+          "nvidia/poolside/laguna-xs-2.1",
+          "openrouter/openrouter/fusion",
+          "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+          "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+          "nvidia/nvidia/nemotron-3.5-content-safety",
+          "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          "nvidia/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "openrouter/openrouter/pareto-code",
+          "openrouter/google/gemma-4-31b-it:free",
+          "openrouter/google/gemma-4-26b-a4b-it:free",
+          "google/gemma-4-26b-a4b-it",
+          "google/gemma-4-31b-it",
+          "openrouter/openrouter/free",
+          "openrouter/openrouter/bodybuilder",
+          "nvidia/nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+          "opencode/big-pickle",
+          "modelscope/ZhipuAI/GLM-4.6",
+          "modelscope/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "modelscope/Qwen/Qwen3-30B-A3B-Thinking-2507",
+          "modelscope/ZhipuAI/GLM-4.5",
+          "modelscope/Qwen/Qwen3-30B-A3B-Instruct-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Thinking-2507",
+          "modelscope/Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "nvidia/google/google-paligemma",
+          "openrouter/openrouter/auto"
+        ],
+        "paid_fallback_enabled_for_role": false,
+        "primary_model": {
+          "availability": "available",
+          "estimated_cost_usd": 0.0,
+          "estimated_tokens": {
+            "cache_read": 0,
+            "cache_write": 0,
+            "input": 40000,
+            "output": 6000
+          },
+          "is_primary": true,
+          "model_id": "opencode/seaglass-alpha-free",
+          "model_name": "Seaglass Alpha Free",
+          "order": 1,
+          "prices_per_million_tokens_usd": {
+            "cache_read": 0.0,
+            "cache_write": 0.0,
+            "input": 0.0,
+            "output": 0.0
+          },
+          "pricing_class": "free",
+          "status": "active"
+        },
+        "role": "writer"
+      }
+    }
+  },
+  "worker_dispatch_performed": false
+}
