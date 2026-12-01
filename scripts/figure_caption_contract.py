@@ -2,12 +2,13 @@
 
 Translation and its quality decision belong to the shared PR14 translation pipeline.
 This module never dispatches a Translator or judges translation length/semantics. It
-only binds a Translation-Reviewer-approved, hash-matched caption asset to figure IDs
+binds either a Translation-Reviewer PASS asset or a separately proven three-repair-finalized asset to figure IDs
 and uploaded CDN URLs, then performs deterministic placement.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import warnings
 from pathlib import Path
@@ -141,6 +142,8 @@ def build_approved_figure_caption_map(
     translation_review_text: str,
     translation_review_bytes: bytes,
     translation_review_job: dict[str, Any],
+    full_translation_bytes: bytes | None = None,
+    translation_review_shards: dict[str, bytes] | None = None,
 ) -> dict[int, str]:
     """Adapt reviewed caption records to figure IDs without retranslation or quality scoring."""
     expected_ids = [
@@ -151,56 +154,148 @@ def build_approved_figure_caption_map(
         raise ValueError("The PDF bundle contains invalid or duplicate main-text figure IDs.")
 
     manifest = translation_manifest if isinstance(translation_manifest, dict) else {}
-    if not (
-        manifest.get("complete") is True
-        and manifest.get("status") == "complete"
-        and manifest.get("review_status") == "PASS"
-    ):
-        raise ValueError("Figure captions are not approved by the Translation Reviewer.")
-
+    finalized = manifest.get("finalization_status") == "FINALIZED_AFTER_3_REPAIR_ROUNDS"
+    job = translation_review_job if isinstance(translation_review_job, dict) else {}
     source_sha = hashlib.sha256(captions_source_bytes).hexdigest()
     translated_sha = hashlib.sha256(captions_zh_bytes).hexdigest()
-    if source_sha != manifest.get("caption_source_sha256"):
-        raise ValueError("The figure-caption source changed after translation/review.")
-    if translated_sha != manifest.get("figure_captions_sha256"):
-        raise ValueError("The translated figure-caption asset changed after Translation Reviewer PASS.")
-
-    job = translation_review_job if isinstance(translation_review_job, dict) else {}
-    if job.get("state") != "completed":
-        raise ValueError("The Translation Reviewer job is not in a completed state.")
-    if not (
-        job.get("job_id")
-        and job.get("model_id")
-        and job.get("input_signature")
-        and manifest.get("review_job_id") == job.get("job_id")
-        and manifest.get("review_model") == job.get("model_id")
-        and manifest.get("review_input_signature") == job.get("input_signature")
-        and manifest.get("review_round") == job.get("review_round")
-    ):
-        raise ValueError("The Translation Reviewer job does not match the manifest's unique PASS provenance.")
     review_sha = hashlib.sha256(translation_review_bytes).hexdigest()
     review_text_sha = hashlib.sha256((translation_review_text or "").encode("utf-8")).hexdigest()
-    if (
-        review_sha != job.get("output_sha256")
-        or review_text_sha != job.get("report_sha256")
-        or review_sha != manifest.get("review_report_sha256")
-        or review_text_sha != manifest.get("review_text_sha256")
-    ):
-        raise ValueError("The Translation Reviewer report hash does not match its completed job and manifest.")
-    if (
-        not isinstance(job.get("shard_sha256"), dict)
-        or not job.get("shard_sha256")
-        or job.get("shard_sha256") != manifest.get("review_shard_sha256")
-    ):
-        raise ValueError("The Translation Reviewer shard hashes do not match the manifest's PASS provenance.")
     verdicts = re.findall(
         r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$",
         translation_review_text or "",
     )
-    if verdicts != ["PASS"]:
-        raise ValueError("The exact Translation Reviewer report is not a single PASS.")
 
-    reviewed_shards = job.get("shard_sha256")
+    if finalized:
+        proof = manifest.get("finalization_proof")
+        review_proof = proof.get("review") if isinstance(proof, dict) else None
+        repair_summary = manifest.get("round3_repair_summary")
+        if not (
+            isinstance(proof, dict)
+            and isinstance(review_proof, dict)
+            and manifest.get("complete") is True
+            and manifest.get("status") == "finalized_after_repairs"
+            and manifest.get("review_status") == "FAIL"
+            and manifest.get("repair_rounds_completed") == 3
+            and proof.get("status") == "FINALIZED_AFTER_3_REPAIR_ROUNDS"
+            and proof.get("repair_rounds_completed") == 3
+            and manifest.get("post_repair_reviewer_run") is False
+            and proof.get("post_repair_reviewer_run") is False
+            and manifest.get("draft_delivery_eligible") is True
+            and proof.get("draft_delivery_eligible") is True
+            and isinstance(repair_summary, dict)
+            and int(repair_summary.get("repaired_count") or 0) + int(repair_summary.get("deleted_count") or 0) > 0
+            and int(repair_summary.get("unlocated_count") or 0) == 0
+            and int(repair_summary.get("failed_count") or 0) == 0
+        ):
+            raise ValueError("The three-round translation finalization proof is incomplete or inconsistent.")
+        if source_sha != manifest.get("caption_source_sha256") or source_sha != proof.get("caption_source_sha256"):
+            raise ValueError("The figure-caption source changed after three-round finalization.")
+        if translated_sha != manifest.get("figure_captions_sha256") or translated_sha != proof.get("figure_captions_sha256"):
+            raise ValueError("The translated figure-caption asset changed after three-round finalization.")
+        if full_translation_bytes is None:
+            raise ValueError("The finalized full-translation asset bytes are required for draft handoff.")
+        body_sha = hashlib.sha256(full_translation_bytes).hexdigest()
+        if body_sha != manifest.get("full_translation_sha256") or body_sha != proof.get("full_translation_sha256"):
+            raise ValueError("The finalized full-translation asset changed after three-round finalization.")
+
+        def receipt_sha256(records: Any) -> str:
+            if not isinstance(records, list):
+                raise ValueError("Final translation chunk receipts are missing.")
+            normalized = []
+            for record in records:
+                if not isinstance(record, dict):
+                    raise ValueError("A final translation chunk receipt is malformed.")
+                output_raw = str(record.get("output_path") or "")
+                normalized.append({
+                    "chunk_id": str(record.get("chunk_id") or ""),
+                    "input_sha256": str(record.get("input_sha256") or ""),
+                    "output_sha256": str(record.get("output_sha256") or ""),
+                    "state": str(record.get("state") or ""),
+                    "output_path": str(Path(output_raw).resolve()) if output_raw else "",
+                })
+            payload = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+        if receipt_sha256(manifest.get("body_chunks")) != proof.get("body_chunk_receipts_sha256"):
+            raise ValueError("The final body chunk receipt digest does not match the finalization proof.")
+        if receipt_sha256(manifest.get("caption_chunks")) != proof.get("caption_chunk_receipts_sha256"):
+            raise ValueError("The final caption chunk receipt digest does not match the finalization proof.")
+
+        if not (
+            job.get("state") == "completed"
+            and job.get("job_id")
+            and job.get("model_id")
+            and job.get("input_signature")
+            and job.get("review_round") == 2
+            and manifest.get("review_round") == 2
+            and manifest.get("review_job_id") == job.get("job_id")
+            and manifest.get("review_model") == job.get("model_id")
+            and manifest.get("review_input_signature") == job.get("input_signature")
+            and job.get("output_sha256") == review_sha
+            and job.get("report_sha256") == review_text_sha
+            and manifest.get("review_report_sha256") == review_sha
+            and manifest.get("review_text_sha256") == review_text_sha
+            and review_proof.get("verdict") == "FAIL"
+            and review_proof.get("job_id") == job.get("job_id")
+            and review_proof.get("model_id") == job.get("model_id")
+            and review_proof.get("input_signature") == job.get("input_signature")
+            and review_proof.get("review_round") == 2
+            and review_proof.get("report_sha256") == review_sha
+            and review_proof.get("report_text_sha256") == review_text_sha
+            and review_proof.get("shard_sha256") == job.get("shard_sha256")
+            and job.get("shard_sha256") == manifest.get("review_shard_sha256")
+        ):
+            raise ValueError("The preserved Translation Reviewer FAIL report does not match its finalization provenance.")
+        if verdicts != ["FAIL"]:
+            raise ValueError("The preserved third-round Translation Reviewer report must remain an exact FAIL, not PASS.")
+        archived_shards = translation_review_shards if isinstance(translation_review_shards, dict) else {}
+        expected_shards = review_proof.get("shard_sha256")
+        if not isinstance(expected_shards, dict) or set(archived_shards) != set(expected_shards):
+            raise ValueError("The archived third-round Reviewer shard snapshot is incomplete.")
+        for name, expected_sha in expected_shards.items():
+            if hashlib.sha256(archived_shards[name]).hexdigest() != expected_sha:
+                raise ValueError(f"The archived third-round Reviewer input hash changed: {name}.")
+        reviewed_shards = expected_shards
+    else:
+        if not (
+            manifest.get("complete") is True
+            and manifest.get("status") == "complete"
+            and manifest.get("review_status") == "PASS"
+        ):
+            raise ValueError("Figure captions are not approved by the Translation Reviewer.")
+        if translated_sha != manifest.get("figure_captions_sha256"):
+            raise ValueError("The translated figure-caption asset changed after Translation Reviewer PASS.")
+        if not (
+            job.get("job_id")
+            and job.get("model_id")
+            and job.get("input_signature")
+            and manifest.get("review_job_id") == job.get("job_id")
+            and manifest.get("review_model") == job.get("model_id")
+            and manifest.get("review_input_signature") == job.get("input_signature")
+            and manifest.get("review_round") == job.get("review_round")
+        ):
+            raise ValueError("The Translation Reviewer job does not match the manifest's unique PASS provenance.")
+        if (
+            review_sha != job.get("output_sha256")
+            or review_text_sha != job.get("report_sha256")
+            or review_sha != manifest.get("review_report_sha256")
+            or review_text_sha != manifest.get("review_text_sha256")
+        ):
+            raise ValueError("The Translation Reviewer report hash does not match its completed job and manifest.")
+        if (
+            not isinstance(job.get("shard_sha256"), dict)
+            or not job.get("shard_sha256")
+            or job.get("shard_sha256") != manifest.get("review_shard_sha256")
+        ):
+            raise ValueError("The Translation Reviewer shard hashes do not match the manifest's PASS provenance.")
+        if verdicts != ["PASS"]:
+            raise ValueError("The exact Translation Reviewer report is not a single PASS.")
+        reviewed_shards = job.get("shard_sha256")
+
+    if job.get("state") != "completed":
+        raise ValueError("The Translation Reviewer job is not in a completed state.")
+    if source_sha != manifest.get("caption_source_sha256"):
+        raise ValueError("The figure-caption source changed after translation/review.")
     if expected_ids and (
         not isinstance(reviewed_shards, dict)
         or not any(name.startswith("src_captions_") for name in reviewed_shards)
