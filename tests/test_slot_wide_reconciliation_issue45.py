@@ -270,8 +270,6 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         )
 
     def test_start_worker_dispatches_exactly_one_new_job_after_dead_old_identity(self):
-        from scripts import local_worker_supervisor
-
         agent = self.root / ".opencode" / "agents" / "wechat-worker.md"
         agent.parent.mkdir(parents=True)
         agent.write_text(
@@ -318,7 +316,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
              })), \
              patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \
              patch.object(cli, "_process_start_token", return_value="new-supervisor-token"), \
-             patch.object(local_worker_supervisor, "run_supervised_cli_job", side_effect=fake_supervisor) as dispatch, \
+             patch.object(cli, "run_supervised_cli_job", side_effect=fake_supervisor) as dispatch, \
              patch.object(cli, "_pid_running", return_value=False), \
              patch.object(cli, "_list_job_processes", return_value={}):
             started = client.start_worker(
