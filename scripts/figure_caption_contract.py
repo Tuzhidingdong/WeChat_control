@@ -177,6 +177,7 @@ def build_approved_figure_caption_map(
             and manifest.get("review_status") == "FAIL"
             and manifest.get("repair_rounds_completed") == 3
             and proof.get("status") == "FINALIZED_AFTER_3_REPAIR_ROUNDS"
+            and proof.get("source_sha256") == manifest.get("source_sha256")
             and proof.get("repair_rounds_completed") == 3
             and manifest.get("post_repair_reviewer_run") is False
             and proof.get("post_repair_reviewer_run") is False

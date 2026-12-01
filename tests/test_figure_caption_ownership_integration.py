@@ -507,14 +507,14 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
 
         events = []
         reviewer_report = (
-            "TRANSLATION_STATUS: FAIL\\n"
-            "### Issue 1\\n"
-            "- **ACTION:** REPLACE\\n"
-            "- **Location:** zh_body_01.md:1\\n"
-            "- **Original English sentence:** \"Body source sentence.\"\\n"
-            "- **Current Chinese sentence:** \"正文初译句。\"\\n"
-            "- **Concrete error and reason:** A scientific term needs correction.\\n"
-            "- **Guidance:** Use the source-supported term.\\n"
+            "TRANSLATION_STATUS: FAIL\n"
+            "### Issue 1\n"
+            "- **ACTION:** REPLACE\n"
+            "- **Location:** zh_body_01.md:1\n"
+            "- **Original English sentence:** \"Body source sentence.\"\n"
+            "- **Current Chinese sentence:** \"正文初译句。\"\n"
+            "- **Concrete error and reason:** A scientific term needs correction.\n"
+            "- **Guidance:** Use the source-supported term.\n"
         )
 
         class FakeReviewerClient:
@@ -557,7 +557,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
                 translated_text = "正文初译句。" if asset_name == "body" else "图 1 初始图注。"
                 output_path = kwargs["output_dir"] / f"{prefix}-{index:04d}.zh.md"
                 output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_text(translated_text + "\\n", encoding="utf-8")
+                output_path.write_text(translated_text + "\n", encoding="utf-8")
                 records.append({
                     "state": "complete",
                     "chunk_id": f"{asset_name}_{index:04d}_three_round_fixture",
@@ -566,7 +566,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
                     "output_sha256": _sha256_bytes(output_path.read_bytes()),
                 })
                 translated_parts.append(translated_text)
-            return "\\n\\n".join(translated_parts).strip() + "\\n", records
+            return "\n\n".join(translated_parts).strip() + "\n", records
 
         issue = {
             "issue_id": "iss_001",
@@ -584,7 +584,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
             repair_calls.append(repair_number)
             record = kwargs["body_records"][0]
             output_path = Path(record["output_path"])
-            output_path.write_text(f"正文第 {repair_number} 轮修复句。\\n", encoding="utf-8")
+            output_path.write_text(f"正文第 {repair_number} 轮修复句。\n", encoding="utf-8")
             record["output_sha256"] = _sha256_bytes(output_path.read_bytes())
             return {
                 "repaired_count": 1,

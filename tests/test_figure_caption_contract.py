@@ -147,14 +147,14 @@ class TestFigureCaptionContract(unittest.TestCase):
 
     def _three_round_finalization_inputs(self):
         failed_report = (
-            "TRANSLATION_STATUS: FAIL\\n"
-            "### Issue 1\\n"
-            "- **ACTION:** REPLACE\\n"
-            "- **Location:** zh_body_01.md:1\\n"
-            "- **Original English sentence:** \"Body source sentence.\"\\n"
-            "- **Current Chinese sentence:** \"正文定稿前句。\"\\n"
-            "- **Concrete error and reason:** One scientific term needs correction.\\n"
-            "- **Guidance:** Use the terminology in the supplied source.\\n"
+            "TRANSLATION_STATUS: FAIL\n"
+            "### Issue 1\n"
+            "- **ACTION:** REPLACE\n"
+            "- **Location:** zh_body_01.md:1\n"
+            "- **Original English sentence:** \"Body source sentence.\"\n"
+            "- **Current Chinese sentence:** \"正文定稿前句。\"\n"
+            "- **Concrete error and reason:** One scientific term needs correction.\n"
+            "- **Guidance:** Use the terminology in the supplied source.\n"
         )
         args = _approval_inputs(review_text=failed_report)
         manifest = args["translation_manifest"]
@@ -168,8 +168,8 @@ class TestFigureCaptionContract(unittest.TestCase):
         review_path.write_bytes(report_bytes)
 
         shard_bytes = {
-            "src_captions_01.md": b"FIGURE_ID: 1\\nFigure source caption shards\\n",
-            "zh_captions_01.md": b"FIGURE_ID: 1\\nTranslated caption shards\\n",
+            "src_captions_01.md": b"FIGURE_ID: 1\nFigure source caption shards\n",
+            "zh_captions_01.md": b"FIGURE_ID: 1\nTranslated caption shards\n",
         }
         shard_hashes = {name: _sha(raw) for name, raw in shard_bytes.items()}
         job.update({
@@ -204,7 +204,7 @@ class TestFigureCaptionContract(unittest.TestCase):
         })
 
         body_source = b"Body source sentence."
-        body_output = b"正文定稿句。\\n"
+        body_output = b"正文定稿句。\n"
         body_chunk_path = translation_dir / "body_chunk.md"
         body_chunk_path.write_bytes(body_output)
         body_records = [{
