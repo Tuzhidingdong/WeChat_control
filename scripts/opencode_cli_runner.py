@@ -1882,6 +1882,7 @@ class OpenCodeCLIClient:
             )
 
         completed_matches: list[dict[str, Any]] = []
+        unconsumable_matches: list[dict[str, Any]] = []
         for observation in observations:
             state = observation.get("state")
             record = observation.get("record") or {}
@@ -1919,7 +1920,14 @@ class OpenCodeCLIClient:
                     )
             elif state == "COMPLETED_RESULT_RECOVERED":
                 if same_input:
-                    completed_matches.append(observation)
+                    if not persist_observed_job_result(root, observation):
+                        raise OpenCodeCLIError(
+                            f"Completed CLI Job {job_id} was verified but its Job-local recovery copy/receipt could not be safely created. No Worker was dispatched."
+                        )
+                    if observation.get("artifact_ready") or observation.get("result_path_ready"):
+                        completed_matches.append(observation)
+                    else:
+                        unconsumable_matches.append(observation)
                 else:
                     if _job_output_paths_conflict(
                         record, expected_artifact=expected_artifact, expected_result=expected_result
@@ -1931,7 +1939,7 @@ class OpenCodeCLIClient:
                     if not persist_observed_job_result(root, observation):
                         raise OpenCodeCLIError(
                             f"Completed CLI Job {job_id} was verified but its original result could not be "
-                            "preserved without overwriting evidence. No Worker was dispatched."
+                            "preserved in its own Job directory without overwriting evidence. No Worker was dispatched."
                         )
             elif state in {"TERMINAL_FAILED", "TERMINAL_INTERRUPTED", "TERMINAL_CANCELLED"}:
                 continue
@@ -1985,6 +1993,14 @@ class OpenCodeCLIClient:
                 "start_failed": bool(refreshed.get("start_failed", False)),
                 "error": refreshed.get("error"),
             }
+
+        if unconsumable_matches:
+            recovered = unconsumable_matches[0]
+            raise OpenCodeCLIError(
+                f"Completed CLI Job {recovered.get('job_id')} matches this request, but the existing handoff "
+                f"cannot consume its Job-local recovery copy at {recovered.get('recovered_result_path')!r}. "
+                f"The evidence receipt is {recovered.get('recovery_receipt_path')!r}; no duplicate Worker was dispatched."
+            )
 
         if len(completed_matches) > 1:
             ids = ", ".join(str(item.get("job_id")) for item in completed_matches)
