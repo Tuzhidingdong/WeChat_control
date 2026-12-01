@@ -25,6 +25,21 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install runtime test dependencies
-        run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+        run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2" "pytest>=8,<9"
+      - name: Issue 41 restart recovery regression tests
+        run: python -m unittest discover -s tests -p 'test_worker_restart_recovery_issue41.py' -v
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        shell: bash
+        run: |
+          set +e
+          python -m unittest discover -s tests -v > unittest.log 2>&1
+          status=$?
+          if [ "$status" -eq 0 ]; then
+            tail -n 20 unittest.log
+          else
+            echo "=== Failing test names ==="
+            grep -E '^(ERROR|FAIL):|^Ran [0-9]+ tests|^FAILED \\(' unittest.log | tail -n 100 || true
+            echo "=== Last 180 log lines ==="
+            tail -n 180 unittest.log
+          fi
+          exit "$status"

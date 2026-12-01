@@ -799,6 +799,162 @@ def _recorded_pid_matches(record: dict[str, Any]) -> bool:
     )
 
 
+def _process_command_line(pid: int) -> str | None:
+    """Read a single PID's command line without trusting its PID alone."""
+    if pid <= 0:
+        return None
+    if os.name == "nt":
+        script = (
+            f"$p = Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = {int(pid)}'; "
+            "if ($p) { [Console]::WriteLine($p.CommandLine) }"
+        )
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True, text=True, timeout=8, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    if sys.platform.startswith("linux"):
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+            return raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+        except OSError:
+            return None
+    try:
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True, text=True, timeout=8, check=False,
+        )
+        return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _job_command_line_matches(root: Path, job_id: str, command_line: str | None) -> bool:
+    if not command_line:
+        return False
+    normalized = command_line.replace("\\", "/").casefold()
+    return f"/cli_jobs/{job_id.casefold()}" in normalized
+
+
+def _list_job_processes(root: Path, job_id: str) -> dict[int, str] | None:
+    """Enumerate processes whose command line contains this unique local Job directory.
+
+    None means enumeration failed; an empty mapping means enumeration succeeded and
+    no process belonging to the Job was found.
+    """
+    fragment = f"/cli_jobs/{job_id}".casefold()
+    if os.name == "nt":
+        # The Job ID is validated by _job_paths() before this helper is reached.
+        win_fragment = f"\\cli_jobs\\{job_id}"
+        posix_fragment = f"/cli_jobs/{job_id}"
+        script = (
+            f"$needle = '{win_fragment}'; $needle2 = '{posix_fragment}'; "
+            "$items = Get-CimInstance -ClassName Win32_Process | Where-Object { "
+            "$_.ProcessId -ne $PID -and $_.CommandLine -and "
+            "($_.CommandLine.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or "
+            "$_.CommandLine.IndexOf($needle2, [StringComparison]::OrdinalIgnoreCase) -ge 0) "
+            "} | Select-Object @{Name='pid';Expression={$_.ProcessId}}, CommandLine; "
+            "if ($items) { $items | ConvertTo-Json -Compress } else { '[]' }"
+        )
+        try:
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True, text=True, timeout=12, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if result.returncode != 0:
+                return None
+            payload = json.loads(result.stdout.strip() or "[]")
+            if isinstance(payload, dict):
+                payload = [payload]
+            if not isinstance(payload, list):
+                return None
+            found: dict[int, str] = {}
+            for item in payload:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    pid = int(item.get("pid") or item.get("ProcessId") or 0)
+                except (TypeError, ValueError):
+                    continue
+                command_line = str(item.get("CommandLine") or "")
+                if pid > 0 and _job_command_line_matches(root, job_id, command_line):
+                    found[pid] = command_line
+            return found
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            return None
+
+    if sys.platform.startswith("linux"):
+        proc_root = Path("/proc")
+        if not proc_root.is_dir():
+            return None
+        found: dict[int, str] = {}
+        try:
+            for process_dir in proc_root.iterdir():
+                if not process_dir.name.isdigit():
+                    continue
+                try:
+                    raw = (process_dir / "cmdline").read_bytes()
+                except OSError:
+                    continue
+                command_line = raw.replace(b"\\x00", b" ").decode("utf-8", errors="replace").strip()
+                normalized = command_line.replace("\\", "/").casefold()
+                if fragment in normalized:
+                    found[int(process_dir.name)] = command_line
+            return found
+        except OSError:
+            return None
+
+    try:
+        result = subprocess.run(
+            ["ps", "-eo", "pid=,command="],
+            capture_output=True, text=True, timeout=12, check=False,
+        )
+        if result.returncode != 0:
+            return None
+        found: dict[int, str] = {}
+        for line in result.stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) != 2:
+                continue
+            try:
+                pid = int(parts[0])
+            except ValueError:
+                continue
+            if _job_command_line_matches(root, job_id, parts[1]):
+                found[pid] = parts[1]
+        return found
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _safe_job_pid_identity(
+    pid: int,
+    *,
+    expected_token: str | None,
+    root: Path,
+    job_id: str,
+    observed_command_line: str | None = None,
+) -> tuple[bool, str, str | None]:
+    """Prove a live PID belongs to this Job using creation token or its unique Job path."""
+    if not _pid_running(pid):
+        return True, "process_absent", None
+    current_token = _process_start_token(pid)
+    command_line = observed_command_line or _process_command_line(pid)
+    command_owned = _job_command_line_matches(root, job_id, command_line)
+    if expected_token:
+        if current_token != expected_token:
+            return False, "process_creation_token_mismatch", current_token
+        return True, "process_creation_token_match", current_token
+    if command_owned and current_token:
+        return True, "job_specific_command_line_and_creation_token", current_token
+    return False, "process_ownership_unverified", current_token
+
+
 class OpenCodeCLIClient:
     """Local process client; no external service is started."""
 
@@ -1215,6 +1371,29 @@ class OpenCodeCLIClient:
                     "finished_at": _now(),
                 })
                 _atomic_json(paths["record"], record)
+            else:
+                # The foreground controller may have restarted after the CLI
+                # already emitted its complete final answer but before the
+                # Supervisor/child process exited. Preserve that answer before
+                # any recovery path considers terminating the process tree.
+                terminal_reason = _terminal_reason(events)
+                final_text = _final_text(events)
+                if final_text.strip() and terminal_reason in {"stop", "complete", "completed"}:
+                    if record.get("artifact_path"):
+                        from scripts.worker_artifacts import prepare_worker_artifact
+                        prepare_worker_artifact(
+                            record["artifact_path"],
+                            content=final_text,
+                            role=record["role"],
+                            model_id=record["model_id"],
+                            input_signature=str(record.get("input_signature") or ""),
+                        )
+                        record["artifact_ready_at"] = _now()
+                    if record.get("result_path"):
+                        _atomic_text(Path(record["result_path"]), final_text)
+                    record["recovered_final_text_sha256"] = _sha256(final_text.encode("utf-8"))
+                    record["recovery_note"] = "complete_final_response_preserved_before_process_reconciliation"
+                    _atomic_json(paths["record"], record)
             return paths, record
 
         sup_state: dict[str, Any] | None = None
@@ -1263,6 +1442,27 @@ class OpenCodeCLIClient:
                         "finished_at": _now(),
                     })
                     _atomic_json(paths["record"], record)
+                else:
+                    # Detached Supervisor owns the CLI child after controller
+                    # restart, so preserve a terminal final response here too.
+                    terminal_reason = _terminal_reason(events)
+                    final_text = _final_text(events)
+                    if final_text.strip() and terminal_reason in {"stop", "complete", "completed"}:
+                        if record.get("artifact_path"):
+                            from scripts.worker_artifacts import prepare_worker_artifact
+                            prepare_worker_artifact(
+                                record["artifact_path"],
+                                content=final_text,
+                                role=record["role"],
+                                model_id=record["model_id"],
+                                input_signature=str(record.get("input_signature") or ""),
+                            )
+                            record["artifact_ready_at"] = _now()
+                        if record.get("result_path"):
+                            _atomic_text(Path(record["result_path"]), final_text)
+                        record["recovered_final_text_sha256"] = _sha256(final_text.encode("utf-8"))
+                        record["recovery_note"] = "complete_final_response_preserved_before_process_reconciliation"
+                        _atomic_json(paths["record"], record)
                 return paths, record
             # A live PID with a different/unavailable creation token is
             # ambiguous: it may be a reused PID, not the original Worker.
@@ -1468,70 +1668,397 @@ class OpenCodeCLIClient:
             "engine": "opencode_cli",
         }
 
+    def _recover_result_path_before_termination(
+        self,
+        *,
+        root: Path,
+        paths: dict[str, Path],
+        record: dict[str, Any],
+        job_id: str,
+    ) -> dict[str, Any] | None:
+        """Preserve a completed result_path-only Worker before process termination.
+
+        Reviewer jobs may use result_path without the staging/ready artifact
+        protocol. A result is accepted only when its hash was previously bound
+        to this exact Job, or when this Job's own events/Session Export contain
+        a terminal final answer that can be atomically persisted now.
+        """
+        if (
+            str(record.get("state") or "") in {"failed", "interrupted"}
+            or record.get("artifact_path")
+            or not record.get("result_path")
+            or not all(str(record.get(key) or "").strip() for key in (
+                "role", "model_id", "task_sha256", "input_signature"
+            ))
+        ):
+            return None
+        try:
+            result_path = Path(
+                _resolve_project_output_path(root, record["result_path"], "result_path")
+            )
+        except (OSError, ValueError, OpenCodeCLIError):
+            return None
+
+        expected_sha = str(record.get("recovered_final_text_sha256") or "")
+        if expected_sha and record.get("recovery_note") == (
+            "complete_final_response_preserved_before_process_reconciliation"
+        ):
+            try:
+                existing = result_path.read_bytes()
+                existing.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                existing = b""
+            if existing.strip() and _sha256(existing) == expected_sha:
+                finished_at = str(record.get("finished_at") or _now())
+                record.update({
+                    "state": "completed",
+                    "finished_at": finished_at,
+                    "final_text_sha256": expected_sha,
+                })
+                _atomic_json(paths["record"], record)
+                return {
+                    "job_id": job_id,
+                    "state": "completed",
+                    "terminated": False,
+                    "result_recovered": True,
+                    "result_path": str(result_path),
+                    "result_sha256": expected_sha,
+                }
+
+        events = _read_events(paths["events"])
+        session_id = _session_id(events) or record.get("session_id")
+        requested_session_id = record.get("requested_session_id")
+        last_message_id = _last_message_id(events) or record.get("last_message_id")
+        exported: dict[str, Any] = {}
+        if session_id:
+            try:
+                exported = _session_export_summary(
+                    resolve_cli() or "",
+                    session_id,
+                    project_root=root,
+                    target_message_id=last_message_id if requested_session_id else None,
+                )
+            except Exception:
+                exported = {}
+
+        events_final_text = _final_text(events)
+        if requested_session_id:
+            final_text = events_final_text or (
+                exported.get("final_text") if last_message_id else ""
+            )
+        else:
+            final_text = exported.get("final_text") or events_final_text
+        terminal_reason = (
+            exported.get("finish")
+            if (not requested_session_id or last_message_id)
+            else None
+        ) or _terminal_reason(events)
+        if not final_text or not str(final_text).strip():
+            return None
+        if terminal_reason not in {"stop", "complete", "completed"}:
+            return None
+
+        final_text = str(final_text)
+        try:
+            _atomic_text(result_path, final_text)
+        except OSError:
+            return None
+        output_sha = _sha256(final_text.encode("utf-8"))
+        finished_at = str(record.get("finished_at") or _now())
+        record.update({
+            "state": "completed",
+            "finished_at": finished_at,
+            "session_id": session_id or record.get("session_id"),
+            "last_message_id": last_message_id,
+            "recovered_final_text_sha256": output_sha,
+            "final_text_sha256": output_sha,
+            "recovery_note": "complete_final_response_preserved_before_process_reconciliation",
+            "result_recovered_at": finished_at,
+        })
+        _atomic_json(paths["record"], record)
+        return {
+            "job_id": job_id,
+            "state": "completed",
+            "terminated": False,
+            "result_recovered": True,
+            "result_path": str(result_path),
+            "result_sha256": output_sha,
+        }
+
     def cancel_worker(self, *, job_id: str, raw_root: str, **_ignored: Any) -> dict[str, Any]:
+        """Recover any completed artifact, then stop only processes proved to belong to this Job."""
         root = Path(raw_root).resolve()
         paths, record = self._load_record(root, job_id)
         process = self._processes.get(job_id)
-        pid = int(record.get("pid") or 0)
+        paths, record = self._refresh(root, job_id)
+        state = str(record.get("state") or "outcome_unknown")
 
-        # An in-memory Popen handle is authoritative. After a controller restart,
-        # a PID may be touched only when its OS creation token still matches.
-        if process is None or process.poll() is not None:
-            paths, record = self._refresh(root, job_id)
-            state = str(record.get("state") or "outcome_unknown")
-            if state in TERMINAL_STATES or state == "outcome_unknown":
-                return {"job_id": job_id, "state": state, "terminated": False}
-            if _pid_running(pid) and not _recorded_pid_matches(record):
-                record["state"] = "outcome_unknown"
-                record["finished_at"] = None
-                record["error"] = (
-                    "A process still owns the recorded PID, but its creation identity "
-                    "cannot be verified. It was left untouched to avoid terminating "
-                    "an unrelated process."
-                )
-                _atomic_json(paths["record"], record)
-                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False}
-            if not _recorded_pid_matches(record):
-                record["state"] = "outcome_unknown"
-                record["finished_at"] = None
-                record["error"] = (
-                    "Worker process identity is unavailable after controller restart; "
-                    "no process was terminated."
-                )
-                _atomic_json(paths["record"], record)
-                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False}
+        if state == "completed":
+            return {"job_id": job_id, "state": state, "terminated": False, "result_recovered": True}
 
+        # Reviewer Jobs may persist a result_path without a staging/ready
+        # artifact. Recover a hash-bound result or a terminal final answer from
+        # this Job's own events/Session Export before touching its process tree.
+        recovered_result = self._recover_result_path_before_termination(
+            root=root, paths=paths, record=record, job_id=job_id
+        )
+        if recovered_result is not None:
+            return recovered_result
+
+        # A Python-ready artifact is stronger evidence than a CLI exit code or
+        # a Session ID. Validate its exact role/model/input signature and SHA
+        # before touching either process.
+        if state not in {"failed", "interrupted"} and record.get("artifact_path"):
+            try:
+                from scripts.worker_artifacts import consume_worker_artifact
+                receipt = consume_worker_artifact(
+                    record["artifact_path"],
+                    role=str(record.get("role") or ""),
+                    model_id=str(record.get("model_id") or ""),
+                    input_signature=str(record.get("input_signature") or ""),
+                    job_id=job_id,
+                    remote_job_state=state,
+                    session_id=record.get("session_id"),
+                )
+            except (OSError, ValueError):
+                receipt = None
+            if receipt:
+                final_path = Path(str(record["artifact_path"]))
+                if record.get("result_path"):
+                    result_path = Path(str(record["result_path"]))
+                    if not result_path.is_file():
+                        _atomic_text(result_path, final_path.read_text(encoding="utf-8"))
+                record["artifact_ready_at"] = record.get("artifact_ready_at") or _now()
+                record["artifact_receipt_sha256"] = receipt.get("output_sha256")
+                _atomic_json(paths["record"], record)
+                return {
+                    "job_id": job_id,
+                    "state": state,
+                    "terminated": False,
+                    "artifact_ready": True,
+                    "artifact_receipt": receipt,
+                }
+
+        # Read and bind the Supervisor state to this exact Job. A stale or
+        # corrupt sidecar is not permission to touch its PID values.
+        supervisor_path = paths["record"].parent / f"{job_id}.supervisor.json"
+        supervisor_state: dict[str, Any] | None = None
+        if supervisor_path.is_file():
+            try:
+                candidate = json.loads(supervisor_path.read_text(encoding="utf-8"))
+                if not isinstance(candidate, dict) or str(candidate.get("job_id") or "") != job_id:
+                    raise OpenCodeCLIError("Supervisor state does not belong to the requested Job.")
+                if candidate.get("attempt_id") not in (None, "", job_id):
+                    raise OpenCodeCLIError("Supervisor attempt ID does not match the requested Job.")
+                if candidate.get("chunk_id") not in (None, "", job_id):
+                    raise OpenCodeCLIError("Supervisor chunk ID does not match the requested Job.")
+                record_sup_pid = int(record.get("supervisor_pid") or record.get("pid") or 0)
+                state_sup_pid = int(candidate.get("supervisor_pid") or 0)
+                if record_sup_pid and state_sup_pid and record_sup_pid != state_sup_pid:
+                    raise OpenCodeCLIError("Supervisor PID in job.json and supervisor state disagree.")
+                supervisor_state = candidate
+            except (OSError, json.JSONDecodeError, TypeError, ValueError, OpenCodeCLIError) as exc:
+                diagnostic = f"supervisor_state_untrusted: {type(exc).__name__}: {exc}"
+                record.update({
+                    "state": "outcome_unknown",
+                    "finished_at": None,
+                    "error": diagnostic,
+                    "recovery_diagnostic": diagnostic,
+                    "recovery_checked_at": _now(),
+                })
+                _atomic_json(paths["record"], record)
+                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
+
+        expected_tokens: dict[int, str | None] = {}
+        supervisor_pid = int(record.get("supervisor_pid") or record.get("pid") or 0)
+        if supervisor_pid > 0:
+            expected_tokens[supervisor_pid] = (
+                str(record.get("process_start_token") or "") or None
+            )
+        if supervisor_state:
+            state_supervisor_pid = int(supervisor_state.get("supervisor_pid") or 0)
+            if state_supervisor_pid > 0:
+                state_token = str(supervisor_state.get("supervisor_start_token") or "") or None
+                previous = expected_tokens.get(state_supervisor_pid)
+                if previous and state_token and previous != state_token:
+                    diagnostic = "supervisor_creation_token_disagrees_between_job_and_sidecar"
+                    record.update({
+                        "state": "outcome_unknown", "finished_at": None,
+                        "error": diagnostic, "recovery_diagnostic": diagnostic,
+                    })
+                    _atomic_json(paths["record"], record)
+                    return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
+                expected_tokens[state_supervisor_pid] = previous or state_token
+            child_pid = int(supervisor_state.get("child_pid") or 0)
+            if child_pid > 0:
+                expected_tokens[child_pid] = (
+                    str(supervisor_state.get("child_start_token") or "") or None
+                )
+
+        # Enumerating the Job-specific command line also catches an orphaned
+        # CLI child when an older Supervisor sidecar did not persist child_pid.
+        observed = _list_job_processes(root, job_id)
+        if observed is None:
+            # If we cannot enumerate the process tree, known PIDs are usable
+            # only when their persisted creation tokens prove their identity.
+            if not expected_tokens or any(not token for token in expected_tokens.values()):
+                diagnostic = "job_process_enumeration_failed_and_process_identity_is_incomplete"
+                record.update({
+                    "state": "outcome_unknown", "finished_at": None,
+                    "error": diagnostic, "recovery_diagnostic": diagnostic,
+                    "recovery_checked_at": _now(),
+                })
+                _atomic_json(paths["record"], record)
+                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
+            observed = {}
+
+        candidates: dict[int, tuple[str, str]] = {}
+        candidate_pids = set(observed)
+        candidate_pids.update(expected_tokens)
+        for pid in sorted(candidate_pids):
+            if pid <= 0 or not _pid_running(pid):
+                continue
+            expected = expected_tokens.get(pid)
+            command_line = observed.get(pid) or _process_command_line(pid)
+            owned, proof, current_token = _safe_job_pid_identity(
+                pid,
+                expected_token=expected,
+                root=root,
+                job_id=job_id,
+                observed_command_line=command_line,
+            )
+            if not owned:
+                # A mismatched token is a reused PID, not the previous Worker.
+                # Leave it untouched and retain the chunk lock if ownership is
+                # otherwise ambiguous.
+                diagnostic = f"pid={pid}:{proof}"
+                record.update({
+                    "state": "outcome_unknown", "finished_at": None,
+                    "error": diagnostic, "recovery_diagnostic": diagnostic,
+                    "recovery_checked_at": _now(),
+                })
+                _atomic_json(paths["record"], record)
+                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
+            if not current_token:
+                diagnostic = f"pid={pid}:process_creation_token_unavailable"
+                record.update({
+                    "state": "outcome_unknown", "finished_at": None,
+                    "error": diagnostic, "recovery_diagnostic": diagnostic,
+                })
+                _atomic_json(paths["record"], record)
+                return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
+            candidates[pid] = (current_token, proof)
+
+        # A known PID may have been reused while its creation token changed.
+        # If it is not present in the Job-specific process scan, it is not
+        # killed; the original process identity is already gone.
         try:
-            if os.name == "nt":
-                killed = subprocess.run(
-                    ["taskkill", "/PID", str(pid), "/T", "/F"],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=10,
-                    check=False,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                if killed.returncode != 0 and _pid_running(pid):
-                    raise OpenCodeCLIError(
-                        "Windows could not confirm termination of the OpenCode Worker process tree."
+            for pid, (token, proof) in sorted(candidates.items(), key=lambda item: item[0] != supervisor_pid):
+                if not _pid_running(pid):
+                    continue
+                if _process_start_token(pid) != token:
+                    raise OpenCodeCLIError(f"Process identity changed before termination (pid={pid}).")
+                if os.name == "nt":
+                    killed = subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=12,
+                        check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
-            else:
-                os.kill(pid, 15)
-            if process is not None:
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
+                    if killed.returncode != 0 and _pid_running(pid) and _process_start_token(pid) == token:
+                        raise OpenCodeCLIError(f"Windows could not terminate verified Job process pid={pid}.")
+                else:
+                    os.kill(pid, 15)
+        except (OSError, subprocess.TimeoutExpired, OpenCodeCLIError) as exc:
+            diagnostic = f"worker_termination_failed: {type(exc).__name__}: {exc}"
+            record.update({
+                "state": "outcome_unknown", "finished_at": None,
+                "error": diagnostic, "recovery_diagnostic": diagnostic,
+                "recovery_checked_at": _now(),
+            })
+            _atomic_json(paths["record"], record)
+            return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
         finally:
             self._processes.pop(job_id, None)
 
-        record["state"] = "interrupted"
-        record["finished_at"] = _now()
-        record["error"] = "Worker was cancelled by the local controller."
+        # Verify both recorded PIDs and any process discoverable from this
+        # Job's unique working directory are gone before releasing the slot.
+        deadline = time.monotonic() + 5.0
+        remaining = set(candidates)
+        while remaining and time.monotonic() < deadline:
+            remaining = {
+                pid for pid, (token, _proof) in candidates.items()
+                if _pid_running(pid) and _process_start_token(pid) == token
+            }
+            if remaining:
+                time.sleep(0.1)
+        if remaining:
+            for pid in sorted(remaining):
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=10,
+                        check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                elif _pid_running(pid):
+                    os.kill(pid, 9)
+            time.sleep(0.2)
+            remaining = {
+                pid for pid, (token, _proof) in candidates.items()
+                if _pid_running(pid) and _process_start_token(pid) == token
+            }
+
+        after_scan = _list_job_processes(root, job_id)
+        if remaining or after_scan is None or after_scan:
+            diagnostic = (
+                f"worker_process_tree_still_active: pids={sorted(remaining)}, "
+                f"job_command_line_pids={sorted(after_scan) if isinstance(after_scan, dict) else 'unavailable'}"
+            )
+            record.update({
+                "state": "outcome_unknown", "finished_at": None,
+                "error": diagnostic, "recovery_diagnostic": diagnostic,
+                "recovery_checked_at": _now(),
+            })
+            _atomic_json(paths["record"], record)
+            return {"job_id": job_id, "state": "outcome_unknown", "terminated": False, "error": diagnostic}
+
+        finished_at = _now()
+        recovery_reason = "verified_job_process_tree_stopped"
+        record.update({
+            "state": "interrupted",
+            "finished_at": finished_at,
+            "error": "Worker was stopped during main-controller restart recovery before a usable result was available.",
+            "recovery_status": "INTERRUPTED_CONFIRMED",
+            "recovery_reason": recovery_reason,
+            "recovery_checked_at": finished_at,
+            "recovery_process_ids": sorted(candidates),
+        })
         _atomic_json(paths["record"], record)
-        return {"job_id": job_id, "state": "interrupted", "terminated": True}
+
+        if supervisor_state is not None:
+            supervisor_state.update({
+                "remote_state": "cancelled",
+                "local_state": "terminal_failure",
+                "finished_at": finished_at,
+                "updated_at": finished_at,
+                "recovery_status": "INTERRUPTED_CONFIRMED",
+                "recovery_reason": recovery_reason,
+            })
+            _atomic_json(supervisor_path, supervisor_state)
+        return {
+            "job_id": job_id,
+            "state": "interrupted",
+            "terminated": True,
+            "process_ids": sorted(candidates),
+            "reason": recovery_reason,
+        }
 
 
 CLIENT = OpenCodeCLIClient()
