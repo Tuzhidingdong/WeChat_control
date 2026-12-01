@@ -145,6 +145,11 @@ def _approved_map(**overrides):
 
 class TestFigureCaptionContract(unittest.TestCase):
 
+    def setUp(self):
+        self._temp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._temp.name)
+        self.addCleanup(self._temp.cleanup)
+
     def _three_round_finalization_inputs(self):
         failed_report = (
             "TRANSLATION_STATUS: FAIL\n"

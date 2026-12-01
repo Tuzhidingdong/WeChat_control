@@ -10,6 +10,25 @@ from scripts.pdf_vision_fallback import (
 from scripts.translation_validator import validate_translation_chunk
 
 
+def test_bibliographic_marker_omission_does_not_weaken_scientific_numeric_validation():
+    source = (
+        "The sample reached 25 °C and 7.2 mA; the complex [PMo12O40]3− remained stable "
+        "[57] [12, 13] [57–60]. DOI 10.1000/xyz. See Figure 2."
+    )
+    translated = (
+        "样品达到 25 °C 和 7.2 mA；络合物 [PMo12O40]3− 保持稳定。"
+        "DOI 10.1000/xyz。参见图 2。"
+    )
+    result = validate_translation_chunk(source, translated)
+    assert result.is_valid, result.to_dict()
+    assert result.reason_code == "PASS"
+
+    altered_scientific_value = translated.replace("25 °C", "20 °C")
+    strict_result = validate_translation_chunk(source, altered_scientific_value)
+    assert not strict_result.is_valid
+    assert strict_result.reason_code == "NUMERIC_MISMATCH"
+
+
 def test_spaced_chemical_formula_symmetry_and_negative_cases():
     # 1. H2 O <-> H2O and Na2 SO4 <-> Na2SO4 equivalence (symmetric)
     src = "In 2 M Na2 SO4 and pure H2 O, [Zn(H2 O)4.34(SO4)0.23] formed."
