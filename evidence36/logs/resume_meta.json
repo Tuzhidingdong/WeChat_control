@@ -1,0 +1,9 @@
+﻿{
+    "account":  "research_subscription",
+    "resume_run":  "20261201T093908-523ab243",
+    "started":  "2026-12-01T13:20:50.9999093+08:00",
+    "branch":  "integrate/issue-35-dynamic-routing-bat-20261201",
+    "session":  "SESSION_READY_ACCOUNT_VERIFIED",
+    "head":  "bd8c819aec32cc3e4ae89a64e421532e461f46ed",
+    "preflight":  "PREFLIGHT_PASSED"
+}

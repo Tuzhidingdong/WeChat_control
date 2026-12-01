@@ -1,0 +1,57 @@
+[Resume] Run ID 20261201T093908-523ab243: E:\Agent\WeChat_issue26_qa\data\daily_runs\2026-12-01\research_subscription\20261201T093908-523ab243
+
+========================================================
+  STARTING RESUMABLE WECHAT PIPELINE [2026-12-01]
+  Run ID: 20261201T093908-523ab243
+  Target Account: research_subscription
+  Features: context_translation=True, dual_channel=True
+========================================================
+
+[阶段 3/8] 文章任务生成 | 当前账号: research_subscription | 目标文章数: 4 篇
+  [Resume] Reusing verified source-acquisition checkpoint.
+[阶段 3/8] 文章任务生成 -> 成功 | 当前账号: research_subscription | 文章数: 4 篇 | DOI: 10.1038/s41467-026-79383-y
+
+[阶段 4/8] PDF 和图片素材处理 | 当前账号: research_subscription | 处理文章数: 4 篇
+  [Resume] Reusing hash-verified PDF extraction (pdf_extracted_v2.2.0).
+  [PDF 解构完成] 4 张插图, 7760 词 -> E:\Agent\WeChat_issue26_qa\data\literature_cache\10_1038_s41467-026-79383-y\pdf_extracted_v2.2.0\full_paper_bundle.json
+  [Resume] Reusing hash-verified cover/figure files and uploaded WeChat CDN manifest (no duplicate upload).
+[阶段 4/8] PDF 和图片素材处理 -> 成功 (复用检查点) | 当前账号: research_subscription | 封面: 4 张, 论文插图: 4 张
+[阶段 5/8] 素材上传 -> 成功 (复用检查点) | 当前账号: research_subscription | 已校验素材: 8 项
+
+[Orchestrator] Starting asymmetric dual-channel generation in E:\Agent\WeChat_issue26_qa\data\daily_runs\2026-12-01\research_subscription\20261201T093908-523ab243 (Channel A: Slot 1 | Channel B: Slot 2->3->4 | context_translation=True)...
+  [Orchestrator] Slot 2 verified cache reused (4275 Chinese chars).
+  [强制视觉恢复] body 块 1/8 (body_0001_80604d5b13) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [Orchestrator] Slot 3 verified cache reused (3921 Chinese chars).
+  [细粒度恢复] body 块 (body_0001_80604d5b13) 整块翻译未通过，拆分为 3 个语义子块逐一恢复...
+  [Orchestrator] Slot 4 verified cache reused (3852 Chinese chars).
+    [视觉回退] body_0001_80604d5b13__sub_01_06a3a48c 数值校验失败 (NUMERIC_MISMATCH)，启动强制 PDF 视觉恢复...
+    [子块失败] body_0001_80604d5b13__sub_01_06a3a48c (1/3) 状态=SOURCE_RECOVERY_REQUIRED。
+  [待恢复] body 块 1/8 (body_0001_80604d5b13) 已保存 SOURCE_RECOVERY_REQUIRED；继续处理后续块。
+  [强制视觉恢复] body 块 2/8 (body_0002_a2bc36726d) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [细粒度恢复] body 块 (body_0002_a2bc36726d) 整块翻译未通过，拆分为 3 个语义子块逐一恢复...
+    [视觉回退] body_0002_a2bc36726d__sub_01_8587b852 数值校验失败 (NUMERIC_MISMATCH)，启动强制 PDF 视觉恢复...
+    [子块失败] body_0002_a2bc36726d__sub_01_8587b852 (1/3) 状态=SOURCE_RECOVERY_REQUIRED。
+  [待恢复] body 块 2/8 (body_0002_a2bc36726d) 已保存 SOURCE_RECOVERY_REQUIRED；继续处理后续块。
+  [强制视觉恢复] body 块 3/8 (body_0003_bdaa8fcb2a) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [细粒度恢复] body 块 (body_0003_bdaa8fcb2a) 整块翻译未通过，拆分为 2 个语义子块逐一恢复...
+    [视觉回退] body_0003_bdaa8fcb2a__sub_01_2025dabd 数值校验失败 (NUMERIC_MISMATCH)，启动强制 PDF 视觉恢复...
+    [子块失败] body_0003_bdaa8fcb2a__sub_01_2025dabd (1/2) 状态=SOURCE_RECOVERY_REQUIRED。
+  [待恢复] body 块 3/8 (body_0003_bdaa8fcb2a) 已保存 SOURCE_RECOVERY_REQUIRED；继续处理后续块。
+  [强制视觉恢复] body 块 4/8 (body_0004_3869667323) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [细粒度恢复] body 块 (body_0004_3869667323) 整块翻译未通过，拆分为 5 个语义子块逐一恢复...
+    [视觉回退] body_0004_3869667323__sub_01_ca7db359 数值校验失败 (NUMERIC_MISMATCH)，启动强制 PDF 视觉恢复...
+    [子块失败] body_0004_3869667323__sub_01_ca7db359 (1/5) 状态=SOURCE_RECOVERY_REQUIRED。
+  [待恢复] body 块 4/8 (body_0004_3869667323) 已保存 SOURCE_RECOVERY_REQUIRED；继续处理后续块。
+  [强制视觉恢复] body 块 5/8 (body_0005_5d3e75a3c4) resumed_candidate阶段触发数值校验失败 (NUMERIC_MISMATCH)，调用 PDF 视觉恢复...
+  [细粒度恢复] body 块 (body_0005_5d3e75a3c4) 整块翻译未通过，拆分为 4 个语义子块逐一恢复...
+    [视觉回退] body_0005_5d3e75a3c4__sub_01_04f01de9 数值校验失败 (NUMERIC_MISMATCH)，启动强制 PDF 视觉恢复...
+    [子块失败] body_0005_5d3e75a3c4__sub_01_04f01de9 (1/4) 状态=SOURCE_RECOVERY_REQUIRED。
+  [待恢复] body 块 5/8 (body_0005_5d3e75a3c4) 已保存 SOURCE_RECOVERY_REQUIRED；继续处理后续块。
+  [Translator] Reconciled body_0006_a8422ce52b -> retry new attempt (reason=DEAD_PID_READONLY_NO_TEXT_OUTPUT, evidence=job cli-e36c80bb2b1c4362b19c4569fb153695 dead pid, 1 completed read/glob calls, 0 text)
+  [翻译进度] body 块 6/8 (body_0006_a8422ce52b) | 模型=opencode/seaglass-alpha-free | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0006_a8422ce52b job_id=cli-e36c80bb2b1c4362b19c4569fb153695 error=RuntimeError: Translation chunk body_0006_a8422ce52b still has non-terminal Worker job cli-e36c80bb2b1c4362b19c4569fb153695; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.
+Traceback (most recent call last):
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 3774, in _execute_translation_attempt
+    raise RuntimeError(
+RuntimeError: Translation chunk body_0006_a8422ce52b still has non-terminal Worker job cli-e36c80bb2b1c4362b19c4569fb153695; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.
+

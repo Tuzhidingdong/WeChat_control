@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "run_id": "20261201T093908-523ab243",
+  "account_key": "research_subscription",
+  "created_at": "2026-12-01T09:39:21.487889+08:00",
+  "metadata": {
+    "controller_run_id": "20261201T093908-a0f3579e",
+    "run_date": "2026-12-01",
+    "date_compact": "20261201",
+    "use_workers": true,
+    "force_fresh_harvest": false,
+    "update_appmsgid": null
+  }
+}

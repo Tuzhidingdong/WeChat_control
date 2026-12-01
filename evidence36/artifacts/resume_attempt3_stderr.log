@@ -1,0 +1,52 @@
+Traceback (most recent call last):
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 3774, in _execute_translation_attempt
+    raise RuntimeError(
+RuntimeError: Translation chunk body_0006_a8422ce52b still has non-terminal Worker job cli-e36c80bb2b1c4362b19c4569fb153695; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "E:\Agent\WeChat_issue26_qa\scripts\run_daily_draft.py", line 2275, in <module>
+    run_daily_pipeline(
+  File "E:\Agent\WeChat_issue26_qa\scripts\run_daily_draft.py", line 858, in run_daily_pipeline
+    return _run_daily_pipeline_impl(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\run_daily_draft.py", line 695, in _run_daily_pipeline_impl
+    articles_data, worker_summary = _run_stage6_dedup_cycle(
+                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\run_daily_draft.py", line 2050, in _run_stage6_dedup_cycle
+    worker_summary = _call_orchestrate_daily_bundle_compat(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\run_daily_draft.py", line 1871, in _call_orchestrate_daily_bundle_compat
+    return fn(**call_kwargs)
+           ^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 11149, in orchestrate_daily_bundle
+    writer_results = orchestrate_writers_and_translation(
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 10433, in orchestrate_writers_and_translation
+    raise err_a
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 10420, in orchestrate_writers_and_translation
+    chan_a_out = fut_a.result()
+                 ^^^^^^^^^^^^^^
+  File "D:\Anaconda\Lib\concurrent\futures\_base.py", line 456, in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+  File "D:\Anaconda\Lib\concurrent\futures\_base.py", line 401, in __get_result
+    raise self._exception
+  File "D:\Anaconda\Lib\concurrent\futures\thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 10339, in _run_channel_a
+    tr_res = run_full_translation_worker(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 7978, in run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+                                    ^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 5295, in _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 4930, in _run_candidate_pass
+    outcome = _execute_translation_attempt(
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "E:\Agent\WeChat_issue26_qa\scripts\worker_orchestrator.py", line 3841, in _execute_translation_attempt
+    raise RuntimeError(
+RuntimeError: Translator job cli-e36c80bb2b1c4362b19c4569fb153695 may still be active after an exception (RuntimeError: Translation chunk body_0006_a8422ce52b still has non-terminal Worker job cli-e36c80bb2b1c4362b19c4569fb153695; the job ID is saved and a later run must resume this exact job, not dispatch a duplicate.); resume this exact job instead of dispatching a duplicate.
