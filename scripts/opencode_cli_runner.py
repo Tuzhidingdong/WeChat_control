@@ -1936,17 +1936,17 @@ class OpenCodeCLIClient:
                     else:
                         unconsumable_matches.append(observation)
                 else:
-                    if _job_output_paths_conflict(
+                    output_conflicts = _job_output_paths_conflict(
                         record, expected_artifact=expected_artifact, expected_result=expected_result
-                    ):
-                        raise OpenCodeCLIError(
-                            f"Completed CLI Job {job_id} has a verified result for a different identity, "
-                            "but its output path overlaps this request. No output was overwritten."
-                        )
+                    )
                     if not persist_observed_job_result(root, observation):
                         raise OpenCodeCLIError(
-                            f"Completed CLI Job {job_id} was verified but its original result could not be "
-                            "preserved in its own Job directory without overwriting evidence. No Worker was dispatched."
+                            f"Completed CLI Job {job_id} was verified but its result could not be preserved in its own Job directory. No Worker was dispatched."
+                        )
+                    if output_conflicts:
+                        raise OpenCodeCLIError(
+                            f"Completed CLI Job {job_id} has a verified result for a different identity, "
+                            "but its output path overlaps this request. The Job-local evidence was preserved; no output was overwritten."
                         )
             elif state in {"TERMINAL_FAILED", "TERMINAL_INTERRUPTED", "TERMINAL_CANCELLED"}:
                 continue
