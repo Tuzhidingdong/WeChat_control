@@ -137,7 +137,7 @@ The literature-intensive daily workflow now creates one unique `run_id` per acco
 - Unified entry: `python scripts/run_daily.py --workflow drafts --accounts <account-key> --resume-run <run_id>`
 - The dual-account wrapper may resume only one account. `--accounts all` is invalid with `--resume-run`.
 - Reuse requires the recorded input signature plus valid output-file sizes and SHA-256 hashes. Re-run dedupe/preflight immediately before delivery.
-- Translation chunks, Translator Reviewer, Writer slots and article Reviewer persist their OpenCode job IDs. Reattach to the same nonterminal job; do not submit a duplicate because the local process ended.
+- Translation chunks, Translator Reviewer, Writer slots and article Reviewer persist their OpenCode job IDs. On controller restart, recover a matching, SHA-verified ready artifact first. If no usable result exists, reconcile the exact Job ID and safely terminate only its verified Supervisor + CLI process tree (PID plus process-creation token; legacy child records may use the unique Job-specific command line plus a live creation token). Confirm both processes stopped before marking the Job interrupted and retrying the same chunk/input signature under a new Job ID. If ownership or termination is ambiguous, keep the slot occupied and do not dispatch a second Worker.
 - A worker `starting` record without a job ID and a WeChat draft `SUBMITTING` / `OUTCOME_UNKNOWN` state require reconciliation. Never guess whether a remote side effect occurred.
 - When an `appmsgid` is known, resume only post-save operations against that same draft. Never create another bundle to repair collection selection.
 - Public publication and fan mass-send remain outside the automated resume path.

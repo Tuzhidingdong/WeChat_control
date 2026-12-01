@@ -648,21 +648,37 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             job_id = "cli-" + "a" * 32
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
-            paths["record"].write_text(json.dumps({
-                "job_id": job_id, "pid": 45123, "process_start_token": "test:old",
-                "state": "running",
-            }), encoding="utf-8")
-            with patch.object(cli, "resolve_cli", return_value=None), \
-                 patch.object(cli, "_pid_running", return_value=True), \
-                 patch.object(cli, "_process_start_token", return_value="test:old"), \
-                 patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as taskkill:
-                result = client.cancel_worker(job_id=job_id, raw_root=str(root))
-            taskkill.assert_called_once()
-            self.assertIn("taskkill", taskkill.call_args.args[0][0].casefold())
+            record = {
+                "job_id": job_id, "pid": 45123, "supervisor_pid": 45123,
+                "process_start_token": "test:old", "state": "running",
+            }
+            paths["record"].write_text(json.dumps(record), encoding="utf-8")
+            alive = {45123: True}
+            scans = iter([
+                {45123: f"python /data/runtime/opencode/cli_jobs/{job_id}/supervisor"},
+                {},
+            ])
+            def fake_kill(pid, _sig):
+                alive[pid] = False
+            def fake_taskkill(*args, **kwargs):
+                alive[45123] = False
+                return subprocess.CompletedProcess(args[0], 0)
+            with patch.object(cli, "_refresh", return_value=(paths, record)), \
+                 patch.object(cli, "_list_job_processes", side_effect=lambda *_: next(scans)), \
+                 patch.object(cli, "_pid_running", side_effect=lambda pid: alive.get(pid, False)), \
+                 patch.object(cli, "_process_start_token", return_value="test:old"):
+                if cli.os.name == "nt":
+                    with patch.object(cli.subprocess, "run", side_effect=fake_taskkill) as taskkill:
+                        result = client.cancel_worker(job_id=job_id, raw_root=str(root))
+                    taskkill.assert_called_once()
+                else:
+                    with patch.object(cli.os, "kill", side_effect=fake_kill) as kill:
+                        result = client.cancel_worker(job_id=job_id, raw_root=str(root))
+                    kill.assert_called_once_with(45123, 15)
             self.assertEqual(result["state"], "interrupted")
             self.assertTrue(result["terminated"])
-            record = json.loads(paths["record"].read_text(encoding="utf-8"))
-            self.assertEqual(record["state"], "interrupted")
+            saved = json.loads(paths["record"].read_text(encoding="utf-8"))
+            self.assertEqual(saved["state"], "interrupted")
 
     def test_cancel_never_kills_a_reused_pid_without_matching_creation_identity(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -675,12 +691,15 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 "job_id": job_id, "pid": 45123, "process_start_token": "test:old",
                 "state": "running",
             }), encoding="utf-8")
-            with patch.object(cli, "resolve_cli", return_value=None), \
+            record = json.loads(paths["record"].read_text(encoding="utf-8"))
+            with patch.object(cli, "_refresh", return_value=(paths, record)), \
+                 patch.object(cli, "_list_job_processes", return_value={45123: "python unrelated"}), \
                  patch.object(cli, "_pid_running", return_value=True), \
                  patch.object(cli, "_process_start_token", return_value="test:new"), \
+                 patch.object(cli.subprocess, "run") as taskkill, \
                  patch.object(cli.os, "kill") as kill:
                 result = client.cancel_worker(job_id=job_id, raw_root=str(root))
-            kill.assert_not_called()
+            taskkill.assert_not_called()
             self.assertEqual(result["state"], "outcome_unknown")
             self.assertFalse(result["terminated"])
             record = json.loads(paths["record"].read_text(encoding="utf-8"))

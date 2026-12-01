@@ -4555,6 +4555,9 @@ def _translate_text_asset(
                     "Reconcile the saved local OpenCode CLI job record before dispatching another task."
                 )
             elif _decision.action == ACTION_RETRY_NEW_ATTEMPT:
+                # Lifecycle returns RETRY only after a terminal prior Job or
+                # positive confirmation that its Supervisor + CLI process tree
+                # is stopped. The replacement keeps this exact chunk/input.
                 print(
                     f"  [Translator] Reconciled {chunk_id} -> retry new attempt "
                     f"(reason={_decision.reason}, evidence={_decision.evidence})"
