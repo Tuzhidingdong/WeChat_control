@@ -42,7 +42,7 @@ def _write_cli_job_record(
     job_id: str,
     role: str = "writer",
     worker_slot: str = "writer_slot_1",
-    model_id: str = "kimi-k3",
+    model_id: str = "opencode-go/kimi-k3",
     task: str = "Write one complete article.",
     input_signature: str = "input-sha",
     state: str = "running",
@@ -75,6 +75,17 @@ def _write_cli_job_record(
 
 
 class OpenCodeCliAdapterTests(unittest.TestCase):
+    def setUp(self):
+        role_routes = {
+            role: [{"model_id": "opencode-go/kimi-k3"}, {"model_id": "openai/gpt-test"}]
+            for role in ("translator", "writer", "reviewer", "recovery", "classification")
+        }
+        self._route_patch = patch.object(
+            cli, "load_runtime_model_routes", return_value=(None, {}, role_routes)
+        )
+        self._route_patch.start()
+        self.addCleanup(self._route_patch.stop)
+
     def test_capture_pins_pwd_to_requested_working_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -109,15 +120,19 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertNotIn("OPENCODE_PERMISSION", environment)
             self.assertEqual(environment["PWD"], str(root.resolve()))
 
-    def test_model_ids_are_provider_qualified(self):
-        self.assertEqual(cli.cli_model_id("kimi-k3"), "opencode-go/kimi-k3")
-        self.assertEqual(cli.cli_model_id("opencode-go/kimi-k3"), "opencode-go/kimi-k3")
-        with self.assertRaisesRegex(ValueError, "must be unqualified"):
-            cli.cli_model_id("openai/gpt-x")
+    def test_model_ids_require_exact_provider_qualified_role_authorization(self):
+        self.assertEqual(
+            cli.cli_model_id("openai/gpt-test", ("openai/gpt-test",)),
+            "openai/gpt-test",
+        )
+        with self.assertRaisesRegex(ValueError, "not authorized"):
+            cli.cli_model_id("openai/not-listed", ("openai/gpt-test",))
+        with self.assertRaisesRegex(ValueError, "provider-qualified"):
+            cli.cli_model_id("kimi-k3", ("opencode-go/kimi-k3",))
         with self.assertRaisesRegex(ValueError, "empty"):
-            cli.cli_model_id("")
+            cli.cli_model_id("", ("openai/gpt-test",))
 
-    def test_preflight_uses_existing_cli_and_go_auth_without_starting_worker(self):
+    def test_preflight_uses_existing_cli_without_provider_specific_auth_probe(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             _write_worker_agent(root)
@@ -132,10 +147,6 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, help_text, "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export import --standalone", "")
-                if args == ["auth", "--standalone", "list", "--format", "json"]:
-                    return subprocess.CompletedProcess(
-                        args, 0, json.dumps([{"providerID": "opencode-go"}]), ""
-                    )
                 if args == ["debug", "--standalone", "config"]:
                     return subprocess.CompletedProcess(
                         args, 0, json.dumps(_debug_config_entries(cli._worker_permission_config())), ""
@@ -147,13 +158,11 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 report = cli.preflight(root)
 
             self.assertEqual(report["version"], "2.2.5")
-            self.assertEqual(report["provider"], "opencode-go")
-            self.assertTrue(report["provider_auth_configured"])
-            self.assertFalse(report["provider_auth_live_verified"])
+            self.assertEqual(report["model_catalog"], "project_effective_provider_registry")
             self.assertTrue(report["standalone"])
             self.assertEqual([item[0] for item in calls], [
                 ["--version"], ["run", "--help"], ["session", "--help"],
-                ["auth", "--standalone", "list", "--format", "json"], ["debug", "--standalone", "config"]
+                ["debug", "--standalone", "config"]
             ])
             self.assertEqual(Path(calls[-1][1]).resolve(), root.resolve())
 
@@ -171,8 +180,6 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export", "")
-                if args == ["auth", "--standalone", "list", "--format", "json"]:
-                    return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
                 if args == ["debug", "--standalone", "config"]:
                     self.assertEqual(Path(cwd).resolve(), root.resolve())
                     supplied = json.loads(extra_env["OPENCODE_CONFIG_CONTENT"])
@@ -183,9 +190,9 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli, "_run_capture", side_effect=capture):
                 report = cli.preflight(root)
-            self.assertTrue(report["provider_auth_configured"])
-            self.assertEqual([item[0] for item in calls][-2:], [
-                ["auth", "--standalone", "list", "--format", "json"], ["debug", "--standalone", "config"]
+            self.assertEqual(report["model_catalog"], "project_effective_provider_registry")
+            self.assertEqual([item[0] for item in calls][-1:], [
+                ["debug", "--standalone", "config"]
             ])
 
     def test_preflight_fails_closed_when_resolved_permissions_are_modified(self):
@@ -200,8 +207,6 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, "--format --model --agent --file --standalone", "")
                 if args == ["session", "--help"]:
                     return subprocess.CompletedProcess(args, 0, "session commands: list export", "")
-                if args == ["auth", "--standalone", "list", "--format", "json"]:
-                    return subprocess.CompletedProcess(args, 0, json.dumps([{"providerID": "opencode-go"}]), "")
                 if args == ["debug", "--standalone", "config"]:
                     changed = cli._worker_permission_config()
                     changed["permissions"].append({"action": "shell", "resource": "*", "effect": "allow"})
@@ -250,7 +255,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
                 subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
-                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
+                subprocess.CompletedProcess([], 0, json.dumps(_debug_config_entries(cli._worker_permission_config())), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli, "_run_capture", side_effect=outputs):
@@ -312,7 +317,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     raw_root=str(root),
                     role="writer",
                     task="Write one complete article.",
-                    model_id="kimi-k3",
+                    model_id="opencode-go/kimi-k3",
                     worker_slot="writer_slot_1",
                     artifact_path=str(root / "slot1.md"),
                     input_signature="input-sha",
@@ -365,7 +370,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 result = client.start_worker(
                     raw_root=str(root), role="writer",
                     task="Write one complete article.",
-                    model_id="kimi-k3", worker_slot="writer_slot_1",
+                    model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                     input_signature="input-sha",
                 )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
@@ -395,7 +400,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 result = client.start_worker(
                     raw_root=str(root), role="writer",
                     task="Write one complete article.",
-                    model_id="kimi-k3", worker_slot="writer_slot_1",
+                    model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                     input_signature="input-sha", artifact_path=str(final_path),
                 )
 
@@ -418,7 +423,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Changed article instructions.",
-                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
@@ -441,7 +446,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Write one complete article.",
-                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
@@ -460,7 +465,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Write one complete article.",
-                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                         input_signature="input-sha",
                     )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
@@ -476,7 +481,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                  patch.object(cli.subprocess, "Popen", side_effect=OSError("executable cannot start")):
                 started = client.start_worker(
                     raw_root=str(root), role="writer", task="Do not execute",
-                    model_id="kimi-k3", worker_slot="writer_slot_1",
+                    model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                 )
 
             self.assertTrue(started["job_id"].startswith("cli-"))
@@ -497,7 +502,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "session_strategy='new' only"):
                     client.start_worker(
                         raw_root=str(root), role="writer", task="Do not run",
-                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                         session_strategy="reuse",
                     )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
@@ -514,7 +519,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Do not write outside the project.",
-                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                         artifact_path=str(root.parent / "outside.md"),
                     )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
@@ -530,7 +535,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "approved read/glob-only policy"):
                     client.start_worker(
                         raw_root=str(root), role="writer", task="Do not run",
-                        model_id="kimi-k3", worker_slot="writer_slot_1",
+                        model_id="opencode-go/kimi-k3", worker_slot="writer_slot_1",
                     )
             self.assertEqual(popen.call_count, 0, "Unexpected Worker process dispatch; inspect the sanitized test context.")
             self.assertFalse((root / "data/runtime/opencode/cli_jobs").exists())

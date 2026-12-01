@@ -1,22 +1,19 @@
-# OpenCode Go Model Governance via OpenCode CLI
+# OpenCode Project Model Governance
 
 ## Purpose
 
-All OpenCode Go Worker calls in this repository use one shared model-discovery and routing policy. Business modules must not maintain independent fixed model lists or bypass the central router.
+All Worker calls use one shared model-discovery and routing policy. The catalogue is the current project's enabled chat-model list returned by OpenCode itself across configured Providers. Business modules and the CLI Runner must not maintain independent fixed model lists or bypass the central router.
 
 The first runtime integration covers the existing Writer and Reviewer workers. The policy defines Translator, Recovery and Classification roles so later workers can use the same interface; those roles are not described as implemented until their execution paths exist.
 
 ## Catalog discovery and caching
 
-- At the beginning of a daily Worker run, query the Go model directory at https://opencode.ai/inference/go/v1/models.
-- Send JSON Accept and a project-specific User-Agent; use a bounded timeout.
-- Validate a non-empty data array, object entries and unique non-empty model IDs.
-- Persist the complete model objects without reducing them to a fixed name list. This retains context limits, provider metadata and price rules.
-- Store the raw response data at data/runtime/opencode/go_models_cost.json and refresh metadata/SHA-256 at go_models_cost.meta.json.
-- Write snapshots atomically. A malformed or failed live response must not replace the last valid snapshot.
-- If the query fails, use the last valid cache and mark the source stale_cache. Continue with the last successful snapshot and report its original fetch time and the refresh warning.
-- If neither a valid live response nor a valid cache exists, stop before starting any Worker. Never fall back to an undocumented hard-coded model ID.
-- Fetch once per Python process/project and reuse the same snapshot across both account runs and all Worker roles in that process.
+- At the beginning of a Worker run, use the installed OpenCode CLI's supported server API: `opencode api --standalone GET /api/model?location%5Bdirectory%5D=<project-root>`. This is the same Model API used by `opencode models` in the repository's OpenCode CLI/runtime version 2.2.5.
+- The API resolves the current project location and returns its effective enabled chat-model registry across configured Providers. It does not substitute the public models.dev catalogue, parse TUI output, or infer availability from `auth list`.
+- Validate a non-empty array, each record's `providerID` and `id`, and uniqueness of provider-qualified `providerID/id`. Same local model IDs under different Providers remain distinct.
+- Persist complete Model.Info records losslessly to `data/runtime/opencode/models.json`, with atomic replacement and SHA-256/fetch-time metadata in `models.meta.json`. Provider, context/output limits, price tiers, modality, capabilities and variants remain available to routing and the existing PDF Vision selector.
+- If the live query fails, retain the last valid cache for diagnostics only and mark it `stale_cache`. Stale data cannot authorize Worker dispatch. If no valid cache exists, stop before starting any Worker.
+- Fetch once per Python process/project. Worker Orchestrator and CLI Runner share the same route cache, role policy and provider-qualified authorization set.
 
 ## Pricing and routing order
 
@@ -30,7 +27,7 @@ Estimated task cost:
 
 Rates are USD per million tokens, matching the supplied price-query output. Per-role token estimates are configurable and must be calibrated from observed usage. Cache-read tokens are separate from ordinary input tokens.
 
-The full model object is preserved. Until all context/time-dependent price tiers are explicitly parsed and tested, the initial router uses the highest published numeric rate as a conservative upper bound. It must not assume a cheaper long-context or off-peak rate without evidence. If a price component cannot be parsed, the model is excluded rather than guessed to be free.
+The full model object is preserved. For Model.Info price arrays, the router requires all four input/output/cache-read/cache-write prices to be explicitly numeric in every tier; it uses the highest rate per component for conservative estimates. If any component is missing or cannot be parsed, the model is excluded rather than guessed to be free.
 
 ## Paid fallback and quota controls
 
@@ -45,7 +42,7 @@ This is a deliberate spending safeguard, not a change to the free-first ranking 
 
 allow_over_limit is separate from price ranking and remains disabled by default. A catalogue price is also not the same metric as actual account billing or Go allowance consumption; usage fields are collected from the OpenCode CLI session export and JSONL events when available.
 
-The Go model catalogue does not prove that the local OpenCode CLI/provider can invoke every listed model. The actual `opencode run` invocation is the final availability check. Unavailable models are recorded with the CLI exit/error result; only the next model already authorized by the routing policy may be attempted.
+Directory visibility follows OpenCode's current project model-registry semantics; it does not add region checks, account-permission probes or trial inference calls. The actual `opencode run` invocation remains the request-level check. Unavailable models are recorded with the CLI exit/error result; only the next model already authorized by the same role route may be attempted.
 
 ## Worker roles
 
@@ -76,7 +73,7 @@ The token estimates in the example are starting estimates, not measured values. 
 ## Implemented scope and remaining work
 
 Implemented:
-- live Go catalogue refresh and validation;
+- live project-effective Provider model catalogue refresh and validation;
 - lossless raw model cache, atomic replacement and SHA-256 metadata;
 - last-good-cache fallback;
 - free-first role routing and paid-model allowlist/cost-ceiling guard;
@@ -95,9 +92,9 @@ Still to implement:
 
 ## OpenCode CLI execution
 
-The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. CLI authentication inspection (`auth --standalone list --format json`) and completed-session recovery (`session --standalone export <session-id>`) also use private, short-lived Standalone servers; they do not attach to or start OpenCode's persistent background service. The CLI uses the locally configured `opencode-go` provider credentials; the auth list confirms that credentials are configured, but does not prove that a live inference request will authenticate. The first actual Worker request is the live authentication check. No Antigravity, MCP host or legacy `opencode_go_worker_core` bridge module is required.
+The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. completed-session recovery (`session --standalone export <session-id>`) also use private, short-lived Standalone servers; they do not attach to or start OpenCode's persistent background service. No Antigravity, MCP host or legacy `opencode_go_worker_core` bridge module is required.
 
-The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Windows launcher stores the resolved executable path in the ignored local `config/windows_runtime.json`. Model IDs from the Go catalogue are passed to OpenCode as `opencode-go/<model-id>`. Every current Translator/Writer/Reviewer call site requests a fresh role-specific session (`session_strategy="new"`). The CLI adapter explicitly rejects `reuse` or `fork` instead of silently ignoring the request; session reuse is not enabled until its context-boundary and recovery rules are implemented and tested.
+The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Windows launcher stores the resolved executable path in the ignored local `config/windows_runtime.json`. Model IDs from the project-effective catalogue are passed to OpenCode unchanged as exact `provider/model` identifiers after the central role-route authorization check. Every current Translator/Writer/Reviewer call site requests a fresh role-specific session (`session_strategy="new"`). The CLI adapter explicitly rejects `reuse` or `fork` instead of silently ignoring the request; session reuse is not enabled until its context-boundary and recovery rules are implemented and tested.
 
 Each local Worker Job has a durable directory under `data/runtime/opencode/cli_jobs/<job-id>/`. The Python Controller records the PID and OS process-creation token (to avoid confusing a reused PID with the Worker), role, worker slot, model, session ID, input signature, task SHA-256, complete Worker Agent SHA-256, output paths, exit code, parsed usage and final-result hash. If a crash occurs before the upper-level sidecar receives its Job ID, the next dispatch searches this ledger: an exact unresolved Job is reattached, an exact completed Job is reused, and any conflicting or multiple unresolved Jobs block dispatch. CLI JSONL events are retained locally for troubleshooting; sanitized diagnostic bundles intentionally exclude raw events and task prompts.
 

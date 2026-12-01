@@ -16,7 +16,10 @@ from pathlib import Path
 from datetime import datetime
 
 from scripts.opencode_model_catalog import ModelCatalogError, load_model_catalog
-from scripts.opencode_model_router import load_model_policy, rank_models
+from scripts.opencode_model_router import (
+    _MODEL_ROUTE_CACHE,
+    load_runtime_model_routes as _shared_load_runtime_model_routes,
+)
 from scripts.opencode_usage import append_usage_record
 from scripts.free_model_pool import FreeModelPool, PoolDispatchResult
 
@@ -66,54 +69,13 @@ HAS_OPENCODE = core.available()
 
 
 
-_MODEL_ROUTE_CACHE: dict[str, tuple[float, tuple]] = {}
-_MODEL_ROUTE_CACHE_TTL_SECONDS = 300
-
-
 def _load_runtime_model_routes(project_root: str, *, force_refresh: bool = False):
-    """Load one fresh Go catalogue per project and reuse it briefly within the same run."""
-    root = Path(project_root).resolve()
-    cache_key = str(root)
-    cached = _MODEL_ROUTE_CACHE.get(cache_key)
-    if cached and not force_refresh:
-        loaded_at, cached_result = cached
-        if time.monotonic() - loaded_at < _MODEL_ROUTE_CACHE_TTL_SECONDS:
-            return cached_result
-    active_policy = root / "config" / "opencode_models_policy.json"
-    example_policy = root / "config" / "opencode_models_policy.example.json"
-    policy = load_model_policy(active_policy if active_policy.is_file() else example_policy)
-    catalog = policy.get("catalog", {})
-    if not isinstance(catalog, dict):
-        catalog = {}
-
-    def resolved(key: str, fallback: str) -> Path:
-        value = Path(catalog.get(key) or fallback)
-        return value if value.is_absolute() else root / value
-
-    snapshot = load_model_catalog(
-        cache_path=resolved("cache_path", "data/runtime/opencode/go_models_cost.json"),
-        metadata_path=resolved("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
-        api_url=catalog.get("api_url", "https://opencode.ai/inference/go/v1/models"),
-        timeout_seconds=int(catalog.get("timeout_seconds", 30)),
+    """Compatibility wrapper over the router's shared process-wide catalogue."""
+    return _shared_load_runtime_model_routes(
+        project_root,
+        force_refresh=force_refresh,
+        catalog_loader=load_model_catalog,
     )
-    if snapshot.source != "live" or not snapshot.fetched_at:
-        # A cache is useful for diagnostics, but cannot authorize a model whose
-        # current availability or free/paid status has not just been verified.
-        raise ModelCatalogError(
-            "The live OpenCode Go model catalogue could not be refreshed. "
-            "A stale cached catalogue is retained for inspection only; Worker dispatch is blocked."
-        )
-
-    roles = ("translator", "writer", "reviewer", "recovery", "classification")
-    routes = {role: rank_models(snapshot.models, role, policy) for role in roles}
-    for candidates in routes.values():
-        for candidate in candidates:
-            candidate["catalog_source"] = snapshot.source
-            candidate["catalog_fetched_at"] = snapshot.fetched_at
-            candidate["catalog_snapshot_sha256"] = snapshot.snapshot_sha256
-    result = (snapshot, policy, routes)
-    _MODEL_ROUTE_CACHE[cache_key] = (time.monotonic(), result)
-    return result
 
 
 def _record_model_attempt(

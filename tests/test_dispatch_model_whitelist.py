@@ -20,19 +20,15 @@ def _make_runner(tmp_path: Path) -> runner.OpenCodeCLIClient:
 
 @pytest.mark.parametrize(
     "blocked_model",
-    [
-        "gpt-4o",
-        "opencode-go/gpt-4o",
-        "claude-3-5-sonnet",
-        "openai/gpt-4o",
-        "unknown-free-model",
-        "iceman-contributor-paid",
-        "",
-    ],
+    ["gpt-4o", "openai/not-in-route", "anthropic/not-in-route",
+     "opencode-go/beam-free", "unknown-provider/model-x", ""],
 )
-def test_dispatch_rejects_non_whitelist_models_before_cli(tmp_path: Path, blocked_model: str):
+def test_dispatch_rejects_models_not_in_the_central_role_route_before_cli(tmp_path: Path, blocked_model: str):
     cli_runner = _make_runner(tmp_path)
+    authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+    routes = {"translator": [{"model_id": item} for item in authorized]}
     with (
+        patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
         patch.object(runner, "resolve_cli", return_value="opencode"),
         patch.object(runner, "_validate_worker_agent", return_value="sha256"),
         patch.object(cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
@@ -40,44 +36,34 @@ def test_dispatch_rejects_non_whitelist_models_before_cli(tmp_path: Path, blocke
     ):
         with pytest.raises(ValueError):
             cli_runner.start_worker(
-                raw_root=str(tmp_path),
-                role="translator",
-                task="translate chunk",
-                model_id=blocked_model,
-                worker_slot="chunk_1",
+                raw_root=str(tmp_path), role="translator", task="translate chunk",
+                model_id=blocked_model, worker_slot="chunk_1",
             )
     mock_popen.assert_not_called()
     mock_find.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "allowed_model,expected_cli",
-    [
-        ("iceman-contributor-free", "opencode-go/iceman-contributor-free"),
-        ("beam-free", "opencode-go/beam-free"),
-        ("longcat-2.5-free", "opencode-go/longcat-2.5-free"),
-        ("opencode-go/iceman-contributor-free", "opencode-go/iceman-contributor-free"),
-    ],
+    "allowed_model",
+    ["openai/gpt-vision", "anthropic/claude-haiku", "opencode-go/beam-free"],
 )
-def test_dispatch_allows_whitelist_free_models(tmp_path: Path, allowed_model: str, expected_cli: str):
+def test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli(tmp_path: Path, allowed_model: str):
     cli_runner = _make_runner(tmp_path)
     mock_proc = MagicMock()
     mock_proc.pid = 12345
     mock_proc.poll.return_value = None
+    routes = {"translator": [{"model_id": allowed_model}]}
     with (
+        patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
         patch.object(runner, "resolve_cli", return_value="opencode"),
         patch.object(runner, "_validate_worker_agent", return_value="sha256"),
         patch.object(cli_runner, "_find_active_worker", return_value=None),
         patch.object(runner.subprocess, "Popen", return_value=mock_proc) as mock_popen,
     ):
         result = cli_runner.start_worker(
-            raw_root=str(tmp_path),
-            role="translator",
-            task="translate chunk",
-            model_id=allowed_model,
-            worker_slot="chunk_1",
+            raw_root=str(tmp_path), role="translator", task="translate chunk",
+            model_id=allowed_model, worker_slot="chunk_1",
         )
     assert mock_popen.call_count == 1
-    cmd = mock_popen.call_args[0][0]
-    assert expected_cli in cmd
+    assert allowed_model in mock_popen.call_args[0][0]
     assert result["job_id"].startswith("cli-")

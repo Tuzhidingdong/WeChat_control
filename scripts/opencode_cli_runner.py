@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from scripts.opencode_model_router import load_runtime_model_routes
+
 MINIMUM_CLI_VERSION = (2, 2, 5)
 AGENT_ID = "wechat-worker"
 TERMINAL_STATES = {"completed", "failed", "interrupted"}
@@ -115,34 +117,20 @@ def resolve_cli() -> str | None:
     return shutil.which("opencode")
 
 
-ALLOWED_FREE_MODELS: frozenset[str] = frozenset({
-    "iceman-contributor-free",
-    "beam-free",
-    "longcat-2.5-free",
-})
 
-
-def cli_model_id(model_id: str) -> str:
-    """Translate the Go catalogue ID into OpenCode's provider/model notation and enforce the free-model whitelist."""
+def cli_model_id(model_id: str, authorized_model_ids) -> str:
+    """Accept only an exact provider-qualified ID from the shared role route."""
     value = str(model_id or "").strip()
     if not value:
         raise ValueError("Worker model_id is empty.")
-    if value.startswith("opencode-go/"):
-        bare_id = value[len("opencode-go/"):]
-        qualified = value
-    elif "/" in value:
+    if "/" not in value:
+        raise ValueError("OpenCode model ID must be provider-qualified as provider/model.")
+    allowed = {str(item).strip() for item in authorized_model_ids if str(item).strip()}
+    if value not in allowed:
         raise ValueError(
-            f"Go catalogue model ID must be unqualified or start with opencode-go/: {value}"
+            f"Model '{value}' is not authorized by the current OpenCode project catalogue and role policy."
         )
-    else:
-        bare_id = value
-        qualified = f"opencode-go/{value}"
-    if bare_id not in ALLOWED_FREE_MODELS:
-        raise ValueError(
-            f"Model '{value}' is blocked by the Dispatch free-model whitelist. "
-            f"Allowed models: {sorted(ALLOWED_FREE_MODELS)}"
-        )
-    return qualified
+    return value
 
 
 def _command(executable: str, arguments: list[str]) -> list[str]:
@@ -249,7 +237,7 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
 
 
 def preflight(project_root: str | Path) -> dict[str, Any]:
-    """Check CLI version, automation flags, Go authentication and project Agent."""
+    """Check CLI version, automation flags, and the project Worker Agent."""
     root = Path(project_root).resolve()
     executable = resolve_cli()
     if not executable:
@@ -296,30 +284,6 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         raise OpenCodeCLIError(
             "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
         )
-    # `auth list` and `debug config` are server-backed in v2.2.5. Run them
-    # against a private server so they inherit this process environment and
-    # inspect the same isolated config context as `opencode run --standalone`.
-    auth_result = _run_capture(
-        executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root
-    )
-    if auth_result.returncode != 0:
-        raise OpenCodeCLIError(
-            "Could not read OpenCode authentication status: "
-            + _redact(auth_result.stderr[-1200:])
-        )
-    try:
-        auth_payload = json.loads(auth_result.stdout or "[]")
-    except json.JSONDecodeError as exc:
-        raise OpenCodeCLIError(
-            "OpenCode auth list did not return valid JSON; refusing to guess provider readiness."
-        ) from exc
-    auth_text = json.dumps(auth_payload, ensure_ascii=False).casefold()
-    if "opencode-go" not in auth_text:
-        raise OpenCodeCLIError(
-            "OpenCode Go is not present in the CLI authentication list. "
-            "Connect the existing OpenCode Go account once in OpenCode, then retry."
-        )
-
     agent_path = root / ".opencode" / "agents" / f"{AGENT_ID}.md"
     if not agent_path.is_file():
         raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
@@ -330,9 +294,7 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         "engine": "opencode_cli",
         "executable": str(Path(executable).resolve()) if Path(executable).exists() else executable,
         "version": version_match.group(0),
-        "provider": "opencode-go",
-        "provider_auth_configured": True,
-        "provider_auth_live_verified": False,
+        "model_catalog": "project_effective_provider_registry",
         "agent_id": AGENT_ID,
         "agent_path": str(agent_path),
         "agent_policy_sha256": agent_policy_sha256,
@@ -964,7 +926,7 @@ class OpenCodeCLIClient:
                 f"OpenCode CLI adapter currently supports session_strategy='new' only; "
                 f"received {session_strategy!r}."
             )
-        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        del allow_over_limit  # Admission and price policy are enforced by the shared role route.
         executable = resolve_cli()
         if not executable:
             raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
@@ -977,7 +939,9 @@ class OpenCodeCLIClient:
         agent_policy_sha256 = _validate_worker_agent(agent_path)
         task_bytes = str(task).encode("utf-8")
         task_sha256 = _sha256(task_bytes)
-        selected_model = cli_model_id(model_id)
+        _snapshot, _policy, role_routes = load_runtime_model_routes(root)
+        authorized_ids = (item["model_id"] for item in role_routes.get(str(role), []))
+        selected_model = cli_model_id(model_id, authorized_ids)
 
         existing = self._find_active_worker(
             root,

@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+from scripts.opencode_model_catalog import ModelCatalogError, ModelCatalogSnapshot, load_model_catalog
+
 
 DEFAULT_POLICY: dict[str, Any] = {
     "schema_version": 1,
@@ -87,12 +89,35 @@ def _cache_price(cache: Any, key: str) -> float | None:
     if cache is None or not isinstance(cache, dict):
         return None
     if key not in cache:
-        return 0.0
+        return None
     return _parse_price(cache.get(key))
 
 
 def extract_model_prices(model: dict[str, Any]) -> dict[str, float | None]:
     cost = model.get("cost")
+    if isinstance(cost, list):
+        keys = ("input", "output", "cache_read", "cache_write")
+        values: dict[str, list[float]] = {key: [] for key in keys}
+        if not cost:
+            return {key: None for key in keys}
+        for tier in cost:
+            if not isinstance(tier, dict):
+                return {key: None for key in keys}
+            cache = tier.get("cache")
+            raw_values = {
+                "input": tier.get("input"),
+                "output": tier.get("output"),
+                "cache_read": cache.get("read") if isinstance(cache, dict) else None,
+                "cache_write": cache.get("write") if isinstance(cache, dict) else None,
+            }
+            for key, raw in raw_values.items():
+                parsed = _number(raw)
+                if parsed is None:
+                    return {item: None for item in keys}
+                values[key].append(parsed)
+        return {key: max(items) if items else None for key, items in values.items()}
+
+    # Compatibility with existing cached Go price objects.
     text_cost = cost.get("text", {}) if isinstance(cost, dict) else {}
     input_info = text_cost.get("input", {}) if isinstance(text_cost, dict) else {}
     output_info = text_cost.get("output", {}) if isinstance(text_cost, dict) else {}
@@ -213,9 +238,13 @@ def rank_models(
     paid_candidates: list[tuple[float, int, dict[str, Any]]] = []
 
     for index, model in enumerate(models):
-        model_id = model.get("id")
-        if not isinstance(model_id, str) or not model_id:
+        local_model_id = model.get("id") or model.get("modelID")
+        provider_id = model.get("providerID") or model.get("provider_id")
+        if not isinstance(local_model_id, str) or not local_model_id:
             continue
+        if provider_id is not None and (not isinstance(provider_id, str) or not provider_id):
+            continue
+        model_id = f"{provider_id}/{local_model_id}" if provider_id else local_model_id
         available, model_status = _model_availability(model)
         if not available:
             continue
@@ -239,8 +268,13 @@ def rank_models(
             prices[key] == 0
             for key in ("input", "output", "cache_read", "cache_write")
         )
+        capabilities = model.get("capabilities", {})
+        if not isinstance(capabilities, dict):
+            capabilities = {}
         candidate = {
             "model_id": model_id,
+            "model_local_id": local_model_id,
+            "provider_id": provider_id,
             "name": model.get("name", model_id),
             "model_status": model_status,
             "availability": "available",
@@ -248,6 +282,12 @@ def rank_models(
             "prices_per_million_tokens": prices,
             "context_length": context_length,
             "max_output_tokens": max_output_tokens,
+            "input_modalities": list(capabilities.get("input") or []),
+            "output_modalities": list(capabilities.get("output") or []),
+            "capabilities": capabilities,
+            "model_type": model.get("type", "chat"),
+            "family": model.get("family"),
+            "variants": model.get("variants", []),
             "estimated_cost_usd": (
                 0.0 if is_free else _estimate_cost(prices, estimates)
             ),
@@ -280,3 +320,62 @@ def rank_models(
     return [item[1] for item in free_candidates] + [
         item[2] for item in paid_candidates
     ]
+
+
+
+_MODEL_ROUTE_CACHE: dict[str, tuple[float, tuple]] = {}
+_MODEL_ROUTE_CACHE_TTL_SECONDS = 300
+_MODEL_ROLES = ("translator", "writer", "reviewer", "recovery", "classification")
+
+
+def load_runtime_model_routes(
+    project_root: str | Path,
+    *,
+    force_refresh: bool = False,
+    catalog_loader: Callable[..., ModelCatalogSnapshot] | None = None,
+) -> tuple[ModelCatalogSnapshot, dict[str, Any], dict[str, list[dict[str, Any]]]]:
+    """Build all role routes from one project-effective OpenCode model snapshot."""
+    import time
+
+    root = Path(project_root).resolve()
+    cache_key = str(root)
+    cached = _MODEL_ROUTE_CACHE.get(cache_key)
+    if cached and not force_refresh:
+        loaded_at, cached_result = cached
+        if time.monotonic() - loaded_at < _MODEL_ROUTE_CACHE_TTL_SECONDS:
+            return cached_result
+
+    active_policy = root / "config" / "opencode_models_policy.json"
+    example_policy = root / "config" / "opencode_models_policy.example.json"
+    policy = load_model_policy(active_policy if active_policy.is_file() else example_policy)
+    catalog = policy.get("catalog", {})
+    if not isinstance(catalog, dict):
+        catalog = {}
+
+    def resolved(key: str, fallback: str) -> Path:
+        value = Path(catalog.get(key) or fallback)
+        return value if value.is_absolute() else root / value
+
+    loader = catalog_loader or load_model_catalog
+    snapshot = loader(
+        cache_path=resolved("cache_path", "data/runtime/opencode/models.json"),
+        metadata_path=resolved("metadata_path", "data/runtime/opencode/models.meta.json"),
+        project_root=root,
+        timeout_seconds=int(catalog.get("timeout_seconds", 30)),
+    )
+    if snapshot.source != "live" or not snapshot.fetched_at:
+        raise ModelCatalogError(
+            "The live OpenCode project model catalogue could not be refreshed. "
+            "A stale cached catalogue is retained for inspection only; Worker dispatch is blocked."
+        )
+
+    routes = {role: rank_models(snapshot.models, role, policy) for role in _MODEL_ROLES}
+    for candidates in routes.values():
+        for candidate in candidates:
+            candidate["catalog_source"] = snapshot.source
+            candidate["catalog_fetched_at"] = snapshot.fetched_at
+            candidate["catalog_snapshot_sha256"] = snapshot.snapshot_sha256
+
+    result = (snapshot, policy, routes)
+    _MODEL_ROUTE_CACHE[cache_key] = (time.monotonic(), result)
+    return result
