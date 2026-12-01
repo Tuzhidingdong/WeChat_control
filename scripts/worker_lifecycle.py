@@ -308,6 +308,15 @@ def reconcile_chunk_intent(
                         submission_stage=STAGE_UNKNOWN,
                         evidence=str(retired.get("reason") or "Job changed during finalization")[:500],
                     )
+                if str(job_id or "") == observed_id and same_identity:
+                    return ReconciliationDecision(
+                        action=ACTION_RETRY_NEW_ATTEMPT,
+                        reason="DEAD_NO_OUTPUT_SLOT_WIDE_CONFIRMED",
+                        job_id=observed_id,
+                        reconciled_state="interrupted",
+                        submission_stage=STAGE_FAILED,
+                        evidence="the persisted Job and its Supervisor/CLI process tree are confirmed absent; no output handoff exists",
+                    )
             elif observed_state == "COMPLETED_RESULT_RECOVERED":
                 if same_identity:
                     return ReconciliationDecision(

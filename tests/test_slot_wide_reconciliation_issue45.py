@@ -73,7 +73,7 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         sidecar = {
             "job_id": job_id,
             "attempt_id": job_id,
-            "chunk_id": "chunk-" + suffix,
+            "chunk_id": job_id,
             "supervisor_pid": supervisor_pid,
             "child_pid": child_pid,
             "supervisor_start_token": supervisor_token if supervisor_pid else None,
@@ -227,31 +227,51 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task"):
                 self._find(client)
 
+    def test_sidecar_attempt_chunk_mismatch_fails_closed(self):
+        _, directory, _ = self._job("c")
+        sidecar_path = next(directory.glob("*.supervisor.json"))
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        sidecar["attempt_id"] = "cli-" + "d" * 32
+        sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+        client = cli.OpenCodeCLIClient()
+        with patch.object(cli, "_list_job_processes", return_value={}):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "supervisor_attempt_chunk_job_id_mismatch"):
+                self._find(client)
+
     def test_missing_sidecar_fails_closed(self):
-        _, directory, _ = self._job("7")
-        (directory / "cli-" + "7" * 32 + ".supervisor.json").unlink(missing_ok=True)
+        job_id, directory, _ = self._job("7")
+        (directory / f"{job_id}.supervisor.json").unlink(missing_ok=True)
         client = cli.OpenCodeCLIClient()
         with patch.object(cli, "_list_job_processes", return_value={}):
             with self.assertRaisesRegex(cli.OpenCodeCLIError, "sidecar_missing_or_unreadable"):
                 self._find(client)
 
     def test_all_same_slot_jobs_are_checked_not_just_the_latest(self):
-        dead_id, dead_dir, _ = self._job("8")
-        active_id, _, _ = self._job("9")
+        dead_id, dead_dir, _ = self._job(
+            "8", supervisor_pid=0, child_pid=0,
+            supervisor_token=None, child_token=None,
+        )
+        active_id, _, _ = self._job("9", supervisor_pid=42001, child_pid=42002)
         client = cli.OpenCodeCLIClient()
-        alive = {41001: False, 41002: False}
-        tokens = {}
-        listed = {
-            41001: f"python --state-dir /data/runtime/opencode/cli_jobs/{active_id}",
-        }
-        # _pid_running says the shared fake PID is live for the active candidate;
-        # observer will inspect both candidates and stop on ownership uncertainty,
-        # rather than skipping the first terminal/dead record.
-        p1, p2, p3 = self._probe({41001: True, 41002: False}, {"41001": "sup-token"}, listed)
-        with p1, p2, p3:
-            with self.assertRaises(cli.OpenCodeCLIError):
+        alive = {41001: False, 41002: False, 42001: True, 42002: True}
+        tokens = {42001: "sup-token", 42002: "child-token"}
+
+        def list_for_job(_root, candidate_id):
+            if candidate_id == active_id:
+                return {
+                    42001: f"python --state-dir /data/runtime/opencode/cli_jobs/{active_id}",
+                    42002: f"opencode run --file /data/runtime/opencode/cli_jobs/{active_id}/task.md",
+                }
+            return {}
+
+        with patch.object(cli, "_pid_running", side_effect=lambda pid: alive.get(pid, False)), \
+             patch.object(cli, "_process_start_token", side_effect=lambda pid: tokens.get(pid)), \
+             patch.object(cli, "_list_job_processes", side_effect=list_for_job):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Multiple verified active Jobs"):
                 self._find(client)
-        self.assertTrue((dead_dir / "job.json").is_file())
+        # The first dead Job was safely retired; the second active Job still blocks
+        # dispatch. Candidate order cannot hide the active process tree.
+        self.assertEqual(json.loads((dead_dir / "job.json").read_text())["state"], "interrupted")
         self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 2)
 
     def test_lifecycle_intent_without_job_id_sees_different_identity_in_same_slot(self):

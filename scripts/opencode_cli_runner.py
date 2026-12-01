@@ -1043,6 +1043,10 @@ def inspect_cli_job_lifecycle(
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_job_id_mismatch", "job_id": job_id}
     if not str(sidecar.get("attempt_id") or "").strip() or not str(sidecar.get("chunk_id") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_attempt_or_chunk_identity_missing", "job_id": job_id}
+    # start_worker passes attempt_id=job_id and the Supervisor uses
+    # chunk_id=attempt_id. Never borrow process evidence from another attempt.
+    if str(sidecar.get("attempt_id") or "") != job_id or str(sidecar.get("chunk_id") or "") != job_id:
+        return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_attempt_chunk_job_id_mismatch", "job_id": job_id}
     record_attempt = str(record.get("attempt_id") or "").strip()
     if record_attempt and record_attempt != str(sidecar.get("attempt_id") or ""):
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_attempt_id_mismatch", "job_id": job_id}

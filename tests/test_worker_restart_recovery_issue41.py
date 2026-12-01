@@ -46,6 +46,21 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         }
         paths["record"].write_text(json.dumps(record), encoding="utf-8")
         paths["events"].write_text("", encoding="utf-8")
+        sidecar = {
+            "job_id": job_id,
+            "attempt_id": job_id,
+            "chunk_id": job_id,
+            "supervisor_pid": pid or 0,
+            "child_pid": None,
+            "supervisor_start_token": "sup-token" if pid else None,
+            "child_start_token": None,
+            "child_exit_code": 0 if state == "completed" else None,
+            "remote_state": state,
+            "local_state": "result_collected" if state == "completed" else "waiting",
+        }
+        (paths["directory"] / f"{job_id}.supervisor.json").write_text(
+            json.dumps(sidecar), encoding="utf-8"
+        )
         return record, paths
 
     def test_restart_stops_exact_supervisor_and_cli_child_before_releasing_chunk(self):
@@ -121,7 +136,7 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
             )
         saved = json.loads(paths["record"].read_text(encoding="utf-8"))
         self.assertEqual(decision.action, ACTION_RETRY_NEW_ATTEMPT)
-        self.assertEqual(decision.reason, "DEAD_PID_READONLY_NO_TEXT_OUTPUT")
+        self.assertEqual(decision.reason, "DEAD_NO_OUTPUT_SLOT_WIDE_CONFIRMED")
         self.assertEqual(saved["state"], "interrupted")
 
     def test_live_cli_child_prevents_dead_no_output_retirement(self):
@@ -131,17 +146,19 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         sidecar.write_text(json.dumps({
             "chunk_id": job_id, "attempt_id": job_id, "job_id": job_id,
             "supervisor_pid": 510, "child_pid": 511,
+            "supervisor_start_token": "sup-token", "child_start_token": "child-token",
         }), encoding="utf-8")
         paths["events"].write_text(
             json.dumps({"type": "tool_use", "part": {"tool": "glob", "state": {"status": "completed"}}}) + "\n",
             encoding="utf-8",
         )
-        with patch.object(cli, "_list_job_processes", return_value={}):
+        with patch.object(cli, "_list_job_processes", return_value={}), \
+             patch.object(cli, "_process_start_token", side_effect=lambda pid: "child-token" if pid == 511 else "sup-token"):
             result = reconcile_dead_no_output_attempt(
                 job_dir=paths["directory"], pid_running_fn=lambda pid: pid == 511,
             )
         self.assertFalse(result["reconciled"])
-        self.assertEqual(result["reason"], "job_process_still_running:511")
+        self.assertEqual(result["observation_state"], "ACTIVE_VERIFIED")
         self.assertEqual(json.loads(paths["record"].read_text(encoding="utf-8"))["state"], "outcome_unknown")
 
     def test_ready_translation_is_recovered_without_killing_worker(self):
@@ -321,7 +338,12 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         result_file.write_text("completed translation", encoding="utf-8")
         record, paths = self._job_fixture(job_id=job_id, pid=0, state="completed")
         record["result_path"] = str(result_file)
+        record["final_text_sha256"] = cli._sha256(b"completed translation")
         paths["record"].write_text(json.dumps(record), encoding="utf-8")
+        sidecar_path = paths["directory"] / f"{job_id}.supervisor.json"
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        sidecar["child_exit_code"] = 0
+        sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
         paths["events"].write_text(
             json.dumps({"type": "tool_use", "part": {"tool": "read", "state": {"status": "completed"}}}) + "\n",
             encoding="utf-8",
