@@ -246,11 +246,11 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
         before_record = (directory / "job.json").read_bytes()
         before_sidecar = (directory / f"{job_id}.supervisor.json").read_bytes()
         client = cli.OpenCodeCLIClient()
-        with patch.object(cli, "_pid_running", return_value=False), \\
-             patch.object(cli, "_list_job_processes", return_value={}), \\
-             patch.object(cli, "resolve_cli", return_value="opencode"), \\
-             patch.object(cli, "_session_id", return_value="ses-old"), \\
-             patch.object(cli, "_last_message_id", return_value="msg-final"), \\
+        with patch.object(cli, "_pid_running", return_value=False), \
+             patch.object(cli, "_list_job_processes", return_value={}), \
+             patch.object(cli, "resolve_cli", return_value="opencode"), \
+             patch.object(cli, "_session_id", return_value="ses-old"), \
+             patch.object(cli, "_last_message_id", return_value="msg-final"), \
              patch.object(cli, "_session_export_summary", return_value={
                  "final_text": "old verified session answer",
                  "finish": "stop",
