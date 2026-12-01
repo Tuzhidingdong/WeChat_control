@@ -836,7 +836,7 @@ def _process_command_line(pid: int) -> str | None:
 def _job_command_line_matches(root: Path, job_id: str, command_line: str | None) -> bool:
     if not command_line:
         return False
-    normalized = command_line.replace("\\\\", "/").casefold()
+    normalized = command_line.replace("\\", "/").casefold()
     return f"/cli_jobs/{job_id.casefold()}" in normalized
 
 
@@ -902,7 +902,7 @@ def _list_job_processes(root: Path, job_id: str) -> dict[int, str] | None:
                 except OSError:
                     continue
                 command_line = raw.replace(b"\\x00", b" ").decode("utf-8", errors="replace").strip()
-                normalized = command_line.replace("\\\\", "/").casefold()
+                normalized = command_line.replace("\\", "/").casefold()
                 if fragment in normalized:
                     found[int(process_dir.name)] = command_line
             return found

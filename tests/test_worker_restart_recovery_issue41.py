@@ -246,5 +246,34 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         self.assertIsNone(found)
 
 
+    def test_windows_job_directory_path_is_normalized_for_legacy_process_matching(self):
+        job_id = "cli-" + "8" * 32
+        windows_command = rf"python.exe --state-dir C:\\Agent\\data\\runtime\\opencode\\cli_jobs\\{job_id}"
+        self.assertTrue(cli._job_command_line_matches(Path("C:/Agent"), job_id, windows_command))
+        self.assertFalse(cli._job_command_line_matches(Path("C:/Agent"), "cli-" + "9" * 32, windows_command))
+
+    def test_lifecycle_scan_reads_actual_job_json_record(self):
+        from scripts.worker_lifecycle import _scan_local_cli_jobs_with_status
+
+        job_id = "cli-" + "9" * 32
+        job_dir = self.root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "job.json").write_text(json.dumps({
+            "job_id": job_id,
+            "worker_slot": "translator:body_0006",
+            "input_signature": "input-sha-123",
+            "model_id": "provider/model",
+            "state": "running",
+        }), encoding="utf-8")
+        matches, scan_ok = _scan_local_cli_jobs_with_status(
+            self.root,
+            worker_slot="translator:body_0006",
+            input_signature="input-sha-123",
+            model_id="provider/model",
+        )
+        self.assertTrue(scan_ok)
+        self.assertEqual([item["job_id"] for item in matches], [job_id])
+
+
 if __name__ == "__main__":
     unittest.main()
