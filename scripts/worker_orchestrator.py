@@ -1364,7 +1364,7 @@ def _attempt_chunk_pdf_vision_recovery(
         snap = load_model_catalog(
             cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
             metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
-            api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+            project_root=root,
             timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
         )
     except Exception as exc:
@@ -4197,7 +4197,7 @@ def _translate_text_asset(
                 snap = load_model_catalog(
                     cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
                     metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
-                    api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+                    project_root=root,
                     timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
                 )
                 _vision_cache["loaded"] = (root, pol, snap.models or [])
@@ -7414,7 +7414,7 @@ def _adjudicate_and_filter_pdf_tail_pollution(
         snap = load_model_catalog(
             cache_path=_res_cat("cache_path", "data/runtime/opencode/go_models_cost.json"),
             metadata_path=_res_cat("metadata_path", "data/runtime/opencode/go_models_cost.meta.json"),
-            api_url=cat_cfg.get("api_url", "https://opencode.ai/inference/go/v1/models"),
+            project_root=root,
             timeout_seconds=int(cat_cfg.get("timeout_seconds", 30)),
         )
         res = adjudicate_pdf_page_suspected_spans(
