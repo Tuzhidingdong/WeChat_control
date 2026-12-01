@@ -168,7 +168,7 @@ class TestFigureCaptionContract(unittest.TestCase):
         report_sha = _sha(report_bytes)
         text_sha = _sha(failed_report.encode("utf-8"))
         translation_dir = self.tmp_path / "translation"
-        translation_dir.mkdir()
+        translation_dir.mkdir(parents=True, exist_ok=True)
         review_path = translation_dir / "translation_review.md"
         review_path.write_bytes(report_bytes)
 

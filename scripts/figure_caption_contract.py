@@ -283,10 +283,17 @@ def build_approved_figure_caption_map(
             or review_text_sha != manifest.get("review_text_sha256")
         ):
             raise ValueError("The Translation Reviewer report hash does not match its completed job and manifest.")
+        reviewed_shards = job.get("shard_sha256")
+        if expected_ids and (
+            not isinstance(reviewed_shards, dict)
+            or not any(name.startswith("src_captions_") for name in reviewed_shards)
+            or not any(name.startswith("zh_captions_") for name in reviewed_shards)
+        ):
+            raise ValueError("The completed Translation Reviewer job is not bound to both source and translated caption shards.")
         if (
-            not isinstance(job.get("shard_sha256"), dict)
-            or not job.get("shard_sha256")
-            or job.get("shard_sha256") != manifest.get("review_shard_sha256")
+            not isinstance(reviewed_shards, dict)
+            or not reviewed_shards
+            or reviewed_shards != manifest.get("review_shard_sha256")
         ):
             raise ValueError("The Translation Reviewer shard hashes do not match the manifest's PASS provenance.")
         if verdicts != ["PASS"]:
