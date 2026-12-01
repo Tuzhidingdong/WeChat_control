@@ -91,6 +91,28 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def _atomic_create_bytes(path: Path, value: bytes) -> bool:
+    """Atomically create a file without replacing an existing path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, path)
+            return True
+        except FileExistsError:
+            return False
+    finally:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+
 def _atomic_text(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(
@@ -1555,62 +1577,106 @@ def mark_cli_job_interrupted(
 
 
 def persist_observed_job_result(project_root: str | Path, observation: dict[str, Any]) -> bool:
-    """Preserve a verified Job-local final answer without overwriting existing evidence."""
+    """Persist a hash-verified result only inside its original CLI Job directory."""
     if observation.get("state") != "COMPLETED_RESULT_RECOVERED":
         return False
     record = dict(observation.get("record") or {})
     job_id = str(observation.get("job_id") or "")
     final_text = str(observation.get("final_text") or "")
     output_sha = str(observation.get("result_sha256") or "")
-    if final_text.strip():
-        final_bytes = final_text.encode("utf-8")
-        final_sha = _sha256(final_bytes)
-        if output_sha and output_sha != final_sha:
-            return False
-        output_sha = final_sha
-    root = Path(project_root).resolve()
-    try:
-        if record.get("artifact_path") and final_text.strip():
-            from scripts.worker_artifacts import prepare_worker_artifact, worker_artifact_paths
-            artifact_path = Path(str(record["artifact_path"])).expanduser()
-            if not artifact_path.is_absolute():
-                artifact_path = root / artifact_path
-            artifact_path = artifact_path.resolve()
-            artifact_path.relative_to(root)
-            paths = worker_artifact_paths(artifact_path)
-            if not paths["staging"].exists() and not paths["ready"].exists() and not paths["receipt"].exists():
-                prepare_worker_artifact(
-                    artifact_path,
-                    content=final_text,
-                    role=str(record.get("role") or ""),
-                    model_id=str(record.get("model_id") or ""),
-                    input_signature=str(record.get("input_signature") or ""),
-                )
-        if record.get("result_path") and final_text.strip():
-            result_path = Path(str(record["result_path"])).expanduser()
-            if not result_path.is_absolute():
-                result_path = root / result_path
-            result_path = result_path.resolve()
-            result_path.relative_to(root)
-            if result_path.exists():
-                existing = result_path.read_bytes()
-                if _sha256(existing) != output_sha:
-                    return False
-            else:
-                _atomic_text(result_path, final_text)
-    except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
+    if not _JOB_ID_RE.fullmatch(job_id) or not final_text.strip() or not output_sha:
         return False
 
-    if final_text.strip():
-        record["final_text_sha256"] = output_sha
-        record["recovered_final_text_sha256"] = output_sha
-    record["state"] = "completed"
-    record["finished_at"] = record.get("finished_at") or _now()
-    record["recovery_status"] = "COMPLETED_RESULT_RECOVERED"
-    record["recovery_reason"] = "slot_wide_job_identity_and_sha_verified"
-    _atomic_json(Path(observation["record_path"]), record)
-    return True
+    final_bytes = final_text.encode("utf-8")
+    final_sha = _sha256(final_bytes)
+    required_hash = str(record.get("final_text_sha256") or "").strip()
+    if final_sha != output_sha or final_sha != required_hash:
+        return False
+    for key in ("recovered_final_text_sha256", "artifact_receipt_sha256"):
+        independent_hash = str(record.get(key) or "").strip()
+        if independent_hash and independent_hash != final_sha:
+            return False
 
+    root = Path(project_root).resolve()
+    job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+    try:
+        record_path = Path(str(observation.get("record_path") or "")).resolve()
+        if record_path != (job_dir / "job.json").resolve():
+            return False
+        events_path = job_dir / "events.jsonl"
+        events_raw = events_path.read_bytes()
+        expected_events_sha = str(observation.get("events_sha256") or "")
+        if not expected_events_sha or _sha256(events_raw) != expected_events_sha:
+            return False
+        events_text = events_raw.decode("utf-8")
+        if events_raw and not events_raw.endswith(b"\\n"):
+            return False
+        events: list[dict[str, Any]] = []
+        for line in events_text.splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                return False
+            events.append(event)
+        verified_text, terminal_reason, event_error = _final_event_result(events)
+        if event_error or verified_text != final_text or terminal_reason not in {"stop", "complete", "completed"}:
+            return False
+
+        output_path = job_dir / "recovered_result.md"
+        receipt_path = job_dir / "recovery_receipt.json"
+        if output_path.exists():
+            if output_path.read_bytes() != final_bytes:
+                return False
+        else:
+            _atomic_create_bytes(output_path, final_bytes)
+            if not output_path.is_file() or output_path.read_bytes() != final_bytes:
+                return False
+
+        receipt = {
+            "schema_version": 1,
+            "recovery_version": "issue47-v1",
+            "recovery_kind": "legacy_sidecar_event_text",
+            "job_id": job_id,
+            "attempt_id": str(record.get("attempt_id") or job_id),
+            "role": str(record.get("role") or ""),
+            "worker_slot": str(record.get("worker_slot") or ""),
+            "model_id": str(record.get("model_id") or ""),
+            "input_signature": str(record.get("input_signature") or ""),
+            "task_sha256": str(record.get("task_sha256") or ""),
+            "agent_policy_sha256": str(record.get("agent_policy_sha256") or ""),
+            "source_events_path": str(events_path.resolve()),
+            "source_events_sha256": expected_events_sha,
+            "recovered_result_path": str(output_path.resolve()),
+            "output_size_bytes": len(final_bytes),
+            "output_sha256": final_sha,
+        }
+        if receipt_path.exists():
+            existing_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(existing_receipt, dict) or any(
+                existing_receipt.get(key) != value for key, value in receipt.items()
+            ):
+                return False
+        else:
+            receipt_to_write = dict(receipt)
+            receipt_to_write["recovered_at"] = _now()
+            encoded_receipt = (
+                json.dumps(receipt_to_write, ensure_ascii=False, indent=2, sort_keys=True) + "\\n"
+            ).encode("utf-8")
+            _atomic_create_bytes(receipt_path, encoded_receipt)
+            if not receipt_path.is_file():
+                return False
+            saved_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(saved_receipt, dict) or any(
+                saved_receipt.get(key) != value for key, value in receipt.items()
+            ):
+                return False
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RuntimeError):
+        return False
+
+    observation["recovered_result_path"] = str(output_path.resolve())
+    observation["recovery_receipt_path"] = str(receipt_path.resolve())
+    return True
 
 def recover_cli_job_session_export(
     project_root: str | Path,
