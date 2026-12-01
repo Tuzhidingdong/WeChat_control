@@ -318,15 +318,46 @@ def reconcile_chunk_intent(
                     retry_candidate = observation
             elif observed_state == "COMPLETED_RESULT_RECOVERED":
                 if same_identity:
+                    if not persist_observed_job_result(root, observation):
+                        return ReconciliationDecision(
+                            action=ACTION_BLOCK_UNKNOWN,
+                            reason="COMPLETED_SAME_IDENTITY_RECOVERY_PERSIST_FAILED",
+                            job_id=observed_id,
+                            reconciled_state="completed",
+                            submission_stage=STAGE_UNKNOWN,
+                            evidence="verified result could not be saved to its own Job directory with an immutable receipt",
+                        )
+                    if not (observation.get("artifact_ready") or observation.get("result_path_ready")):
+                        return ReconciliationDecision(
+                            action=ACTION_BLOCK_UNKNOWN,
+                            reason="COMPLETED_RECOVERED_RESULT_NOT_CONSUMABLE",
+                            job_id=observed_id,
+                            reconciled_state="completed",
+                            submission_stage=STAGE_UNKNOWN,
+                            evidence=(
+                                f"same-identity result was preserved at {observation.get('recovered_result_path')}; "
+                                f"receipt={observation.get('recovery_receipt_path')}; the existing artifact handoff cannot consume this copy, "
+                                "so no duplicate Worker may be dispatched or falsely marked ready"
+                            )[:700],
+                        )
                     completed_candidate = observation
                 elif _cli_job_output_conflicts_intent(record, observed_record):
+                    if not persist_observed_job_result(root, observation):
+                        return ReconciliationDecision(
+                            action=ACTION_BLOCK_UNKNOWN,
+                            reason="COMPLETED_OLD_JOB_RESULT_PRESERVATION_FAILED",
+                            job_id=observed_id,
+                            reconciled_state="outcome_unknown",
+                            submission_stage=STAGE_UNKNOWN,
+                            evidence="verified old result could not be preserved in its own Job directory without overwriting existing files",
+                        )
                     return ReconciliationDecision(
                         action=ACTION_BLOCK_UNKNOWN,
                         reason="COMPLETED_DIFFERENT_IDENTITY_OUTPUT_PATH_CONFLICT",
                         job_id=observed_id,
                         reconciled_state="completed",
                         submission_stage=STAGE_UNKNOWN,
-                        evidence="different-identity result is valid but its output path overlaps this intent",
+                        evidence="different-identity result was preserved in its Job directory, but its output path overlaps this intent",
                     )
                 elif not persist_observed_job_result(root, observation):
                     return ReconciliationDecision(
@@ -335,7 +366,7 @@ def reconcile_chunk_intent(
                         job_id=observed_id,
                         reconciled_state="outcome_unknown",
                         submission_stage=STAGE_UNKNOWN,
-                        evidence="verified old result could not be preserved without overwriting existing files",
+                        evidence="verified old result could not be preserved in its own Job directory without overwriting existing files",
                     )
             elif observed_state == "DEAD_OUTPUT_AMBIGUOUS":
                 if same_identity or _cli_job_output_conflicts_intent(record, observed_record):
