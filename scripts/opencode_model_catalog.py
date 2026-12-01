@@ -117,7 +117,11 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
 def _read_cache(cache_path: Path, metadata_path: Path) -> tuple[list[dict[str, Any]], str | None]:
     with cache_path.open("r", encoding="utf-8") as stream:
         models = _validate_models(json.load(stream))
-    models, _removed_credentials = _sanitize_model_records(models)
+    models, removed_credentials = _sanitize_model_records(models)
+    if removed_credentials:
+        # Replace a legacy/raw cache on disk as soon as it is read; never leave
+        # credential-bearing fields behind when falling back to stale metadata.
+        _atomic_write_json(cache_path, models)
     fetched_at = None
     try:
         with metadata_path.open("r", encoding="utf-8") as stream:

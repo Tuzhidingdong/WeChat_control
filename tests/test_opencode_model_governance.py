@@ -125,6 +125,40 @@ class ModelCatalogTests(unittest.TestCase):
             metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
             self.assertEqual(metadata["redacted_fields_count"], 3)
 
+    def test_legacy_cache_credentials_are_removed_from_disk_on_read(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache_path = root / "models.json"
+            metadata_path = root / "models.meta.json"
+            cache_path.write_text(json.dumps([{
+                "providerID": "provider-a",
+                "id": "cached-model",
+                "cost": [{
+                    "input": 0,
+                    "output": 0,
+                    "cache": {"read": 0, "write": 0},
+                }],
+                "options": {
+                    "apiKey": "legacy-secret",
+                    "temperature": 0.3,
+                },
+            }]), encoding="utf-8")
+            metadata_path.write_text(json.dumps({"fetched_at": "2026-12-01T00:00:00Z"}), encoding="utf-8")
+
+            snapshot = load_model_catalog(
+                cache_path=cache_path,
+                metadata_path=metadata_path,
+                project_root=root,
+                cli_executable="missing-opencode",
+                cli_runner=lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("offline")),
+            )
+
+            self.assertEqual(snapshot.source, "stale_cache")
+            cached_text = cache_path.read_text(encoding="utf-8")
+            self.assertNotIn("legacy-secret", cached_text)
+            self.assertNotIn("apiKey", cached_text)
+            self.assertEqual(snapshot.models[0]["options"], {"temperature": 0.3})
+
     def test_failed_query_uses_last_valid_project_cache_for_diagnostics(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

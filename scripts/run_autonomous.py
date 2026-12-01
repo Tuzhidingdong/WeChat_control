@@ -148,8 +148,18 @@ def _resolve_resume_run_arg(value: str | None, root: Path | None = None) -> Path
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if isinstance(manifest, dict) and manifest.get("controller_run_id") == raw:
-                matches.append(candidate.resolve())
+            if isinstance(manifest, dict):
+                controller_id_matches = manifest.get("controller_run_id") == raw
+                accounts = manifest.get("accounts")
+                pipeline_id_matches = (
+                    isinstance(accounts, dict)
+                    and any(
+                        isinstance(account, dict) and account.get("pipeline_run_id") == raw
+                        for account in accounts.values()
+                    )
+                )
+                if controller_id_matches or pipeline_id_matches:
+                    matches.append(candidate.resolve())
 
     if len(matches) == 1:
         return matches[0]
