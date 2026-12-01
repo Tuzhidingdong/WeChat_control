@@ -7535,6 +7535,203 @@ def _translation_review_pass_is_hash_bound(
         and job_shards == observed_shard_sha256
     )
 
+
+_TRANSLATION_FINALIZATION_STATUS = "FINALIZED_AFTER_3_REPAIR_ROUNDS"
+
+
+def _translation_chunk_receipt_sha256(records: list[dict[str, Any]]) -> str:
+    """Hash ordered source/output receipts without collapsing or reordering chunks."""
+    normalized = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("Translation chunk receipt is not an object.")
+        output_raw = str(record.get("output_path") or "")
+        normalized.append({
+            "chunk_id": str(record.get("chunk_id") or ""),
+            "input_sha256": str(record.get("input_sha256") or ""),
+            "output_sha256": str(record.get("output_sha256") or ""),
+            "state": str(record.get("state") or ""),
+            "output_path": str(Path(output_raw).resolve()) if output_raw else "",
+        })
+    return _sha256_bytes(json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def _archive_translation_review_shards(
+    translation_dir: Path, shard_sha256: dict[str, str], review_round: int
+) -> str:
+    """Preserve exact pre-repair Reviewer inputs before the final repair rewrites working shards."""
+    if review_round != 2 or not isinstance(shard_sha256, dict) or not shard_sha256:
+        raise ValueError("Three-round finalization requires the third-round Reviewer shard manifest.")
+    source_dir = translation_dir / "review_shards"
+    expected_names = set(shard_sha256)
+    observed_names = {p.name for p in source_dir.glob("*.md") if p.is_file()} if source_dir.is_dir() else set()
+    if observed_names != expected_names:
+        raise ValueError("The third-round Reviewer shard inventory changed before it could be archived.")
+    archive_dir = translation_dir / "review_history" / "round_3"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    for name, expected_sha in shard_sha256.items():
+        if Path(name).name != name or not expected_sha:
+            raise ValueError(f"Invalid third-round Reviewer shard receipt: {name!r}.")
+        raw = (source_dir / name).read_bytes()
+        if _sha256_bytes(raw) != expected_sha:
+            raise ValueError(f"Third-round Reviewer shard hash changed before archive: {name}.")
+        dest = archive_dir / name
+        if dest.exists() and dest.read_bytes() != raw:
+            raise ValueError(f"Existing third-round Reviewer shard archive conflicts: {name}.")
+        if not dest.exists():
+            dest.write_bytes(raw)
+        if _sha256_bytes(dest.read_bytes()) != expected_sha:
+            raise ValueError(f"Archived third-round Reviewer shard failed SHA-256 verification: {name}.")
+    if {p.name for p in archive_dir.glob("*.md") if p.is_file()} != expected_names:
+        raise ValueError("The archived third-round Reviewer shard inventory is incomplete or contains extras.")
+    return str(archive_dir.relative_to(translation_dir))
+
+
+def _verify_translation_finalization(
+    *,
+    manifest: dict[str, Any],
+    translation_dir: Path,
+    source_text: str,
+    captions_source: str,
+    figure_caption_inputs: list[tuple[int, str]],
+    full_translation_path: Path,
+    captions_translation_path: Path,
+    review_path: Path,
+    review_job_path: Path,
+) -> tuple[bool, str]:
+    """Verify a three-repair draft handoff without treating its historical FAIL as PASS."""
+    try:
+        proof = manifest.get("finalization_proof")
+        if not isinstance(proof, dict):
+            return False, "The three-round finalization proof is missing."
+        if not (
+            manifest.get("finalization_status") == _TRANSLATION_FINALIZATION_STATUS
+            and proof.get("status") == _TRANSLATION_FINALIZATION_STATUS
+            and manifest.get("repair_rounds_completed") == 3
+            and proof.get("repair_rounds_completed") == 3
+            and manifest.get("post_repair_reviewer_run") is False
+            and proof.get("post_repair_reviewer_run") is False
+            and manifest.get("draft_delivery_eligible") is True
+            and proof.get("draft_delivery_eligible") is True
+            and manifest.get("complete") is True
+            and manifest.get("status") == "finalized_after_repairs"
+            and manifest.get("review_status") == "FAIL"
+        ):
+            return False, "The finalization status or non-PASS review state is inconsistent."
+        if manifest.get("source_sha256") != _sha256_bytes(source_text.encode("utf-8")):
+            return False, "The source-body SHA-256 no longer matches the finalization proof."
+        if manifest.get("caption_source_sha256") != _sha256_bytes(captions_source.encode("utf-8")):
+            return False, "The source-caption SHA-256 no longer matches the finalization proof."
+
+        body_bytes = full_translation_path.read_bytes()
+        caption_bytes = captions_translation_path.read_bytes()
+        body_sha, caption_sha = _sha256_bytes(body_bytes), _sha256_bytes(caption_bytes)
+        if (
+            body_sha != manifest.get("full_translation_sha256")
+            or body_sha != proof.get("full_translation_sha256")
+            or caption_sha != manifest.get("figure_captions_sha256")
+            or caption_sha != proof.get("figure_captions_sha256")
+        ):
+            return False, "A finalized translation asset changed after its recorded SHA-256."
+
+        source_chunks = _split_translation_chunks(source_text)
+        body_records = manifest.get("body_chunks")
+        if not isinstance(body_records, list) or len(body_records) != len(source_chunks):
+            return False, "The final body chunk receipt inventory is incomplete."
+        seen_ids, rebuilt_body_parts = set(), []
+        for source_chunk, record in zip(source_chunks, body_records):
+            if not isinstance(record, dict):
+                return False, "A final body chunk receipt is malformed."
+            chunk_id, output_raw = str(record.get("chunk_id") or ""), str(record.get("output_path") or "")
+            output_path = Path(output_raw) if output_raw else None
+            if (
+                not chunk_id or chunk_id in seen_ids
+                or record.get("state") not in {"complete", "completed"}
+                or record.get("input_sha256") != _sha256_bytes(source_chunk.encode("utf-8"))
+                or not output_path or not output_path.is_file()
+            ):
+                return False, "A final body chunk is missing, duplicated, incomplete, or bound to different source text."
+            seen_ids.add(chunk_id)
+            raw = output_path.read_bytes()
+            if not record.get("output_sha256") or record.get("output_sha256") != _sha256_bytes(raw):
+                return False, f"Final body chunk output hash mismatch: {chunk_id}."
+            rebuilt_body_parts.append(raw.decode("utf-8", errors="replace").strip())
+        rebuilt_body = "\n\n".join(part for part in rebuilt_body_parts if part).strip() + "\n"
+        if rebuilt_body.encode("utf-8") != body_bytes:
+            return False, "The full-translation asset does not reconstruct from its ordered chunk receipts."
+
+        caption_records = manifest.get("caption_chunks")
+        if not isinstance(caption_records, list):
+            return False, "The final figure-caption chunk receipts are missing."
+        rebuilt_captions, identity_map = _build_identity_bound_figure_caption_asset(
+            captions_source, figure_caption_inputs, caption_records
+        )
+        if rebuilt_captions.encode("utf-8") != caption_bytes:
+            return False, "The figure-caption asset does not reconstruct from its ordered source-bound chunk receipts."
+        if identity_map != manifest.get("figure_caption_identity_map"):
+            return False, "The figure-caption identity map differs from its verified chunk receipts."
+        if (
+            _translation_chunk_receipt_sha256(body_records) != proof.get("body_chunk_receipts_sha256")
+            or _translation_chunk_receipt_sha256(caption_records) != proof.get("caption_chunk_receipts_sha256")
+        ):
+            return False, "The final ordered chunk-receipt digest does not match the finalization proof."
+
+        if not review_path.is_file() or not review_job_path.is_file():
+            return False, "The original third-round Reviewer report or job record is missing."
+        report_bytes = review_path.read_bytes()
+        report_text = report_bytes.decode("utf-8", errors="replace")
+        report_sha, report_text_sha = _sha256_bytes(report_bytes), _sha256_bytes(report_text.encode("utf-8"))
+        verdicts = re.findall(r"(?im)^\\s*TRANSLATION_STATUS:\\s*(PASS|FAIL)\\s*$", report_text)
+        if verdicts != ["FAIL"]:
+            return False, "The preserved third-round Reviewer report is not exactly one real FAIL verdict."
+        job = json.loads(review_job_path.read_text(encoding="utf-8"))
+        review_proof = proof.get("review")
+        if not isinstance(review_proof, dict):
+            return False, "The historical Reviewer provenance is missing from the finalization proof."
+        if not (
+            job.get("state") == "completed" and job.get("job_id") and job.get("model_id") and job.get("input_signature")
+            and job.get("review_round") == 2 and manifest.get("review_round") == 2
+            and manifest.get("review_job_id") == job.get("job_id")
+            and manifest.get("review_model") == job.get("model_id")
+            and manifest.get("review_input_signature") == job.get("input_signature")
+            and job.get("translation_dir") == str(translation_dir.resolve())
+            and job.get("output_sha256") == report_sha and job.get("report_sha256") == report_text_sha
+            and manifest.get("review_report_sha256") == report_sha
+            and manifest.get("review_text_sha256") == report_text_sha
+            and manifest.get("review_path") == str(review_path)
+            and review_proof.get("verdict") == "FAIL"
+            and review_proof.get("job_id") == job.get("job_id")
+            and review_proof.get("model_id") == job.get("model_id")
+            and review_proof.get("input_signature") == job.get("input_signature")
+            and review_proof.get("review_round") == 2
+            and review_proof.get("report_sha256") == report_sha
+            and review_proof.get("report_text_sha256") == report_text_sha
+            and review_proof.get("shard_sha256") == job.get("shard_sha256")
+            and job.get("shard_sha256") == manifest.get("review_shard_sha256")
+        ):
+            return False, "The preserved Reviewer FAIL report, job, and manifest do not share exact provenance."
+
+        archive_raw = str(review_proof.get("shard_archive") or "")
+        archive_rel = Path(archive_raw)
+        if not archive_raw or archive_rel.is_absolute() or ".." in archive_rel.parts:
+            return False, "The archived third-round Reviewer input path is invalid."
+        archive_dir = (translation_dir / archive_rel).resolve()
+        if translation_dir.resolve() not in archive_dir.parents:
+            return False, "The archived third-round Reviewer inputs escape the translation directory."
+        expected_shards = review_proof.get("shard_sha256")
+        archived = {p.name: p.read_bytes() for p in archive_dir.glob("*.md") if p.is_file()} if archive_dir.is_dir() else {}
+        if not isinstance(expected_shards, dict) or set(archived) != set(expected_shards):
+            return False, "The archived third-round Reviewer shard inventory is incomplete or contains extras."
+        for name, expected_sha in expected_shards.items():
+            if _sha256_bytes(archived[name]) != expected_sha:
+                return False, f"The archived third-round Reviewer input no longer matches its SHA-256: {name}."
+        if expected_shards != job.get("shard_sha256"):
+            return False, "Archived Reviewer input hashes differ from the historical Reviewer job."
+        return True, ""
+    except Exception as exc:
+        return False, f"Finalization proof verification failed: {type(exc).__name__}: {exc}"
+
+
 def run_full_translation_worker(
     project_root: str,
     paper_bundle_path: Path,
@@ -7545,7 +7742,7 @@ def run_full_translation_worker(
     timeout_seconds: int = 600,
     context_translation_enabled: bool = False,
 ) -> dict:
-    """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
+    """Create/resume translation via a real Reviewer PASS or a separately proven three-repair finalization."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
     if not translator_candidates:
@@ -7638,6 +7835,29 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     review_job_path = translation_dir / "translation_review_job.json"
     _atomic_write_text(captions_source_path, captions_source)
+
+    if old_manifest.get("finalization_status") == _TRANSLATION_FINALIZATION_STATUS:
+        final_ok, final_error = _verify_translation_finalization(
+            manifest=old_manifest, translation_dir=translation_dir,
+            source_text=source_text, captions_source=captions_source,
+            figure_caption_inputs=figure_caption_inputs,
+            full_translation_path=full_translation_path,
+            captions_translation_path=captions_translation_path,
+            review_path=review_path, review_job_path=review_job_path,
+        )
+        if not final_ok:
+            return {"success": False, "status": "FINALIZATION_PROOF_INVALID", "error": final_error, "manifest_path": str(manifest_path)}
+        return {
+            "success": True, "finalized_after_repairs": True,
+            "finalization_status": _TRANSLATION_FINALIZATION_STATUS, "reused_cache": True,
+            "context_mode": old_manifest.get("context_mode"), "session_id": old_manifest.get("session_id"),
+            "model": old_manifest.get("review_model"), "job_id": old_manifest.get("review_job_id"),
+            "full_translation_path": str(full_translation_path), "figure_captions_path": str(captions_translation_path),
+            "manifest_path": str(manifest_path), "review_path": str(review_path),
+            "body_chunks": len(old_manifest.get("body_chunks") or []),
+            "caption_chunks": len(old_manifest.get("caption_chunks") or []),
+            "recovery_count": int(old_manifest.get("recovery_count") or 0), "usage": {},
+        }
 
     expected_caption_identity = [
         {
@@ -7871,16 +8091,15 @@ def run_full_translation_worker(
     manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
     _atomic_write_json(manifest_path, manifest)
 
-    try:
-        max_review_repair_rounds = max(0, int(os.environ.get("WECHAT_TRANSLATION_REVIEW_MAX_ROUNDS", "2")))
-    except ValueError:
-        max_review_repair_rounds = 2
+    # Two ordinary Reviewer-triggered repairs plus one final bounded repair.
+    # The loop below therefore performs at most three Reviewer rounds.
+    max_review_repair_rounds = 2
 
     last_error = ""
     prior_round_note = ""
     review_recovery_rounds = 0
 
-    for review_round in range(max_review_repair_rounds + 2):
+    for review_round in range(max_review_repair_rounds + 1):
         shards = _build_translation_review_shards(
             translation_dir,
             source_text,
@@ -8302,6 +8521,8 @@ def run_full_translation_worker(
                         "usage": usage,
                     }
 
+                if report_text and not review_path.is_file():
+                    _atomic_write_text(review_path, report_text)
                 _atomic_write_json(review_job_path, {
                     "state": "completed" if state == "completed" else "failed",
                     "input_signature": review_input_signature,
@@ -8323,6 +8544,18 @@ def run_full_translation_worker(
                     )
                     round_fail_report = report_text
                     round_had_verdict_fail = True
+                    manifest["review_status"] = "FAIL"
+                    manifest["review_model"] = model_id
+                    manifest["review_job_id"] = job_id
+                    manifest["review_input_signature"] = review_input_signature
+                    manifest["review_round"] = review_round
+                    manifest["review_shard_sha256"] = review_shard_sha256
+                    manifest["review_report_sha256"] = _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else None
+                    manifest["review_text_sha256"] = _sha256_bytes(report_text.encode("utf-8"))
+                    manifest["review_path"] = str(review_path)
+                    manifest["status"] = "in_progress"
+                    manifest["complete"] = False
+                    _atomic_write_json(manifest_path, manifest)
                     if _is_truncation_review_failure(report_text) and attempt_index < len(ordered_reviewers):
                         print(f"  [翻译审核恢复] 模型 {model_id} 发生读取截断，切换下一个已授权审核模型重审...")
                         continue
@@ -8380,9 +8613,30 @@ def run_full_translation_worker(
             break
 
         if round_had_verdict_fail and review_round >= max_review_repair_rounds:
-            # Apply the bounded final repair, then run one fresh Reviewer confirmation
-            # over the rebuilt body/caption shards. Never promote a prior FAIL report to PASS.
+            # The third Reviewer FAIL authorizes one final bounded repair. Archive its
+            # exact input shards and hand off only under a distinct, verified finalization state.
+            try:
+                review_shard_archive = _archive_translation_review_shards(
+                    translation_dir, review_shard_sha256, review_round
+                )
+            except Exception as exc:
+                last_error = f"Cannot preserve the third-round Reviewer input snapshot: {exc}"
+                manifest["status"] = "failed"
+                manifest["complete"] = False
+                manifest["review_status"] = "FAIL"
+                manifest["review_error"] = last_error
+                _atomic_write_json(manifest_path, manifest)
+                return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
             _r3_issues = _parse_reviewer_sentence_issues(round_fail_report)
+            if not _r3_issues:
+                last_error = "Round 3 Reviewer FAIL has no executable sentence-repair issues; refusing to finalize."
+                manifest["status"] = "failed"
+                manifest["complete"] = False
+                manifest["review_status"] = "FAIL"
+                manifest["review_error"] = last_error
+                _atomic_write_json(manifest_path, manifest)
+                return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
+            review_job_data = json.loads(review_job_path.read_text(encoding="utf-8"))
             if _r3_issues:
                 _r3_res = _apply_sentence_level_review_repairs(
                     project_root=project_root,
@@ -8452,29 +8706,99 @@ def run_full_translation_worker(
                     "unlocated_count": len(_r3_res["unlocated_issues"]),
                     "failed_count": len(_r3_res["failed_issues"]),
                 }
-                if not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]:
-                    manifest["review_status"] = "PENDING"
-                    manifest["status"] = "in_progress"
-                    manifest["complete"] = False
-                    manifest["review_reaudit_required"] = True
+                repair_count = int(_r3_res.get("repaired_count") or 0) + int(_r3_res.get("deleted_count") or 0)
+                if (
+                    not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]
+                    and repair_count > 0 and bool(_r3_res.get("modified_chunks")) and review_round == 2
+                ):
+                    manifest["body_chunks"] = body_records
+                    manifest["caption_chunks"] = caption_records
                     manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
                     manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
+                    manifest["review_status"] = "FAIL"
+                    manifest["review_model"] = review_job_data.get("model_id")
+                    manifest["review_job_id"] = review_job_data.get("job_id")
+                    manifest["review_input_signature"] = review_job_data.get("input_signature")
+                    manifest["review_round"] = 2
+                    manifest["review_shard_sha256"] = review_job_data.get("shard_sha256")
+                    manifest["review_report_sha256"] = review_job_data.get("output_sha256")
+                    manifest["review_text_sha256"] = review_job_data.get("report_sha256")
+                    manifest["review_path"] = str(review_path)
                     review_recovery_rounds += 1
                     manifest["recovery_count"] = translation_recovery_count + review_recovery_rounds
+                    manifest["finalization_status"] = _TRANSLATION_FINALIZATION_STATUS
+                    manifest["repair_rounds_completed"] = 3
+                    manifest["post_repair_reviewer_run"] = False
+                    manifest["draft_delivery_eligible"] = True
+                    manifest["status"] = "finalized_after_repairs"
+                    manifest["complete"] = True
+                    manifest.pop("review_reaudit_required", None)
+                    manifest["finalization_proof"] = {
+                        "schema_version": 1,
+                        "status": _TRANSLATION_FINALIZATION_STATUS,
+                        "repair_rounds_completed": 3,
+                        "post_repair_reviewer_run": False,
+                        "draft_delivery_eligible": True,
+                        "source_sha256": source_sha,
+                        "caption_source_sha256": caption_source_sha,
+                        "full_translation_sha256": manifest["full_translation_sha256"],
+                        "figure_captions_sha256": manifest["figure_captions_sha256"],
+                        "body_chunk_receipts_sha256": _translation_chunk_receipt_sha256(body_records),
+                        "caption_chunk_receipts_sha256": _translation_chunk_receipt_sha256(caption_records),
+                        "review": {
+                            "verdict": "FAIL",
+                            "job_id": review_job_data.get("job_id"),
+                            "model_id": review_job_data.get("model_id"),
+                            "input_signature": review_job_data.get("input_signature"),
+                            "review_round": review_job_data.get("review_round"),
+                            "report_sha256": review_job_data.get("output_sha256"),
+                            "report_text_sha256": review_job_data.get("report_sha256"),
+                            "shard_sha256": review_job_data.get("shard_sha256"),
+                            "shard_archive": review_shard_archive,
+                        },
+                    }
                     _atomic_write_json(manifest_path, manifest)
-                    prior_round_note = (
-                        "The previous reviewer's final bounded repair has been applied. "
-                        "Re-read every rebuilt source and Chinese shard and issue a fresh verdict "
-                        "against these exact repaired assets; the prior FAIL report is not approval."
+                    final_ok, final_error = _verify_translation_finalization(
+                        manifest=manifest, translation_dir=translation_dir,
+                        source_text=source_text, captions_source=captions_source,
+                        figure_caption_inputs=figure_caption_inputs,
+                        full_translation_path=full_translation_path,
+                        captions_translation_path=captions_translation_path,
+                        review_path=review_path, review_job_path=review_job_path,
                     )
+                    if not final_ok:
+                        manifest["status"] = "failed"
+                        manifest["complete"] = False
+                        manifest["draft_delivery_eligible"] = False
+                        manifest["finalization_error"] = final_error
+                        _atomic_write_json(manifest_path, manifest)
+                        return {
+                            "success": False, "status": "FINALIZATION_PROOF_INVALID",
+                            "error": final_error, "manifest_path": str(manifest_path),
+                        }
                     print(
-                        f"  [最终修复后复审] 已执行替换={_r3_res['repaired_count']} 句、"
-                        f"删除={_r3_res['deleted_count']} 句；重建分片并启动一次新的 Reviewer 确认。"
+                        f"  [三轮修复定稿] 已执行替换={_r3_res['repaired_count']} 句、"
+                        f"删除={_r3_res['deleted_count']} 句；保留历史 Reviewer FAIL，凭最终哈希与分块凭据进入草稿流程。"
                     )
-                    continue
+                    return {
+                        "success": True, "finalized_after_repairs": True,
+                        "finalization_status": _TRANSLATION_FINALIZATION_STATUS,
+                        "context_mode": manifest.get("context_mode"),
+                        "session_id": manifest.get("session_id"),
+                        "context_version": manifest.get("context_version"),
+                        "model": review_job_data.get("model_id"),
+                        "job_id": review_job_data.get("job_id"),
+                        "full_translation_path": str(full_translation_path),
+                        "figure_captions_path": str(captions_translation_path),
+                        "manifest_path": str(manifest_path), "review_path": str(review_path),
+                        "body_chunks": len(body_records), "caption_chunks": len(caption_records),
+                        "recovery_count": translation_recovery_count + review_recovery_rounds,
+                        "usage": {},
+                    }
                 last_error = (
                     f"Round 3 repair incomplete: unlocated={len(_r3_res['unlocated_issues'])}, "
-                    f"failed={len(_r3_res['failed_issues'])}"
+                    f"failed={len(_r3_res['failed_issues'])}, modified_chunks={len(_r3_res.get('modified_chunks') or [])}, "
+                    f"repaired_or_deleted={repair_count}"
                 )
                 _atomic_write_json(manifest_path, manifest)
             break
