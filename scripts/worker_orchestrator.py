@@ -18,6 +18,7 @@ from datetime import datetime
 from scripts.opencode_model_catalog import ModelCatalogError, load_model_catalog
 from scripts.opencode_model_router import (
     _MODEL_ROUTE_CACHE,
+    _MODEL_ROUTE_CACHE_TTL_SECONDS,
     load_runtime_model_routes as _shared_load_runtime_model_routes,
 )
 from scripts.opencode_usage import append_usage_record
