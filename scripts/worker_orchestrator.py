@@ -7681,7 +7681,7 @@ def _verify_translation_finalization(
         report_bytes = review_path.read_bytes()
         report_text = report_bytes.decode("utf-8", errors="replace")
         report_sha, report_text_sha = _sha256_bytes(report_bytes), _sha256_bytes(report_text.encode("utf-8"))
-        verdicts = re.findall(r"(?im)^\\s*TRANSLATION_STATUS:\\s*(PASS|FAIL)\\s*$", report_text)
+        verdicts = re.findall(r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$", report_text)
         if verdicts != ["FAIL"]:
             return False, "The preserved third-round Reviewer report is not exactly one real FAIL verdict."
         job = json.loads(review_job_path.read_text(encoding="utf-8"))
@@ -8521,7 +8521,7 @@ def run_full_translation_worker(
                         "usage": usage,
                     }
 
-                if report_text and not review_path.is_file():
+                if report_text:
                     _atomic_write_text(review_path, report_text)
                 _atomic_write_json(review_job_path, {
                     "state": "completed" if state == "completed" else "failed",
