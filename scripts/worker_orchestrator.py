@@ -10627,7 +10627,7 @@ def orchestrate_editor_review(
             )
         review_path = Path(str(translation_manifest.get("review_path") or (translated_captions_path.parent / "translation_review.md")))
         if not review_path.is_file():
-            raise RuntimeError("[Figure Caption Assembly] Translation Reviewer PASS report is missing.")
+            raise RuntimeError("[Figure Caption Assembly] Historical Translation Reviewer report is missing.")
         review_bytes = review_path.read_bytes()
         review_text = review_bytes.decode("utf-8", errors="replace")
 
