@@ -7264,7 +7264,7 @@ Audit (check the same core translation quality criteria on every round):
 9. Do NOT request stylistic rewrites of already accurate sentences based on preference; focus strictly on real translation errors, omissions, unsupported additions, and truncation.
 10. EVIDENCE INTEGRITY IS MANDATORY: before writing any Issue, locate the exact Chinese text in the specified Chinese shard. Copy it directly from that file; do not reconstruct, paraphrase, normalize punctuation, complete a truncated phrase, or quote from memory. If you cannot select a contiguous verbatim substring and its exact one-based starting line, do NOT issue REPLACE or DELETE for it; omit that finding rather than inventing evidence.
 11. The "Current Chinese sentence" field must be an exact contiguous substring of the cited Chinese shard, character-for-character. The "Location" line number is the one-based line number in the underlying file, not the line index of your reasoning or another file. Do not include read-tool line-number prefixes in the quoted text.
-12. Never infer or repair a quotation from a similar-looking line. A one-character difference is an invalid citation.
+12. Never infer or repair an evidence quotation from a similar-looking line. A one-character difference makes the quoted evidence/location invalid; this is an evidence citation, not a bibliographic citation marker.
 
 At the very top of the report output EXACTLY ONE verdict line:
 TRANSLATION_STATUS: PASS
@@ -7618,7 +7618,11 @@ def _verify_translation_finalization(
             and manifest.get("review_status") == "FAIL"
         ):
             return False, "The finalization status or non-PASS review state is inconsistent."
-        if manifest.get("source_sha256") != _sha256_bytes(source_text.encode("utf-8")):
+        current_source_sha = _sha256_bytes(source_text.encode("utf-8"))
+        if (
+            manifest.get("source_sha256") != current_source_sha
+            or proof.get("source_sha256") != current_source_sha
+        ):
             return False, "The source-body SHA-256 no longer matches the finalization proof."
         if manifest.get("caption_source_sha256") != _sha256_bytes(captions_source.encode("utf-8")):
             return False, "The source-caption SHA-256 no longer matches the finalization proof."
