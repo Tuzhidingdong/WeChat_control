@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts import opencode_cli_runner as cli
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -84,38 +86,108 @@ class TestWorkerLifecycleRecovery(unittest.TestCase):
 
     def test_reconcile_from_local_cli_job_record_active(self):
         with tempfile.TemporaryDirectory() as tmp:
-            job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / "cli-local1"
+            job_id = "cli-" + "1" * 32
+            job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
             job_dir.mkdir(parents=True)
+            pid = 99991
+            token = "fake-process-token"
+            events = job_dir / "events.jsonl"
+            events.write_text("", encoding="utf-8")
             (job_dir / "job.json").write_text(
                 json.dumps({
-                    "job_id": "cli-local1",
+                    "job_id": job_id,
+                    "role": "translator",
                     "worker_slot": "paper:c1",
                     "input_signature": "sig-1",
                     "model_id": "beam-free",
                     "state": "running",
+                    "task_sha256": "task-sha-1",
+                    "agent_policy_sha256": "agent-sha-1",
+                    "artifact_path": None,
+                    "result_path": None,
+                    "created_at": "2026-12-01T08:00:00+00:00",
+                    "exit_code": None,
+                    "pid": pid,
+                    "supervisor_pid": pid,
+                    "process_start_token": token,
+                    "supervisor_start_token": token,
+                    "events_path": str(events),
+                    "supervisor_pid": pid,
+                    "process_start_token": token,
                 }),
                 encoding="utf-8",
             )
-            dec = reconcile_chunk_intent(
-                record={"chunk_id": "c1", "attempt_input_sha": "sig-1", "model_id": "beam-free", "state": "starting"},
-                project_root=tmp,
-                worker_slot="paper:c1",
+            (job_dir / f"{job_id}.supervisor.json").write_text(
+                json.dumps({
+                    "job_id": job_id,
+                    "attempt_id": job_id,
+                    "chunk_id": job_id,
+                    "supervisor_pid": pid,
+                    "child_pid": None,
+                    "supervisor_start_token": token,
+                    "child_start_token": None,
+                    "child_exit_code": None,
+                    "remote_state": "running",
+                    "local_state": "waiting",
+                    "output_path": str(events),
+                    "updated_at": "2026-12-01T08:00:00+00:00",
+                }),
+                encoding="utf-8",
             )
+            with patch.object(cli, "_pid_running", return_value=True), \
+                 patch.object(cli, "_process_start_token", return_value=token), \
+                 patch.object(cli, "_list_job_processes", return_value={}):
+                dec = reconcile_chunk_intent(
+                    record={"chunk_id": "c1", "attempt_input_sha": "sig-1", "model_id": "beam-free", "state": "starting"},
+                    project_root=tmp,
+                    worker_slot="paper:c1",
+                )
             self.assertEqual(dec.action, ACTION_RESUME_JOB)
-            self.assertEqual(dec.job_id, "cli-local1")
-            self.assertEqual(dec.reason, "RECONCILED_LOCAL_CLI_JOB")
-
+            self.assertEqual(dec.job_id, job_id)
+            self.assertEqual(dec.reason, "ACTIVE_VERIFIED_SLOT_JOB")
     def test_reconcile_from_local_cli_job_record_failed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / "cli-local2"
+            job_id = "cli-" + "2" * 32
+            job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
             job_dir.mkdir(parents=True)
+            events = job_dir / "events.jsonl"
+            events.write_text("", encoding="utf-8")
             (job_dir / "job.json").write_text(
                 json.dumps({
-                    "job_id": "cli-local2",
+                    "job_id": job_id,
+                    "role": "translator",
                     "worker_slot": "paper:c2",
                     "input_signature": "sig-2",
                     "model_id": "beam-free",
+                    "task_sha256": "task-sha-2",
+                    "agent_policy_sha256": "agent-sha-2",
+                    "artifact_path": None,
+                    "result_path": None,
+                    "events_path": str(events),
                     "state": "failed",
+                    "created_at": "2026-12-01T08:00:00+00:00",
+                    "exit_code": 1,
+                    "pid": None,
+                    "supervisor_pid": None,
+                    "process_start_token": None,
+                }),
+                encoding="utf-8",
+            )
+            (job_dir / f"{job_id}.supervisor.json").write_text(
+                json.dumps({
+                    "schema_version": 3,
+                    "job_id": job_id,
+                    "attempt_id": job_id,
+                    "chunk_id": job_id,
+                    "supervisor_pid": 0,
+                    "child_pid": 0,
+                    "supervisor_start_token": None,
+                    "child_start_token": None,
+                    "child_exit_code": 1,
+                    "remote_state": "failed",
+                    "local_state": "terminal_failure",
+                    "output_path": str(events),
+                    "updated_at": "2026-12-01T08:00:00+00:00",
                 }),
                 encoding="utf-8",
             )
@@ -126,7 +198,6 @@ class TestWorkerLifecycleRecovery(unittest.TestCase):
             )
             self.assertEqual(dec.action, ACTION_RETRY_NEW_ATTEMPT)
             self.assertEqual(dec.reason, "RECONCILED_FAILED_CLI_JOB")
-
     def test_legacy_outcome_unknown_reconciled_from_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             diag_dir = Path(tmp) / "diagnostics" / "body_0001_5df4e8d362"

@@ -28,6 +28,8 @@ jobs:
         run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2" "pytest>=8,<9"
       - name: Issue 41 restart recovery regression tests
         run: python -m unittest discover -s tests -p 'test_worker_restart_recovery_issue41.py' -v
+      - name: Issue 45 slot-wide reconciliation regression tests
+        run: python -m unittest discover -s tests -p 'test_slot_wide_reconciliation_issue45.py' -v
       - name: Unit tests
         shell: bash
         run: |
@@ -38,7 +40,7 @@ jobs:
             tail -n 20 unittest.log
           else
             echo "=== Failing test names ==="
-            grep -E '^(ERROR|FAIL):|^Ran [0-9]+ tests|^FAILED \\(' unittest.log | tail -n 100 || true
+            grep -E '^(ERROR|FAIL):|^Ran [0-9]+ tests|^FAILED' unittest.log | tail -n 100 || true
             echo "=== Last 180 log lines ==="
             tail -n 180 unittest.log
           fi

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -52,7 +53,13 @@ def _write_cli_job_record(
     client = cli.OpenCodeCLIClient()
     paths = client._job_paths(root, job_id)
     paths["directory"].mkdir(parents=True, exist_ok=True)
-    paths["record"].write_text(json.dumps({
+    active = state in {"starting", "running", "outcome_unknown"}
+    pid = os.getpid() if active else None
+    token = cli._process_start_token(pid) if pid else None
+    if active and not token:
+        raise AssertionError("test process creation token is unavailable")
+    paths["events"].write_text("", encoding="utf-8")
+    record = {
         "job_id": job_id,
         "role": role,
         "worker_slot": worker_slot,
@@ -61,18 +68,38 @@ def _write_cli_job_record(
         "task_sha256": cli._sha256(task.encode("utf-8")),
         "artifact_path": str(Path(artifact_path).resolve()) if artifact_path else None,
         "result_path": str(Path(result_path).resolve()) if result_path else None,
+        "events_path": str(paths["events"].resolve()),
         "state": state,
+        "created_at": "2026-12-01T08:00:00+00:00",
         "agent_policy_sha256": cli._validate_worker_agent(
             root / ".opencode" / "agents" / "wechat-worker.md"
         ),
-        "pid": 45123,
-        "process_start_token": "test:123",
-        "exit_code": None,
+        "pid": pid,
+        "supervisor_pid": pid,
+        "process_start_token": token,
+        "supervisor_start_token": token,
+        "exit_code": 0 if state == "completed" else None,
         "session_id": None,
-        "usage": {},
-    }), encoding="utf-8")
+    }
+    paths["record"].write_text(json.dumps(record), encoding="utf-8")
+    sidecar = {
+        "job_id": job_id,
+        "attempt_id": job_id,
+        "chunk_id": job_id,
+        "supervisor_pid": pid,
+        "child_pid": None,
+        "supervisor_start_token": token,
+        "child_start_token": None,
+        "child_exit_code": 0 if state == "completed" else (1 if state in {"failed", "interrupted"} else None),
+        "remote_state": "completed" if state == "completed" else ("cancelled" if state == "interrupted" else ("unknown" if state == "outcome_unknown" else state)),
+        "local_state": "result_collected" if state == "completed" else "waiting",
+        "output_path": str(paths["events"].resolve()),
+        "updated_at": "2026-12-01T08:00:00+00:00",
+    }
+    (paths["directory"] / f"{job_id}.supervisor.json").write_text(
+        json.dumps(sidecar), encoding="utf-8"
+    )
     return paths["record"]
-
 
 class OpenCodeCliAdapterTests(unittest.TestCase):
     def setUp(self):
@@ -371,13 +398,18 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             _write_worker_agent(root)
             job_id = "cli-" + "5" * 32
             final_path = root / "slot1.md"
-            from scripts.worker_artifacts import worker_artifact_paths
-            staging = worker_artifact_paths(final_path)["staging"]
-            staging.parent.mkdir(parents=True, exist_ok=True)
-            staging.write_text("previously completed full article", encoding="utf-8")
+            from scripts.worker_artifacts import prepare_worker_artifact
+            marker = prepare_worker_artifact(
+                final_path,
+                content="previously completed full article",
+                role="writer",
+                model_id="opencode-go/kimi-k3",
+                input_signature="input-sha",
+            )
             record_path = _write_cli_job_record(root, job_id=job_id, state="completed", artifact_path=str(final_path))
             record = json.loads(record_path.read_text(encoding="utf-8"))
             record["artifact_path"] = str(final_path.resolve())
+            record["final_text_sha256"] = marker["content_sha256"]
             record_path.write_text(json.dumps(record), encoding="utf-8")
             client = cli.OpenCodeCLIClient()
 
@@ -405,7 +437,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Changed article instructions.",
@@ -428,7 +460,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Write one complete article.",
@@ -447,7 +479,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Multiple unresolved CLI Jobs"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Process ownership is unverified|Multiple verified active Jobs"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Write one complete article.",
@@ -478,6 +510,9 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["state"], "failed")
             self.assertTrue(record["start_failed"])
             self.assertEqual(record["pid"], None)
+            sidecar = json.loads((paths["directory"] / f"{started['job_id']}.supervisor.json").read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["remote_state"], "unknown")
+            self.assertEqual(sidecar["local_state"], "terminal_failure")
             self.assertFalse(client._processes)
 
     def test_start_worker_rejects_unimplemented_session_reuse_instead_of_ignoring_it(self):
