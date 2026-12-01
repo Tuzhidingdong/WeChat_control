@@ -437,7 +437,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Changed article instructions.",
@@ -460,7 +460,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "different model/input/task/Agent-policy/output identity"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Write one complete article.",
