@@ -41,6 +41,32 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Diagnose legacy CJK-adjacent identifier number validation
+        shell: bash
+        run: |
+          python - <<'PY'
+          from scripts.translation_validator import validate_translation_chunk
+          source = (
+              "> **Total Pages**: 15 | **Total Figures**: 6 | **Total Words Extracted**: 11280\\n"
+              "## --- Page 1 ---\\n"
+              "https://doi.org/10.1038/s41467-026-78930-x\\n"
+              "Received: 9 January 2026\\n"
+              "Accepted: 8 October 2026\\n"
+              "1234567890():,;\\n"
+              "5DSTEM of Cu18 during OER30 in wastewater1.\\n"
+          )
+          translated = (
+              "> **总页数**：15 | **总图数**：6 | **提取总字数**：11280\\n"
+              "## --- 第 1 页 ---\\n"
+              "https://doi.org/10.1038/s41467-026-78930-x\\n"
+              "收稿日期：2026年一月9日\\n"
+              "接受日期：2026年10月8日\\n"
+              "1234567890():,;\\n"
+              "废水1中Cu18在OER过程中的重构30的5DSTEM。\\n"
+          )
+          result = validate_translation_chunk(source, translated)
+          print("LEGACY_NUMERIC_VALIDATION:", result.to_dict())
+          PY
       - name: Run complete unit suite with bounded failure output
         shell: bash
         run: |
