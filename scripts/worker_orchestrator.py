@@ -26,14 +26,29 @@ from scripts.free_model_pool import FreeModelPool, PoolDispatchResult
 
 def dispatch_with_free_model_pool(
     dispatch_fn,
+    project_root: str,
+    role: str,
     *,
     min_wait_seconds: float = 900.0,
     poll_interval_seconds: float = 5.0,
     clock=time.monotonic,
     sleeper=time.sleep,
 ) -> PoolDispatchResult:
-    """Orchestrator entry point that dispatches a worker task through the 3-model free pool."""
+    """Schedule only free models admitted by the shared project/role route."""
+    _snapshot, _policy, routes = _load_runtime_model_routes(project_root)
+    model_ids = tuple(
+        candidate["model_id"]
+        for candidate in routes.get(str(role), [])
+        if candidate.get("pricing_class") == "free"
+    )
+    if not model_ids:
+        return PoolDispatchResult(
+            status="MODEL_POOL_UNAVAILABLE",
+            attempts=0,
+            error=f"No free model is authorized for role '{role}' by the current project model catalogue.",
+        )
     pool = FreeModelPool(
+        models=model_ids,
         min_wait_seconds=min_wait_seconds,
         poll_interval_seconds=poll_interval_seconds,
         clock=clock,

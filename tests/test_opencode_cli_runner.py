@@ -270,27 +270,13 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, "2.2.5", ""),
                 subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
                 subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
-                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "opencode-go"}]), ""),
+                subprocess.CompletedProcess([], 0, json.dumps(_debug_config_entries(cli._worker_permission_config())), ""),
             ]
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli, "_run_capture", side_effect=outputs):
                 with self.assertRaisesRegex(cli.OpenCodeCLIError, "approved read/glob-only policy"):
                     cli.preflight(root)
 
-    def test_preflight_rejects_missing_go_auth(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            _write_worker_agent(root)
-            outputs = [
-                subprocess.CompletedProcess([], 0, "2.2.5", ""),
-                subprocess.CompletedProcess([], 0, "--format --model --agent --file --standalone", ""),
-                subprocess.CompletedProcess([], 0, "session commands: list export import", ""),
-                subprocess.CompletedProcess([], 0, json.dumps([{"providerID": "anthropic"}]), ""),
-            ]
-            with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
-                 patch.object(cli, "_run_capture", side_effect=outputs):
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "OpenCode Go is not present"):
-                    cli.preflight(root)
 
     def test_start_worker_launches_standalone_cli_and_persists_job_intent(self):
         with tempfile.TemporaryDirectory() as temp:

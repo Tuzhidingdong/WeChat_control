@@ -75,7 +75,7 @@ The token estimates in the example are starting estimates, not measured values. 
 Implemented:
 - live project-effective Provider model catalogue refresh and validation;
 - lossless raw model cache, atomic replacement and SHA-256 metadata;
-- last-good-cache fallback;
+- last-good-cache retention for diagnostics (stale snapshots are not dispatch-authorized);
 - free-first role routing and paid-model allowlist/cost-ceiling guard;
 - Translator/Writer/Reviewer integration using one catalogue snapshot per process/project;
 - per-attempt usage JSONL records;
@@ -92,7 +92,7 @@ Still to implement:
 
 ## OpenCode CLI execution
 
-The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. completed-session recovery (`session --standalone export <session-id>`) also use private, short-lived Standalone servers; they do not attach to or start OpenCode's persistent background service. No Antigravity, MCP host or legacy `opencode_go_worker_core` bridge module is required.
+The Python Controller imports `scripts/opencode_cli_runner.py`, which starts one ordinary `opencode run --standalone --format json` subprocess per Worker. completed-session recovery (`session --standalone export <session-id>`) also uses a private, short-lived Standalone server; they do not attach to or start OpenCode's persistent background service. No Antigravity, MCP host or legacy `opencode_go_worker_core` bridge module is required.
 
 The runtime executable is discovered from `OPENCODE_CLI_PATH` or `PATH`. The Windows launcher stores the resolved executable path in the ignored local `config/windows_runtime.json`. Model IDs from the project-effective catalogue are passed to OpenCode unchanged as exact `provider/model` identifiers after the central role-route authorization check. Every current Translator/Writer/Reviewer call site requests a fresh role-specific session (`session_strategy="new"`). The CLI adapter explicitly rejects `reuse` or `fork` instead of silently ignoring the request; session reuse is not enabled until its context-boundary and recovery rules are implemented and tested.
 

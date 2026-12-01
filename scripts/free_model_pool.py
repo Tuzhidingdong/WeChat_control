@@ -7,12 +7,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-ALLOWED_FREE_MODELS: tuple[str, ...] = (
-    "iceman-contributor-free",
-    "beam-free",
-    "longcat-2.5-free",
-)
-
 DEFAULT_MIN_POOL_WAIT_SECONDS = 900.0  # 15 minutes
 DEFAULT_POLL_INTERVAL_SECONDS = 5.0
 DEFAULT_RATE_LIMIT_COOLDOWN = 30.0
@@ -62,20 +56,19 @@ class PoolDispatchResult:
     model_states: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-def normalize_whitelist_model(model_id: str) -> str:
-    """Validate and return bare free-model ID; raise ValueError for any non-whitelist model."""
-    raw = str(model_id or "").strip()
-    if not raw:
+def normalize_whitelist_model(
+    model_id: str,
+    authorized_model_ids: tuple[str, ...] | list[str],
+) -> str:
+    """Validate an exact provider-qualified ID against the central free route."""
+    value = str(model_id or "").strip()
+    if not value:
         raise ValueError("Model ID is empty.")
-    if raw.startswith("opencode-go/"):
-        bare = raw[len("opencode-go/"):]
-    elif "/" in raw:
-        raise ValueError(f"Non-whitelist provider/model rejected: {raw}")
-    else:
-        bare = raw
-    if bare not in ALLOWED_FREE_MODELS:
-        raise ValueError(f"Model '{raw}' is not in ALLOWED_FREE_MODELS {ALLOWED_FREE_MODELS}.")
-    return bare
+    if "/" not in value:
+        raise ValueError("OpenCode model ID must be provider-qualified as provider/model.")
+    if value not in set(authorized_model_ids):
+        raise ValueError(f"Model '{value}' is not in the authorized free-model route.")
+    return value
 
 
 def classify_worker_error(error_text: str, retry_after_seconds: float | None = None) -> tuple[str, float]:
@@ -111,18 +104,21 @@ def classify_worker_error(error_text: str, retry_after_seconds: float | None = N
 
 
 class FreeModelPool:
-    """Round-robin pool over the three whitelisted free models with a 15-min minimum wait window."""
+    """Round-robin scheduler over caller-supplied centrally authorized free model IDs."""
 
     def __init__(
         self,
-        models: tuple[str, ...] = ALLOWED_FREE_MODELS,
+        models: tuple[str, ...],
         *,
         min_wait_seconds: float = DEFAULT_MIN_POOL_WAIT_SECONDS,
         poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
-        self.models: tuple[str, ...] = tuple(normalize_whitelist_model(m) for m in models)
+        supplied = tuple(str(model).strip() for model in models)
+        self.models = tuple(normalize_whitelist_model(model, supplied) for model in supplied)
+        if len(set(self.models)) != len(self.models):
+            raise ValueError("FreeModelPool model IDs must be unique.")
         if not self.models:
             raise ValueError("FreeModelPool requires at least one whitelisted free model.")
         self.min_wait_seconds = float(min_wait_seconds)
@@ -177,7 +173,7 @@ class FreeModelPool:
                         attempts=attempts,
                         elapsed_seconds=elapsed_unavailable,
                         error=(
-                            f"All free models remained unavailable for the full "
+                            f"All authorized free models remained unavailable for the full "
                             f"{self.min_wait_seconds:.0f}s wait window."
                         ),
                         model_states=self._snapshot_states(now),
@@ -192,8 +188,8 @@ class FreeModelPool:
                 self.sleeper(wait_for)
                 continue
 
-            # Ensure model passes whitelist before calling dispatch_fn
-            safe_model = normalize_whitelist_model(selected)
+            # Revalidate against the immutable central-route snapshot.
+            safe_model = normalize_whitelist_model(selected, self.models)
             attempts += 1
             try:
                 res = dispatch_fn(safe_model)
@@ -231,7 +227,7 @@ class FreeModelPool:
                         status="MODEL_POOL_UNAVAILABLE",
                         attempts=attempts,
                         elapsed_seconds=0.0 if pool_unavailable_since is None else (err_now - pool_unavailable_since),
-                        error="All free models were permanently isolated due to model-level errors.",
+                        error="All authorized free models were permanently isolated due to model-level errors.",
                         model_states=self._snapshot_states(err_now),
                     )
                 if pool_unavailable_since is None and all(not s.is_available(err_now) for s in self.states.values()):
