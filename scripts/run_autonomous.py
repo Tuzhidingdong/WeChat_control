@@ -125,6 +125,50 @@ def _controller_root() -> Path:
     return ROOT / "data" / "autonomous_runs"
 
 
+def _resolve_resume_run_arg(value: str | None, root: Path | None = None) -> Path | None:
+    """Resolve an explicit controller directory or its unique date-scoped run ID."""
+    if value is None or not str(value).strip():
+        return None
+    requested = Path(str(value)).expanduser()
+    if requested.is_dir():
+        return requested.resolve()
+
+    raw = str(value).strip()
+    if Path(raw).name != raw or raw in {".", ".."}:
+        raise RuntimeError(f"Controller run directory does not exist: {value}")
+
+    search_root = (root or _controller_root()).resolve()
+    matches: list[Path] = []
+    if search_root.is_dir():
+        for candidate in search_root.glob("*/*"):
+            if candidate.name != raw or not candidate.is_dir():
+                continue
+            manifest_path = candidate / "controller_manifest.json"
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(manifest, dict):
+                controller_id_matches = manifest.get("controller_run_id") == raw
+                accounts = manifest.get("accounts")
+                pipeline_id_matches = (
+                    isinstance(accounts, dict)
+                    and any(
+                        isinstance(account, dict) and account.get("pipeline_run_id") == raw
+                        for account in accounts.values()
+                    )
+                )
+                if controller_id_matches or pipeline_id_matches:
+                    matches.append(candidate.resolve())
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise RuntimeError(f"Controller run ID is ambiguous across date folders: {raw}")
+    raise RuntimeError(f"Controller run ID was not found under {search_root}: {raw}")
+
+
+
 def _new_run_id() -> str:
     return datetime.now().astimezone().strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
 
@@ -2244,7 +2288,7 @@ def main() -> int:
     if args.preflight_only and args.resume_run:
         parser.error("--preflight-only cannot be combined with --resume-run.")
     effective_use_api_draft = bool(getattr(args, "use_api_draft", False))
-    resume = Path(args.resume_run).expanduser() if args.resume_run else None
+    resume = _resolve_resume_run_arg(args.resume_run)
     os.chdir(ROOT)
     try:
         raw_accounts = str(getattr(args, "accounts", "all") or "all").strip()

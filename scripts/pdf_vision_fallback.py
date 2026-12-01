@@ -2,8 +2,8 @@
 
 Triggered ONLY when PyMuPDF extraction has localized corruption (e.g. NUL/garbled
 single-character lines or `[原文无法辨认/需核验]` markers) causing source-translation
-mismatch. Uses the existing OpenCode Go free model pool dynamically filtered by
-live `modalities.input` image capability, invoking `opencode.exe` directly with
+mismatch. Uses the current project model catalog and the shared dynamic role policy,
+filtered by explicit image-input capability metadata, invoking `opencode.exe` directly with
 `--file <png>` and `stdin=subprocess.DEVNULL`.
 """
 
@@ -89,12 +89,126 @@ def detect_pdf_extraction_corruption(source_text: str, candidate_zh: str = "") -
     return bool(reasons), reasons
 
 
-def _model_supports_image_metadata(model: dict[str, Any]) -> bool:
-    modalities = model.get("modalities") or {}
-    inputs = modalities.get("input") if isinstance(modalities, dict) else None
-    if not isinstance(inputs, list):
+def _input_declares_image(value: Any) -> bool:
+    """Accept only a well-formed list of input modality strings."""
+    if not isinstance(value, list) or not value:
         return False
-    return any("image" in str(item).lower() for item in inputs)
+    if any(not isinstance(item, str) or not item.strip() for item in value):
+        return False
+    return any("image" in item.casefold() for item in value)
+
+
+def _model_supports_image_metadata(model: dict[str, Any]) -> bool:
+    """Read the current Model API shape first, with a fail-closed legacy fallback."""
+    if not isinstance(model, dict):
+        return False
+
+    if "capabilities" in model:
+        capabilities = model.get("capabilities")
+        if not isinstance(capabilities, dict):
+            return False
+        if "input" in capabilities:
+            return _input_declares_image(capabilities.get("input"))
+
+    if "modalities" in model:
+        modalities = model.get("modalities")
+        if not isinstance(modalities, dict):
+            return False
+        if "input" in modalities:
+            return _input_declares_image(modalities.get("input"))
+
+    return False
+
+
+def _vision_model_identity(model: dict[str, Any]) -> tuple[str, str, str] | None:
+    """Return (provider ID, local model ID, qualified ID) from a Model API record."""
+    provider_id = model.get("providerID") or model.get("provider_id")
+    local_id = model.get("id") or model.get("modelID")
+    if not isinstance(provider_id, str) or not provider_id or provider_id.strip() != provider_id:
+        return None
+    if not isinstance(local_id, str) or not local_id or local_id.strip() != local_id:
+        return None
+    return provider_id, local_id, f"{provider_id}/{local_id}"
+
+
+def _registry_entry_provider_matches(
+    entry: dict[str, Any],
+    provider_id: str,
+    *,
+    require_provider: bool,
+) -> bool:
+    """Require stored provider identity when migrating a historical bare-ID record."""
+    recorded: list[str] = []
+    for field in ("provider_id", "provider"):
+        if field not in entry:
+            continue
+        value = entry[field]
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str) or value.strip() != value:
+            return False
+        recorded.append(value)
+    if not recorded:
+        return not require_provider
+    return all(value == provider_id for value in recorded)
+
+
+def _vision_registry_identity(
+    model_id: str,
+    provider_id: str | None = None,
+) -> tuple[str | None, str, str]:
+    """Normalize an exact provider-qualified ID or preserve a legacy unqualified key."""
+    raw = str(model_id or "").strip()
+    if not raw:
+        raise ValueError("Vision model ID is empty.")
+
+    if provider_id is not None:
+        provider = str(provider_id).strip()
+        if not provider:
+            raise ValueError("Vision provider ID is empty.")
+        prefix = f"{provider}/"
+        if raw.startswith(prefix):
+            local_id = raw[len(prefix):]
+        elif "/" not in raw:
+            local_id = raw
+        else:
+            raise ValueError("Vision model ID does not match its explicit provider ID.")
+        if not local_id:
+            raise ValueError("Vision local model ID is empty.")
+        return provider, local_id, f"{provider}/{local_id}"
+
+    if "/" not in raw:
+        return None, raw, raw
+    provider, local_id = raw.split("/", 1)
+    if not provider or not local_id:
+        raise ValueError("Vision model ID must be provider-qualified.")
+    return provider, local_id, raw
+
+
+def _vision_registry_entry(
+    registry_models: dict[str, Any],
+    *,
+    provider_id: str,
+    local_id: str,
+    qualified_id: str,
+) -> dict[str, Any]:
+    """Read exact history or safely migrate a bare key only when its Provider is recorded."""
+    exact = registry_models.get(qualified_id)
+    if isinstance(exact, dict):
+        if _registry_entry_provider_matches(exact, provider_id, require_provider=False):
+            return exact
+        return {}
+
+    legacy = registry_models.get(local_id)
+    if not isinstance(legacy, dict):
+        return {}
+    if not _registry_entry_provider_matches(legacy, provider_id, require_provider=True):
+        return {}
+
+    migrated = dict(legacy)
+    registry_models[qualified_id] = migrated
+    registry_models.pop(local_id, None)
+    return migrated
 
 
 def load_vision_registry(registry_path: Path | None = None) -> dict[str, Any]:
@@ -136,11 +250,16 @@ def select_vision_candidates(
     role: str = "translator",
     registry_path: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Dynamically filter free models from the live catalog that support image input and rotate them."""
+    """Dynamically filter free, provider-qualified image-input models and preserve rotation."""
     ranked = rank_models(models, role=role, policy=policy)
-    catalog_by_id = {
-        m.get("id"): m for m in models if isinstance(m, dict) and isinstance(m.get("id"), str)
-    }
+    catalog_by_id: dict[str, dict[str, Any]] = {}
+    for model in models:
+        if not isinstance(model, dict):
+            continue
+        identity = _vision_model_identity(model)
+        if identity is not None:
+            catalog_by_id[identity[2]] = model
+
     registry = load_vision_registry(registry_path)
     reg_models = registry.setdefault("models", {})
     now_ts = time.time()
@@ -156,32 +275,57 @@ def select_vision_candidates(
         )
         if not is_free:
             continue
-        mid = cand["model_id"]
-        meta = catalog_by_id.get(mid, {})
+
+        provider_id = cand.get("provider_id")
+        local_id = cand.get("model_local_id")
+        mid = cand.get("model_id")
+        if (
+            not isinstance(provider_id, str)
+            or not provider_id
+            or not isinstance(local_id, str)
+            or not local_id
+            or mid != f"{provider_id}/{local_id}"
+        ):
+            # The current project Model API requires a Provider identity; unknown IDs fail closed.
+            continue
+
+        qualified_id = f"{provider_id}/{local_id}"
+        meta = catalog_by_id.get(qualified_id)
+        if not isinstance(meta, dict):
+            continue
         has_img_meta = _model_supports_image_metadata(meta)
 
-        entry = reg_models.get(mid) or {}
+        entry = _vision_registry_entry(
+            reg_models,
+            provider_id=provider_id,
+            local_id=local_id,
+            qualified_id=qualified_id,
+        )
         entry.update({
-            "provider": "opencode-go",
-            "model_id": mid,
+            "provider": provider_id,
+            "provider_id": provider_id,
+            "model_id": local_id,
+            "qualified_model_id": qualified_id,
             "is_free": True,
             "metadata_image": has_img_meta,
             "last_metadata_checked_at": now_iso,
         })
-        reg_models[mid] = entry
+        reg_models[qualified_id] = entry
 
         if not has_img_meta:
             if not entry.get("disabled_reason"):
                 entry["disabled_reason"] = "METADATA_NO_IMAGE_MODALITY"
             continue
+        if entry.get("disabled_reason") == "METADATA_NO_IMAGE_MODALITY":
+            entry.pop("disabled_reason", None)
 
-        # Exclude if previously verified unsupported for actual image input (never succeeded)
+        # Exclude if previously verified unsupported for actual image input (never succeeded).
         if entry.get("actual_image_support") is False and int(entry.get("success_count") or 0) == 0:
             continue
 
         cooldown_until = float(entry.get("cooldown_until") or 0.0)
         in_cooldown = 1 if cooldown_until > now_ts else 0
-        # Prefer verified image models, fewer recent calls (rotation), fewer consecutive failures, faster latency
+        # Preserve the established verified-support, failure, rotation and latency ordering.
         verified_rank = 0 if entry.get("actual_image_support") is True else 1
         call_count = int(entry.get("call_count") or 0)
         consec_fail = int(entry.get("consecutive_failures") or 0)
@@ -205,11 +349,35 @@ def record_vision_outcome(
     error_class: str | None = None,
     elapsed_s: float | None = None,
     quality_note: str | None = None,
+    provider_id: str | None = None,
     registry_path: Path | None = None,
 ) -> None:
+    provider, local_id, registry_key = _vision_registry_identity(model_id, provider_id)
     registry = load_vision_registry(registry_path)
     reg_models = registry.setdefault("models", {})
-    entry = reg_models.get(model_id) or {"provider": "opencode-go", "model_id": model_id}
+
+    entry = reg_models.get(registry_key)
+    if not isinstance(entry, dict) or (
+        provider is not None
+        and not _registry_entry_provider_matches(entry, provider, require_provider=False)
+    ):
+        entry = None
+
+    if entry is None and provider is not None:
+        legacy = reg_models.get(local_id)
+        if isinstance(legacy, dict) and _registry_entry_provider_matches(
+            legacy, provider, require_provider=True
+        ):
+            entry = dict(legacy)
+            reg_models.pop(local_id, None)
+
+    entry = dict(entry or {})
+    entry["model_id"] = local_id
+    if provider is not None:
+        entry["provider"] = provider
+        entry["provider_id"] = provider
+        entry["qualified_model_id"] = registry_key
+
     entry["call_count"] = int(entry.get("call_count") or 0) + 1
     entry["last_called_at"] = _now_iso()
     if actual_image_support is not None:
@@ -234,7 +402,7 @@ def record_vision_outcome(
         elif error_class == "IMAGE_REJECTED":
             entry["actual_image_support"] = False
             entry["disabled_reason"] = "ACTUAL_IMAGE_REJECTED"
-    reg_models[model_id] = entry
+    reg_models[registry_key] = entry
     save_vision_registry(registry, registry_path)
 
 
@@ -802,8 +970,21 @@ def invoke_vision_model(
 ) -> dict[str, Any]:
     """Invoke `opencode.exe` directly with `--file <png>` and `stdin=subprocess.DEVNULL`."""
     exe = resolve_opencode_exe()
-    qualified = model_id if model_id.startswith("opencode-go/") else f"opencode-go/{model_id}"
-    from scripts.opencode_cli_runner import TRANSLATOR_AGENT_ID, _validate_worker_agent
+    provider_id, _, qualified = _vision_registry_identity(model_id)
+    if provider_id is None:
+        raise ValueError("Vision model ID must be provider-qualified.")
+    from scripts.opencode_cli_runner import (
+        TRANSLATOR_AGENT_ID,
+        _validate_worker_agent,
+        cli_model_id,
+    )
+    from scripts.opencode_model_router import load_runtime_model_routes
+
+    _snapshot, _policy, role_routes = load_runtime_model_routes(project_root)
+    authorized_ids = (
+        item["model_id"] for item in role_routes.get("translator", [])
+    )
+    qualified = cli_model_id(qualified, authorized_ids)
 
     agent_path = Path(project_root) / ".opencode" / "agents" / f"{TRANSLATOR_AGENT_ID}.md"
     use_agent = agent_path.is_file()
@@ -844,8 +1025,9 @@ def invoke_vision_model(
         separators=(",", ":"),
     )
 
-    stdout_path = out_dir / f"{sub_id}.{model_id}.vision.events.jsonl"
-    stderr_path = out_dir / f"{sub_id}.{model_id}.vision.stderr.txt"
+    safe_model_id = re.sub(r"[^A-Za-z0-9._-]+", "_", qualified)
+    stdout_path = out_dir / f"{sub_id}.{safe_model_id}.vision.events.jsonl"
+    stderr_path = out_dir / f"{sub_id}.{safe_model_id}.vision.stderr.txt"
     t0 = time.monotonic()
     returncode = None
     timeout_hit = False
@@ -904,7 +1086,7 @@ def invoke_vision_model(
     return {
         "model_id": model_id,
         "qualified_model": qualified,
-        "provider": "opencode-go",
+        "provider": provider_id,
         "elapsed_s": elapsed,
         "returncode": returncode,
         "timeout_hit": timeout_hit,
@@ -1125,6 +1307,7 @@ def recover_subchunk_via_pdf_vision(
                     res["elapsed_s"] = round(total_elapsed, 2)
                     record_vision_outcome(
                         model_id=mid,
+                        provider_id=cand.get("provider_id"),
                         success=True,
                         actual_image_support=True,
                         elapsed_s=res["elapsed_s"],
@@ -1244,6 +1427,7 @@ def recover_subchunk_via_pdf_vision(
                 val_reason = "SKIPPED_BY_USER_REQUEST"
                 record_vision_outcome(
                     model_id=mid,
+                    provider_id=cand.get("provider_id"),
                     success=True,
                     actual_image_support=True,
                     elapsed_s=res["elapsed_s"],
@@ -1289,6 +1473,7 @@ def recover_subchunk_via_pdf_vision(
 
         record_vision_outcome(
             model_id=mid,
+            provider_id=cand.get("provider_id"),
             success=False,
             actual_image_support=False if err_cls == "IMAGE_REJECTED" else None,
             error_class=err_cls,
@@ -1574,6 +1759,7 @@ def review_semantic_unit_via_pdf_vision(
         if parsed is not None:
             record_vision_outcome(
                 model_id=mid,
+                provider_id=cand.get("provider_id"),
                 success=True,
                 actual_image_support=True,
                 elapsed_s=res.get("elapsed_s"),
@@ -1601,6 +1787,7 @@ def review_semantic_unit_via_pdf_vision(
         )
         record_vision_outcome(
             model_id=mid,
+            provider_id=cand.get("provider_id"),
             success=False,
             actual_image_support=False if err_cls == "IMAGE_REJECTED" else None,
             error_class=err_cls,
@@ -1760,6 +1947,7 @@ def adjudicate_pdf_page_suspected_spans(
                 if parsed is not None:
                     record_vision_outcome(
                         model_id=mid,
+                        provider_id=cand.get("provider_id"),
                         success=True,
                         actual_image_support=True,
                         elapsed_s=res.get("elapsed_s"),
@@ -1778,6 +1966,7 @@ def adjudicate_pdf_page_suspected_spans(
                 )
                 record_vision_outcome(
                     model_id=mid,
+                    provider_id=cand.get("provider_id"),
                     success=False,
                     actual_image_support=False if err_cls == "IMAGE_REJECTED" else None,
                     error_class=err_cls,

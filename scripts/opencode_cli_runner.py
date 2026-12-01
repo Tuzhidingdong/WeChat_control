@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from scripts.opencode_model_router import load_runtime_model_routes
+
 MINIMUM_CLI_VERSION = (2, 2, 5)
 AGENT_ID = "wechat-worker"
 TRANSLATOR_AGENT_ID = "wechat-translator"
@@ -126,159 +128,19 @@ def resolve_cli() -> str | None:
     return shutil.which("opencode")
 
 
-def _is_zero_cost_go_model(entry: dict[str, Any]) -> bool:
-    """Return True only when an OpenCode Go catalogue entry has explicit all-zero pricing metadata."""
-    if not isinstance(entry, dict):
-        return False
-    cost = entry.get("cost")
-    if not isinstance(cost, dict) or not cost:
-        return False
-    # Real /inference/go/v1/models nested schema: cost.text.{input.price, output.price, input.cache.read}
-    text_cost = cost.get("text")
-    if isinstance(text_cost, dict):
-        inp = text_cost.get("input")
-        out = text_cost.get("output")
-        inp_price = inp.get("price") if isinstance(inp, dict) else inp
-        out_price = out.get("price") if isinstance(out, dict) else out
-        if inp_price is None or out_price is None:
-            return False
-        try:
-            if float(inp_price) != 0.0 or float(out_price) != 0.0:
-                return False
-            if isinstance(inp, dict) and isinstance(inp.get("cache"), dict):
-                for ck in ("read", "write"):
-                    cv = inp["cache"].get(ck)
-                    if cv is not None and float(cv) != 0.0:
-                        return False
-        except (TypeError, ValueError):
-            return False
-        return True
-    # Flat schema fallback
-    input_cost = cost.get("input")
-    output_cost = cost.get("output")
-    if input_cost is None or output_cost is None:
-        return False
-    try:
-        if float(input_cost) != 0.0 or float(output_cost) != 0.0:
-            return False
-        for extra_key in ("cache_read", "cache_write", "reasoning"):
-            val = cost.get(extra_key)
-            if val is not None and float(val) != 0.0:
-                return False
-    except (TypeError, ValueError):
-        return False
-    return True
-
-
-PREFERRED_FREE_MODEL_ORDER: tuple[str, ...] = (
-    "iceman-contributor-free",
-    "beam-free",
-    "longcat-2.5-free",
-)
-_DYNAMIC_AUTH_SNAPSHOT: dict[str, Any] | None = None
-
-
-def _order_eligible_free_models(eligible: set[str] | frozenset[str]) -> tuple[str, ...]:
-    preferred = [m for m in PREFERRED_FREE_MODEL_ORDER if m in eligible]
-    rest = sorted(m for m in eligible if m not in PREFERRED_FREE_MODEL_ORDER)
-    return tuple(preferred + rest)
-
-
-def get_dynamic_free_model_snapshot(
-    catalog_path: Path | None = None,
-    *,
-    force_refresh: bool = False,
-) -> dict[str, Any]:
-    """Fetch once per process and return an immutable dynamic free-model authorization snapshot."""
-    global _DYNAMIC_AUTH_SNAPSHOT
-    if _DYNAMIC_AUTH_SNAPSHOT is not None and not force_refresh and catalog_path is None:
-        return _DYNAMIC_AUTH_SNAPSHOT
-
-    import hashlib
-    from datetime import datetime, timezone
-
-    catalog_url = "https://opencode.ai/inference/go/v1/models"
-    entries: list[Any] = []
-    source = "live"
-    raw_bytes = b""
-    if catalog_path is None:
-        try:
-            import urllib.request
-            req = urllib.request.Request(catalog_url, headers={"User-Agent": "WeChatControl/1.0"})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                raw_bytes = resp.read()
-                raw = json.loads(raw_bytes.decode("utf-8"))
-                entries = raw if isinstance(raw, list) else (raw.get("data") or raw.get("models") or [])
-        except Exception:
-            entries = []
-    if not entries:
-        source = "cache"
-        path = catalog_path or (Path(__file__).resolve().parent.parent / "data" / "runtime" / "opencode" / "go_models_cost.json")
-        if path.exists():
-            try:
-                raw_bytes = path.read_bytes()
-                raw = json.loads(raw_bytes.decode("utf-8"))
-                entries = raw if isinstance(raw, list) else (raw.get("data") or raw.get("models") or [])
-            except Exception:
-                entries = []
-
-    eligible_set: set[str] = set()
-    excluded: dict[str, str] = {}
-    for m in (entries if isinstance(entries, list) else []):
-        if not isinstance(m, dict):
-            continue
-        mid = str(m.get("id", "")).strip()
-        if not mid:
-            continue
-        if _is_zero_cost_go_model(m):
-            eligible_set.add(mid)
-        else:
-            excluded[mid] = "non_zero_or_unknown_cost"
-
-    snapshot = {
-        "provider": "opencode-go",
-        "catalog_url": catalog_url,
-        "catalog_source": source,
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "catalog_sha256": hashlib.sha256(raw_bytes).hexdigest() if raw_bytes else "",
-        "eligible_models": _order_eligible_free_models(eligible_set),
-        "excluded_models": excluded,
-    }
-    if catalog_path is None:
-        _DYNAMIC_AUTH_SNAPSHOT = snapshot
-    return snapshot
-
-
-def _load_dynamic_free_models(catalog_path: Path | None = None) -> frozenset[str]:
-    """Return eligible zero-cost OpenCode Go model IDs from the process-wide authorization snapshot."""
-    return frozenset(get_dynamic_free_model_snapshot(catalog_path=catalog_path)["eligible_models"])
-
-
-def cli_model_id(
-    model_id: str,
-    allowed_models: set[str] | frozenset[str] | None = None,
-) -> str:
-    """Translate the Go catalogue ID into OpenCode's provider/model notation and enforce dynamic free-model eligibility."""
+def cli_model_id(model_id: str, authorized_model_ids) -> str:
+    """Accept only an exact provider-qualified ID from the shared role route."""
     value = str(model_id or "").strip()
     if not value:
         raise ValueError("Worker model_id is empty.")
-    if value.startswith("opencode-go/"):
-        bare_id = value[len("opencode-go/"):]
-        qualified = value
-    elif "/" in value:
+    if "/" not in value:
+        raise ValueError("OpenCode model ID must be provider-qualified as provider/model.")
+    allowed = {str(item).strip() for item in authorized_model_ids if str(item).strip()}
+    if value not in allowed:
         raise ValueError(
-            f"Go catalogue model ID must be unqualified or start with opencode-go/: {value}"
+            f"Model '{value}' is not authorized by the current OpenCode project catalogue and role policy."
         )
-    else:
-        bare_id = value
-        qualified = f"opencode-go/{value}"
-    eligible = frozenset(allowed_models) if allowed_models is not None else _load_dynamic_free_models()
-    if bare_id not in eligible:
-        raise ValueError(
-            f"Model '{value}' is blocked by dynamic free-model authorization. "
-            f"Eligible zero-cost models: {sorted(eligible)}"
-        )
-    return qualified
+    return value
 
 
 def _command(executable: str, arguments: list[str]) -> list[str]:
@@ -385,7 +247,7 @@ def _verify_effective_worker_permissions(executable: str, root: Path) -> None:
 
 
 def preflight(project_root: str | Path) -> dict[str, Any]:
-    """Check CLI version, automation flags, Go authentication and project Agent."""
+    """Check CLI version, automation flags, and the project Worker Agent."""
     root = Path(project_root).resolve()
     executable = resolve_cli()
     if not executable:
@@ -432,30 +294,6 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         raise OpenCodeCLIError(
             "OpenCode CLI does not advertise session export; safe completion recovery is unavailable."
         )
-    # `auth list` and `debug config` are server-backed in v2.2.5. Run them
-    # against a private server so they inherit this process environment and
-    # inspect the same isolated config context as `opencode run --standalone`.
-    auth_result = _run_capture(
-        executable, ["auth", "--standalone", "list", "--format", "json"], cwd=root
-    )
-    if auth_result.returncode != 0:
-        raise OpenCodeCLIError(
-            "Could not read OpenCode authentication status: "
-            + _redact(auth_result.stderr[-1200:])
-        )
-    try:
-        auth_payload = json.loads(auth_result.stdout or "[]")
-    except json.JSONDecodeError as exc:
-        raise OpenCodeCLIError(
-            "OpenCode auth list did not return valid JSON; refusing to guess provider readiness."
-        ) from exc
-    auth_text = json.dumps(auth_payload, ensure_ascii=False).casefold()
-    if "opencode-go" not in auth_text:
-        raise OpenCodeCLIError(
-            "OpenCode Go is not present in the CLI authentication list. "
-            "Connect the existing OpenCode Go account once in OpenCode, then retry."
-        )
-
     agent_path = root / ".opencode" / "agents" / f"{AGENT_ID}.md"
     if not agent_path.is_file():
         raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
@@ -466,9 +304,7 @@ def preflight(project_root: str | Path) -> dict[str, Any]:
         "engine": "opencode_cli",
         "executable": str(Path(executable).resolve()) if Path(executable).exists() else executable,
         "version": version_match.group(0),
-        "provider": "opencode-go",
-        "provider_auth_configured": True,
-        "provider_auth_live_verified": False,
+        "model_catalog": "project_effective_provider_registry",
         "agent_id": AGENT_ID,
         "agent_path": str(agent_path),
         "agent_policy_sha256": agent_policy_sha256,
@@ -1175,7 +1011,9 @@ class OpenCodeCLIClient:
         agent_policy_sha256 = _validate_worker_agent(agent_path)
         task_bytes = str(task).encode("utf-8")
         task_sha256 = _sha256(task_bytes)
-        selected_model = cli_model_id(model_id)
+        _snapshot, _policy, role_routes = load_runtime_model_routes(root)
+        authorized_ids = (item["model_id"] for item in role_routes.get(str(role).strip().lower(), []))
+        selected_model = cli_model_id(model_id, authorized_ids)
 
         existing = self._find_active_worker(
             root,
