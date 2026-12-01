@@ -1,0 +1,42 @@
+name: issue-26 targeted diagnostics
+on:
+  push:
+    branches:
+      - fix/issue-26-no-citation-markers-three-repair-handoff
+    paths:
+      - 'scripts/worker_orchestrator.py'
+      - 'scripts/figure_caption_contract.py'
+      - 'tests/test_figure_caption_contract.py'
+      - 'tests/test_figure_caption_ownership_integration.py'
+      - 'tests/test_numeric_mismatch_fix_20261125.py'
+      - '.github/workflows/issue26-diagnostics.yml'
+jobs:
+  targeted:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install runtime test dependencies
+        run: python -m pip install --upgrade pip "Pillow>=10,<13"
+      - name: Run affected test modules with bounded diagnostics
+        shell: bash
+        run: |
+          set +e
+          for test_file in \
+            test_figure_caption_contract.py \
+            test_figure_caption_ownership_integration.py \
+            test_numeric_mismatch_fix_20261125.py
+          do
+            echo "::group::${test_file}"
+            python -m unittest discover -s tests -p "${test_file}" -v > "/tmp/${test_file}.log" 2>&1
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              echo "FAILED MODULE: ${test_file}"
+              tail -n 240 "/tmp/${test_file}.log"
+              exit "$status"
+            fi
+            tail -n 8 "/tmp/${test_file}.log"
+            echo "::endgroup::"
+          done
