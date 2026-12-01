@@ -1609,7 +1609,7 @@ def persist_observed_job_result(project_root: str | Path, observation: dict[str,
         if not expected_events_sha or _sha256(events_raw) != expected_events_sha:
             return False
         events_text = events_raw.decode("utf-8")
-        if events_raw and not events_raw.endswith(b"\\n"):
+        if events_raw and not events_raw.endswith(b"\n"):
             return False
         events: list[dict[str, Any]] = []
         for line in events_text.splitlines():
@@ -1661,7 +1661,7 @@ def persist_observed_job_result(project_root: str | Path, observation: dict[str,
             receipt_to_write = dict(receipt)
             receipt_to_write["recovered_at"] = _now()
             encoded_receipt = (
-                json.dumps(receipt_to_write, ensure_ascii=False, indent=2, sort_keys=True) + "\\n"
+                json.dumps(receipt_to_write, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
             ).encode("utf-8")
             _atomic_create_bytes(receipt_path, encoded_receipt)
             if not receipt_path.is_file():
@@ -1682,13 +1682,22 @@ def recover_cli_job_session_export(
     project_root: str | Path,
     observation: dict[str, Any],
 ) -> dict[str, Any]:
-    """Recover a terminal Session Export only after the Job process tree is confirmed absent."""
+    """Use Session Export only as corroboration; never promote it over Job-local evidence."""
     if observation.get("state") not in {"DEAD_NO_OUTPUT", "DEAD_OUTPUT_AMBIGUOUS"}:
+        return observation
+    if observation.get("events_error"):
         return observation
     root = Path(project_root).resolve()
     record = dict(observation.get("record") or {})
     job_id = str(observation.get("job_id") or "")
-    events = _read_events(Path(str(observation.get("events_path") or "")))
+    events_path = Path(str(observation.get("events_path") or ""))
+    try:
+        events_raw = events_path.read_bytes()
+        if _sha256(events_raw) != observation.get("events_sha256"):
+            return observation
+        events = _read_events(events_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return observation
     session_id = _session_id(events) or record.get("session_id")
     requested_session_id = record.get("requested_session_id")
     last_message_id = _last_message_id(events) or record.get("last_message_id")
@@ -1713,127 +1722,44 @@ def recover_cli_job_session_export(
     if not final_text.strip() or finish not in {"stop", "complete", "completed"}:
         return observation
 
-    event_text = _final_text(events)
-    if event_text.strip() and event_text != final_text:
+    event_text, terminal_reason, event_error = _final_event_result(events)
+    if event_error or not event_text.strip() or event_text != final_text:
         return {
             **observation,
             "state": "DEAD_OUTPUT_AMBIGUOUS",
-            "reason": "session_export_and_job_events_final_text_mismatch",
+            "reason": "session_export_not_identical_to_complete_job_event_text",
         }
-    final_bytes = final_text.encode("utf-8")
-    output_sha = _sha256(final_bytes)
-    try:
-        result_path_raw = _resolve_project_output_path(root, record.get("result_path"), "result_path")
-        artifact_path_raw = _resolve_project_output_path(root, record.get("artifact_path"), "artifact_path")
-    except (OSError, ValueError, OpenCodeCLIError):
-        return observation
-    result_path = Path(result_path_raw) if result_path_raw else None
-    artifact_path = Path(artifact_path_raw) if artifact_path_raw else None
-    if result_path is None and artifact_path is None:
-        result_path = Path(str(observation["record_path"])).parent / "recovered_result.md"
-        try:
-            result_path.resolve().relative_to(root)
-        except (OSError, RuntimeError, ValueError):
-            return observation
-        record["result_path"] = str(result_path.resolve())
-
-    for target in (result_path, artifact_path):
-        if target is not None and target.is_file():
-            try:
-                current = target.read_bytes()
-                current.decode("utf-8")
-            except (OSError, UnicodeDecodeError):
-                return observation
-            if _sha256(current) != output_sha:
-                return observation
-
-    artifact_marker_ready = False
-    if artifact_path is not None:
-        try:
-            from scripts.worker_artifacts import PROTOCOL, prepare_worker_artifact, worker_artifact_paths
-            artifact_files = worker_artifact_paths(artifact_path)
-            if any(path.exists() for path in artifact_files.values()):
-                if not artifact_files["staging"].is_file() or not artifact_files["ready"].is_file():
-                    return observation
-                marker = json.loads(artifact_files["ready"].read_text(encoding="utf-8"))
-                staged = artifact_files["staging"].read_bytes()
-                staged.decode("utf-8")
-                if (
-                    not isinstance(marker, dict)
-                    or marker.get("protocol") != PROTOCOL
-                    or marker.get("schema_version") != 1
-                    or marker.get("ready") is not True
-                    or marker.get("role") != record.get("role")
-                    or marker.get("model_id") != record.get("model_id")
-                    or marker.get("input_signature") != record.get("input_signature")
-                    or marker.get("content_sha256") != output_sha
-                    or _sha256(staged) != output_sha
-                    or marker.get("size_bytes") != len(staged)
-                    or staged != final_bytes
-                ):
-                    return observation
-                receipt_path = artifact_files["receipt"]
-                if receipt_path.exists():
-                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-                    if (
-                        not isinstance(receipt, dict)
-                        or receipt.get("protocol") != PROTOCOL
-                        or receipt.get("job_id") != job_id
-                        or receipt.get("role") != record.get("role")
-                        or receipt.get("model_id") != record.get("model_id")
-                        or receipt.get("input_signature") != record.get("input_signature")
-                        or receipt.get("output_sha256") != output_sha
-                        or receipt.get("size_bytes") != len(final_bytes)
-                        or _resolved_path_key(receipt.get("output_path")) != _resolved_path_key(artifact_path)
-                    ):
-                        return observation
-                artifact_marker_ready = True
-            else:
-                prepare_worker_artifact(
-                    artifact_path,
-                    content=final_text,
-                    role=str(record.get("role") or ""),
-                    model_id=str(record.get("model_id") or ""),
-                    input_signature=str(record.get("input_signature") or ""),
-                )
-                artifact_marker_ready = True
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            return observation
-
-    record.update({
-        "state": "completed",
-        "session_id": str(session_id),
-        "last_message_id": last_message_id,
-        "final_text_sha256": output_sha,
-        "recovered_final_text_sha256": output_sha,
-        "recovery_note": "complete_final_response_preserved_before_process_reconciliation",
-        "recovery_status": "COMPLETED_RESULT_RECOVERED",
-        "recovery_reason": "terminal_session_export_identity_and_sha_verified",
-        "result_recovered_at": _now(),
-        "finished_at": record.get("finished_at") or _now(),
-    })
-    try:
-        _atomic_json(Path(str(observation["record_path"])), record)
-        if result_path is not None and not result_path.exists():
-            _atomic_text(result_path, final_text)
-        sidecar = dict(observation.get("sidecar") or {})
-        sidecar.update({
-            "local_state": "result_collected",
-            "updated_at": _now(),
-            "recovery_status": "COMPLETED_RESULT_RECOVERED",
-        })
-        _atomic_json(Path(str(observation["sidecar_path"])), sidecar)
-    except OSError:
-        return observation
-    return {
+    output_sha = _sha256(final_text.encode("utf-8"))
+    if str(record.get("final_text_sha256") or "").strip() != output_sha:
+        return {
+            **observation,
+            "state": "DEAD_OUTPUT_AMBIGUOUS",
+            "reason": "session_export_text_sha_not_bound_to_job_record",
+        }
+    for key in ("recovered_final_text_sha256", "artifact_receipt_sha256"):
+        independent_hash = str(record.get(key) or "").strip()
+        if independent_hash and independent_hash != output_sha:
+            return {
+                **observation,
+                "state": "DEAD_OUTPUT_AMBIGUOUS",
+                "reason": f"session_export_{key}_mismatch",
+            }
+    recovered = {
         **observation,
         "state": "COMPLETED_RESULT_RECOVERED",
-        "reason": "terminal_session_export_identity_and_sha_verified",
+        "reason": "session_export_corroborated_by_job_events_and_record_sha",
         "record": record,
         "final_text": final_text,
+        "terminal_reason": terminal_reason,
         "result_sha256": output_sha,
-        "artifact_ready": artifact_marker_ready,
     }
+    if not persist_observed_job_result(root, recovered):
+        return {
+            **observation,
+            "state": "DEAD_OUTPUT_AMBIGUOUS",
+            "reason": "session_export_job_local_persistence_failed",
+        }
+    return recovered
 
 
 
