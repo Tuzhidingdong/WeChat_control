@@ -10633,9 +10633,10 @@ def orchestrate_editor_review(
         )
         full_translation_bytes = None
         if is_three_round_finalized:
-            if full_translation_path is None or not full_translation_path.is_file():
+            finalized_body_path = translated_captions_path.parent / "full_translation.md"
+            if not finalized_body_path.is_file():
                 raise RuntimeError("[Figure Caption Assembly] Finalized full-translation asset is missing.")
-            full_translation_bytes = full_translation_path.read_bytes()
+            full_translation_bytes = finalized_body_path.read_bytes()
         approved_caption_map = build_approved_figure_caption_map(
             captions_source_bytes.decode("utf-8", errors="replace"),
             captions_zh_bytes.decode("utf-8", errors="replace"),
