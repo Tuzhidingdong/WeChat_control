@@ -120,6 +120,7 @@ class WorkerVisionCatalogContractTests(unittest.TestCase):
         candidate = "The catalyst reached 999 mA cm^-2."
         mismatch = wo.validate_translation_chunk(source, candidate)
         self.assertFalse(mismatch.is_valid)
+        self.assertEqual(mismatch.reason_code, "NUMERIC_MISMATCH")
 
         def fake_recover(**kwargs: Any) -> dict[str, Any]:
             vision_calls.append(kwargs)
@@ -185,6 +186,76 @@ class WorkerVisionCatalogContractTests(unittest.TestCase):
             records[0]["validation_result_summary"]["reason_code"],
             "SKIPPED_BY_USER_REQUEST",
         )
+
+    def test_catalog_failure_and_empty_vision_output_remain_fail_closed(self) -> None:
+        pdf_path = self._pdf()
+        policy = _policy_with_catalog()
+        failure: dict[str, Any] = {}
+        vision_calls: list[dict[str, Any]] = []
+
+        with (
+            patch.object(wo, "load_model_policy", return_value=policy),
+            patch.object(
+                wo,
+                "load_model_catalog",
+                side_effect=wo.ModelCatalogError("catalog unavailable"),
+            ),
+            patch.object(
+                pvf,
+                "recover_subchunk_via_pdf_vision",
+                side_effect=lambda **kwargs: vision_calls.append(kwargs),
+            ),
+        ):
+            record, translated, visual_source = wo._attempt_chunk_pdf_vision_recovery(
+                project_root=self.root,
+                pdf_path=pdf_path,
+                target_id="chunk-catalog-failure",
+                source_text="Source sentence.",
+                input_sha=hashlib.sha256(b"input").hexdigest(),
+                out_path=self.root / "sections" / "failed.md",
+                evidence_dir=self.root / "diagnostics" / "catalog-failure",
+                failure_out=failure,
+            )
+
+        self.assertIsNone(record)
+        self.assertIsNone(translated)
+        self.assertIsNone(visual_source)
+        self.assertEqual(failure["reason"], "VISION_SETUP_FAILED:ModelCatalogError")
+        self.assertEqual(vision_calls, [])
+
+        catalog_calls: list[dict[str, Any]] = []
+        empty_failure: dict[str, Any] = {}
+
+        with (
+            patch.object(wo, "load_model_policy", return_value=policy),
+            patch.object(wo, "load_model_catalog", new=_strict_catalog_loader(self.root, catalog_calls)),
+            patch.object(
+                pvf,
+                "recover_subchunk_via_pdf_vision",
+                return_value={
+                    "visual_translation_zh": "",
+                    "visual_source_transcription": "Source sentence.",
+                    "page_numbers": [1],
+                    "pdf_sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+                },
+            ),
+        ):
+            record, translated, visual_source = wo._attempt_chunk_pdf_vision_recovery(
+                project_root=self.root,
+                pdf_path=pdf_path,
+                target_id="chunk-empty-vision",
+                source_text="Source sentence.",
+                input_sha=hashlib.sha256(b"input").hexdigest(),
+                out_path=self.root / "sections" / "empty.md",
+                evidence_dir=self.root / "diagnostics" / "empty-vision",
+                failure_out=empty_failure,
+            )
+
+        self.assertIsNone(record)
+        self.assertIsNone(translated)
+        self.assertIsNone(visual_source)
+        self.assertEqual(empty_failure["reason"], "EMPTY_VISION_OUTPUT")
+        self.assertEqual(len(catalog_calls), 1)
 
     def test_pdf_page_vision_uses_project_root_catalog_contract(self) -> None:
         pdf_path = self._pdf()
