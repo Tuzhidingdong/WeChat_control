@@ -1038,11 +1038,17 @@ def inspect_cli_job_lifecycle(
     if not str(sidecar.get("attempt_id") or "").strip() or not str(sidecar.get("chunk_id") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_attempt_or_chunk_identity_missing", "job_id": job_id}
     required_sidecar_fields = (
-        "supervisor_pid", "child_pid", "supervisor_start_token", "child_start_token",
+        "supervisor_pid", "child_pid",
         "child_exit_code", "remote_state", "local_state", "output_path", "updated_at",
     )
     if any(key not in sidecar for key in required_sidecar_fields):
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_fields_missing", "job_id": job_id}
+    # Legacy Supervisor sidecars (schema v2) predate the creation-token fields.
+    # A missing token is not proof that a process died: it only forces the
+    # stricter ownership proof below (Job-specific command-line match).
+    for _legacy_token_key in ("supervisor_start_token", "child_start_token"):
+        if not str(sidecar.get(_legacy_token_key) or "").strip():
+            sidecar[_legacy_token_key] = None
     if not str(sidecar.get("updated_at") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_updated_at_missing", "job_id": job_id}
     if sidecar.get("remote_state") not in {"queued", "running", "completed", "failed", "cancelled", "unknown"}:
@@ -1346,6 +1352,24 @@ def inspect_cli_job_lifecycle(
     if valid_output:
         observed_state = "COMPLETED_RESULT_RECOVERED"
         reason = "job_bound_terminal_result_and_sha_verified"
+    elif (
+        not active_pids
+        and final_text.strip()
+        and terminal_reason in {"stop", "complete", "completed"}
+        and sidecar.get("remote_state") in {"completed", "running", "unknown"}
+        and sidecar.get("local_state") in {"result_collected", "waiting", "resumable", "accepted", "submitted"}
+        and bool(final_sha)
+        and (
+            final_sha in recorded_hashes
+            or not recorded_hashes
+        )
+    ):
+        # Legacy job whose Supervisor recorded a collected terminal result whose
+        # staged artifact/result file was later lost. The process tree is proven
+        # absent and the only surviving evidence is the Job-local events stream,
+        # so recover that exact text instead of blocking the slot forever.
+        observed_state = "COMPLETED_RESULT_RECOVERED"
+        reason = "job_local_terminal_text_recovered_after_process_tree_absent"
     elif output_evidence or state == "completed" or sidecar.get("remote_state") == "completed":
         observed_state = "DEAD_OUTPUT_AMBIGUOUS"
         reason = ";".join(output_errors) if output_errors else "output_evidence_not_job_bound"
