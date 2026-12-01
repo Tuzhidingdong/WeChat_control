@@ -257,7 +257,6 @@ class WorkerVisionCatalogContractTests(unittest.TestCase):
                         (name for name in reversed(self.function_stack) if name in expected_owners),
                         None,
                     )
-                    self_outer = self
                     if owner is None:
                         raise AssertionError("Found an unexpected load_model_catalog call site.")
                     if owner in found:
