@@ -204,7 +204,7 @@ class TestFigureCaptionContract(unittest.TestCase):
         })
 
         body_source = b"Body source sentence."
-        body_output = b"正文定稿句。\n"
+        body_output = "正文定稿句。\n".encode("utf-8")
         body_chunk_path = translation_dir / "body_chunk.md"
         body_chunk_path.write_bytes(body_output)
         body_records = [{
