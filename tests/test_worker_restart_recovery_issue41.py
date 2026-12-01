@@ -246,9 +246,34 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         self.assertIsNone(found)
 
 
+    def test_completed_job_result_is_recovered_instead_of_marked_retryable(self):
+        job_id = "cli-" + "a" * 32
+        result_file = self.root / "completed-result.md"
+        result_file.write_text("completed translation", encoding="utf-8")
+        record, paths = self._job_fixture(job_id=job_id, pid=0, state="completed")
+        record["result_path"] = str(result_file)
+        paths["record"].write_text(json.dumps(record), encoding="utf-8")
+        paths["events"].write_text(
+            json.dumps({"type": "tool_use", "part": {"tool": "read", "state": {"status": "completed"}}}) + "\n",
+            encoding="utf-8",
+        )
+        client = cli.OpenCodeCLIClient()
+        decision = reconcile_chunk_intent(
+            record={
+                "chunk_id": "body_0006", "job_id": job_id, "model_id": "provider/model",
+                "attempt_input_sha": "input-sha-123", "state": "outcome_unknown",
+            },
+            project_root=self.root,
+            worker_slot="translator:body_0006",
+            client=client,
+        )
+        self.assertEqual(decision.action, "RESUME_JOB")
+        self.assertEqual(result_file.read_text(encoding="utf-8"), "completed translation")
+        self.assertEqual(json.loads(paths["record"].read_text(encoding="utf-8"))["state"], "completed")
+
     def test_windows_job_directory_path_is_normalized_for_legacy_process_matching(self):
         job_id = "cli-" + "8" * 32
-        windows_command = rf"python.exe --state-dir C:\\Agent\\data\\runtime\\opencode\\cli_jobs\\{job_id}"
+        windows_command = rf"python.exe --state-dir C:\Agent\data\runtime\opencode\cli_jobs\{job_id}"
         self.assertTrue(cli._job_command_line_matches(Path("C:/Agent"), job_id, windows_command))
         self.assertFalse(cli._job_command_line_matches(Path("C:/Agent"), "cli-" + "9" * 32, windows_command))
 

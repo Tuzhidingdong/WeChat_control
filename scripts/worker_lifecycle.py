@@ -406,6 +406,17 @@ def reconcile_dead_no_output_attempt(
         return {"reconciled": False, "state": "outcome_unknown", "reason": "corrupt_job_json"}
     if not isinstance(job_data, dict):
         return {"reconciled": False, "state": "outcome_unknown", "reason": "invalid_job_record"}
+    # A completed Job is never a zero-output retry candidate. Its result may
+    # still be recoverable from result_path or the persisted event/session data.
+    if job_data.get("state") == "completed":
+        return {"reconciled": False, "state": "completed", "reason": "completed_job_must_be_recovered"}
+    result_path = job_data.get("result_path")
+    if result_path:
+        try:
+            if Path(str(result_path)).is_file() and Path(str(result_path)).stat().st_size > 0:
+                return {"reconciled": False, "state": "outcome_unknown", "reason": "persisted_result_path_exists"}
+        except OSError:
+            return {"reconciled": False, "state": "outcome_unknown", "reason": "result_path_unreadable"}
     job_id = str(job_data.get("job_id") or job_dir.name)
     if job_id != job_dir.name:
         return {"reconciled": False, "state": "outcome_unknown", "reason": "job_id_directory_mismatch"}
