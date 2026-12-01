@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import tempfile
 import unittest
@@ -28,9 +29,71 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         )
         assert "FIGURE-CAPTION CONTRACT" not in prompt
         assert "FIGURE-CAPTION REPAIR CONTRACT" not in prompt
-        assert "Preserve all citation markers and Figure/Table/Scheme/Equation identifiers." in prompt
-        assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v1"
+        assert "NO in-text bibliographic citation numbers or citation markers" in prompt
+        assert "Preserve Figure/Table/Scheme/Equation identifiers" in prompt
+        assert "[PMo12O40]3−" in prompt
+        assert "Never ask the Translator or Writer to restore it" in prompt
+        assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v2-no-inline-citations"
 
+
+
+    def test_translation_repair_and_reviewer_prompts_use_one_no_citation_policy(self):
+        class _Validation:
+            def format_repair_instructions(self):
+                return "- Replace only the identified inaccurate term."
+
+        repair_prompt = wo._build_repair_translation_prompt(
+            asset_name="body",
+            chunk_id="body_0001_fixture",
+            output_path=self.tmp_path / "body.zh.md",
+            artifact_instruction="Return the patch.",
+            source_chunk="The cluster [PMo12O40]3− was measured at 25 °C. [57]",
+            candidate_draft="簇 [PMo12O40]3− 在 25 °C 下测量。[57]",
+            validation=_Validation(),
+            repair_round=1,
+        )
+        sentence_prompt = wo._build_sentence_repair_prompt(
+            issue_id="iss_001",
+            original_en="The complex [Co4(PW9O34)2]10− was tested at 25 °C. [12, 13]",
+            current_zh="在 25 °C 下测试了络合物 [Co4(PW9O34)2]10−。[12, 13]",
+            reason="The sentence has a terminology error.",
+            guidance="Correct terminology only.",
+            surrounding_context="样品编号 S-57 的结果见图 2。",
+        )
+        review_prompt = wo._build_translation_review_prompt(
+            source_path=self.tmp_path / "full_text_extracted.md",
+            full_translation_path=self.tmp_path / "full_translation.md",
+            captions_source_path=self.tmp_path / "figure_captions_source.md",
+            captions_translation_path=self.tmp_path / "figure_captions_zh.md",
+            review_path=self.tmp_path / "translation_review.md",
+            shards={
+                "src_body": [],
+                "zh_body": [],
+                "src_captions": [],
+                "zh_captions": [],
+            },
+        )
+        reoutput_prompt = wo._build_reviewer_format_reoutput_prompt(
+            raw_report="TRANSLATION_STATUS: FAIL",
+            parse_errors=["Missing field"],
+            review_path=self.tmp_path / "translation_review.md",
+        )
+        for prompt in (repair_prompt, sentence_prompt, review_prompt, reoutput_prompt):
+            self.assertIn("NO in-text bibliographic citation numbers or citation markers", prompt)
+            self.assertIn("[57]", prompt)
+            self.assertIn("[12, 13]", prompt)
+            self.assertIn("[57–60]", prompt)
+            self.assertIn("[PMo12O40]3−", prompt)
+            self.assertIn("[Co4(PW9O34)2]10−", prompt)
+            self.assertIn("DOI", prompt)
+            self.assertIn("Figure/Table/Scheme/Equation identifiers", prompt)
+        self.assertIn("MUST NOT be reported as an omission", review_prompt)
+        self.assertIn("Do NOT request that such a marker be restored", reoutput_prompt)
+
+        writer_source = inspect.getsource(wo.run_free_writer_worker)
+        article_reviewer_source = inspect.getsource(wo.run_free_reviewer_worker)
+        self.assertIn("{BIBLIOGRAPHIC_CITATION_POLICY}", writer_source)
+        self.assertIn("{BIBLIOGRAPHIC_CITATION_POLICY}", article_reviewer_source)
 
     def test_existing_translation_reviewer_owns_subpanel_semantic_findings(self):
         prompt = wo._build_translation_review_prompt(
@@ -421,3 +484,211 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert review_job["state"] == "completed"
         assert set(review_job["shard_sha256"]) >= {"src_captions_01.md", "zh_captions_01.md"}
         assert (translation_dir / "review_shards" / "zh_captions_01.md").is_file()
+
+
+    def test_three_reviewer_failures_and_repairs_finalize_without_a_fourth_reviewer_and_resume_by_hash(self):
+        paper_dir = self.tmp_path / "three-round-paper"
+        paper_dir.mkdir()
+        source_path = paper_dir / "full_text_extracted.md"
+        source_path.write_text("Body source sentence.", encoding="utf-8")
+        paper_bundle_path = paper_dir / "full_paper_bundle.json"
+        caption = "Figure 1 source caption."
+        paper_bundle_path.write_text(
+            json.dumps({
+                "doi": "",
+                "figures": [{
+                    "fig_id": 1,
+                    "subpanels_detected": ["a"],
+                    "full_caption": caption,
+                }],
+            }),
+            encoding="utf-8",
+        )
+
+        events = []
+        reviewer_report = (
+            "TRANSLATION_STATUS: FAIL\n"
+            "### Issue 1\n"
+            "- **ACTION:** REPLACE\n"
+            "- **Location:** zh_body_01.md:1\n"
+            "- **Original English sentence:** \"Body source sentence.\"\n"
+            "- **Current Chinese sentence:** \"正文初译句。\"\n"
+            "- **Concrete error and reason:** A scientific term needs correction.\n"
+            "- **Guidance:** Use the source-supported term.\n"
+        )
+
+        class FakeReviewerClient:
+            def __init__(self):
+                self.review_round = 0
+
+            def start_worker(self, **kwargs):
+                self.review_round += 1
+                job_id = f"review-job-round-{self.review_round}"
+                events.append(("reviewer_start", job_id))
+                Path(kwargs["result_path"]).write_text(reviewer_report, encoding="utf-8")
+                return {"job_id": job_id, "session_id": f"session-{self.review_round}"}
+
+            def wait_result(self, **kwargs):
+                events.append(("reviewer_wait", kwargs["job_id"]))
+                return {"state": "completed", "session_id": "review-session"}
+
+            def job_result(self, **kwargs):
+                return {"state": "completed", "final_text": reviewer_report, "usage": {}}
+
+        fake_client = FakeReviewerClient()
+
+        def fake_translate(**kwargs):
+            asset_name = kwargs["asset_name"]
+            source_text = kwargs["source_text"]
+            events.append(("translator", asset_name))
+            if asset_name == "body":
+                chunks = wo._split_translation_chunks(source_text)
+                prefix = "body"
+            else:
+                assert asset_name == "figure_captions"
+                assert source_text == caption
+                assert kwargs.get("one_chunk_per_paragraph") is True
+                chunks, owners = wo._split_figure_caption_inputs([(1, caption)])
+                assert owners == [1]
+                prefix = "caption"
+            records = []
+            translated_parts = []
+            for index, chunk in enumerate(chunks, 1):
+                translated_text = "正文初译句。" if asset_name == "body" else "图 1 初始图注。"
+                output_path = kwargs["output_dir"] / f"{prefix}-{index:04d}.zh.md"
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(translated_text + "\n", encoding="utf-8")
+                records.append({
+                    "state": "complete",
+                    "chunk_id": f"{asset_name}_{index:04d}_three_round_fixture",
+                    "input_sha256": _sha256_bytes(chunk.encode("utf-8")),
+                    "output_path": str(output_path),
+                    "output_sha256": _sha256_bytes(output_path.read_bytes()),
+                })
+                translated_parts.append(translated_text)
+            return "\n\n".join(translated_parts).strip() + "\n", records
+
+        issue = {
+            "issue_id": "iss_001",
+            "action": "REPLACE",
+            "location": "zh_body_01.md:1",
+            "original_en": "Body source sentence.",
+            "current_zh": "正文初译句。",
+            "reason": "A scientific term needs correction.",
+            "guidance": "Use the source-supported term.",
+        }
+        repair_calls = []
+
+        def fake_sentence_repair(**kwargs):
+            repair_number = len(repair_calls) + 1
+            repair_calls.append(repair_number)
+            record = kwargs["body_records"][0]
+            output_path = Path(record["output_path"])
+            output_path.write_text(f"正文第 {repair_number} 轮修复句。\n", encoding="utf-8")
+            record["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            return {
+                "repaired_count": 1,
+                "deleted_count": 0,
+                "unlocated_issues": [],
+                "failed_issues": [],
+                "modified_chunks": [record["chunk_id"]],
+                "modified_body_chunks": [record["chunk_id"]],
+                "modified_caption_chunks": [],
+            }
+
+        fail_validation = {
+            "status": "VALID_FAIL",
+            "verdict": "FAIL",
+            "issues": [issue],
+            "errors": [],
+        }
+        patches = [
+            patch.object(wo, "HAS_OPENCODE", True),
+            patch.object(wo, "_filter_draft_target_body", side_effect=lambda text: text),
+            patch.object(
+                wo, "_adjudicate_and_filter_pdf_tail_pollution",
+                side_effect=lambda **kwargs: (kwargs["source_text"], {}),
+            ),
+            patch.object(wo, "_resolve_canonical_doi", return_value=None),
+            patch.object(wo, "_resolve_figure_caption", side_effect=lambda figure, _text: figure["full_caption"]),
+            patch.object(wo, "_translate_text_asset", side_effect=fake_translate),
+            patch.object(wo, "_collect_translation_anomalies_evidence", return_value=""),
+            patch.object(wo, "_require_context_brief", return_value=""),
+            patch.object(wo, "_order_available_candidates", side_effect=lambda candidates: candidates),
+            patch.object(wo, "_is_model_temporarily_unavailable", return_value=(False, 0, "")),
+            patch.object(wo, "_throttle_worker_dispatch"),
+            patch.object(wo, "_reconcile_worker_usage"),
+            patch.object(wo, "_record_model_attempt"),
+            patch.object(wo, "_validate_reviewer_report", return_value=fail_validation),
+            patch.object(wo, "_validate_reviewer_issue_evidence", return_value={"invalid_issues": []}),
+            patch.object(wo, "_parse_reviewer_sentence_issues", return_value=[issue]),
+            patch.object(wo, "_apply_sentence_level_review_repairs", side_effect=fake_sentence_repair),
+            patch.object(wo, "_extract_translation_review_issues", return_value={"body_targets": {}, "caption_targets": {}}),
+            patch.object(wo.core, "CLIENT", fake_client),
+        ]
+
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], patches[10], patches[11], patches[12], patches[13], patches[14], patches[15], patches[16], patches[17], patches[18]:
+            result = wo.run_full_translation_worker(
+                project_root=str(self.tmp_path),
+                paper_bundle_path=paper_bundle_path,
+                translator_candidates=[{"model_id": "translator-fixture"}],
+                reviewer_candidates=[{"model_id": "reviewer-fixture"}],
+                catalog_source="unit-test",
+                allow_over_limit=False,
+                timeout_seconds=10,
+                context_translation_enabled=False,
+            )
+
+            self.assertTrue(result["success"], result)
+            self.assertTrue(result["finalized_after_repairs"])
+            self.assertEqual(result["finalization_status"], "FINALIZED_AFTER_3_REPAIR_ROUNDS")
+            self.assertEqual(len([event for event in events if event[0] == "reviewer_start"]), 3)
+            self.assertEqual(len(repair_calls), 3)
+            self.assertEqual(len([event for event in events if event[0] == "translator"]), 2)
+
+            translation_dir = paper_dir.parent / "translation"
+            manifest = json.loads((translation_dir / "translation_manifest.json").read_text(encoding="utf-8"))
+            review_job = json.loads((translation_dir / "translation_review_job.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["review_status"], "FAIL")
+            self.assertEqual(manifest["status"], "finalized_after_repairs")
+            self.assertEqual(manifest["repair_rounds_completed"], 3)
+            self.assertFalse(manifest["post_repair_reviewer_run"])
+            self.assertTrue(manifest["draft_delivery_eligible"])
+            self.assertEqual(review_job["review_round"], 2)
+            self.assertEqual(review_job["state"], "completed")
+            self.assertEqual(
+                manifest["finalization_proof"]["review"]["verdict"],
+                "FAIL",
+            )
+            self.assertTrue((translation_dir / "review_history" / "round_3" / "zh_body_01.md").is_file())
+
+            before_resume = list(events)
+            resumed = wo.run_full_translation_worker(
+                project_root=str(self.tmp_path),
+                paper_bundle_path=paper_bundle_path,
+                translator_candidates=[{"model_id": "translator-fixture"}],
+                reviewer_candidates=[{"model_id": "reviewer-fixture"}],
+                catalog_source="unit-test",
+                allow_over_limit=False,
+                timeout_seconds=10,
+                context_translation_enabled=False,
+            )
+            self.assertTrue(resumed["success"], resumed)
+            self.assertTrue(resumed["reused_cache"])
+            self.assertEqual(events, before_resume)
+
+            full_translation = translation_dir / "full_translation.md"
+            full_translation.write_text("tampered after finalization", encoding="utf-8")
+            invalid_resume = wo.run_full_translation_worker(
+                project_root=str(self.tmp_path),
+                paper_bundle_path=paper_bundle_path,
+                translator_candidates=[{"model_id": "translator-fixture"}],
+                reviewer_candidates=[{"model_id": "reviewer-fixture"}],
+                catalog_source="unit-test",
+                allow_over_limit=False,
+                timeout_seconds=10,
+                context_translation_enabled=False,
+            )
+            self.assertFalse(invalid_resume["success"])
+            self.assertEqual(invalid_resume["status"], "FINALIZATION_PROOF_INVALID")
+            self.assertEqual(events, before_resume)

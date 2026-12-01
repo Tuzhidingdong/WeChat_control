@@ -183,7 +183,16 @@ def _record_model_attempt(
         },
     )
 
-TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v1"
+TRANSLATION_PROMPT_VERSION = "academic-zh-chunk-v2-no-inline-citations"
+
+BIBLIOGRAPHIC_CITATION_POLICY = """INLINE BIBLIOGRAPHIC CITATION POLICY (MANDATORY):
+- The translated article body must contain NO in-text bibliographic citation numbers or citation markers. Remove the bibliographic marker itself while keeping the surrounding sentence, claim, and scientific meaning intact.
+- Omit clear bibliographic callouts such as [57], [12, 13], [57–60], bracketed reference-number lists, superscript citation numerals, and author-year citation callouts when they function as literature references. Do not replace them with another citation style or explanatory text.
+- A missing in-text bibliographic citation marker is intentional and MUST NOT be reported as an omission, quality defect, or reason for FAIL. Never ask the Translator or Writer to restore it. Conversely, flag any remaining or newly invented in-text bibliographic marker for removal.
+- This rule is NOT a blanket bracket/number deletion rule. Preserve scientific square-bracket notation and chemical formulae/complex ions (for example [PMo12O40]3− and [Co4(PW9O34)2]10−), sample identifiers, variables, matrices, numerical values, percentages, units, equations, DOI strings, and scientific facts.
+- Preserve Figure/Table/Scheme/Equation identifiers and genuine scientific cross-references. Preserve DOI metadata where supplied; do not turn a DOI into an in-text citation marker.
+- Never use indiscriminate regex stripping or remove bracketed content unless it is clearly an in-text bibliographic reference marker.
+"""
 
 
 _LAST_WORKER_DISPATCH_MONO = 0.0
@@ -1610,11 +1619,12 @@ def _build_initial_translation_prompt(
 Translate the complete source chunk below into precise, natural Chinese academic language.
 
 Non-negotiable rules:
-- Translate or preserve EVERY line in the source chunk in order, including headings, author names, institutional affiliations, footnotes, dates, acknowledgments, and reference entries. Do not omit or skip any paragraph or footnote.
+- Translate or preserve EVERY supplied body line in order, including headings, author names, institutional affiliations, footnotes, dates, and acknowledgments. Do not omit or skip any supplied body paragraph or footnote.
 - Preserve paragraph order, headings, logical relations, uncertainty and limitations.
-- Preserve all numeric values, effective digits, signs, units, variables, chemical formulae, subscripts/superscripts, equations, citation numbers, DOIs, and reference numbers verbatim.
+- Preserve all scientific numeric values, effective digits, signs, units, variables, chemical formulae, subscripts/superscripts, equations, DOIs, and sample identifiers verbatim.
 - When translating month names (e.g., January, October), write them in Chinese characters (一月、十月) rather than converting them into Arabic numerals.
-- Preserve all citation markers and Figure/Table/Scheme/Equation identifiers.
+- Preserve Figure/Table/Scheme/Equation identifiers and genuine scientific cross-references; apply the mandatory inline bibliographic citation policy below.
+{BIBLIOGRAPHIC_CITATION_POLICY}
 - Keep technical terms consistent with the PAPER CONTINUITY CONTEXT below. Retain standard acronyms where appropriate and translate their surrounding explanation.
 - NEVER insert internal placeholders or diagnostic notes (such as '[原文无法辨认/需核验]', '[待确认]', '[原文片段位置存疑/需核验]', or '[原文在此处截断/需核验]') into the Chinese translation text.
 - If any source span is unreadable or genuinely ambiguous due to PDF extraction damage: do NOT guess or invent replacement content, and do NOT emit placeholders in the translation body. Omit the unverifiable fragment/sentence from the Chinese translation and report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block (e.g. `[{{"source_span": "...", "reason": "...", "status": "uncertain"}}]`).
@@ -1950,7 +1960,8 @@ Non-negotiable repair rules:
 - Compare the SOURCE CHUNK against the PREVIOUS DRAFT carefully and fix EVERY listed issue.
 - For CLEAR_ERROR issues (unambiguous translation errors): revise ONLY the problematic complete Chinese sentence(s).
 - For UNCERTAIN_DELETE issues (ambiguous structure/configuration/quantity/condition or incomplete source extraction where fixing would require guessing): DELETE the ENTIRE problematic Chinese sentence (set <<<REPLACE>>> to empty). NEVER delete only one number/variable/phrase, NEVER guess a replacement, and NEVER ask the user to verify. Check that surrounding sentences remain grammatically coherent after deletion.
-- Restore every omitted number, percentage, unit, DOI, citation marker, and Figure/Table/Equation identifier verbatim (except when deleting an entire UNCERTAIN_DELETE / DELETE sentence).
+- Restore omitted scientific numeric values, percentages, units, DOI strings, sample identifiers, and Figure/Table/Equation identifiers verbatim. Do NOT restore omitted inline bibliographic citation markers.
+{BIBLIOGRAPHIC_CITATION_POLICY}
 - Keep scientific notation in the exact source format (e.g., '8.94 × 10^-7' rather than rewriting to '8.94e-7'). NEVER insert or retain internal placeholders or diagnostic notes such as '[原文无法辨认/需核验]' or '[待确认]' in the Chinese translation; if a garbled/unverifiable source fragment makes a sentence unreliable, delete the entire problematic sentence instead of leaving placeholders.
 - If any source span remains unverifiable, report it separately in a trailing `<<<UNCERTAIN_SEGMENTS_JSON>>> ... <<<END_UNCERTAIN_SEGMENTS_JSON>>>` JSON array block rather than inside the Chinese text.
 - Remove any duplicated figure caption or duplicated numeric token if it was accidentally repeated.
@@ -6051,12 +6062,13 @@ def _build_reviewer_format_reoutput_prompt(
     """Build a strict format-correction prompt when Reviewer output violated the fixed contract."""
     err_lines = "\n".join(f"- {e}" for e in (parse_errors or ["Invalid format"]))
     return f"""Your previous translation review output failed strict format validation and could not be parsed.
-Do NOT change your substantive review findings unless correcting missing required fields; re-output the COMPLETE report strictly in the canonical fixed format below.
+Do NOT change substantive review findings unless correcting missing required fields; however, remove any finding whose sole complaint is that an in-text bibliographic citation marker is absent. Do NOT request that such a marker be restored. Re-output the COMPLETE report strictly in the canonical fixed format below.
 
 Validation errors detected:
 {err_lines}
 
 CANONICAL FIXED FORMAT CONTRACT:
+{BIBLIOGRAPHIC_CITATION_POLICY}
 - Line 1 MUST be EXACTLY `TRANSLATION_STATUS: PASS` or `TRANSLATION_STATUS: FAIL`.
 - If `PASS`: do NOT include any `### Issue` or `**ACTION:**` blocks.
 - If `FAIL`: every issue MUST start with `### Issue N` (exact 3-hash heading) and include ALL 6 fields with leading `- ` list markers:
@@ -6317,7 +6329,7 @@ def _build_reviewer_evidence_correction_prompt(
 
 Your previous report failed deterministic source-evidence validation. This is NOT a request to rewrite the article or repeat the whole review.
 
-For each listed Issue ID, use ONLY the supplied authoritative excerpt and the already-read source context:
+For each listed Issue ID, use ONLY the supplied authoritative excerpt and the already-read source context. This is an evidence-quotation correction only: “citation” and “Location” refer to verbatim issue evidence, not bibliographic references. Do not edit the underlying translation or add/remove any text:
 1. Do not reconstruct Chinese text from memory, paraphrase it, normalize punctuation, or silently repair spelling.
 2. If the original finding is still valid, return CONFIRMED and copy the exact problematic Chinese substring from the authoritative excerpt character-for-character. Give the exact file and starting line.
 3. If the cited problem is not present in the authoritative text, return WITHDRAW. Do not invent a replacement issue.
@@ -6705,7 +6717,9 @@ Rules:
 - Do NOT output FIND, REPLACE, PATCH_START, PATCH_END, file paths, or any commentary/explanation.
 - Do NOT include internal placeholders such as '[原文无法辨认/需核验]'.
 - Fix the error accurately using only facts supported by the English source and surrounding context.
-- Preserve all valid scientific terms, numbers, units, and citations from the original sentence, and follow the PAPER CONTINUITY CONTEXT terminology.
+- Preserve all valid scientific terms, numerical values, units, chemical formulae, DOI strings, sample identifiers, and Figure/Table/Scheme/Equation identifiers from the original sentence.
+- Remove any inline bibliographic citation marker from the replacement sentence; never restore one.
+{BIBLIOGRAPHIC_CITATION_POLICY}
 {context_block}
 ENGLISH SOURCE:
 {original_en}
@@ -7237,19 +7251,20 @@ Chinese figure-caption translation shards (review the actual output, without a f
 
 (Reference full paths: source={source_path.resolve()}, translation={full_translation_path.resolve()})
 {ctx_block}{ev_block}{note_block}
+{BIBLIOGRAPHIC_CITATION_POLICY}
 Audit (check the same core translation quality criteria on every round):
 1. No body omission: every substantive main-paper sentence and paragraph is translated in order (translation, not summary).
 2. No truncation, incomplete sentences, or erroneous splicing.
 3. No mistranslation that alters the original meaning or scientific claims.
 4. No unsupported additions not present in the English source.
-5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, citations, or scientific Figure/Table/Scheme references. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced. For each FIGURE_ID, use its source-side ALLOWED_SUBPANELS inventory as translation evidence: report a genuine omission of an identified panel label or an invented panel label through this same ordinary Reviewer FAIL/repair path. Do not require wrapper lines to be reproduced in Chinese, and do not create a separate validation pass.
+5. No omission of important experimental conditions, qualifiers, equations, numeric values, units, chemical formulae, variables, DOIs, sample identifiers, or scientific Figure/Table/Scheme references. Inline bibliographic citation markers are deliberately excluded: do NOT flag their absence or request that they be restored; flag any remaining or newly added bibliographic marker for removal. Compare original and Chinese caption shards in their source/chunk order and review the actual translated caption content; do not reject a translation solely because controller-side FIGURE_ID or ALLOWED_SUBPANELS wrapper lines were not reproduced. For each FIGURE_ID, use its source-side ALLOWED_SUBPANELS inventory as translation evidence: report a genuine omission of an identified panel label or an invented panel label through this same ordinary Reviewer FAIL/repair path. Do not require wrapper lines to be reproduced in Chinese, and do not create a separate validation pass.
 6. No context-coherence defects that impair comprehension.
 7. No internal notes, placeholders (such as `[原文无法辨认/需核验]`, `[待确认]`), editorial notes (such as `（删除该重复句）`), patch protocol markers (e.g., PATCH_START/FIND/REPLACE/PATCH_END), or other non-body artifacts. Flag ALL existing `[原文无法辨认/需核验]` or similar placeholder remnants immediately in Round 1—do NOT defer them to later rounds.
 8. References/Bibliography lists and Supplementary Information (SI body, SI figures such as Figure S1–S9, SI tables/notes) are excluded from the WeChat draft scope; do NOT flag their absence as FAIL, while still preserving main-body prose sentences that merely mention SI figures.
 9. Do NOT request stylistic rewrites of already accurate sentences based on preference; focus strictly on real translation errors, omissions, unsupported additions, and truncation.
 10. EVIDENCE INTEGRITY IS MANDATORY: before writing any Issue, locate the exact Chinese text in the specified Chinese shard. Copy it directly from that file; do not reconstruct, paraphrase, normalize punctuation, complete a truncated phrase, or quote from memory. If you cannot select a contiguous verbatim substring and its exact one-based starting line, do NOT issue REPLACE or DELETE for it; omit that finding rather than inventing evidence.
 11. The "Current Chinese sentence" field must be an exact contiguous substring of the cited Chinese shard, character-for-character. The "Location" line number is the one-based line number in the underlying file, not the line index of your reasoning or another file. Do not include read-tool line-number prefixes in the quoted text.
-12. Never infer or repair a quotation from a similar-looking line. A one-character difference is an invalid citation.
+12. Never infer or repair an evidence quotation from a similar-looking line. A one-character difference makes the quoted evidence/location invalid; this is an evidence citation, not a bibliographic citation marker.
 
 At the very top of the report output EXACTLY ONE verdict line:
 TRANSLATION_STATUS: PASS
@@ -7520,6 +7535,207 @@ def _translation_review_pass_is_hash_bound(
         and job_shards == observed_shard_sha256
     )
 
+
+_TRANSLATION_FINALIZATION_STATUS = "FINALIZED_AFTER_3_REPAIR_ROUNDS"
+
+
+def _translation_chunk_receipt_sha256(records: list[dict[str, Any]]) -> str:
+    """Hash ordered source/output receipts without collapsing or reordering chunks."""
+    normalized = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("Translation chunk receipt is not an object.")
+        output_raw = str(record.get("output_path") or "")
+        normalized.append({
+            "chunk_id": str(record.get("chunk_id") or ""),
+            "input_sha256": str(record.get("input_sha256") or ""),
+            "output_sha256": str(record.get("output_sha256") or ""),
+            "state": str(record.get("state") or ""),
+            "output_path": str(Path(output_raw).resolve()) if output_raw else "",
+        })
+    return _sha256_bytes(json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+
+
+def _archive_translation_review_shards(
+    translation_dir: Path, shard_sha256: dict[str, str], review_round: int
+) -> str:
+    """Preserve exact pre-repair Reviewer inputs before the final repair rewrites working shards."""
+    if review_round != 2 or not isinstance(shard_sha256, dict) or not shard_sha256:
+        raise ValueError("Three-round finalization requires the third-round Reviewer shard manifest.")
+    source_dir = translation_dir / "review_shards"
+    expected_names = set(shard_sha256)
+    observed_names = {p.name for p in source_dir.glob("*.md") if p.is_file()} if source_dir.is_dir() else set()
+    if observed_names != expected_names:
+        raise ValueError("The third-round Reviewer shard inventory changed before it could be archived.")
+    archive_dir = translation_dir / "review_history" / "round_3"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    for name, expected_sha in shard_sha256.items():
+        if Path(name).name != name or not expected_sha:
+            raise ValueError(f"Invalid third-round Reviewer shard receipt: {name!r}.")
+        raw = (source_dir / name).read_bytes()
+        if _sha256_bytes(raw) != expected_sha:
+            raise ValueError(f"Third-round Reviewer shard hash changed before archive: {name}.")
+        dest = archive_dir / name
+        if dest.exists() and dest.read_bytes() != raw:
+            raise ValueError(f"Existing third-round Reviewer shard archive conflicts: {name}.")
+        if not dest.exists():
+            dest.write_bytes(raw)
+        if _sha256_bytes(dest.read_bytes()) != expected_sha:
+            raise ValueError(f"Archived third-round Reviewer shard failed SHA-256 verification: {name}.")
+    if {p.name for p in archive_dir.glob("*.md") if p.is_file()} != expected_names:
+        raise ValueError("The archived third-round Reviewer shard inventory is incomplete or contains extras.")
+    return str(archive_dir.relative_to(translation_dir))
+
+
+def _verify_translation_finalization(
+    *,
+    manifest: dict[str, Any],
+    translation_dir: Path,
+    source_text: str,
+    captions_source: str,
+    figure_caption_inputs: list[tuple[int, str]],
+    full_translation_path: Path,
+    captions_translation_path: Path,
+    review_path: Path,
+    review_job_path: Path,
+) -> tuple[bool, str]:
+    """Verify a three-repair draft handoff without treating its historical FAIL as PASS."""
+    try:
+        proof = manifest.get("finalization_proof")
+        if not isinstance(proof, dict):
+            return False, "The three-round finalization proof is missing."
+        if not (
+            manifest.get("finalization_status") == _TRANSLATION_FINALIZATION_STATUS
+            and proof.get("status") == _TRANSLATION_FINALIZATION_STATUS
+            and manifest.get("repair_rounds_completed") == 3
+            and proof.get("repair_rounds_completed") == 3
+            and manifest.get("post_repair_reviewer_run") is False
+            and proof.get("post_repair_reviewer_run") is False
+            and manifest.get("draft_delivery_eligible") is True
+            and proof.get("draft_delivery_eligible") is True
+            and manifest.get("complete") is True
+            and manifest.get("status") == "finalized_after_repairs"
+            and manifest.get("review_status") == "FAIL"
+        ):
+            return False, "The finalization status or non-PASS review state is inconsistent."
+        current_source_sha = _sha256_bytes(source_text.encode("utf-8"))
+        if (
+            manifest.get("source_sha256") != current_source_sha
+            or proof.get("source_sha256") != current_source_sha
+        ):
+            return False, "The source-body SHA-256 no longer matches the finalization proof."
+        if manifest.get("caption_source_sha256") != _sha256_bytes(captions_source.encode("utf-8")):
+            return False, "The source-caption SHA-256 no longer matches the finalization proof."
+
+        body_bytes = full_translation_path.read_bytes()
+        caption_bytes = captions_translation_path.read_bytes()
+        body_sha, caption_sha = _sha256_bytes(body_bytes), _sha256_bytes(caption_bytes)
+        if (
+            body_sha != manifest.get("full_translation_sha256")
+            or body_sha != proof.get("full_translation_sha256")
+            or caption_sha != manifest.get("figure_captions_sha256")
+            or caption_sha != proof.get("figure_captions_sha256")
+        ):
+            return False, "A finalized translation asset changed after its recorded SHA-256."
+
+        source_chunks = _split_translation_chunks(source_text)
+        body_records = manifest.get("body_chunks")
+        if not isinstance(body_records, list) or len(body_records) != len(source_chunks):
+            return False, "The final body chunk receipt inventory is incomplete."
+        seen_ids, rebuilt_body_parts = set(), []
+        for source_chunk, record in zip(source_chunks, body_records):
+            if not isinstance(record, dict):
+                return False, "A final body chunk receipt is malformed."
+            chunk_id, output_raw = str(record.get("chunk_id") or ""), str(record.get("output_path") or "")
+            output_path = Path(output_raw) if output_raw else None
+            if (
+                not chunk_id or chunk_id in seen_ids
+                or record.get("state") not in {"complete", "completed"}
+                or record.get("input_sha256") != _sha256_bytes(source_chunk.encode("utf-8"))
+                or not output_path or not output_path.is_file()
+            ):
+                return False, "A final body chunk is missing, duplicated, incomplete, or bound to different source text."
+            seen_ids.add(chunk_id)
+            raw = output_path.read_bytes()
+            if not record.get("output_sha256") or record.get("output_sha256") != _sha256_bytes(raw):
+                return False, f"Final body chunk output hash mismatch: {chunk_id}."
+            rebuilt_body_parts.append(raw.decode("utf-8", errors="replace").strip())
+        rebuilt_body = "\n\n".join(part for part in rebuilt_body_parts if part).strip() + "\n"
+        if rebuilt_body.encode("utf-8") != body_bytes:
+            return False, "The full-translation asset does not reconstruct from its ordered chunk receipts."
+
+        caption_records = manifest.get("caption_chunks")
+        if not isinstance(caption_records, list):
+            return False, "The final figure-caption chunk receipts are missing."
+        rebuilt_captions, identity_map = _build_identity_bound_figure_caption_asset(
+            captions_source, figure_caption_inputs, caption_records
+        )
+        if rebuilt_captions.encode("utf-8") != caption_bytes:
+            return False, "The figure-caption asset does not reconstruct from its ordered source-bound chunk receipts."
+        if identity_map != manifest.get("figure_caption_identity_map"):
+            return False, "The figure-caption identity map differs from its verified chunk receipts."
+        if (
+            _translation_chunk_receipt_sha256(body_records) != proof.get("body_chunk_receipts_sha256")
+            or _translation_chunk_receipt_sha256(caption_records) != proof.get("caption_chunk_receipts_sha256")
+        ):
+            return False, "The final ordered chunk-receipt digest does not match the finalization proof."
+
+        if not review_path.is_file() or not review_job_path.is_file():
+            return False, "The original third-round Reviewer report or job record is missing."
+        report_bytes = review_path.read_bytes()
+        report_text = report_bytes.decode("utf-8", errors="replace")
+        report_sha, report_text_sha = _sha256_bytes(report_bytes), _sha256_bytes(report_text.encode("utf-8"))
+        verdicts = re.findall(r"(?im)^\s*TRANSLATION_STATUS:\s*(PASS|FAIL)\s*$", report_text)
+        if verdicts != ["FAIL"]:
+            return False, "The preserved third-round Reviewer report is not exactly one real FAIL verdict."
+        job = json.loads(review_job_path.read_text(encoding="utf-8"))
+        review_proof = proof.get("review")
+        if not isinstance(review_proof, dict):
+            return False, "The historical Reviewer provenance is missing from the finalization proof."
+        if not (
+            job.get("state") == "completed" and job.get("job_id") and job.get("model_id") and job.get("input_signature")
+            and job.get("review_round") == 2 and manifest.get("review_round") == 2
+            and manifest.get("review_job_id") == job.get("job_id")
+            and manifest.get("review_model") == job.get("model_id")
+            and manifest.get("review_input_signature") == job.get("input_signature")
+            and job.get("translation_dir") == str(translation_dir.resolve())
+            and job.get("output_sha256") == report_sha and job.get("report_sha256") == report_text_sha
+            and manifest.get("review_report_sha256") == report_sha
+            and manifest.get("review_text_sha256") == report_text_sha
+            and manifest.get("review_path") == str(review_path)
+            and review_proof.get("verdict") == "FAIL"
+            and review_proof.get("job_id") == job.get("job_id")
+            and review_proof.get("model_id") == job.get("model_id")
+            and review_proof.get("input_signature") == job.get("input_signature")
+            and review_proof.get("review_round") == 2
+            and review_proof.get("report_sha256") == report_sha
+            and review_proof.get("report_text_sha256") == report_text_sha
+            and review_proof.get("shard_sha256") == job.get("shard_sha256")
+            and job.get("shard_sha256") == manifest.get("review_shard_sha256")
+        ):
+            return False, "The preserved Reviewer FAIL report, job, and manifest do not share exact provenance."
+
+        archive_raw = str(review_proof.get("shard_archive") or "")
+        archive_rel = Path(archive_raw)
+        if not archive_raw or archive_rel.is_absolute() or ".." in archive_rel.parts:
+            return False, "The archived third-round Reviewer input path is invalid."
+        archive_dir = (translation_dir / archive_rel).resolve()
+        if translation_dir.resolve() not in archive_dir.parents:
+            return False, "The archived third-round Reviewer inputs escape the translation directory."
+        expected_shards = review_proof.get("shard_sha256")
+        archived = {p.name: p.read_bytes() for p in archive_dir.glob("*.md") if p.is_file()} if archive_dir.is_dir() else {}
+        if not isinstance(expected_shards, dict) or set(archived) != set(expected_shards):
+            return False, "The archived third-round Reviewer shard inventory is incomplete or contains extras."
+        for name, expected_sha in expected_shards.items():
+            if _sha256_bytes(archived[name]) != expected_sha:
+                return False, f"The archived third-round Reviewer input no longer matches its SHA-256: {name}."
+        if expected_shards != job.get("shard_sha256"):
+            return False, "Archived Reviewer input hashes differ from the historical Reviewer job."
+        return True, ""
+    except Exception as exc:
+        return False, f"Finalization proof verification failed: {type(exc).__name__}: {exc}"
+
+
 def run_full_translation_worker(
     project_root: str,
     paper_bundle_path: Path,
@@ -7530,7 +7746,7 @@ def run_full_translation_worker(
     timeout_seconds: int = 600,
     context_translation_enabled: bool = False,
 ) -> dict:
-    """Create/resume a full Chinese academic translation and require a Reviewer PASS."""
+    """Create/resume translation via a real Reviewer PASS or a separately proven three-repair finalization."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
     if not translator_candidates:
@@ -7623,6 +7839,29 @@ def run_full_translation_worker(
     review_path = translation_dir / "translation_review.md"
     review_job_path = translation_dir / "translation_review_job.json"
     _atomic_write_text(captions_source_path, captions_source)
+
+    if old_manifest.get("finalization_status") == _TRANSLATION_FINALIZATION_STATUS:
+        final_ok, final_error = _verify_translation_finalization(
+            manifest=old_manifest, translation_dir=translation_dir,
+            source_text=source_text, captions_source=captions_source,
+            figure_caption_inputs=figure_caption_inputs,
+            full_translation_path=full_translation_path,
+            captions_translation_path=captions_translation_path,
+            review_path=review_path, review_job_path=review_job_path,
+        )
+        if not final_ok:
+            return {"success": False, "status": "FINALIZATION_PROOF_INVALID", "error": final_error, "manifest_path": str(manifest_path)}
+        return {
+            "success": True, "finalized_after_repairs": True,
+            "finalization_status": _TRANSLATION_FINALIZATION_STATUS, "reused_cache": True,
+            "context_mode": old_manifest.get("context_mode"), "session_id": old_manifest.get("session_id"),
+            "model": old_manifest.get("review_model"), "job_id": old_manifest.get("review_job_id"),
+            "full_translation_path": str(full_translation_path), "figure_captions_path": str(captions_translation_path),
+            "manifest_path": str(manifest_path), "review_path": str(review_path),
+            "body_chunks": len(old_manifest.get("body_chunks") or []),
+            "caption_chunks": len(old_manifest.get("caption_chunks") or []),
+            "recovery_count": int(old_manifest.get("recovery_count") or 0), "usage": {},
+        }
 
     expected_caption_identity = [
         {
@@ -7856,16 +8095,15 @@ def run_full_translation_worker(
     manifest["figure_captions_sha256"] = _sha256_bytes(translated_captions.encode("utf-8"))
     _atomic_write_json(manifest_path, manifest)
 
-    try:
-        max_review_repair_rounds = max(0, int(os.environ.get("WECHAT_TRANSLATION_REVIEW_MAX_ROUNDS", "2")))
-    except ValueError:
-        max_review_repair_rounds = 2
+    # Two ordinary Reviewer-triggered repairs plus one final bounded repair.
+    # The loop below therefore performs at most three Reviewer rounds.
+    max_review_repair_rounds = 2
 
     last_error = ""
     prior_round_note = ""
     review_recovery_rounds = 0
 
-    for review_round in range(max_review_repair_rounds + 2):
+    for review_round in range(max_review_repair_rounds + 1):
         shards = _build_translation_review_shards(
             translation_dir,
             source_text,
@@ -8287,6 +8525,8 @@ def run_full_translation_worker(
                         "usage": usage,
                     }
 
+                if report_text:
+                    _atomic_write_text(review_path, report_text)
                 _atomic_write_json(review_job_path, {
                     "state": "completed" if state == "completed" else "failed",
                     "input_signature": review_input_signature,
@@ -8308,6 +8548,18 @@ def run_full_translation_worker(
                     )
                     round_fail_report = report_text
                     round_had_verdict_fail = True
+                    manifest["review_status"] = "FAIL"
+                    manifest["review_model"] = model_id
+                    manifest["review_job_id"] = job_id
+                    manifest["review_input_signature"] = review_input_signature
+                    manifest["review_round"] = review_round
+                    manifest["review_shard_sha256"] = review_shard_sha256
+                    manifest["review_report_sha256"] = _sha256_bytes(review_path.read_bytes()) if review_path.is_file() else None
+                    manifest["review_text_sha256"] = _sha256_bytes(report_text.encode("utf-8"))
+                    manifest["review_path"] = str(review_path)
+                    manifest["status"] = "in_progress"
+                    manifest["complete"] = False
+                    _atomic_write_json(manifest_path, manifest)
                     if _is_truncation_review_failure(report_text) and attempt_index < len(ordered_reviewers):
                         print(f"  [翻译审核恢复] 模型 {model_id} 发生读取截断，切换下一个已授权审核模型重审...")
                         continue
@@ -8365,9 +8617,30 @@ def run_full_translation_worker(
             break
 
         if round_had_verdict_fail and review_round >= max_review_repair_rounds:
-            # Apply the bounded final repair, then run one fresh Reviewer confirmation
-            # over the rebuilt body/caption shards. Never promote a prior FAIL report to PASS.
+            # The third Reviewer FAIL authorizes one final bounded repair. Archive its
+            # exact input shards and hand off only under a distinct, verified finalization state.
+            try:
+                review_shard_archive = _archive_translation_review_shards(
+                    translation_dir, review_shard_sha256, review_round
+                )
+            except Exception as exc:
+                last_error = f"Cannot preserve the third-round Reviewer input snapshot: {exc}"
+                manifest["status"] = "failed"
+                manifest["complete"] = False
+                manifest["review_status"] = "FAIL"
+                manifest["review_error"] = last_error
+                _atomic_write_json(manifest_path, manifest)
+                return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
             _r3_issues = _parse_reviewer_sentence_issues(round_fail_report)
+            if not _r3_issues:
+                last_error = "Round 3 Reviewer FAIL has no executable sentence-repair issues; refusing to finalize."
+                manifest["status"] = "failed"
+                manifest["complete"] = False
+                manifest["review_status"] = "FAIL"
+                manifest["review_error"] = last_error
+                _atomic_write_json(manifest_path, manifest)
+                return {"success": False, "error": last_error, "manifest_path": str(manifest_path)}
+            review_job_data = json.loads(review_job_path.read_text(encoding="utf-8"))
             if _r3_issues:
                 _r3_res = _apply_sentence_level_review_repairs(
                     project_root=project_root,
@@ -8437,29 +8710,99 @@ def run_full_translation_worker(
                     "unlocated_count": len(_r3_res["unlocated_issues"]),
                     "failed_count": len(_r3_res["failed_issues"]),
                 }
-                if not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]:
-                    manifest["review_status"] = "PENDING"
-                    manifest["status"] = "in_progress"
-                    manifest["complete"] = False
-                    manifest["review_reaudit_required"] = True
+                repair_count = int(_r3_res.get("repaired_count") or 0) + int(_r3_res.get("deleted_count") or 0)
+                if (
+                    not _r3_res["unlocated_issues"] and not _r3_res["failed_issues"]
+                    and repair_count > 0 and bool(_r3_res.get("modified_chunks")) and review_round == 2
+                ):
+                    manifest["body_chunks"] = body_records
+                    manifest["caption_chunks"] = caption_records
                     manifest["full_translation_sha256"] = _sha256_bytes(full_translation_path.read_bytes())
                     manifest["figure_captions_sha256"] = _sha256_bytes(captions_translation_path.read_bytes())
+                    manifest["review_status"] = "FAIL"
+                    manifest["review_model"] = review_job_data.get("model_id")
+                    manifest["review_job_id"] = review_job_data.get("job_id")
+                    manifest["review_input_signature"] = review_job_data.get("input_signature")
+                    manifest["review_round"] = 2
+                    manifest["review_shard_sha256"] = review_job_data.get("shard_sha256")
+                    manifest["review_report_sha256"] = review_job_data.get("output_sha256")
+                    manifest["review_text_sha256"] = review_job_data.get("report_sha256")
+                    manifest["review_path"] = str(review_path)
                     review_recovery_rounds += 1
                     manifest["recovery_count"] = translation_recovery_count + review_recovery_rounds
+                    manifest["finalization_status"] = _TRANSLATION_FINALIZATION_STATUS
+                    manifest["repair_rounds_completed"] = 3
+                    manifest["post_repair_reviewer_run"] = False
+                    manifest["draft_delivery_eligible"] = True
+                    manifest["status"] = "finalized_after_repairs"
+                    manifest["complete"] = True
+                    manifest.pop("review_reaudit_required", None)
+                    manifest["finalization_proof"] = {
+                        "schema_version": 1,
+                        "status": _TRANSLATION_FINALIZATION_STATUS,
+                        "repair_rounds_completed": 3,
+                        "post_repair_reviewer_run": False,
+                        "draft_delivery_eligible": True,
+                        "source_sha256": source_sha,
+                        "caption_source_sha256": caption_source_sha,
+                        "full_translation_sha256": manifest["full_translation_sha256"],
+                        "figure_captions_sha256": manifest["figure_captions_sha256"],
+                        "body_chunk_receipts_sha256": _translation_chunk_receipt_sha256(body_records),
+                        "caption_chunk_receipts_sha256": _translation_chunk_receipt_sha256(caption_records),
+                        "review": {
+                            "verdict": "FAIL",
+                            "job_id": review_job_data.get("job_id"),
+                            "model_id": review_job_data.get("model_id"),
+                            "input_signature": review_job_data.get("input_signature"),
+                            "review_round": review_job_data.get("review_round"),
+                            "report_sha256": review_job_data.get("output_sha256"),
+                            "report_text_sha256": review_job_data.get("report_sha256"),
+                            "shard_sha256": review_job_data.get("shard_sha256"),
+                            "shard_archive": review_shard_archive,
+                        },
+                    }
                     _atomic_write_json(manifest_path, manifest)
-                    prior_round_note = (
-                        "The previous reviewer's final bounded repair has been applied. "
-                        "Re-read every rebuilt source and Chinese shard and issue a fresh verdict "
-                        "against these exact repaired assets; the prior FAIL report is not approval."
+                    final_ok, final_error = _verify_translation_finalization(
+                        manifest=manifest, translation_dir=translation_dir,
+                        source_text=source_text, captions_source=captions_source,
+                        figure_caption_inputs=figure_caption_inputs,
+                        full_translation_path=full_translation_path,
+                        captions_translation_path=captions_translation_path,
+                        review_path=review_path, review_job_path=review_job_path,
                     )
+                    if not final_ok:
+                        manifest["status"] = "failed"
+                        manifest["complete"] = False
+                        manifest["draft_delivery_eligible"] = False
+                        manifest["finalization_error"] = final_error
+                        _atomic_write_json(manifest_path, manifest)
+                        return {
+                            "success": False, "status": "FINALIZATION_PROOF_INVALID",
+                            "error": final_error, "manifest_path": str(manifest_path),
+                        }
                     print(
-                        f"  [最终修复后复审] 已执行替换={_r3_res['repaired_count']} 句、"
-                        f"删除={_r3_res['deleted_count']} 句；重建分片并启动一次新的 Reviewer 确认。"
+                        f"  [三轮修复定稿] 已执行替换={_r3_res['repaired_count']} 句、"
+                        f"删除={_r3_res['deleted_count']} 句；保留历史 Reviewer FAIL，凭最终哈希与分块凭据进入草稿流程。"
                     )
-                    continue
+                    return {
+                        "success": True, "finalized_after_repairs": True,
+                        "finalization_status": _TRANSLATION_FINALIZATION_STATUS,
+                        "context_mode": manifest.get("context_mode"),
+                        "session_id": manifest.get("session_id"),
+                        "context_version": manifest.get("context_version"),
+                        "model": review_job_data.get("model_id"),
+                        "job_id": review_job_data.get("job_id"),
+                        "full_translation_path": str(full_translation_path),
+                        "figure_captions_path": str(captions_translation_path),
+                        "manifest_path": str(manifest_path), "review_path": str(review_path),
+                        "body_chunks": len(body_records), "caption_chunks": len(caption_records),
+                        "recovery_count": translation_recovery_count + review_recovery_rounds,
+                        "usage": {},
+                    }
                 last_error = (
                     f"Round 3 repair incomplete: unlocated={len(_r3_res['unlocated_issues'])}, "
-                    f"failed={len(_r3_res['failed_issues'])}"
+                    f"failed={len(_r3_res['failed_issues'])}, modified_chunks={len(_r3_res.get('modified_chunks') or [])}, "
+                    f"repaired_or_deleted={repair_count}"
                 )
                 _atomic_write_json(manifest_path, manifest)
             break
@@ -8966,6 +9309,7 @@ Angle: {micro_tags.get('angle', '')}
 Headline Syntax: {micro_tags.get('headline_syntax', '')}
 Sentiment: {micro_tags.get('sentiment_archetype', '')}
 {custom_topic_block}{secondary_source_block}{anti_reuse_block}{stage2_grounding_block}{repair_feedback_block}
+{BIBLIOGRAPHIC_CITATION_POLICY}
 Write a comprehensive, professional Chinese WeChat article in Markdown format.
 CRITICAL WORD COUNT INVARIANT:
 - This is a {slot_type.upper()} article.
@@ -9575,7 +9919,9 @@ Do NOT execute shell or terminal commands and do not write, edit, or patch files
 
 Inspect all slot markdown files in {run_dir.resolve()} (slot1.md, slot2.md, slot3.md, slot4.md).
 If any `read` tool output shows `[Output truncated. Continue reading with offset: ...]`, you MUST continue reading with `offset` until EOF before judging.
-Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory dimensions:
+Perform an exhaustive editorial, safety, and compliance audit across 4 mandatory dimensions.
+{BIBLIOGRAPHIC_CITATION_POLICY}
+In the final article audit, missing bibliographic citation markers are NOT defects; any remaining or newly inserted in-text bibliographic marker is a defect and must be removed before draft delivery.
 
 1. 微信内容安全与合规词审查 (CONTENT SAFETY & COMPLIANCE)
 2. 事实忠实度与严防虚构编造 (GROUNDING & ZERO-HALLUCINATION):
@@ -10027,11 +10373,17 @@ def orchestrate_writers_and_translation(
                     )
                 tr_full_path = Path(tr_res["full_translation_path"])
                 tr_cap_path = Path(tr_res["figure_captions_path"])
-                print(
-                    f"[Channel A] Full translation PASS; "
-                    f"body chunks={tr_res.get('body_chunks')}, "
-                    f"caption chunks={tr_res.get('caption_chunks')}."
-                )
+                if tr_res.get("finalized_after_repairs"):
+                    print(
+                        f"[Channel A] Translation finalized after 3 repairs (historical Reviewer FAIL preserved); "
+                        f"body chunks={tr_res.get('body_chunks')}, caption chunks={tr_res.get('caption_chunks')}."
+                    )
+                else:
+                    print(
+                        f"[Channel A] Translation Reviewer PASS; "
+                        f"body chunks={tr_res.get('body_chunks')}, "
+                        f"caption chunks={tr_res.get('caption_chunks')}."
+                    )
             slot1_res = _run_single_writer_slot(
                 1,
                 bundle_plan[0],
@@ -10130,11 +10482,17 @@ def orchestrate_writers_and_translation(
                 )
             full_translation_path = Path(translation_result["full_translation_path"])
             translated_captions_path = Path(translation_result["figure_captions_path"])
-            print(
-                f"[Research Engine] Full translation PASS; "
-                f"body chunks={translation_result.get('body_chunks')}, "
-                f"caption chunks={translation_result.get('caption_chunks')}."
-            )
+            if translation_result.get("finalized_after_repairs"):
+                print(
+                    f"[Research Engine] Translation finalized after 3 repairs (historical Reviewer FAIL preserved); "
+                    f"body chunks={translation_result.get('body_chunks')}, caption chunks={translation_result.get('caption_chunks')}."
+                )
+            else:
+                print(
+                    f"[Research Engine] Translation Reviewer PASS; "
+                    f"body chunks={translation_result.get('body_chunks')}, "
+                    f"caption chunks={translation_result.get('caption_chunks')}."
+                )
 
         print(f"\n[Orchestrator] Starting resumable sequential generation in {target_dir}...")
         for idx, item in enumerate(bundle_plan, 1):
@@ -10230,20 +10588,46 @@ def orchestrate_editor_review(
         translation_manifest = json.loads(translation_manifest_bytes.decode("utf-8"))
         review_job = json.loads(translation_review_job_path.read_text(encoding="utf-8"))
         review_shard_dir = translated_captions_path.parent / "review_shards"
-        observed_review_shards = {
-            path.name: _sha256_bytes(path.read_bytes())
-            for path in review_shard_dir.glob("*.md")
-            if path.is_file()
-        } if review_shard_dir.is_dir() else {}
+        is_three_round_finalized = (
+            translation_manifest.get("finalization_status") == _TRANSLATION_FINALIZATION_STATUS
+        )
+        translation_review_shards = None
+        if is_three_round_finalized:
+            finalization_proof = translation_manifest.get("finalization_proof") or {}
+            review_proof = finalization_proof.get("review") or {}
+            archive_raw = str(review_proof.get("shard_archive") or "")
+            archive_rel = Path(archive_raw)
+            if not archive_raw or archive_rel.is_absolute() or ".." in archive_rel.parts:
+                raise RuntimeError("[Figure Caption Assembly] Finalized Reviewer shard archive path is invalid.")
+            archive_dir = (translated_captions_path.parent / archive_rel).resolve()
+            if translated_captions_path.parent.resolve() not in archive_dir.parents or not archive_dir.is_dir():
+                raise RuntimeError("[Figure Caption Assembly] Finalized Reviewer shard archive is missing or outside translation output.")
+            translation_review_shards = {
+                path.name: path.read_bytes()
+                for path in archive_dir.glob("*.md")
+                if path.is_file()
+            }
+            observed_review_shards = {
+                name: _sha256_bytes(raw) for name, raw in translation_review_shards.items()
+            }
+        else:
+            observed_review_shards = {
+                path.name: _sha256_bytes(path.read_bytes())
+                for path in review_shard_dir.glob("*.md")
+                if path.is_file()
+            } if review_shard_dir.is_dir() else {}
         if (
             not observed_review_shards
             or observed_review_shards != review_job.get("shard_sha256")
             or observed_review_shards != translation_manifest.get("review_shard_sha256")
         ):
-            raise RuntimeError("[Figure Caption Assembly] Current review shards do not match the exact completed Translation Reviewer job.")
+            expected_kind = "archived third-round Reviewer shards" if is_three_round_finalized else "current Reviewer shards"
+            raise RuntimeError(
+                f"[Figure Caption Assembly] {expected_kind} do not match the exact historical Translation Reviewer job."
+            )
         review_path = Path(str(translation_manifest.get("review_path") or (translated_captions_path.parent / "translation_review.md")))
         if not review_path.is_file():
-            raise RuntimeError("[Figure Caption Assembly] Translation Reviewer PASS report is missing.")
+            raise RuntimeError("[Figure Caption Assembly] Historical Translation Reviewer report is missing.")
         review_bytes = review_path.read_bytes()
         review_text = review_bytes.decode("utf-8", errors="replace")
 
@@ -10251,6 +10635,12 @@ def orchestrate_editor_review(
             assemble_slot1_figure_captions,
             build_approved_figure_caption_map,
         )
+        full_translation_bytes = None
+        if is_three_round_finalized:
+            finalized_body_path = translated_captions_path.parent / "full_translation.md"
+            if not finalized_body_path.is_file():
+                raise RuntimeError("[Figure Caption Assembly] Finalized full-translation asset is missing.")
+            full_translation_bytes = finalized_body_path.read_bytes()
         approved_caption_map = build_approved_figure_caption_map(
             captions_source_bytes.decode("utf-8", errors="replace"),
             captions_zh_bytes.decode("utf-8", errors="replace"),
@@ -10261,6 +10651,8 @@ def orchestrate_editor_review(
             translation_review_text=review_text,
             translation_review_bytes=review_bytes,
             translation_review_job=review_job,
+            full_translation_bytes=full_translation_bytes,
+            translation_review_shards=translation_review_shards,
         )
 
         original = slot1_path.read_text(encoding="utf-8", errors="replace")
@@ -10287,7 +10679,12 @@ def orchestrate_editor_review(
                 key = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
                 diagnostic_by_key[key] = item
         assembly_record = {
-            "assembly_mode": "translation-review-approved-data-map",
+            "assembly_mode": (
+                "translation-three-round-finalized-data-map"
+                if is_three_round_finalized else "translation-review-approved-data-map"
+            ),
+            "translation_review_status": translation_manifest.get("review_status"),
+            "translation_finalization_status": translation_manifest.get("finalization_status"),
             "figure_ids": list(approved_caption_map),
             "translation_manifest_sha256": _sha256_bytes(translation_manifest_bytes),
             "translation_review_sha256": _sha256_bytes(review_bytes),
