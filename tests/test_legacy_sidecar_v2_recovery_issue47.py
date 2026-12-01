@@ -403,14 +403,14 @@ class LegacySidecarV2RecoveryIssue47Tests(unittest.TestCase):
             )
             return {"dispatched": True, "supervisor_pid": 70001}
 
-        with patch.object(cli, "resolve_cli", return_value="opencode"), \\
+        with patch.object(cli, "resolve_cli", return_value="opencode"), \
              patch.object(cli, "load_runtime_model_routes", return_value=(None, {}, {
                  "writer": [{"model_id": "provider/new-model"}]
-             })), \\
-             patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \\
-             patch.object(cli, "_process_start_token", return_value="new-supervisor-token"), \\
-             patch.object(cli, "run_supervised_cli_job", side_effect=fake_supervisor) as dispatch, \\
-             patch.object(cli, "_pid_running", return_value=False), \\
+             })), \
+             patch.object(cli, "_command", side_effect=lambda exe, args: [exe, *args]), \
+             patch.object(cli, "_process_start_token", return_value="new-supervisor-token"), \
+             patch.object(cli, "run_supervised_cli_job", side_effect=fake_supervisor) as dispatch, \
+             patch.object(cli, "_pid_running", return_value=False), \
              patch.object(cli, "_list_job_processes", return_value={}):
             started = client.start_worker(
                 raw_root=str(self.root),
@@ -444,7 +444,7 @@ class LegacySidecarV2RecoveryIssue47Tests(unittest.TestCase):
             text="old model result remains in its own Job directory",
         )
         client = cli.OpenCodeCLIClient()
-        with patch.object(cli, "_pid_running", return_value=False), \\
+        with patch.object(cli, "_pid_running", return_value=False), \
              patch.object(cli, "_list_job_processes", return_value={}):
             with self.assertRaisesRegex(cli.OpenCodeCLIError, "output path overlaps this request"):
                 client._find_active_worker(
