@@ -233,6 +233,7 @@ def reconcile_chunk_intent(
             inspect_cli_job_lifecycle,
             mark_cli_job_interrupted,
             persist_observed_job_result,
+            recover_cli_job_session_export,
         )
         observations: list[dict[str, Any]] = []
         for local_job in slot_jobs:
@@ -258,6 +259,26 @@ def reconcile_chunk_intent(
 
         active_jobs = [item for item in observations if item.get("state") == "ACTIVE_VERIFIED"]
         if len(active_jobs) > 1:
+            pid_owners: dict[int, list[str]] = {}
+            for item in active_jobs:
+                for active_pid in item.get("active_pids", []):
+                    pid_owners.setdefault(int(active_pid), []).append(str(item.get("job_id")))
+            duplicate_pids = {
+                pid: owners for pid, owners in pid_owners.items() if len(owners) > 1
+            }
+            if duplicate_pids:
+                details = "; ".join(
+                    f"PID {pid} claimed by Jobs {', '.join(owners)}"
+                    for pid, owners in sorted(duplicate_pids.items())
+                )
+                return ReconciliationDecision(
+                    action=ACTION_BLOCK_UNKNOWN,
+                    reason="SLOT_PROCESS_PID_CLAIMED_BY_MULTIPLE_JOBS",
+                    job_id=str(job_id) if job_id else None,
+                    reconciled_state="outcome_unknown",
+                    submission_stage=STAGE_UNKNOWN,
+                    evidence=details[:700],
+                )
             details = "; ".join(
                 f"{item.get('job_id')} pids={item.get('active_pids')}" for item in active_jobs
             )

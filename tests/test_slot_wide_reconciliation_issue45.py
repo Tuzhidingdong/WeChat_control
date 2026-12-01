@@ -361,6 +361,52 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             with self.assertRaisesRegex(cli.OpenCodeCLIError, "sidecar_missing_or_unreadable"):
                 self._find(client)
 
+    def test_multiple_dead_no_output_jobs_are_each_retired(self):
+        first_id, first_dir, _ = self._job(
+            "3", supervisor_pid=0, child_pid=0,
+            supervisor_token=None, child_token=None,
+        )
+        second_id, second_dir, _ = self._job(
+            "4", supervisor_pid=0, child_pid=0,
+            supervisor_token=None, child_token=None,
+        )
+        client = cli.OpenCodeCLIClient()
+        with patch.object(cli, "_pid_running", return_value=False), \
+             patch.object(cli, "_list_job_processes", return_value={}):
+            found = self._find(client)
+        self.assertIsNone(found)
+        self.assertEqual(json.loads((first_dir / "job.json").read_text())["state"], "interrupted")
+        self.assertEqual(json.loads((second_dir / "job.json").read_text())["state"], "interrupted")
+        self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 2)
+
+    def test_two_distinct_active_process_trees_are_reported_as_multiple_active(self):
+        first_id, _, _ = self._job("1", supervisor_pid=42001, child_pid=42002)
+        second_id, _, _ = self._job("2", supervisor_pid=43001, child_pid=43002)
+        client = cli.OpenCodeCLIClient()
+        alive = {42001: True, 42002: True, 43001: True, 43002: True}
+        tokens = {
+            42001: "sup-1", 42002: "child-1",
+            43001: "sup-2", 43002: "child-2",
+        }
+
+        def list_for_job(_root, candidate_id):
+            if candidate_id == first_id:
+                return {
+                    42001: f"python --state-dir /data/runtime/opencode/cli_jobs/{first_id}",
+                    42002: f"opencode run --file /data/runtime/opencode/cli_jobs/{first_id}/task.md",
+                }
+            return {
+                43001: f"python --state-dir /data/runtime/opencode/cli_jobs/{second_id}",
+                43002: f"opencode run --file /data/runtime/opencode/cli_jobs/{second_id}/task.md",
+            }
+
+        with patch.object(cli, "_pid_running", side_effect=lambda pid: alive.get(pid, False)), \
+             patch.object(cli, "_process_start_token", side_effect=lambda pid: tokens.get(pid)), \
+             patch.object(cli, "_list_job_processes", side_effect=list_for_job):
+            with self.assertRaisesRegex(cli.OpenCodeCLIError, "Multiple verified active Jobs"):
+                self._find(client)
+        self.assertEqual(len(list(self.jobs.glob("*/job.json"))), 2)
+
     def test_all_same_slot_jobs_are_checked_not_just_the_latest(self):
         dead_id, dead_dir, _ = self._job(
             "8", supervisor_pid=0, child_pid=0,

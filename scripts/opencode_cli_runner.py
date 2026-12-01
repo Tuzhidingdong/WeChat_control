@@ -1355,7 +1355,13 @@ def inspect_cli_job_lifecycle(
     elif sidecar.get("remote_state") in {"failed", "cancelled"}:
         observed_state = "TERMINAL_" + str(sidecar.get("remote_state")).upper()
         reason = "supervisor_confirms_terminal_failure_without_output"
-    elif sidecar.get("child_exit_code") == 0:
+    elif _event_error(events) or _terminal_reason(events) == "error":
+        observed_state = "TERMINAL_FAILED"
+        reason = "job_events_confirm_terminal_error_without_output"
+    elif isinstance(record.get("exit_code"), int) and not isinstance(record.get("exit_code"), bool) and record.get("exit_code") != 0:
+        observed_state = "TERMINAL_FAILED"
+        reason = "job_record_confirms_nonzero_exit_without_output"
+    elif sidecar.get("child_exit_code") == 0 or record.get("exit_code") == 0:
         observed_state = "DEAD_OUTPUT_AMBIGUOUS"
         reason = "clean_cli_exit_without_recoverable_final_result"
     elif isinstance(sidecar.get("child_exit_code"), int):
@@ -1736,6 +1742,22 @@ class OpenCodeCLIClient:
 
         active = [item for item in observations if item.get("state") == "ACTIVE_VERIFIED"]
         if len(active) > 1:
+            pid_owners: dict[int, list[str]] = {}
+            for item in active:
+                for active_pid in item.get("active_pids", []):
+                    pid_owners.setdefault(int(active_pid), []).append(str(item.get("job_id")))
+            duplicate_pids = {
+                pid: owners for pid, owners in pid_owners.items() if len(owners) > 1
+            }
+            if duplicate_pids:
+                details = "; ".join(
+                    f"PID {pid} is claimed by Jobs {', '.join(owners)}"
+                    for pid, owners in sorted(duplicate_pids.items())
+                )
+                raise OpenCodeCLIError(
+                    f"Process ownership is unverified for worker slot {worker_slot!r}: {details}. "
+                    "No process was touched and no Worker was dispatched."
+                )
             details = ", ".join(
                 f"{item.get('job_id')} pids={item.get('active_pids')}" for item in active
             )
@@ -2015,6 +2037,22 @@ class OpenCodeCLIClient:
             record["finished_at"] = _now()
             record["start_failed"] = True
             _atomic_json(paths["record"], record)
+            _atomic_json(paths["directory"] / f"{job_id}.supervisor.json", {
+                "schema_version": 3,
+                "job_id": job_id,
+                "attempt_id": job_id,
+                "chunk_id": job_id,
+                "supervisor_pid": 0,
+                "child_pid": 0,
+                "supervisor_start_token": None,
+                "child_start_token": None,
+                "remote_state": "unknown",
+                "local_state": "terminal_failure",
+                "output_path": str(paths["events"].resolve()),
+                "child_exit_code": None,
+                "updated_at": _now(),
+                "recovery_status": "START_FAILED_BEFORE_SUPERVISOR",
+            })
             # Popen raising proves no Worker process was created. Return the
             # durable Job ID so the orchestrator can read this terminal failure
             # and safely move to the next authorized model.

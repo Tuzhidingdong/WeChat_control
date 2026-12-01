@@ -479,7 +479,7 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             client = cli.OpenCodeCLIClient()
             with patch.object(cli, "resolve_cli", return_value="/fake/opencode.exe"), \
                  patch.object(cli.subprocess, "Popen") as popen:
-                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Multiple unresolved CLI Jobs"):
+                with self.assertRaisesRegex(cli.OpenCodeCLIError, "Process ownership is unverified|Multiple verified active Jobs"):
                     client.start_worker(
                         raw_root=str(root), role="writer",
                         task="Write one complete article.",
@@ -510,6 +510,9 @@ class OpenCodeCliAdapterTests(unittest.TestCase):
             self.assertEqual(record["state"], "failed")
             self.assertTrue(record["start_failed"])
             self.assertEqual(record["pid"], None)
+            sidecar = json.loads((paths["directory"] / f"{started['job_id']}.supervisor.json").read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["remote_state"], "unknown")
+            self.assertEqual(sidecar["local_state"], "terminal_failure")
             self.assertFalse(client._processes)
 
     def test_start_worker_rejects_unimplemented_session_reuse_instead_of_ignoring_it(self):

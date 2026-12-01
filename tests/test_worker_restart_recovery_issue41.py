@@ -382,6 +382,7 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         job_dir.mkdir(parents=True)
         (job_dir / "job.json").write_text(json.dumps({
             "job_id": job_id,
+            "role": "translator",
             "worker_slot": "translator:body_0006",
             "input_signature": "input-sha-123",
             "model_id": "provider/model",

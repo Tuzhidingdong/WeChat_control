@@ -150,7 +150,8 @@ class TestWorkerLifecycleRecovery(unittest.TestCase):
             job_id = "cli-" + "2" * 32
             job_dir = Path(tmp) / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
             job_dir.mkdir(parents=True)
-            (job_dir / "events.jsonl").write_text("", encoding="utf-8")
+            events = job_dir / "events.jsonl"
+            events.write_text("", encoding="utf-8")
             (job_dir / "job.json").write_text(
                 json.dumps({
                     "job_id": job_id,
@@ -158,9 +159,35 @@ class TestWorkerLifecycleRecovery(unittest.TestCase):
                     "worker_slot": "paper:c2",
                     "input_signature": "sig-2",
                     "model_id": "beam-free",
+                    "task_sha256": "task-sha-2",
+                    "agent_policy_sha256": "agent-sha-2",
+                    "artifact_path": None,
+                    "result_path": None,
+                    "events_path": str(events),
                     "state": "failed",
+                    "created_at": "2026-12-01T08:00:00+00:00",
+                    "exit_code": 1,
                     "pid": None,
                     "supervisor_pid": None,
+                    "process_start_token": None,
+                }),
+                encoding="utf-8",
+            )
+            (job_dir / f"{job_id}.supervisor.json").write_text(
+                json.dumps({
+                    "schema_version": 3,
+                    "job_id": job_id,
+                    "attempt_id": job_id,
+                    "chunk_id": job_id,
+                    "supervisor_pid": 0,
+                    "child_pid": 0,
+                    "supervisor_start_token": None,
+                    "child_start_token": None,
+                    "child_exit_code": 1,
+                    "remote_state": "failed",
+                    "local_state": "terminal_failure",
+                    "output_path": str(events),
+                    "updated_at": "2026-12-01T08:00:00+00:00",
                 }),
                 encoding="utf-8",
             )
