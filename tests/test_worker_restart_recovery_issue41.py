@@ -194,6 +194,10 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         self.assertFalse(result["terminated"])
         self.assertEqual(result_path.read_text(encoding="utf-8"), result_text)
         self.assertEqual(result["result_sha256"], cli._sha256(result_text.encode("utf-8")))
+        self.assertEqual(result["state"], "completed")
+        saved = json.loads(paths["record"].read_text(encoding="utf-8"))
+        self.assertEqual(saved["state"], "completed")
+        self.assertEqual(saved["final_text_sha256"], result["result_sha256"])
 
     def test_terminal_session_export_is_saved_to_result_path_before_termination(self):
         job_id = "cli-" + "c" * 32
@@ -228,6 +232,8 @@ class WorkerRestartRecoveryIssue41Tests(unittest.TestCase):
         saved = json.loads(paths["record"].read_text(encoding="utf-8"))
         self.assertEqual(saved["recovered_final_text_sha256"], result["result_sha256"])
         self.assertEqual(saved["recovery_note"], "complete_final_response_preserved_before_process_reconciliation")
+        self.assertEqual(saved["state"], "completed")
+        self.assertEqual(result["state"], "completed")
 
     def test_pid_reuse_or_creation_token_mismatch_is_never_killed(self):
         job_id = "cli-" + "5" * 32

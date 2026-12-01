@@ -1709,9 +1709,16 @@ class OpenCodeCLIClient:
             except (OSError, UnicodeDecodeError):
                 existing = b""
             if existing.strip() and _sha256(existing) == expected_sha:
+                finished_at = str(record.get("finished_at") or _now())
+                record.update({
+                    "state": "completed",
+                    "finished_at": finished_at,
+                    "final_text_sha256": expected_sha,
+                })
+                _atomic_json(paths["record"], record)
                 return {
                     "job_id": job_id,
-                    "state": str(record.get("state") or "outcome_unknown"),
+                    "state": "completed",
                     "terminated": False,
                     "result_recovered": True,
                     "result_path": str(result_path),
@@ -1757,17 +1764,21 @@ class OpenCodeCLIClient:
         except OSError:
             return None
         output_sha = _sha256(final_text.encode("utf-8"))
+        finished_at = str(record.get("finished_at") or _now())
         record.update({
+            "state": "completed",
+            "finished_at": finished_at,
             "session_id": session_id or record.get("session_id"),
             "last_message_id": last_message_id,
             "recovered_final_text_sha256": output_sha,
+            "final_text_sha256": output_sha,
             "recovery_note": "complete_final_response_preserved_before_process_reconciliation",
-            "result_recovered_at": _now(),
+            "result_recovered_at": finished_at,
         })
         _atomic_json(paths["record"], record)
         return {
             "job_id": job_id,
-            "state": str(record.get("state") or "outcome_unknown"),
+            "state": "completed",
             "terminated": False,
             "result_recovered": True,
             "result_path": str(result_path),
