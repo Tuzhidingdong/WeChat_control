@@ -10572,17 +10572,43 @@ def orchestrate_editor_review(
         translation_manifest = json.loads(translation_manifest_bytes.decode("utf-8"))
         review_job = json.loads(translation_review_job_path.read_text(encoding="utf-8"))
         review_shard_dir = translated_captions_path.parent / "review_shards"
-        observed_review_shards = {
-            path.name: _sha256_bytes(path.read_bytes())
-            for path in review_shard_dir.glob("*.md")
-            if path.is_file()
-        } if review_shard_dir.is_dir() else {}
+        is_three_round_finalized = (
+            translation_manifest.get("finalization_status") == _TRANSLATION_FINALIZATION_STATUS
+        )
+        translation_review_shards = None
+        if is_three_round_finalized:
+            finalization_proof = translation_manifest.get("finalization_proof") or {}
+            review_proof = finalization_proof.get("review") or {}
+            archive_raw = str(review_proof.get("shard_archive") or "")
+            archive_rel = Path(archive_raw)
+            if not archive_raw or archive_rel.is_absolute() or ".." in archive_rel.parts:
+                raise RuntimeError("[Figure Caption Assembly] Finalized Reviewer shard archive path is invalid.")
+            archive_dir = (translated_captions_path.parent / archive_rel).resolve()
+            if translated_captions_path.parent.resolve() not in archive_dir.parents or not archive_dir.is_dir():
+                raise RuntimeError("[Figure Caption Assembly] Finalized Reviewer shard archive is missing or outside translation output.")
+            translation_review_shards = {
+                path.name: path.read_bytes()
+                for path in archive_dir.glob("*.md")
+                if path.is_file()
+            }
+            observed_review_shards = {
+                name: _sha256_bytes(raw) for name, raw in translation_review_shards.items()
+            }
+        else:
+            observed_review_shards = {
+                path.name: _sha256_bytes(path.read_bytes())
+                for path in review_shard_dir.glob("*.md")
+                if path.is_file()
+            } if review_shard_dir.is_dir() else {}
         if (
             not observed_review_shards
             or observed_review_shards != review_job.get("shard_sha256")
             or observed_review_shards != translation_manifest.get("review_shard_sha256")
         ):
-            raise RuntimeError("[Figure Caption Assembly] Current review shards do not match the exact completed Translation Reviewer job.")
+            expected_kind = "archived third-round Reviewer shards" if is_three_round_finalized else "current Reviewer shards"
+            raise RuntimeError(
+                f"[Figure Caption Assembly] {expected_kind} do not match the exact historical Translation Reviewer job."
+            )
         review_path = Path(str(translation_manifest.get("review_path") or (translated_captions_path.parent / "translation_review.md")))
         if not review_path.is_file():
             raise RuntimeError("[Figure Caption Assembly] Translation Reviewer PASS report is missing.")
@@ -10593,6 +10619,11 @@ def orchestrate_editor_review(
             assemble_slot1_figure_captions,
             build_approved_figure_caption_map,
         )
+        full_translation_bytes = None
+        if is_three_round_finalized:
+            if full_translation_path is None or not full_translation_path.is_file():
+                raise RuntimeError("[Figure Caption Assembly] Finalized full-translation asset is missing.")
+            full_translation_bytes = full_translation_path.read_bytes()
         approved_caption_map = build_approved_figure_caption_map(
             captions_source_bytes.decode("utf-8", errors="replace"),
             captions_zh_bytes.decode("utf-8", errors="replace"),
@@ -10603,6 +10634,8 @@ def orchestrate_editor_review(
             translation_review_text=review_text,
             translation_review_bytes=review_bytes,
             translation_review_job=review_job,
+            full_translation_bytes=full_translation_bytes,
+            translation_review_shards=translation_review_shards,
         )
 
         original = slot1_path.read_text(encoding="utf-8", errors="replace")
@@ -10629,7 +10662,12 @@ def orchestrate_editor_review(
                 key = json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
                 diagnostic_by_key[key] = item
         assembly_record = {
-            "assembly_mode": "translation-review-approved-data-map",
+            "assembly_mode": (
+                "translation-three-round-finalized-data-map"
+                if is_three_round_finalized else "translation-review-approved-data-map"
+            ),
+            "translation_review_status": translation_manifest.get("review_status"),
+            "translation_finalization_status": translation_manifest.get("finalization_status"),
             "figure_ids": list(approved_caption_map),
             "translation_manifest_sha256": _sha256_bytes(translation_manifest_bytes),
             "translation_review_sha256": _sha256_bytes(review_bytes),
