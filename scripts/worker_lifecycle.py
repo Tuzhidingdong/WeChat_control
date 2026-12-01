@@ -67,8 +67,9 @@ def _scan_local_cli_jobs_with_status(
     worker_slot: str | None = None,
     input_signature: str | None = None,
     model_id: str | None = None,
+    role: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Scan local OpenCode CLI job records matching the given filters, returning (matches, scan_ok)."""
+    """Scan Job records; slot-wide callers intentionally omit model/input filters."""
     cli_jobs_dir = project_root / "data" / "runtime" / "opencode" / "cli_jobs"
     if not cli_jobs_dir.is_dir():
         return [], False
@@ -80,8 +81,9 @@ def _scan_local_cli_jobs_with_status(
     scan_ok = True
     for record_path in record_paths:
         try:
-            data = json.loads(record_path.read_text(encoding="utf-8", errors="replace"))
+            data = json.loads(record_path.read_text(encoding="utf-8", errors="strict"))
         except Exception:
+            # An unreadable record might be from the requested physical slot.
             scan_ok = False
             continue
         if not isinstance(data, dict):
@@ -89,13 +91,14 @@ def _scan_local_cli_jobs_with_status(
             continue
         if worker_slot and data.get("worker_slot") != worker_slot:
             continue
+        if role and data.get("role") != role:
+            continue
         if input_signature and data.get("input_signature") != input_signature:
             continue
         if model_id and data.get("model_id") != model_id:
             continue
         matches.append(data)
     return matches, scan_ok
-
 
 def _scan_local_cli_jobs(
     project_root: Path,
@@ -148,6 +151,43 @@ def _scan_diagnostics_pre_submission(
     return False, ""
 
 
+def _intent_matches_cli_job(
+    intent: dict[str, Any],
+    job: dict[str, Any],
+    *,
+    model_id: str | None,
+    input_signature: str | None,
+) -> bool:
+    if intent.get("job_id") and str(intent.get("job_id")) != str(job.get("job_id") or ""):
+        return False
+    if intent.get("role") and intent.get("role") != job.get("role"):
+        return False
+    if model_id and model_id != job.get("model_id"):
+        return False
+    if input_signature and input_signature != job.get("input_signature"):
+        return False
+    if intent.get("task_sha256") and intent.get("task_sha256") != job.get("task_sha256"):
+        return False
+    if intent.get("agent_policy_sha256") and intent.get("agent_policy_sha256") != job.get("agent_policy_sha256"):
+        return False
+    for key in ("artifact_path", "result_path"):
+        if intent.get(key):
+            left = str(Path(str(intent[key])).expanduser().resolve()).casefold()
+            right = str(Path(str(job.get(key) or "")).expanduser().resolve()).casefold()
+            if left != right:
+                return False
+    return bool(intent.get("job_id") or model_id or input_signature)
+
+
+def _cli_job_output_conflicts_intent(intent: dict[str, Any], job: dict[str, Any]) -> bool:
+    from scripts.opencode_cli_runner import _job_output_paths_conflict
+    return _job_output_paths_conflict(
+        job,
+        expected_artifact=intent.get("artifact_path"),
+        expected_result=intent.get("result_path"),
+    )
+
+
 def reconcile_chunk_intent(
     *,
     record: dict[str, Any],
@@ -156,20 +196,164 @@ def reconcile_chunk_intent(
     diagnostics_dir: Path | None = None,
     client: Any = None,
 ) -> ReconciliationDecision:
-    """Reconcile an active or interrupted chunk intent without chunk-specific hardcoding.
-
-    Handles:
-    1. Records with a persisted `job_id` (SUBMITTED) -> check job status, resume or retry.
-    2. Records without a `job_id` -> check proven pre-submission flags, local CLI job
-       records, and local diagnostics. Fail closed (`ACTION_BLOCK_UNKNOWN`) if ambiguous.
-    """
+    """Reconcile intent only after slot-wide historical Job lifecycle inspection."""
     root = Path(project_root)
     job_id = record.get("job_id")
     model_id = record.get("model_id")
-    input_sig = record.get("attempt_input_sha") or record.get("input_sha256")
+    input_sig = record.get("attempt_input_sha") or record.get("input_sha256") or record.get("input_signature")
     err_msg = str(record.get("remote_error") or record.get("last_exception") or "")
 
-    # Case 1: Persisted job_id exists (SUBMITTED)
+    # First discover every Job in this physical slot without filtering by model,
+    # input signature, task SHA or Agent policy. Identity is compared only after
+    # each candidate has been observed and classified.
+    cli_jobs_dir = root / "data" / "runtime" / "opencode" / "cli_jobs"
+    if cli_jobs_dir.is_dir():
+        slot_jobs, slot_scan_ok = _scan_local_cli_jobs_with_status(
+            root,
+            worker_slot=worker_slot,
+            role=record.get("role"),
+        )
+        if not slot_scan_ok:
+            return ReconciliationDecision(
+                action=ACTION_BLOCK_UNKNOWN,
+                reason="SLOT_WIDE_JOB_SCAN_INCOMPLETE",
+                job_id=str(job_id) if job_id else None,
+                submission_stage=STAGE_UNKNOWN,
+                evidence="one or more local Job records could not be read; slot ownership cannot be established",
+            )
+
+        from scripts.opencode_cli_runner import (
+            inspect_cli_job_lifecycle,
+            mark_cli_job_interrupted,
+            persist_observed_job_result,
+        )
+        observations: list[dict[str, Any]] = []
+        for local_job in slot_jobs:
+            candidate_id = str(local_job.get("job_id") or "")
+            if not candidate_id:
+                return ReconciliationDecision(
+                    action=ACTION_BLOCK_UNKNOWN,
+                    reason="SLOT_JOB_ID_MISSING",
+                    submission_stage=STAGE_UNKNOWN,
+                    evidence="a same-slot Job record has no job_id; it cannot be safely reconciled",
+                )
+            observation = inspect_cli_job_lifecycle(root, candidate_id)
+            if observation.get("state") == "PROCESS_IDENTITY_UNKNOWN":
+                return ReconciliationDecision(
+                    action=ACTION_BLOCK_UNKNOWN,
+                    reason="SLOT_JOB_PROCESS_IDENTITY_UNKNOWN",
+                    job_id=candidate_id,
+                    reconciled_state=str(local_job.get("state") or "outcome_unknown"),
+                    submission_stage=STAGE_UNKNOWN,
+                    evidence=str(observation.get("reason") or "process/sidecar identity is unknown")[:500],
+                )
+            observations.append(observation)
+
+        active_jobs = [item for item in observations if item.get("state") == "ACTIVE_VERIFIED"]
+        if len(active_jobs) > 1:
+            details = "; ".join(
+                f"{item.get('job_id')} pids={item.get('active_pids')}" for item in active_jobs
+            )
+            return ReconciliationDecision(
+                action=ACTION_BLOCK_UNKNOWN,
+                reason="MULTIPLE_ACTIVE_JOBS",
+                job_id=str(job_id) if job_id else None,
+                reconciled_state="running",
+                submission_stage=STAGE_UNKNOWN,
+                evidence=details[:700],
+            )
+        if active_jobs:
+            active_job = active_jobs[0]
+            active_record = active_job.get("record") or {}
+            same_identity = _intent_matches_cli_job(
+                record, active_record, model_id=model_id, input_signature=input_sig
+            )
+            if same_identity:
+                return ReconciliationDecision(
+                    action=ACTION_RESUME_JOB,
+                    reason="ACTIVE_VERIFIED_SLOT_JOB",
+                    job_id=str(active_job.get("job_id")),
+                    reconciled_state="running",
+                    submission_stage=STAGE_SUBMITTED,
+                    evidence=f"same-slot Job {active_job.get('job_id')} has a verified live process tree",
+                )
+            return ReconciliationDecision(
+                action=ACTION_BLOCK_UNKNOWN,
+                reason="SLOT_OCCUPIED_BY_DIFFERENT_ACTIVE_IDENTITY",
+                job_id=str(active_job.get("job_id")),
+                reconciled_state="running",
+                submission_stage=STAGE_UNKNOWN,
+                evidence=(
+                    f"verified active Job {active_job.get('job_id')} occupies worker_slot={worker_slot!r} "
+                    f"with model_id={active_record.get('model_id')!r}, "
+                    f"input_signature={active_record.get('input_signature')!r}; no second Worker may start"
+                )[:700],
+            )
+
+        for observation in observations:
+            observed_state = observation.get("state")
+            observed_record = observation.get("record") or {}
+            observed_id = str(observation.get("job_id") or "")
+            same_identity = _intent_matches_cli_job(
+                record, observed_record, model_id=model_id, input_signature=input_sig
+            )
+            if observed_state == "DEAD_NO_OUTPUT":
+                retired = mark_cli_job_interrupted(root, observed_id, observation)
+                if not retired.get("reconciled"):
+                    return ReconciliationDecision(
+                        action=ACTION_BLOCK_UNKNOWN,
+                        reason="DEAD_JOB_FINALIZATION_UNCONFIRMED",
+                        job_id=observed_id,
+                        reconciled_state="outcome_unknown",
+                        submission_stage=STAGE_UNKNOWN,
+                        evidence=str(retired.get("reason") or "Job changed during finalization")[:500],
+                    )
+            elif observed_state == "COMPLETED_RESULT_RECOVERED":
+                if same_identity:
+                    return ReconciliationDecision(
+                        action=ACTION_RESUME_JOB,
+                        reason="COMPLETED_SLOT_JOB_RESULT_RECOVERED",
+                        job_id=observed_id,
+                        reconciled_state="completed",
+                        submission_stage=STAGE_SUBMITTED,
+                        evidence=f"same-identity Job {observed_id} has a job-bound result with a verified SHA-256",
+                    )
+                if _cli_job_output_conflicts_intent(record, observed_record):
+                    return ReconciliationDecision(
+                        action=ACTION_BLOCK_UNKNOWN,
+                        reason="COMPLETED_DIFFERENT_IDENTITY_OUTPUT_PATH_CONFLICT",
+                        job_id=observed_id,
+                        reconciled_state="completed",
+                        submission_stage=STAGE_UNKNOWN,
+                        evidence="different-identity result is valid but its output path overlaps this intent",
+                    )
+                if not persist_observed_job_result(root, observation):
+                    return ReconciliationDecision(
+                        action=ACTION_BLOCK_UNKNOWN,
+                        reason="COMPLETED_OLD_JOB_RESULT_PRESERVATION_FAILED",
+                        job_id=observed_id,
+                        reconciled_state="outcome_unknown",
+                        submission_stage=STAGE_UNKNOWN,
+                        evidence="verified old result could not be preserved without overwriting existing files",
+                    )
+            elif observed_state == "DEAD_OUTPUT_AMBIGUOUS":
+                if same_identity or _cli_job_output_conflicts_intent(record, observed_record):
+                    return ReconciliationDecision(
+                        action=ACTION_BLOCK_UNKNOWN,
+                        reason="DEAD_OUTPUT_AMBIGUOUS",
+                        job_id=observed_id,
+                        reconciled_state="outcome_unknown",
+                        submission_stage=STAGE_UNKNOWN,
+                        evidence=(
+                            f"dead Job {observed_id} has unverified output evidence ({observation.get('reason')}); "
+                            "same identity or output path conflict prevents retry"
+                        )[:700],
+                    )
+            elif observed_state in {"TERMINAL_FAILED", "TERMINAL_INTERRUPTED", "TERMINAL_CANCELLED"}:
+                continue
+
+    # Case 1: Persisted job_id exists (SUBMITTED). This remains a compatibility
+    # path for remote/dummy clients when no local cli_jobs directory exists.
     if job_id:
         job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / str(job_id)
         remote_state = None
@@ -203,10 +387,9 @@ def reconcile_chunk_intent(
                 job_id=str(job_id),
                 reconciled_state="interrupted",
                 submission_stage=STAGE_FAILED,
-                evidence=f"job {job_id} and its Supervisor/CLI child are absent; {no_out.get('tool_count')} completed read/glob calls, 0 text",
+                evidence=f"job {job_id} and its Supervisor/CLI child are absent; prior Job record retained",
             )
 
-        # Production CLI adapter is responsible for verified process-tree stop.
         if client is not None and callable(getattr(client, "cancel_worker", None)):
             try:
                 stopped = client.cancel_worker(job_id=str(job_id), raw_root=str(root))
@@ -249,7 +432,6 @@ def reconcile_chunk_intent(
                 evidence=str(detail)[:400],
             )
 
-        # Test/dummy clients have no process-control interface.
         if remote_state in ("failed", "interrupted", "cancelled"):
             return ReconciliationDecision(
                 action=ACTION_RETRY_NEW_ATTEMPT,
@@ -268,7 +450,8 @@ def reconcile_chunk_intent(
             evidence=f"resuming persisted job_id={job_id}",
         )
 
-    # Case 2: No job_id in manifest. Check proven pre-submission rejection.
+    # Case 2: Pre-submission proof is considered only after no different live
+    # or ambiguous same-slot Job has been found.
     if (
         record.get("submission_stage") == STAGE_REJECTED_BEFORE_SUBMISSION
         or record.get("error_category") == "PRE_SUBMISSION_REJECTED"
@@ -279,15 +462,17 @@ def reconcile_chunk_intent(
             action=ACTION_RETRY_NEW_ATTEMPT,
             reason="PROVEN_PRE_SUBMISSION_REJECTION",
             submission_stage=STAGE_REJECTED_BEFORE_SUBMISSION,
-            evidence=err_msg[:200] or "explicit pre-submission flag",
+            evidence=err_msg[:200] or "explicit pre-submission flag after slot-wide reconciliation",
         )
 
-    # Case 3: Reconcile against local CLI job records.
+    # Case 3: Exact-identity compatibility scan (slot-wide scan above already
+    # examined every different-identity candidate and established slot safety).
     cli_matches, cli_scan_ok = _scan_local_cli_jobs_with_status(
         root,
         worker_slot=worker_slot,
         input_signature=input_sig,
         model_id=model_id,
+        role=record.get("role"),
     )
     if cli_matches:
         latest = cli_matches[-1]
@@ -300,7 +485,7 @@ def reconcile_chunk_intent(
                 job_id=matched_job_id,
                 reconciled_state=matched_state,
                 submission_stage=STAGE_SUBMITTED,
-                evidence=f"matched local cli_job {matched_job_id} (state={matched_state})",
+                evidence=f"matched local cli_job {matched_job_id} after slot-wide process/output inspection",
             )
         if matched_state in ("failed", "interrupted", "cancelled"):
             return ReconciliationDecision(
@@ -312,7 +497,7 @@ def reconcile_chunk_intent(
                 evidence=f"matched terminal local cli_job {matched_job_id} (state={matched_state})",
             )
 
-    # Case 4: Reconcile against local diagnostics logs (e.g. legacy outcome_unknown).
+    # Case 4: Reconcile against local diagnostics logs.
     diag_ok, diag_evidence = _scan_diagnostics_pre_submission(diagnostics_dir, model_id=model_id)
     if diag_ok:
         return ReconciliationDecision(
@@ -322,8 +507,6 @@ def reconcile_chunk_intent(
             evidence=diag_evidence,
         )
 
-    # Case 4.5: Legacy outcome_unknown/starting with no job_id, verified readable cli_jobs scan
-    # returning 0 matching records, and no live process evidence.
     if (
         record.get("state") in ("outcome_unknown", "starting")
         and not record.get("job_id")
@@ -336,17 +519,15 @@ def reconcile_chunk_intent(
             action=ACTION_RETRY_NEW_ATTEMPT,
             reason="LEGACY_UNKNOWN_NO_CLI_JOB_RECORD",
             submission_stage=STAGE_REJECTED_BEFORE_SUBMISSION,
-            evidence="verified readable cli_jobs scan found 0 matching records and no process evidence",
+            evidence="verified same-identity scan found no Job after a slot-wide scan",
         )
 
-    # Case 5: Ambiguous UNKNOWN intent — fail closed.
     return ReconciliationDecision(
         action=ACTION_BLOCK_UNKNOWN,
         reason="UNRESOLVED_UNKNOWN_INTENT",
         submission_stage=STAGE_UNKNOWN,
-        evidence="no job_id, no local cli_job record, and no pre-submission proof",
+        evidence="no job_id, no matching local cli_job record, and no pre-submission proof",
     )
-
 
 
 def _valid_ready_worker_artifact(job_data: dict[str, Any], *, expected_job_id: str) -> bool:
@@ -391,158 +572,45 @@ def reconcile_dead_no_output_attempt(
     job_dir: Path,
     pid_running_fn: Any = None,
 ) -> dict[str, Any]:
-    """Retire a no-output Job only after its Supervisor and CLI child are known absent.
-
-    This is intentionally read/verify-first. A live or unidentifiable process,
-    a valid ready artifact, or any text result keeps the Job unresolved.
-    """
-    job_file = job_dir / "job.json"
-    events_file = job_dir / "events.jsonl"
-    if not job_file.is_file() or not events_file.is_file():
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "missing_job_or_events"}
+    """Retire only a slot-wide observer result of DEAD_NO_OUTPUT."""
+    job_id = job_dir.name
+    project_root = job_dir.parents[4]
     try:
-        job_data = json.loads(job_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "corrupt_job_json"}
-    if not isinstance(job_data, dict):
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "invalid_job_record"}
-    # A completed Job is never a zero-output retry candidate. Its result may
-    # still be recoverable from result_path or the persisted event/session data.
-    if job_data.get("state") == "completed":
-        return {"reconciled": False, "state": "completed", "reason": "completed_job_must_be_recovered"}
-    result_path = job_data.get("result_path")
-    if result_path:
-        try:
-            if Path(str(result_path)).is_file() and Path(str(result_path)).stat().st_size > 0:
-                return {"reconciled": False, "state": "outcome_unknown", "reason": "persisted_result_path_exists"}
-        except OSError:
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "result_path_unreadable"}
-    job_id = str(job_data.get("job_id") or job_dir.name)
-    if job_id != job_dir.name:
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "job_id_directory_mismatch"}
-    if _valid_ready_worker_artifact(job_data, expected_job_id=job_id):
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "valid_ready_artifact"}
-
-    art_path = job_data.get("artifact_path")
-    if art_path:
-        final = Path(str(art_path))
-        if any(final.with_name(final.name + suffix).exists() for suffix in (
-            ".worker.tmp", ".worker.ready.json", ".worker_result.json"
-        )):
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "artifact_handoff_exists"}
-
-    if pid_running_fn is None:
-        try:
-            from scripts.opencode_cli_runner import _pid_running as pid_running_fn
-        except Exception:
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "pid_checker_unavailable"}
-
-    pids: set[int] = set()
-    for value in (job_data.get("pid"), job_data.get("supervisor_pid")):
-        try:
-            pid = int(value or 0)
-            if pid > 0:
-                pids.add(pid)
-        except (TypeError, ValueError):
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "invalid_job_pid"}
-
-    sidecar = job_dir / f"{job_id}.supervisor.json"
-    if sidecar.is_file():
-        try:
-            sup = json.loads(sidecar.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "corrupt_supervisor_state"}
-        if not isinstance(sup, dict) or str(sup.get("job_id") or "") != job_id:
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "supervisor_job_id_mismatch"}
-        if sup.get("attempt_id") not in (None, "", job_id):
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "supervisor_attempt_id_mismatch"}
-        for value in (sup.get("supervisor_pid"), sup.get("child_pid")):
-            try:
-                pid = int(value or 0)
-                if pid > 0:
-                    pids.add(pid)
-            except (TypeError, ValueError):
-                return {"reconciled": False, "state": "outcome_unknown", "reason": "invalid_supervisor_pid"}
-
-    for pid in pids:
-        try:
-            if pid_running_fn(pid):
-                return {"reconciled": False, "state": "outcome_unknown", "reason": f"job_process_still_running:{pid}"}
-        except Exception:
-            return {"reconciled": False, "state": "outcome_unknown", "reason": f"job_process_liveness_unknown:{pid}"}
-
-    # The sidecar can be absent in legacy/interrupted starts, and the recorded
-    # Supervisor may have exited while its CLI child survived. Independently
-    # enumerate all command lines containing this unique Job directory.
-    try:
-        from scripts.opencode_cli_runner import _list_job_processes
-        project_root = job_dir.parents[4]
-        job_processes = _list_job_processes(project_root, job_id)
+        from scripts.opencode_cli_runner import (
+            inspect_cli_job_lifecycle,
+            mark_cli_job_interrupted,
+        )
     except Exception:
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "job_process_scan_failed"}
-    if job_processes is None:
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "job_process_scan_unavailable"}
-    for pid in job_processes:
-        try:
-            if pid_running_fn(int(pid)):
-                return {"reconciled": False, "state": "outcome_unknown", "reason": f"job_command_line_process_still_running:{pid}"}
-        except Exception:
-            return {"reconciled": False, "state": "outcome_unknown", "reason": f"job_command_line_liveness_unknown:{pid}"}
+        return {"reconciled": False, "state": "outcome_unknown", "reason": "slot_observer_unavailable"}
 
-    tool_count = 0
-    try:
-        for raw in events_file.read_text(encoding="utf-8").splitlines():
-            if not raw.strip():
-                continue
-            ev = json.loads(raw)
-            if not isinstance(ev, dict):
-                return {"reconciled": False, "state": "outcome_unknown", "reason": "invalid_event"}
-            etype = ev.get("type")
-            if etype == "text" and str((ev.get("part") or {}).get("text") or "").strip():
-                return {"reconciled": False, "state": "outcome_unknown", "reason": "non_empty_text_present"}
-            if etype == "tool_use":
-                part = ev.get("part") or {}
-                tool_name = str(part.get("tool") or "").lower()
-                status = str((part.get("state") or {}).get("status") or "").lower()
-                if tool_name not in {"read", "glob"} or status != "completed":
-                    return {"reconciled": False, "state": "outcome_unknown", "reason": f"unsafe_or_incomplete_tool:{tool_name}:{status}"}
-                tool_count += 1
-    except (OSError, json.JSONDecodeError, TypeError, AttributeError):
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "corrupt_events_jsonl"}
-    if tool_count == 0:
-        return {"reconciled": False, "state": "outcome_unknown", "reason": "no_tool_calls_recorded"}
+    observation = inspect_cli_job_lifecycle(
+        project_root,
+        job_id,
+        pid_running_fn=pid_running_fn,
+    )
+    if observation.get("state") != "DEAD_NO_OUTPUT":
+        return {
+            "reconciled": False,
+            "state": "outcome_unknown",
+            "reason": str(observation.get("reason") or observation.get("state") or "job_not_dead_no_output"),
+            "observation_state": observation.get("state"),
+        }
 
-    finished = datetime.now(timezone.utc).isoformat()
-    job_data.update({
-        "state": "interrupted",
-        "finished_at": finished,
-        "error": "Controller restart recovery confirmed the Job process tree was already absent and no usable text result existed.",
-        "recovery_status": "INTERRUPTED_CONFIRMED",
-        "recovery_reason": "dead_job_no_text_output",
-        "recovery_checked_at": finished,
-    })
-    _atomic_update_job_record(job_file, job_data)
-    if sidecar.is_file():
-        try:
-            sup = json.loads(sidecar.read_text(encoding="utf-8"))
-            sup.update({
-                "remote_state": "cancelled",
-                "local_state": "terminal_failure",
-                "finished_at": finished,
-                "updated_at": finished,
-                "recovery_status": "INTERRUPTED_CONFIRMED",
-                "recovery_reason": "dead_job_no_text_output",
-            })
-            _atomic_update_job_record(sidecar, sup)
-        except (OSError, json.JSONDecodeError):
-            return {"reconciled": False, "state": "outcome_unknown", "reason": "supervisor_state_finalize_failed"}
-
+    result = mark_cli_job_interrupted(
+        project_root,
+        job_id,
+        observation,
+        pid_running_fn=pid_running_fn,
+    )
+    if not result.get("reconciled"):
+        return {
+            "reconciled": False,
+            "state": "outcome_unknown",
+            "reason": str(result.get("reason") or "atomic_job_finalization_failed"),
+        }
     return {
-        "reconciled": True,
-        "state": "interrupted",
-        "reason": "dead_pid_readonly_no_text_output",
-        "job_id": job_id,
-        "events_path": str(events_file),
-        "tool_count": tool_count,
-        "reconciled_at": finished,
+        **result,
+        "events_path": observation.get("events_path"),
+        "tool_count": None,
+        "reconciled_at": result.get("reconciled_at"),
     }
