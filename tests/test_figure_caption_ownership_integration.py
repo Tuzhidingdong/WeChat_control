@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import tempfile
 import unittest
@@ -34,6 +35,65 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
         assert "Never restore one" in prompt
         assert wo.TRANSLATION_PROMPT_VERSION == "academic-zh-chunk-v2-no-inline-citations"
 
+
+
+    def test_translation_repair_and_reviewer_prompts_use_one_no_citation_policy(self):
+        class _Validation:
+            def format_repair_instructions(self):
+                return "- Replace only the identified inaccurate term."
+
+        repair_prompt = wo._build_repair_translation_prompt(
+            asset_name="body",
+            chunk_id="body_0001_fixture",
+            output_path=self.tmp_path / "body.zh.md",
+            artifact_instruction="Return the patch.",
+            source_chunk="The cluster [PMo12O40]3− was measured at 25 °C. [57]",
+            candidate_draft="簇 [PMo12O40]3− 在 25 °C 下测量。[57]",
+            validation=_Validation(),
+            repair_round=1,
+        )
+        sentence_prompt = wo._build_sentence_repair_prompt(
+            issue_id="iss_001",
+            original_en="The complex [Co4(PW9O34)2]10− was tested at 25 °C. [12, 13]",
+            current_zh="在 25 °C 下测试了络合物 [Co4(PW9O34)2]10−。[12, 13]",
+            reason="The sentence has a terminology error.",
+            guidance="Correct terminology only.",
+            surrounding_context="样品编号 S-57 的结果见图 2。",
+        )
+        review_prompt = wo._build_translation_review_prompt(
+            source_path=self.tmp_path / "full_text_extracted.md",
+            full_translation_path=self.tmp_path / "full_translation.md",
+            captions_source_path=self.tmp_path / "figure_captions_source.md",
+            captions_translation_path=self.tmp_path / "figure_captions_zh.md",
+            review_path=self.tmp_path / "translation_review.md",
+            shards={
+                "src_body": [],
+                "zh_body": [],
+                "src_captions": [],
+                "zh_captions": [],
+            },
+        )
+        reoutput_prompt = wo._build_reviewer_format_reoutput_prompt(
+            raw_report="TRANSLATION_STATUS: FAIL",
+            parse_errors=["Missing field"],
+            review_path=self.tmp_path / "translation_review.md",
+        )
+        for prompt in (repair_prompt, sentence_prompt, review_prompt, reoutput_prompt):
+            self.assertIn("NO in-text bibliographic citation numbers or citation markers", prompt)
+            self.assertIn("[57]", prompt)
+            self.assertIn("[12, 13]", prompt)
+            self.assertIn("[57–60]", prompt)
+            self.assertIn("[PMo12O40]3−", prompt)
+            self.assertIn("[Co4(PW9O34)2]10−", prompt)
+            self.assertIn("DOI", prompt)
+            self.assertIn("Figure/Table/Scheme/Equation identifiers", prompt)
+        self.assertIn("MUST NOT be reported as an omission", review_prompt)
+        self.assertIn("Do NOT request that such a marker be restored", reoutput_prompt)
+
+        writer_source = inspect.getsource(wo.run_free_writer_worker)
+        article_reviewer_source = inspect.getsource(wo.run_free_reviewer_worker)
+        self.assertIn("{BIBLIOGRAPHIC_CITATION_POLICY}", writer_source)
+        self.assertIn("{BIBLIOGRAPHIC_CITATION_POLICY}", article_reviewer_source)
 
     def test_existing_translation_reviewer_owns_subpanel_semantic_findings(self):
         prompt = wo._build_translation_review_prompt(

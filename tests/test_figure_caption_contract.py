@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import scripts.worker_orchestrator as wo
 from scripts.figure_caption_contract import (
     assemble_slot1_figure_captions,
     build_approved_figure_caption_map,
@@ -143,6 +144,179 @@ def _approved_map(**overrides):
 
 
 class TestFigureCaptionContract(unittest.TestCase):
+
+    def _three_round_finalization_inputs(self):
+        failed_report = (
+            "TRANSLATION_STATUS: FAIL\\n"
+            "### Issue 1\\n"
+            "- **ACTION:** REPLACE\\n"
+            "- **Location:** zh_body_01.md:1\\n"
+            "- **Original English sentence:** \"Body source sentence.\"\\n"
+            "- **Current Chinese sentence:** \"正文定稿前句。\"\\n"
+            "- **Concrete error and reason:** One scientific term needs correction.\\n"
+            "- **Guidance:** Use the terminology in the supplied source.\\n"
+        )
+        args = _approval_inputs(review_text=failed_report)
+        manifest = args["translation_manifest"]
+        job = args["translation_review_job"]
+        report_bytes = failed_report.encode("utf-8")
+        report_sha = _sha(report_bytes)
+        text_sha = _sha(failed_report.encode("utf-8"))
+        translation_dir = self.tmp_path / "translation"
+        translation_dir.mkdir()
+        review_path = translation_dir / "translation_review.md"
+        review_path.write_bytes(report_bytes)
+
+        shard_bytes = {
+            "src_captions_01.md": b"FIGURE_ID: 1\\nFigure source caption shards\\n",
+            "zh_captions_01.md": b"FIGURE_ID: 1\\nTranslated caption shards\\n",
+        }
+        shard_hashes = {name: _sha(raw) for name, raw in shard_bytes.items()}
+        job.update({
+            "review_round": 2,
+            "report_sha256": text_sha,
+            "output_sha256": report_sha,
+            "shard_sha256": shard_hashes,
+            "translation_dir": str(translation_dir.resolve()),
+        })
+        manifest.update({
+            "complete": True,
+            "status": "finalized_after_repairs",
+            "review_status": "FAIL",
+            "review_job_id": job["job_id"],
+            "review_model": job["model_id"],
+            "review_input_signature": job["input_signature"],
+            "review_round": 2,
+            "review_report_sha256": report_sha,
+            "review_text_sha256": text_sha,
+            "review_shard_sha256": shard_hashes,
+            "review_path": str(review_path),
+            "source_sha256": _sha(b"Body source sentence."),
+            "repair_rounds_completed": 3,
+            "post_repair_reviewer_run": False,
+            "draft_delivery_eligible": True,
+            "round3_repair_summary": {
+                "repaired_count": 1,
+                "deleted_count": 0,
+                "unlocated_count": 0,
+                "failed_count": 0,
+            },
+        })
+
+        body_source = b"Body source sentence."
+        body_output = b"正文定稿句。\\n"
+        body_chunk_path = translation_dir / "body_chunk.md"
+        body_chunk_path.write_bytes(body_output)
+        body_records = [{
+            "chunk_id": "body_0001_finalized_fixture",
+            "input_sha256": _sha(body_source),
+            "output_sha256": _sha(body_output),
+            "state": "complete",
+            "output_path": str(body_chunk_path),
+        }]
+        manifest["body_chunks"] = body_records
+        manifest["full_translation_sha256"] = _sha(body_output)
+        manifest["figure_captions_sha256"] = _sha(args["captions_zh_bytes"])
+
+        def receipt_digest(records):
+            normalized = []
+            for record in records:
+                output_raw = str(record.get("output_path") or "")
+                normalized.append({
+                    "chunk_id": str(record.get("chunk_id") or ""),
+                    "input_sha256": str(record.get("input_sha256") or ""),
+                    "output_sha256": str(record.get("output_sha256") or ""),
+                    "state": str(record.get("state") or ""),
+                    "output_path": str(Path(output_raw).resolve()) if output_raw else "",
+                })
+            payload = __import__("json").dumps(
+                normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
+            return _sha(payload.encode("utf-8"))
+
+        manifest["finalization_status"] = "FINALIZED_AFTER_3_REPAIR_ROUNDS"
+        proof = {
+            "schema_version": 1,
+            "status": "FINALIZED_AFTER_3_REPAIR_ROUNDS",
+            "repair_rounds_completed": 3,
+            "post_repair_reviewer_run": False,
+            "draft_delivery_eligible": True,
+            "source_sha256": manifest["source_sha256"],
+            "caption_source_sha256": manifest["caption_source_sha256"],
+            "full_translation_sha256": manifest["full_translation_sha256"],
+            "figure_captions_sha256": manifest["figure_captions_sha256"],
+            "body_chunk_receipts_sha256": receipt_digest(body_records),
+            "caption_chunk_receipts_sha256": receipt_digest(manifest["caption_chunks"]),
+            "review": {
+                "verdict": "FAIL",
+                "job_id": job["job_id"],
+                "model_id": job["model_id"],
+                "input_signature": job["input_signature"],
+                "review_round": 2,
+                "report_sha256": report_sha,
+                "report_text_sha256": text_sha,
+                "shard_sha256": shard_hashes,
+                "shard_archive": "review_history/round_3",
+            },
+        }
+        manifest["finalization_proof"] = proof
+        archive = translation_dir / "review_history" / "round_3"
+        archive.mkdir(parents=True)
+        for name, raw in shard_bytes.items():
+            (archive / name).write_bytes(raw)
+
+        args.update({
+            "translation_review_text": failed_report,
+            "translation_review_bytes": report_bytes,
+            "translation_review_job": job,
+            "full_translation_bytes": body_output,
+            "translation_review_shards": shard_bytes,
+        })
+        return args
+
+    def test_three_round_finalization_is_eligible_without_becoming_reviewer_pass(self):
+        args = self._three_round_finalization_inputs()
+        result = build_approved_figure_caption_map(**args)
+        self.assertEqual(list(result), [1, 2, 3])
+        self.assertEqual(args["translation_manifest"]["review_status"], "FAIL")
+        self.assertEqual(args["translation_review_text"].splitlines()[0], "TRANSLATION_STATUS: FAIL")
+        self.assertEqual(
+            args["translation_manifest"]["finalization_status"],
+            "FINALIZED_AFTER_3_REPAIR_ROUNDS",
+        )
+        self.assertIs(
+            wo._translation_review_pass_is_hash_bound(
+                manifest=args["translation_manifest"],
+                review_job=args["translation_review_job"],
+                review_text=args["translation_review_text"],
+                review_bytes=args["translation_review_bytes"],
+                observed_shard_sha256=args["translation_review_job"]["shard_sha256"],
+                review_path=Path(args["translation_manifest"]["review_path"]),
+            ),
+            False,
+        )
+
+    def test_three_round_finalization_rejects_tampered_body_or_archived_review_shards(self):
+        args = self._three_round_finalization_inputs()
+        with self.assertRaisesRegex(ValueError, "full-translation asset changed"):
+            build_approved_figure_caption_map(
+                **{**args, "full_translation_bytes": args["full_translation_bytes"] + b"tampered"}
+            )
+
+        args = self._three_round_finalization_inputs()
+        tampered_shards = dict(args["translation_review_shards"])
+        tampered_shards["zh_captions_01.md"] += b"tampered"
+        with self.assertRaisesRegex(ValueError, "archived third-round Reviewer input hash changed"):
+            build_approved_figure_caption_map(
+                **{**args, "translation_review_shards": tampered_shards}
+            )
+
+    def test_three_round_finalization_rejects_incomplete_repair_summary(self):
+        args = self._three_round_finalization_inputs()
+        args["translation_manifest"]["round3_repair_summary"]["unlocated_count"] = 1
+        with self.assertRaisesRegex(ValueError, "proof is incomplete or inconsistent"):
+            build_approved_figure_caption_map(**args)
+
     def test_empty_subpanel_inventory_and_adjacent_ids_do_not_swallow_next_figure(self):
         records = _parse_blocks(SOURCE, source=True)
         assert list(records) == [1, 2, 3]
