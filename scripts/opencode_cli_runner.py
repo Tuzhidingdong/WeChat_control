@@ -1349,7 +1349,7 @@ def inspect_cli_job_lifecycle(
         if str(record.get(key) or "").strip()
     }
     required_final_hash = str(record.get("final_text_sha256") or "").strip()
-    output_evidence = bool(final_text.strip()) or events_error is not None
+    output_evidence = bool(final_text.strip()) or events_error is not None or bool(record.get("session_id")) or bool(record.get("requested_session_id"))
     valid_output = False
     valid_output_sha: str | None = None
     result_path_ready = False
