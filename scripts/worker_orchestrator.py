@@ -10369,11 +10369,17 @@ def orchestrate_writers_and_translation(
                     )
                 tr_full_path = Path(tr_res["full_translation_path"])
                 tr_cap_path = Path(tr_res["figure_captions_path"])
-                print(
-                    f"[Channel A] Full translation PASS; "
-                    f"body chunks={tr_res.get('body_chunks')}, "
-                    f"caption chunks={tr_res.get('caption_chunks')}."
-                )
+                if tr_res.get("finalized_after_repairs"):
+                    print(
+                        f"[Channel A] Translation finalized after 3 repairs (historical Reviewer FAIL preserved); "
+                        f"body chunks={tr_res.get('body_chunks')}, caption chunks={tr_res.get('caption_chunks')}."
+                    )
+                else:
+                    print(
+                        f"[Channel A] Translation Reviewer PASS; "
+                        f"body chunks={tr_res.get('body_chunks')}, "
+                        f"caption chunks={tr_res.get('caption_chunks')}."
+                    )
             slot1_res = _run_single_writer_slot(
                 1,
                 bundle_plan[0],
@@ -10472,11 +10478,17 @@ def orchestrate_writers_and_translation(
                 )
             full_translation_path = Path(translation_result["full_translation_path"])
             translated_captions_path = Path(translation_result["figure_captions_path"])
-            print(
-                f"[Research Engine] Full translation PASS; "
-                f"body chunks={translation_result.get('body_chunks')}, "
-                f"caption chunks={translation_result.get('caption_chunks')}."
-            )
+            if translation_result.get("finalized_after_repairs"):
+                print(
+                    f"[Research Engine] Translation finalized after 3 repairs (historical Reviewer FAIL preserved); "
+                    f"body chunks={translation_result.get('body_chunks')}, caption chunks={translation_result.get('caption_chunks')}."
+                )
+            else:
+                print(
+                    f"[Research Engine] Translation Reviewer PASS; "
+                    f"body chunks={translation_result.get('body_chunks')}, "
+                    f"caption chunks={translation_result.get('caption_chunks')}."
+                )
 
         print(f"\n[Orchestrator] Starting resumable sequential generation in {target_dir}...")
         for idx, item in enumerate(bundle_plan, 1):
