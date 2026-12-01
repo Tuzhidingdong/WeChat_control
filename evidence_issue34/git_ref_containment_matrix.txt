@@ -1,0 +1,49 @@
+﻿github.com/Tuzhidingdong/WeChat_control branch containment matrix for issue #34 NO-GO
+baseline c5a30b9954ed8090fde38bca596b5966535ebeef ; pr30 047b7f2422eed3b5f70ab3f78ecaaa4139461883 ; pr33 f9be6131b0cbe286a7fc539305ab9bcada4cdb0f
+
+70c3a35  diagnostics/issue24-manual-draft-delivery-20261201  base=N  pr30=N  pr33=N  -
+ce5bef7  diagnostics/issue24-research-bat-review-gate-fail-20261130  base=N  pr30=N  pr33=N  -
+a49e069  diagnostics/issue24-research-session-blocked-20261130  base=N  pr30=N  pr33=N  -
+65a30e7  diagnostics/issue25-research-bat-acceptance-20261130  base=N  pr30=N  pr33=N  -
+e938f2e  diagnostics/issue28-research-bat-20261201  base=Y  pr30=N  pr33=N  -
+d4adde1  fix/issue-24-test-syntax-and-validation-20261130  base=N  pr30=N  pr33=N  -
+c5a30b9  fix/issue-26-no-citation-markers-three-repair-handoff  base=Y  pr30=N  pr33=N  -
+7c4540b  origin/audit/post-agent-runtime-20261112T224447  base=N  pr30=N  pr33=N  -
+0cc83ae  origin/audit/post-agent-skill-20261112T223715  base=N  pr30=N  pr33=N  -
+671cebc  origin/ci/baseline-3c89530  base=N  pr30=N  pr33=N  -
+98e688d  origin/diag/issue22-research-bat-blocked-20261130  base=N  pr30=N  pr33=N  -
+971ffb4  origin/diagnose/issue31-local-model-routing-20261201  base=N  pr30=Y  pr33=N  -
+70c3a35  origin/diagnostics/issue24-manual-draft-delivery-20261201  base=N  pr30=N  pr33=N  -
+ce5bef7  origin/diagnostics/issue24-research-bat-review-gate-fail-20261130  base=N  pr30=N  pr33=N  -
+a49e069  origin/diagnostics/issue24-research-session-blocked-20261130  base=N  pr30=N  pr33=N  -
+65a30e7  origin/diagnostics/issue25-research-bat-acceptance-20261130  base=N  pr30=N  pr33=N  -
+e938f2e  origin/diagnostics/issue28-research-bat-20261201  base=Y  pr30=N  pr33=N  -
+0c22f35  origin/diagnostics/translation-recovery-20261116  base=N  pr30=N  pr33=N  -
+3c89530  origin/docs/research-engine-full-translation  base=N  pr30=N  pr33=N  -
+c5b12c5  origin/feat/autonomous-runner-collection-flow-v2  base=N  pr30=N  pr33=N  -
+445dbc2  origin/feat/phase-1-foundation  base=N  pr30=N  pr33=N  -
+f22b406  origin/feat/standalone-opencode-cli-launcher-20261113  base=N  pr30=N  pr33=N  -
+c7ab0e0  origin/feat/two-account-collections-profile-card  base=N  pr30=N  pr33=N  -
+77f7703  origin/fix/deterministic-figure-caption-assembly-20261201  base=N  pr30=N  pr33=N  -
+8fa2d45  origin/fix/exact-account-album-url  base=N  pr30=N  pr33=N  -
+5c30192  origin/fix/figure-caption-empty-panels-and-text-recovery-20261202  base=N  pr30=N  pr33=N  -
+7388293  origin/fix/issue-18-caption-ownership-20261130  base=N  pr30=N  pr33=N  -
+649c777  origin/fix/issue-20-review-cache-closure-20261130  base=N  pr30=N  pr33=N  -
+dc2e629  origin/fix/issue-22-caption-assembly-boundary-20261130  base=N  pr30=N  pr33=N  -
+d4adde1  origin/fix/issue-24-test-syntax-and-validation-20261130  base=N  pr30=N  pr33=N  -
+c5a30b9  origin/fix/issue-26-no-citation-markers-three-repair-handoff  base=Y  pr30=N  pr33=N  -
+047b7f2  origin/fix/issue-29-opencode-project-model-catalog-20261201  base=N  pr30=Y  pr33=N  -
+f9be613  origin/fix/issue-32-dynamic-vision-candidates-20261201  base=N  pr30=Y  pr33=Y  -
+f0aa147  origin/fix/math-rendering-inline-fractions  base=N  pr30=N  pr33=N  -
+4966166  origin/fix/numeric-mismatch-pdf-vision-recovery-20261129  base=N  pr30=N  pr33=N  -
+b060351  origin/fix/remove-pymupdf-vision-coverage-gate-20261129  base=N  pr30=N  pr33=N  -
+fb83d69  origin/fix/reviewer-contract-authority-glossary-20261128  base=N  pr30=N  pr33=N  -
+67af099  origin/fix/reviewer-evidence-validation-20261130  base=N  pr30=N  pr33=N  -
+d9a6256  origin/fix/session-auth-gate-20261113  base=N  pr30=N  pr33=N  -
+7a2bc46  origin/integrate/pr12-vision-into-pr13-20261129  base=N  pr30=N  pr33=N  -
+64c9c90  origin/main  base=N  pr30=N  pr33=N  -
+3859490  origin/sync/local-source-snapshot-20261129  base=N  pr30=N  pr33=N  -
+40996f6  origin/test/pr16-guoke-caption-regression-20261201  base=N  pr30=N  pr33=N  -
+
+total refs: 43 ; COMPATIBLE_FULL count: 0
+merge-base(c5a30b9, f9be613)=953f84d6bcf0a7fbd1f9cc42f309c313e251fbc7 ; baseline ahead=134 ; pr33 ahead=10
