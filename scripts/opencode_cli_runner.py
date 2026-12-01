@@ -1309,29 +1309,56 @@ def inspect_cli_job_lifecycle(
             "sidecar_sha256": _sha256(sidecar_raw),
         }
 
-    # Process tree is now confirmed absent. Inspect outputs without creating or
-    # consuming them. The events stream is Job-local and can bind a terminal
-    # final response; persisted files require a matching hash/identity receipt.
-    final_text = _final_text(events)
-    terminal_reason = _terminal_reason(events)
+    # Process tree is now confirmed absent. Only now interpret the event stream
+    # and output evidence; an uncertain process scan returned above and keeps
+    # the physical slot occupied.
+    event_text_present = any(
+        event.get("type") == "text"
+        and isinstance(event.get("part"), dict)
+        and isinstance(event["part"].get("text"), str)
+        and event["part"].get("text", "").strip()
+        for event in events
+    )
+    final_text, terminal_reason, final_event_error = _final_event_result(events)
     final_sha = _sha256(final_text.encode("utf-8")) if final_text.strip() else None
     recorded_hashes = {
         str(record.get(key)).strip()
         for key in ("final_text_sha256", "recovered_final_text_sha256", "artifact_receipt_sha256")
         if str(record.get(key) or "").strip()
     }
-    output_evidence = bool(final_text.strip())
+    required_final_hash = str(record.get("final_text_sha256") or "").strip()
+    output_evidence = bool(final_text.strip()) or events_error is not None
     valid_output = False
     valid_output_sha: str | None = None
+    result_path_ready = False
+    artifact_ready = False
     output_errors: list[str] = []
+    final_event_invalid = events_error is not None
 
-    if final_text.strip() and terminal_reason in {"stop", "complete", "completed"}:
-        if recorded_hashes and final_sha not in recorded_hashes:
+    if events_error:
+        output_errors.append(events_error)
+    if event_text_present:
+        if final_event_error:
+            final_event_invalid = True
+            output_errors.append(final_event_error)
+        elif not required_final_hash:
+            final_event_invalid = True
+            output_errors.append("job_record_final_text_sha256_missing")
+        elif final_sha != required_final_hash:
+            final_event_invalid = True
             output_errors.append("terminal_event_text_sha_mismatch")
+        elif any(value != final_sha for value in recorded_hashes):
+            final_event_invalid = True
+            output_errors.append("independent_output_hash_mismatch")
         else:
             valid_output = True
             valid_output_sha = final_sha
-
+    elif not events_error and terminal_reason in {"stop", "complete", "completed"}:
+        # A successful terminal marker without its final text is evidence of
+        # a lost/incomplete result, not evidence that no output ever existed.
+        output_evidence = True
+        final_event_invalid = True
+        output_errors.append("terminal_event_without_final_text")
     result_raw_path = record.get("result_path")
     if result_raw_path:
         try:
@@ -1345,11 +1372,12 @@ def inspect_cli_job_lifecycle(
                 result_bytes = result_path.read_bytes()
                 result_bytes.decode("utf-8")
                 result_sha = _sha256(result_bytes)
-                if result_bytes.strip() and (
+                if not final_event_invalid and result_bytes.strip() and (
                     result_sha in recorded_hashes or (final_sha and result_sha == final_sha)
                 ):
                     valid_output = True
                     valid_output_sha = result_sha
+                    result_path_ready = True
                 else:
                     output_errors.append("result_path_exists_without_job_bound_sha")
         except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
@@ -1408,9 +1436,10 @@ def inspect_cli_job_lifecycle(
                         or (final_sha is not None and final_sha == content_sha)
                         or receipt_ok
                     )
-                    if marker_ok and content_bound_to_job:
+                    if marker_ok and content_bound_to_job and not final_event_invalid:
                         valid_output = True
                         valid_output_sha = content_sha
+                        artifact_ready = True
                     else:
                         output_errors.append("artifact_marker_or_job_binding_invalid")
                 else:
@@ -1460,6 +1489,10 @@ def inspect_cli_job_lifecycle(
         "final_text": final_text,
         "terminal_reason": terminal_reason,
         "result_sha256": valid_output_sha,
+        "events_sha256": _sha256(events_raw) if events_raw else None,
+        "events_error": events_error,
+        "artifact_ready": artifact_ready,
+        "result_path_ready": result_path_ready,
         "record_sha256": _sha256(record_raw),
         "sidecar_sha256": _sha256(sidecar_raw),
     }
