@@ -114,6 +114,89 @@ jobs:
           path: test-results/*.xml
           if-no-files-found: ignore
 
+  classify-baseline:
+    name: Compare full-suite failures with PR #37 baseline
+    needs: [unit-tests, baseline-unit-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download current full-suite reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: full-suite-py*
+          path: artifacts/current
+          merge-multiple: true
+      - name: Download PR #37 baseline reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pr37-baseline-py*
+          path: artifacts/baseline
+          merge-multiple: true
+      - name: Classify every failing test by name and Python version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          versions = ("3.10", "3.11", "3.12", "3.13")
+
+          def report(path):
+              if not path.is_file():
+                  return None
+              root = ET.parse(path).getroot()
+              cases = root.findall(".//testcase")
+              failed = set()
+              for case in cases:
+                  if case.find("failure") is not None or case.find("error") is not None:
+                      failed.add(f"{case.get('classname', '')}::{case.get('name', '')}")
+              skipped = sum(case.find("skipped") is not None for case in cases)
+              return {"tests": len(cases), "failed": failed, "skipped": skipped}
+
+          rows = [
+              "| Python | 当前测试数 | 基线测试数 | 本次新引入 | 基线已有且仍失败 | 基线失败现已解决 |",
+              "|---|---:|---:|---:|---:|---:|",
+          ]
+          details = []
+          missing = []
+          for version in versions:
+              current = report(Path("artifacts/current") / f"full-suite-py{version}.xml")
+              baseline = report(Path("artifacts/baseline") / f"pr37-baseline-py{version}.xml")
+              if current is None or baseline is None:
+                  missing.append(version)
+                  current_count = "缺报告" if current is None else current["tests"]
+                  baseline_count = "缺报告" if baseline is None else baseline["tests"]
+                  rows.append(f"| {version} | {current_count} | {baseline_count} | 未判定 | 未判定 | 未判定 |")
+                  continue
+              current_only = sorted(current["failed"] - baseline["failed"])
+              still_failed = sorted(current["failed"] & baseline["failed"])
+              resolved = sorted(baseline["failed"] - current["failed"])
+              rows.append(f"| {version} | {current['tests']} | {baseline['tests']} | {len(current_only)} | {len(still_failed)} | {len(resolved)} |")
+              for label, items in (
+                  ("本次新引入", current_only),
+                  ("基线已有且仍失败", still_failed),
+                  ("基线失败现已解决", resolved),
+              ):
+                  if items:
+                      details.append(f"### Python {version} — {label}\n" + "\n".join(f"- `{item}`" for item in items))
+          summary = [
+              "## PR #37 full-suite baseline comparison",
+              "",
+              *rows,
+              "",
+              "失败测试按 `classname::test_name` 匹配。当前/基线测试数由各自的 JUnit XML 实际 testcase 数量统计。",
+          ]
+          if details:
+              summary += ["", *details]
+          if missing:
+              summary += ["", f"**报告缺失，不能判定：** {', '.join(missing)}"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+              stream.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+          if missing:
+              raise SystemExit(f"Missing JUnit reports for: {', '.join(missing)}")
+          PY
   windows-entrypoint:
     name: Windows Research BAT argument integration
     runs-on: windows-latest
