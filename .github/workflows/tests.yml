@@ -79,7 +79,7 @@ jobs:
           if-no-files-found: ignore
 
   baseline-unit-tests:
-    name: PR #37 baseline full suite (same dependencies)
+    name: "PR #37 baseline full suite (same dependencies)"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -94,7 +94,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install identical test dependencies
         run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
-      - name: Full PR #37 baseline suite (failure is classified, not hidden)
+      - name: "Full PR #37 baseline suite (failure is classified, not hidden)"
         continue-on-error: true
         run: |
           mkdir -p test-results
