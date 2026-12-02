@@ -181,7 +181,7 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             client = OpenCodeCLIClient()
-            job_id = "cli-issue51-resume-001"
+            job_id = "cli-00000000000000000000000000000051"
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
             artifact = root / ".worker_attempts" / "article.md" / "attempt-resume-001" / "article.md"
@@ -223,7 +223,7 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             client = OpenCodeCLIClient()
-            job_id = "cli-issue51-resume-002"
+            job_id = "cli-00000000000000000000000000000052"
             paths = client._job_paths(root, job_id)
             paths["directory"].mkdir(parents=True)
             artifact = root / ".worker_attempts" / "slot.md" / "attempt-002" / "slot.md"
