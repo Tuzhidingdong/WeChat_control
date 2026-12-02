@@ -3503,8 +3503,16 @@ def _execute_translation_attempt(
         str((active_resume or {}).get("attempt_id") or attempt_id or new_attempt_id())
         if resuming_job else str(attempt_id or new_attempt_id())
     )
-    legacy_resume = bool(resuming_job and not (active_resume or {}).get("attempt_output_path"))
-    if resuming_job and not legacy_resume:
+    legacy_artifact_path = (
+        Path((active_resume or {}).get("legacy_artifact_path") or formal_output_path)
+        if resuming_job and (
+            (active_resume or {}).get("legacy_artifact_path")
+            or not (active_resume or {}).get("attempt_output_path")
+        )
+        else None
+    )
+    legacy_resume = legacy_artifact_path is not None
+    if resuming_job and (active_resume or {}).get("attempt_output_path"):
         output_path = Path((active_resume or {}).get("attempt_output_path"))
     else:
         # Legacy Jobs still publish next to the formal path; isolate recovery bytes
@@ -3703,10 +3711,22 @@ def _execute_translation_attempt(
             })
         else:
             running_record = dict(active_resume)
+            if legacy_resume:
+                running_record.update({
+                    "attempt_id": attempt_id,
+                    "attempt_output_path": str(output_path),
+                    "legacy_artifact_path": str(legacy_artifact_path),
+                })
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1,
+                    "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [running_record],
+                })
 
         artifact_identity = (
             {}
-            if resuming_job and not active_resume.get("attempt_output_path")
+            if legacy_resume
             else {
                 "attempt_id": attempt_id,
                 "job_id": job_id,
@@ -3733,7 +3753,7 @@ def _execute_translation_attempt(
         def _consume_translator_artifact(remote_state: str | None, current_session_id: str | None):
             if legacy_resume:
                 return consume_legacy_worker_artifact(
-                    formal_output_path,
+                    legacy_artifact_path,
                     output_path,
                     role="translator",
                     model_id=model_id,
