@@ -7359,6 +7359,19 @@ def _apply_sentence_level_review_repairs(
                     ):
                         new_sent = raw_out
                         break
+                except _ModelNotAuthorizedError as exc:
+                    _record_model_attempt(
+                        project_root,
+                        "translator",
+                        mid,
+                        None,
+                        "model_not_authorized_pre_submission",
+                        time.monotonic(),
+                        catalog_source,
+                        cand,
+                    )
+                    print(f"  [句子修复路由拒绝] {mid} 在提交前被拒绝，继续下一个已授权模型：{exc.reason}")
+                    continue
                 except Exception:
                     continue
             if new_sent is None:
