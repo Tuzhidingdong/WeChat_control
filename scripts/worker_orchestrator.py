@@ -3566,6 +3566,9 @@ def _execute_translation_attempt(
             })
             prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
             candidate = _refresh_candidate_for_dispatch(project_root, "translator", candidate)
+            starting_record["catalog_snapshot_sha256"] = candidate.get("catalog_snapshot_sha256")
+            starting_record["catalog_fetched_at"] = candidate.get("catalog_fetched_at")
+            starting_record["policy_fingerprint"] = candidate.get("policy_fingerprint")
             _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
             try:
                 start_result = core.CLIENT.start_worker(
@@ -3673,15 +3676,24 @@ def _execute_translation_attempt(
             running_record = dict(active_resume)
 
         artifact_identity = {
-            "attempt_id": attempt_id,
+            "attempt_id": attempt_id if not resuming_job or active_resume.get("attempt_output_path") else None,
             "job_id": job_id,
             "role": "translator",
             "worker_slot": worker_slot,
             "model_id": model_id,
             "input_signature": attempt_input_sig,
-            "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
-            "catalog_fetched_at": candidate.get("catalog_fetched_at"),
-            "policy_fingerprint": candidate.get("policy_fingerprint"),
+            "catalog_snapshot_sha256": (
+                active_resume.get("catalog_snapshot_sha256") if resuming_job
+                else candidate.get("catalog_snapshot_sha256")
+            ),
+            "catalog_fetched_at": (
+                active_resume.get("catalog_fetched_at") if resuming_job
+                else candidate.get("catalog_fetched_at")
+            ),
+            "policy_fingerprint": (
+                active_resume.get("policy_fingerprint") if resuming_job
+                else candidate.get("policy_fingerprint")
+            ),
         }
         state = None
         artifact_receipt = None
@@ -8467,6 +8479,8 @@ def run_full_translation_worker(
                         "shard_sha256": review_shard_sha256,
                         "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
                     })
+                    candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+                    model_id = candidate["model_id"]
                     _throttle_worker_dispatch(payload_chars=len(review_prompt), model_id=model_id, role="reviewer")
                     review_scope = _sha256_bytes(str(translation_dir.resolve()).encode("utf-8"))[:8]
                     print(f"  [翻译审核] 正在启动翻译质量审核 Worker (第 {review_round + 1} 轮, 模型={model_id})...")
@@ -8480,6 +8494,7 @@ def run_full_translation_worker(
                         allow_over_limit=allow_over_limit,
                         result_path=str(review_path),
                         input_signature=review_input_signature,
+                        authorization_context=candidate.get("authorization_context"),
                     )
                     job_id = start_result.get("job_id")
                     review_session_id = start_result.get("session_id") or start_result.get("sessionId")
@@ -10331,6 +10346,8 @@ Rules:
                     "state": "starting", "input_signature": resume_signature,
                     "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
                 })
+                candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+                model_id = candidate["model_id"]
                 _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="reviewer")
                 reviewer_scope = _sha256_bytes(str(run_dir.resolve()).encode("utf-8"))[:8]
                 print(f"  [文章审核] 正在启动总编审核 Worker (模型={model_id})...")
@@ -10344,6 +10361,7 @@ Rules:
                     allow_over_limit=allow_over_limit,
                     result_path=str(report_file),
                     input_signature=resume_signature or "",
+                    authorization_context=candidate.get("authorization_context"),
                 )
                 job_id = start_res.get("job_id")
                 reviewer_session_id = start_res.get("session_id") or start_res.get("sessionId")
