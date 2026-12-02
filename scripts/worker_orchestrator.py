@@ -9320,6 +9320,7 @@ def run_free_writer_worker(
     reviewer_feedback_context: dict | None = None,
 ) -> dict:
     """Dispatch or resume a Writer job using a durable per-slot job record."""
+    formal_output_file = Path(output_file)
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
     try:
@@ -9394,8 +9395,6 @@ def run_free_writer_worker(
         "sentiment_archetype": raw_micro.get("sentiment_archetype") or slot_info.get("sentiment_archetype", ""),
     }
     min_chars = 1500 if slot_type == "header" else 1000
-    writer_artifact_paths = worker_artifact_paths(output_file)
-
     stage2_grounding_block = ""
     if slot_num == 1 and paper_bundle_path and paper_bundle_path.exists():
         bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
@@ -9585,34 +9584,46 @@ Do not use shell commands or write files."""
         job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
+        attempt_id = (
+            str((active_job or {}).get("attempt_id") or new_attempt_id())
+            if resuming_job else new_attempt_id()
+        )
+        attempt_output_file = (
+            Path((active_job or {}).get("attempt_output_path") or worker_attempt_output_path(formal_output_file, attempt_id))
+            if resuming_job else worker_attempt_output_path(formal_output_file, attempt_id)
+        )
+        attempt_artifact_paths = worker_artifact_paths(attempt_output_file)
+        writer_scope = _sha256_bytes(str(formal_output_file.parent.resolve()).encode("utf-8"))[:8]
+        worker_slot = f"writer_slot_{slot_num}_{writer_scope}"
         artifact_instruction = worker_artifact_instruction(
             role="writer", model_id=model_id,
-            input_signature=resume_signature or "", final_path=output_file,
+            input_signature=resume_signature or "", final_path=formal_output_file,
+            attempt_id=attempt_id,
         )
         task_prompt = prompt.replace("__WORKER_ARTIFACT_INSTRUCTION__", artifact_instruction)
         worker_session_id = active_job.get("session_id") if resuming_job else None
         try:
-            if not resuming_job:
-                output_file.unlink(missing_ok=True)
-                for artifact_path in writer_artifact_paths.values():
-                    artifact_path.unlink(missing_ok=True)
                 _atomic_write_json(job_state_path, {
                     "state": "starting", "input_signature": resume_signature,
-                    "model_id": model_id, "slot": slot_num, "started_at": datetime.now().astimezone().isoformat(),
+                    "model_id": model_id, "slot": slot_num,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "started_at": datetime.now().astimezone().isoformat(),
                 })
                 print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying {candidate.get('pricing_class', 'catalog')} model '{model_id}' for Slot {slot_num}...")
+                candidate = _refresh_candidate_for_dispatch(project_root, "writer", candidate)
                 _throttle_worker_dispatch(payload_chars=len(task_prompt), model_id=model_id, role="writer")
-                writer_scope = _sha256_bytes(str(output_file.parent.resolve()).encode("utf-8"))[:8]
                 start_res = core.CLIENT.start_worker(
                     raw_root=project_root,
                     role="writer",
                     task=task_prompt,
                     model_id=model_id,
-                    worker_slot=f"writer_slot_{slot_num}_{writer_scope}",
+                    worker_slot=worker_slot,
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
-                    artifact_path=str(output_file),
+                    artifact_path=str(attempt_output_file),
                     input_signature=resume_signature or "",
+                    attempt_id=attempt_id,
+                    authorization_context=candidate.get("authorization_context"),
                 )
                 job_id = start_res.get("job_id")
                 worker_session_id = start_res.get("session_id") or start_res.get("sessionId")
@@ -9621,6 +9632,7 @@ Do not use shell commands or write files."""
                     _atomic_write_json(job_state_path, {
                         "state": "outcome_unknown", "input_signature": resume_signature,
                         "model_id": model_id, "slot": slot_num, "error": last_error,
+                        "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                     })
                     _record_model_attempt(
                         project_root, "writer", model_id, None, "start_outcome_unknown",
@@ -9632,11 +9644,21 @@ Do not use shell commands or write files."""
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                     "session_id": worker_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
             else:
                 print(f"  [Worker Writer RESUME] Reattaching to existing job {job_id} for Slot {slot_num}.")
+
+            artifact_identity = {
+                "attempt_id": attempt_id, "job_id": job_id, "role": "writer",
+                "worker_slot": worker_slot, "model_id": model_id,
+                "input_signature": resume_signature or "",
+                "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+                "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+                "policy_fingerprint": candidate.get("policy_fingerprint"),
+            }
 
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
@@ -9657,13 +9679,14 @@ Do not use shell commands or write files."""
                 except Exception as exc:
                     st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
                     artifact_receipt = consume_worker_artifact(
-                        output_file, role="writer", model_id=model_id,
+                        attempt_output_file, role="writer", model_id=model_id,
                         input_signature=resume_signature or "", job_id=job_id,
                         remote_job_state=st, session_id=worker_session_id,
+                        expected_identity=artifact_identity,
                     )
-                    file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+                    file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
                     cn_count = count_chinese_chars(file_text)
-                    file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+                    file_ok = attempt_output_file.exists() and cn_count >= min_chars and ("# " in file_text)
                     if artifact_receipt and file_ok:
                         break
                     time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
@@ -9671,13 +9694,14 @@ Do not use shell commands or write files."""
                     continue
 
                 artifact_receipt = consume_worker_artifact(
-                    output_file, role="writer", model_id=model_id,
+                    attempt_output_file, role="writer", model_id=model_id,
                     input_signature=resume_signature or "", job_id=job_id,
                     remote_job_state=st, session_id=worker_session_id,
+                    expected_identity=artifact_identity,
                 )
-                file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+                file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
                 cn_count = count_chinese_chars(file_text)
-                file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+                file_ok = attempt_output_file.exists() and cn_count >= min_chars and ("# " in file_text)
                 if st in ("completed", "failed", "interrupted"):
                     term_res = {}
                     for result_attempt in range(3):
@@ -9692,9 +9716,10 @@ Do not use shell commands or write files."""
                     st = term_res.get("state") or term_res.get("terminal_state") or st
                     if artifact_receipt:
                         artifact_receipt = consume_worker_artifact(
-                            output_file, role="writer", model_id=model_id,
+                            attempt_output_file, role="writer", model_id=model_id,
                             input_signature=resume_signature or "", job_id=job_id,
                             remote_job_state=st, session_id=worker_session_id,
+                            expected_identity=artifact_identity,
                         )
                     break
                 if artifact_receipt and file_ok:
@@ -9702,15 +9727,15 @@ Do not use shell commands or write files."""
                 if st == "outcome_unknown":
                     break
 
-            file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+            file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
-            file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+            file_ok = attempt_output_file.exists() and cn_count >= min_chars and ("# " in file_text)
             usage = term_res.get("usage_so_far", term_res.get("usage", {}))
             _reconcile_worker_usage(model_id, usage)
             if worker_artifact_is_usable(
                 artifact_receipt, content_valid=file_ok,
                 output_sha256=(
-                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                    _sha256_bytes(attempt_output_file.read_bytes()) if attempt_output_file.is_file() else None
                 ),
                 remote_job_state=st
             ) and st != "completed":
@@ -9721,13 +9746,14 @@ Do not use shell commands or write files."""
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
                     "session_id": worker_session_id,
                     "artifact_receipt": artifact_receipt,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                 })
                 append_pending_worker_job(project_root, {
                     "role": "writer", "model_id": model_id,
                     "job_id": job_id, "session_id": worker_session_id,
                     "input_signature": resume_signature,
-                    "output_path": str(output_file),
-                    "receipt_path": str(writer_artifact_paths["receipt"]),
+                    "output_path": str(attempt_output_file),
+                    "receipt_path": str(attempt_artifact_paths["receipt"]),
                     "remote_job_state": st or "UNKNOWN",
                 })
                 _record_model_attempt(
@@ -9736,25 +9762,32 @@ Do not use shell commands or write files."""
                     catalog_source, candidate,
                 )
                 return {
-                    "success": True, "job_id": job_id, "model": model_id,
+                    "success": False, "job_id": job_id, "model": model_id,
                     "terminal_state": st or "running",
                     "artifact_state": "ARTIFACT_READY_UNCONFIRMED",
-                    "output_file": str(output_file), "usage": {},
+                    "output_file": str(formal_output_file),
+                    "error": f"Writer job {job_id} has an artifact but no trusted terminal completion; resume this exact Job.",
+                    "usage": {},
                 }
             if st == "completed" and worker_artifact_is_usable(
                 artifact_receipt,
                 content_valid=file_ok,
                 output_sha256=(
-                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                    _sha256_bytes(attempt_output_file.read_bytes()) if attempt_output_file.is_file() else None
                 ),
                 remote_job_state=st,
             ):
+                promoted_receipt = promote_worker_artifact(
+                    attempt_output_file, formal_output_file,
+                    receipt=artifact_receipt, expected_identity=artifact_identity,
+                )
+                artifact_receipt = promoted_receipt
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
-                print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
+                print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({attempt_output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
                 _atomic_write_json(job_state_path, {
                     "state": "completed", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
-                    "output_sha256": _sha256_bytes(output_file.read_bytes()),
+                    "output_sha256": _sha256_bytes(formal_output_file.read_bytes()),
                 })
                 _remember_verified_model_success(
                     project_root,
@@ -9769,24 +9802,30 @@ Do not use shell commands or write files."""
                     "job_id": job_id,
                     "model": model_id,
                     "terminal_state": "completed",
-                    "output_file": str(output_file),
+                    "output_file": str(formal_output_file),
                     "recovery_count": max(0, attempt_idx - 1),
                     "usage": usage,
                 }
             else:
-                _note_worker_rate_limit(term_res.get("error"), model_id=model_id)
-                last_error = f"State: {st}, file_exists: {output_file.exists()}, size: {output_file.stat().st_size if output_file.exists() else 0}"
+                _note_worker_rate_limit(
+                    term_res.get("error"), model_id=model_id,
+                    reason_code="EMPTY_OUTPUT" if not file_text.strip() else None,
+                    remote_state=st,
+                )
+                last_error = f"State: {st}, file_exists: {attempt_output_file.exists()}, size: {attempt_output_file.stat().st_size if attempt_output_file.exists() else 0}"
                 _record_model_attempt(project_root, "writer", model_id, job_id, str(st or "timeout"), attempt_started, catalog_source, candidate, usage)
                 if st not in ("failed", "interrupted", "completed"):
                     _atomic_write_json(job_state_path, {
                         "state": "outcome_unknown", "input_signature": resume_signature,
                         "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                        "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                         "error": last_error,
                     })
                     return {"success": False, "error": f"Writer job {job_id} did not reach a terminal state; resume this exact job instead of dispatching a duplicate."}
                 _atomic_write_json(job_state_path, {
                     "state": "failed", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                     "remote_job_state": st,
                     "artifact_state": (
                         "ARTIFACT_INVALID_OR_MISSING" if st == "completed"
@@ -9795,6 +9834,23 @@ Do not use shell commands or write files."""
                     "error": last_error,
                 })
                 pending_job = None
+        except core.ModelNotAuthorizedError as e:
+            last_error = str(e)
+            _atomic_write_json(job_state_path, {
+                "state": "rejected_pre_submission", "input_signature": resume_signature,
+                "model_id": model_id, "slot": slot_num,
+                "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                "pre_submission_code": e.code, "job_created": False,
+                "subprocess_started": False, "error": last_error,
+            })
+            _record_model_attempt(
+                project_root, "writer", model_id, None,
+                "model_not_authorized_pre_submission", attempt_started,
+                catalog_source, candidate,
+            )
+            print(f"    [Writer 路由拒绝] {model_id} 在提交前已失去授权，未创建 Job；尝试下一已授权模型。")
+            pending_job = None
+            continue
         except Exception as e:
             last_error = str(e)
             print(f"    [Worker Writer Exception with {model_id}]: {e}")
