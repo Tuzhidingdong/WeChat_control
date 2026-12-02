@@ -7,7 +7,6 @@ set "SKIPCOL="
 set "ACCOUNT=research_subscription"
 set "RESUME_RUN="
 set "RESUME_RUN_SET=0"
-set "RESUME_ARG="
 
 :parse_args
 if "%~1"=="" goto prepare_env
@@ -50,7 +49,11 @@ if not defined WECHAT_ACCOUNT_PACE_SECONDS set "WECHAT_ACCOUNT_PACE_SECONDS=5.0"
 if not defined WECHAT_PROVENANCE_GATE_V1 set "WECHAT_PROVENANCE_GATE_V1=1"
 
 echo [启动] WeChat 公众号草稿自动工作流 (账号: %ACCOUNT%, 模式: %MODE%)...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Run_WeChat_Drafts.ps1" -Mode %MODE% -Account %ACCOUNT% %SKIPCOL% %RESUME_ARG%
+if defined RESUME_RUN (
+  powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Run_WeChat_Drafts.ps1" -Mode %MODE% -Account %ACCOUNT% %SKIPCOL% -ResumeRun "%RESUME_RUN%"
+) else (
+  powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Run_WeChat_Drafts.ps1" -Mode %MODE% -Account %ACCOUNT% %SKIPCOL%
+)
 set "EXITCODE=%ERRORLEVEL%"
 if not defined EXITCODE set "EXITCODE=2"
 
