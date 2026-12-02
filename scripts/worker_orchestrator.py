@@ -4820,11 +4820,6 @@ def _translate_text_asset(
                     "job_id": _decision.job_id,
                     "submission_stage": STAGE_SUBMITTED,
                 }
-        if active_resume and active_resume.get("model_id") not in {x.get("model_id") for x in model_candidates}:
-            raise RuntimeError(
-                f"Translation chunk {chunk_id} has an in-flight job on a model no longer in the authorized route."
-            )
-
         chunk_deadline = time.monotonic() + max(timeout_seconds, 450) * max(1, min(len(model_candidates), 4))
         attempt_history: list[dict] = list((old or {}).get("attempts_history", []) if old and old.get("input_sha256") == input_sha else [])
         prior_failed_models = {
@@ -5010,12 +5005,25 @@ def _translate_text_asset(
                 task_scope="pdf_text_translation",
                 active_job=active_resume,
             )
+            if active_resume and not any(
+                item.get("model_id") == active_resume.get("model_id")
+                for item in candidate_list
+            ):
+                # Only this already-submitted Job may use its historical model.
+                # The synthetic candidate is never part of the new dispatch route.
+                candidate_list = [{
+                    "model_id": active_resume.get("model_id"),
+                    "resume_existing_job_only": True,
+                    "selection_reason": "resume_existing_job",
+                }] + candidate_list
             for attempt_index, candidate in enumerate(candidate_list, 1):
                 if success_record is not None or total_attempts >= max_total_attempts_per_chunk or time.monotonic() >= chunk_deadline:
                     break
                 model_id = candidate["model_id"]
                 resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
                 if active_resume and not resuming_job:
+                    continue
+                if candidate.get("resume_existing_job_only") and not resuming_job:
                     continue
 
                 if not resuming_job:
