@@ -30,6 +30,7 @@ def _record(
     role: str = "translator",
     task_scope: str = "pdf_text_translation",
     model_id: str = "provider/model-b",
+    profile_scope: str = "default",
     verified: bool = True,
     enabled: bool = True,
     timestamp: str | None = None,
@@ -43,6 +44,7 @@ def _record(
         root,
         role=role,
         task_scope=task_scope,
+        profile_scope=profile_scope,
         model_id=model_id,
         verification_category=category,
         verified=verified,
@@ -163,6 +165,70 @@ class DynamicModelSuccessPreferenceTests(unittest.TestCase):
                 )["model_id"],
                 "provider/translator",
             )
+
+    def test_profile_scope_isolated(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.assertTrue(_record(
+                temp,
+                model_id="provider/account-a",
+                profile_scope="research_subscription",
+            ))
+            self.assertTrue(_record(
+                temp,
+                model_id="provider/account-b",
+                profile_scope="guoke_lowcarbon",
+            ))
+            self.assertEqual(
+                load_success_preference(
+                    temp,
+                    role="translator",
+                    task_scope="pdf_text_translation",
+                    profile_scope="research_subscription",
+                )["model_id"],
+                "provider/account-a",
+            )
+            self.assertEqual(
+                load_success_preference(
+                    temp,
+                    role="translator",
+                    task_scope="pdf_text_translation",
+                    profile_scope="guoke_lowcarbon",
+                )["model_id"],
+                "provider/account-b",
+            )
+
+    def test_unknown_fields_in_existing_state_are_not_carried_forward(self):
+        with tempfile.TemporaryDirectory() as temp:
+            state_path = Path(temp) / "data/runtime/opencode/model_selection_state.json"
+            state_path.parent.mkdir(parents=True)
+            payload = {
+                "schema_version": 1,
+                "records": {
+                    "translator|pdf_text_translation|default": {
+                        "schema_version": 1,
+                        "role": "translator",
+                        "task_scope": "pdf_text_translation",
+                        "profile_scope": "default",
+                        "model_id": "provider/model-b",
+                        "last_success_at": datetime.now(timezone.utc).isoformat(),
+                        "success_count": 1,
+                        "verification_category": "translator_pdf_text_validation_artifact_provenance",
+                        "prompt": "private prompt that must not be retained",
+                    }
+                },
+            }
+            state_path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertTrue(_record(
+                temp,
+                task_scope="another_scope",
+                model_id="provider/model-c",
+            ))
+            persisted = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertNotIn(
+                "prompt",
+                persisted["records"]["translator|pdf_text_translation|default"],
+            )
+            self.assertNotIn("private prompt", state_path.read_text(encoding="utf-8"))
 
     def test_expired_records_are_ignored(self):
         with tempfile.TemporaryDirectory() as temp:
