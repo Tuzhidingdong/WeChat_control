@@ -91,6 +91,28 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def _atomic_create_bytes(path: Path, value: bytes) -> bool:
+    """Atomically create a file without replacing an existing path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, path)
+            return True
+        except FileExistsError:
+            return False
+    finally:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+
 def _atomic_text(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(
@@ -533,6 +555,58 @@ def _terminal_reason(events: list[dict[str, Any]]) -> str | None:
             if isinstance(reason, str):
                 reasons.append(reason.casefold())
     return reasons[-1] if reasons else None
+
+def _final_event_result(
+    events: list[dict[str, Any]],
+) -> tuple[str, str | None, str | None]:
+    """Return one ordered, terminal assistant result or an explicit ambiguity."""
+    text_items: list[tuple[int, str, str | None]] = []
+    terminal_items: list[tuple[int, str, str | None]] = []
+    for index, event in enumerate(events):
+        part = event.get("part") if isinstance(event.get("part"), dict) else {}
+        if event.get("type") == "text":
+            value = part.get("text")
+            if isinstance(value, str) and value.strip():
+                message_id = part.get("messageID") or part.get("message_id")
+                text_items.append((
+                    index, value,
+                    message_id if isinstance(message_id, str) and message_id else None,
+                ))
+        elif event.get("type") == "step_finish":
+            reason = part.get("reason")
+            if isinstance(reason, str):
+                message_id = part.get("messageID") or part.get("message_id")
+                terminal_items.append((
+                    index, reason.casefold(),
+                    message_id if isinstance(message_id, str) and message_id else None,
+                ))
+
+    if not text_items:
+        terminal = terminal_items[-1] if terminal_items else None
+        return "", terminal[1] if terminal else None, None
+    message_ids = {item[2] for item in text_items}
+    if len(message_ids) != 1:
+        return _final_text(events), _terminal_reason(events), "multiple_final_text_message_ids"
+    only_message_id = next(iter(message_ids))
+    if only_message_id is None and len(text_items) != 1:
+        return _final_text(events), _terminal_reason(events), "text_events_without_message_identity"
+    if not terminal_items:
+        return _final_text(events), None, "terminal_step_finish_missing"
+    terminal_index, terminal_reason, terminal_message_id = terminal_items[-1]
+    last_text_index = text_items[-1][0]
+    if terminal_reason not in {"stop", "complete", "completed"}:
+        return _final_text(events), terminal_reason, "terminal_reason_not_successful"
+    if terminal_index <= last_text_index:
+        return _final_text(events), terminal_reason, "terminal_event_precedes_final_text"
+    if only_message_id and terminal_message_id and terminal_message_id != only_message_id:
+        return _final_text(events), terminal_reason, "terminal_message_id_mismatch"
+    for index in range(terminal_index + 1, len(events)):
+        if events[index].get("type") in {"text", "step_start", "step_finish", "error"}:
+            return _final_text(events), terminal_reason, "events_after_terminal_step"
+    final_text = _final_text(events)
+    if not final_text.strip():
+        return "", terminal_reason, "final_text_empty"
+    return final_text, terminal_reason, None
 
 
 
@@ -1049,11 +1123,24 @@ def inspect_cli_job_lifecycle(
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_job_id_mismatch", "job_id": job_id}
     if not str(sidecar.get("attempt_id") or "").strip() or not str(sidecar.get("chunk_id") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_attempt_or_chunk_identity_missing", "job_id": job_id}
+    sidecar_schema = sidecar.get("schema_version")
+    if sidecar_schema is not None and (
+        isinstance(sidecar_schema, bool) or sidecar_schema not in {2, 3}
+    ):
+        return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_schema_unsupported", "job_id": job_id}
     required_sidecar_fields = (
-        "supervisor_pid", "child_pid",
-        "child_exit_code", "remote_state", "local_state", "output_path", "updated_at",
+        "supervisor_pid", "child_pid", "child_exit_code",
+        "remote_state", "local_state", "output_path", "updated_at",
     )
     if any(key not in sidecar for key in required_sidecar_fields):
+        return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_fields_missing", "job_id": job_id}
+    missing_token_fields = {
+        key for key in ("supervisor_start_token", "child_start_token")
+        if key not in sidecar
+    }
+    # v2 predates persisted per-process start tokens. Its Supervisor identity
+    # may be proven by job.json; the child must still be probed independently.
+    if missing_token_fields and sidecar_schema != 2:
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_sidecar_fields_missing", "job_id": job_id}
     # Legacy Supervisor sidecars (schema v2) predate the creation-token fields.
     # A missing token is not proof that a process died: it only forces the
@@ -1061,6 +1148,17 @@ def inspect_cli_job_lifecycle(
     for _legacy_token_key in ("supervisor_start_token", "child_start_token"):
         if not str(sidecar.get(_legacy_token_key) or "").strip():
             sidecar[_legacy_token_key] = None
+    for identity_key in (
+        "role", "worker_slot", "model_id", "input_signature",
+        "task_sha256", "agent_policy_sha256",
+    ):
+        if identity_key in sidecar and sidecar.get(identity_key) not in (None, ""):
+            if sidecar.get(identity_key) != record.get(identity_key):
+                return {
+                    "state": "PROCESS_IDENTITY_UNKNOWN",
+                    "reason": f"supervisor_{identity_key}_mismatch",
+                    "job_id": job_id,
+                }
     if not str(sidecar.get("updated_at") or "").strip():
         return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "supervisor_updated_at_missing", "job_id": job_id}
     if sidecar.get("remote_state") not in {"queued", "running", "completed", "failed", "cancelled", "unknown"}:
@@ -1144,10 +1242,16 @@ def inspect_cli_job_lifecycle(
                 return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "events_path_not_bound_to_job_directory", "job_id": job_id}
         except (OSError, RuntimeError):
             return {"state": "PROCESS_IDENTITY_UNKNOWN", "reason": "events_path_unresolvable", "job_id": job_id}
+    events_raw = b""
+    events: list[dict[str, Any]] = []
+    events_error: str | None = None
     try:
+        if not events_path.is_file():
+            raise FileNotFoundError(str(events_path))
         events_raw = events_path.read_bytes()
         events_text = events_raw.decode("utf-8")
-        events: list[dict[str, Any]] = []
+        if events_raw and not events_raw.endswith(b"\n"):
+            raise ValueError("events_stream_missing_final_newline")
         for line in events_text.splitlines():
             if not line.strip():
                 continue
@@ -1155,16 +1259,11 @@ def inspect_cli_job_lifecycle(
             if not isinstance(event, dict):
                 raise ValueError("event_not_object")
             events.append(event)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-        return {
-            "state": "PROCESS_IDENTITY_UNKNOWN",
-            "reason": "events_missing_or_corrupt",
-            "job_id": job_id,
-            "record": record,
-            "sidecar": sidecar,
-            "record_sha256": _sha256(record_raw),
-            "sidecar_sha256": _sha256(sidecar_raw),
-        }
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        # Defer classification until after process-tree verification. A corrupt
+        # stream with a proven-dead tree is ambiguous output, not DEAD_NO_OUTPUT.
+        events_error = f"events_missing_or_corrupt:{type(exc).__name__}"
+        events = []
 
     # Observe every recorded PID and every process found by this Job's unique
     # command-line directory. PID liveness alone is never ownership proof.
@@ -1261,29 +1360,56 @@ def inspect_cli_job_lifecycle(
             "sidecar_sha256": _sha256(sidecar_raw),
         }
 
-    # Process tree is now confirmed absent. Inspect outputs without creating or
-    # consuming them. The events stream is Job-local and can bind a terminal
-    # final response; persisted files require a matching hash/identity receipt.
-    final_text = _final_text(events)
-    terminal_reason = _terminal_reason(events)
+    # Process tree is now confirmed absent. Only now interpret the event stream
+    # and output evidence; an uncertain process scan returned above and keeps
+    # the physical slot occupied.
+    event_text_present = any(
+        event.get("type") == "text"
+        and isinstance(event.get("part"), dict)
+        and isinstance(event["part"].get("text"), str)
+        and event["part"].get("text", "").strip()
+        for event in events
+    )
+    final_text, terminal_reason, final_event_error = _final_event_result(events)
     final_sha = _sha256(final_text.encode("utf-8")) if final_text.strip() else None
     recorded_hashes = {
         str(record.get(key)).strip()
         for key in ("final_text_sha256", "recovered_final_text_sha256", "artifact_receipt_sha256")
         if str(record.get(key) or "").strip()
     }
-    output_evidence = bool(final_text.strip())
+    required_final_hash = str(record.get("final_text_sha256") or "").strip()
+    output_evidence = bool(final_text.strip()) or events_error is not None or bool(record.get("session_id")) or bool(record.get("requested_session_id"))
     valid_output = False
     valid_output_sha: str | None = None
+    result_path_ready = False
+    artifact_ready = False
     output_errors: list[str] = []
+    final_event_invalid = events_error is not None
 
-    if final_text.strip() and terminal_reason in {"stop", "complete", "completed"}:
-        if recorded_hashes and final_sha not in recorded_hashes:
+    if events_error:
+        output_errors.append(events_error)
+    if event_text_present:
+        if final_event_error:
+            final_event_invalid = True
+            output_errors.append(final_event_error)
+        elif not required_final_hash:
+            final_event_invalid = True
+            output_errors.append("job_record_final_text_sha256_missing")
+        elif final_sha != required_final_hash:
+            final_event_invalid = True
             output_errors.append("terminal_event_text_sha_mismatch")
+        elif any(value != final_sha for value in recorded_hashes):
+            final_event_invalid = True
+            output_errors.append("independent_output_hash_mismatch")
         else:
             valid_output = True
             valid_output_sha = final_sha
-
+    elif not events_error and terminal_reason in {"stop", "complete", "completed"}:
+        # A successful terminal marker without its final text is evidence of
+        # a lost/incomplete result, not evidence that no output ever existed.
+        output_evidence = True
+        final_event_invalid = True
+        output_errors.append("terminal_event_without_final_text")
     result_raw_path = record.get("result_path")
     if result_raw_path:
         try:
@@ -1297,11 +1423,12 @@ def inspect_cli_job_lifecycle(
                 result_bytes = result_path.read_bytes()
                 result_bytes.decode("utf-8")
                 result_sha = _sha256(result_bytes)
-                if result_bytes.strip() and (
+                if not final_event_invalid and result_bytes.strip() and (
                     result_sha in recorded_hashes or (final_sha and result_sha == final_sha)
                 ):
                     valid_output = True
                     valid_output_sha = result_sha
+                    result_path_ready = True
                 else:
                     output_errors.append("result_path_exists_without_job_bound_sha")
         except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
@@ -1360,9 +1487,10 @@ def inspect_cli_job_lifecycle(
                         or (final_sha is not None and final_sha == content_sha)
                         or receipt_ok
                     )
-                    if marker_ok and content_bound_to_job:
+                    if marker_ok and content_bound_to_job and not final_event_invalid:
                         valid_output = True
                         valid_output_sha = content_sha
+                        artifact_ready = True
                     else:
                         output_errors.append("artifact_marker_or_job_binding_invalid")
                 else:
@@ -1430,6 +1558,10 @@ def inspect_cli_job_lifecycle(
         "final_text": final_text,
         "terminal_reason": terminal_reason,
         "result_sha256": valid_output_sha,
+        "events_sha256": _sha256(events_raw) if events_raw else None,
+        "events_error": events_error,
+        "artifact_ready": artifact_ready,
+        "result_path_ready": result_path_ready,
         "record_sha256": _sha256(record_raw),
         "sidecar_sha256": _sha256(sidecar_raw),
     }
@@ -1565,74 +1697,134 @@ def _preserve_job_result_to_isolated_copy(project_root: str | Path, observation:
 
 
 def persist_observed_job_result(project_root: str | Path, observation: dict[str, Any]) -> bool:
-    """Preserve a verified Job-local final answer without overwriting existing evidence."""
+    """Persist a hash-verified result only inside its original CLI Job directory."""
     if observation.get("state") != "COMPLETED_RESULT_RECOVERED":
         return False
     record = dict(observation.get("record") or {})
     job_id = str(observation.get("job_id") or "")
     final_text = str(observation.get("final_text") or "")
     output_sha = str(observation.get("result_sha256") or "")
-    if final_text.strip():
-        final_bytes = final_text.encode("utf-8")
-        final_sha = _sha256(final_bytes)
-        if output_sha and output_sha != final_sha:
-            return False
-        output_sha = final_sha
-    root = Path(project_root).resolve()
-    try:
-        if record.get("artifact_path") and final_text.strip():
-            from scripts.worker_artifacts import prepare_worker_artifact, worker_artifact_paths
-            artifact_path = Path(str(record["artifact_path"])).expanduser()
-            if not artifact_path.is_absolute():
-                artifact_path = root / artifact_path
-            artifact_path = artifact_path.resolve()
-            artifact_path.relative_to(root)
-            paths = worker_artifact_paths(artifact_path)
-            if not paths["staging"].exists() and not paths["ready"].exists() and not paths["receipt"].exists():
-                prepare_worker_artifact(
-                    artifact_path,
-                    content=final_text,
-                    role=str(record.get("role") or ""),
-                    model_id=str(record.get("model_id") or ""),
-                    input_signature=str(record.get("input_signature") or ""),
-                )
-        if record.get("result_path") and final_text.strip():
-            result_path = Path(str(record["result_path"])).expanduser()
-            if not result_path.is_absolute():
-                result_path = root / result_path
-            result_path = result_path.resolve()
-            result_path.relative_to(root)
-            if result_path.exists():
-                existing = result_path.read_bytes()
-                if _sha256(existing) != output_sha:
-                    return False
-            else:
-                _atomic_text(result_path, final_text)
-    except (OSError, UnicodeDecodeError, ValueError, RuntimeError):
+    if not _JOB_ID_RE.fullmatch(job_id) or not output_sha:
+        return False
+    # An already existing, independently hash-bound formal handoff is directly
+    # consumable. Preserve the legacy completed-result behavior; isolated
+    # recovered_result.md is needed only when no such handoff exists.
+    if observation.get("artifact_ready") or observation.get("result_path_ready"):
+        return True
+    if not final_text.strip():
         return False
 
-    if final_text.strip():
-        record["final_text_sha256"] = output_sha
-        record["recovered_final_text_sha256"] = output_sha
-    record["state"] = "completed"
-    record["finished_at"] = record.get("finished_at") or _now()
-    record["recovery_status"] = "COMPLETED_RESULT_RECOVERED"
-    record["recovery_reason"] = "slot_wide_job_identity_and_sha_verified"
-    _atomic_json(Path(observation["record_path"]), record)
-    return True
+    final_bytes = final_text.encode("utf-8")
+    final_sha = _sha256(final_bytes)
+    required_hash = str(record.get("final_text_sha256") or "").strip()
+    if final_sha != output_sha or final_sha != required_hash:
+        return False
+    for key in ("recovered_final_text_sha256", "artifact_receipt_sha256"):
+        independent_hash = str(record.get(key) or "").strip()
+        if independent_hash and independent_hash != final_sha:
+            return False
 
+    root = Path(project_root).resolve()
+    job_dir = root / "data" / "runtime" / "opencode" / "cli_jobs" / job_id
+    try:
+        record_path = Path(str(observation.get("record_path") or "")).resolve()
+        if record_path != (job_dir / "job.json").resolve():
+            return False
+        events_path = job_dir / "events.jsonl"
+        events_raw = events_path.read_bytes()
+        expected_events_sha = str(observation.get("events_sha256") or "")
+        if not expected_events_sha or _sha256(events_raw) != expected_events_sha:
+            return False
+        events_text = events_raw.decode("utf-8")
+        if events_raw and not events_raw.endswith(b"\n"):
+            return False
+        events: list[dict[str, Any]] = []
+        for line in events_text.splitlines():
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if not isinstance(event, dict):
+                return False
+            events.append(event)
+        verified_text, terminal_reason, event_error = _final_event_result(events)
+        if event_error or verified_text != final_text or terminal_reason not in {"stop", "complete", "completed"}:
+            return False
+
+        output_path = job_dir / "recovered_result.md"
+        receipt_path = job_dir / "recovery_receipt.json"
+        if output_path.exists():
+            if output_path.read_bytes() != final_bytes:
+                return False
+        else:
+            _atomic_create_bytes(output_path, final_bytes)
+            if not output_path.is_file() or output_path.read_bytes() != final_bytes:
+                return False
+
+        receipt = {
+            "schema_version": 1,
+            "recovery_version": "issue47-v1",
+            "recovery_kind": "legacy_sidecar_event_text",
+            "job_id": job_id,
+            "attempt_id": str(record.get("attempt_id") or job_id),
+            "role": str(record.get("role") or ""),
+            "worker_slot": str(record.get("worker_slot") or ""),
+            "model_id": str(record.get("model_id") or ""),
+            "input_signature": str(record.get("input_signature") or ""),
+            "task_sha256": str(record.get("task_sha256") or ""),
+            "agent_policy_sha256": str(record.get("agent_policy_sha256") or ""),
+            "source_events_path": str(events_path.resolve()),
+            "source_events_sha256": expected_events_sha,
+            "recovered_result_path": str(output_path.resolve()),
+            "output_size_bytes": len(final_bytes),
+            "output_sha256": final_sha,
+        }
+        if receipt_path.exists():
+            existing_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(existing_receipt, dict) or any(
+                existing_receipt.get(key) != value for key, value in receipt.items()
+            ):
+                return False
+        else:
+            receipt_to_write = dict(receipt)
+            receipt_to_write["recovered_at"] = _now()
+            encoded_receipt = (
+                json.dumps(receipt_to_write, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+            ).encode("utf-8")
+            _atomic_create_bytes(receipt_path, encoded_receipt)
+            if not receipt_path.is_file():
+                return False
+            saved_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if not isinstance(saved_receipt, dict) or any(
+                saved_receipt.get(key) != value for key, value in receipt.items()
+            ):
+                return False
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, RuntimeError):
+        return False
+
+    observation["recovered_result_path"] = str(output_path.resolve())
+    observation["recovery_receipt_path"] = str(receipt_path.resolve())
+    return True
 
 def recover_cli_job_session_export(
     project_root: str | Path,
     observation: dict[str, Any],
 ) -> dict[str, Any]:
-    """Recover a terminal Session Export only after the Job process tree is confirmed absent."""
+    """Use Session Export only as corroboration; never promote it over Job-local evidence."""
     if observation.get("state") not in {"DEAD_NO_OUTPUT", "DEAD_OUTPUT_AMBIGUOUS"}:
+        return observation
+    if observation.get("events_error"):
         return observation
     root = Path(project_root).resolve()
     record = dict(observation.get("record") or {})
     job_id = str(observation.get("job_id") or "")
-    events = _read_events(Path(str(observation.get("events_path") or "")))
+    events_path = Path(str(observation.get("events_path") or ""))
+    try:
+        events_raw = events_path.read_bytes()
+        if _sha256(events_raw) != observation.get("events_sha256"):
+            return observation
+        events = _read_events(events_path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return observation
     session_id = _session_id(events) or record.get("session_id")
     requested_session_id = record.get("requested_session_id")
     last_message_id = _last_message_id(events) or record.get("last_message_id")
@@ -1657,127 +1849,44 @@ def recover_cli_job_session_export(
     if not final_text.strip() or finish not in {"stop", "complete", "completed"}:
         return observation
 
-    event_text = _final_text(events)
-    if event_text.strip() and event_text != final_text:
+    event_text, terminal_reason, event_error = _final_event_result(events)
+    if event_error or not event_text.strip() or event_text != final_text:
         return {
             **observation,
             "state": "DEAD_OUTPUT_AMBIGUOUS",
-            "reason": "session_export_and_job_events_final_text_mismatch",
+            "reason": "session_export_not_identical_to_complete_job_event_text",
         }
-    final_bytes = final_text.encode("utf-8")
-    output_sha = _sha256(final_bytes)
-    try:
-        result_path_raw = _resolve_project_output_path(root, record.get("result_path"), "result_path")
-        artifact_path_raw = _resolve_project_output_path(root, record.get("artifact_path"), "artifact_path")
-    except (OSError, ValueError, OpenCodeCLIError):
-        return observation
-    result_path = Path(result_path_raw) if result_path_raw else None
-    artifact_path = Path(artifact_path_raw) if artifact_path_raw else None
-    if result_path is None and artifact_path is None:
-        result_path = Path(str(observation["record_path"])).parent / "recovered_result.md"
-        try:
-            result_path.resolve().relative_to(root)
-        except (OSError, RuntimeError, ValueError):
-            return observation
-        record["result_path"] = str(result_path.resolve())
-
-    for target in (result_path, artifact_path):
-        if target is not None and target.is_file():
-            try:
-                current = target.read_bytes()
-                current.decode("utf-8")
-            except (OSError, UnicodeDecodeError):
-                return observation
-            if _sha256(current) != output_sha:
-                return observation
-
-    artifact_marker_ready = False
-    if artifact_path is not None:
-        try:
-            from scripts.worker_artifacts import PROTOCOL, prepare_worker_artifact, worker_artifact_paths
-            artifact_files = worker_artifact_paths(artifact_path)
-            if any(path.exists() for path in artifact_files.values()):
-                if not artifact_files["staging"].is_file() or not artifact_files["ready"].is_file():
-                    return observation
-                marker = json.loads(artifact_files["ready"].read_text(encoding="utf-8"))
-                staged = artifact_files["staging"].read_bytes()
-                staged.decode("utf-8")
-                if (
-                    not isinstance(marker, dict)
-                    or marker.get("protocol") != PROTOCOL
-                    or marker.get("schema_version") != 1
-                    or marker.get("ready") is not True
-                    or marker.get("role") != record.get("role")
-                    or marker.get("model_id") != record.get("model_id")
-                    or marker.get("input_signature") != record.get("input_signature")
-                    or marker.get("content_sha256") != output_sha
-                    or _sha256(staged) != output_sha
-                    or marker.get("size_bytes") != len(staged)
-                    or staged != final_bytes
-                ):
-                    return observation
-                receipt_path = artifact_files["receipt"]
-                if receipt_path.exists():
-                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-                    if (
-                        not isinstance(receipt, dict)
-                        or receipt.get("protocol") != PROTOCOL
-                        or receipt.get("job_id") != job_id
-                        or receipt.get("role") != record.get("role")
-                        or receipt.get("model_id") != record.get("model_id")
-                        or receipt.get("input_signature") != record.get("input_signature")
-                        or receipt.get("output_sha256") != output_sha
-                        or receipt.get("size_bytes") != len(final_bytes)
-                        or _resolved_path_key(receipt.get("output_path")) != _resolved_path_key(artifact_path)
-                    ):
-                        return observation
-                artifact_marker_ready = True
-            else:
-                prepare_worker_artifact(
-                    artifact_path,
-                    content=final_text,
-                    role=str(record.get("role") or ""),
-                    model_id=str(record.get("model_id") or ""),
-                    input_signature=str(record.get("input_signature") or ""),
-                )
-                artifact_marker_ready = True
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-            return observation
-
-    record.update({
-        "state": "completed",
-        "session_id": str(session_id),
-        "last_message_id": last_message_id,
-        "final_text_sha256": output_sha,
-        "recovered_final_text_sha256": output_sha,
-        "recovery_note": "complete_final_response_preserved_before_process_reconciliation",
-        "recovery_status": "COMPLETED_RESULT_RECOVERED",
-        "recovery_reason": "terminal_session_export_identity_and_sha_verified",
-        "result_recovered_at": _now(),
-        "finished_at": record.get("finished_at") or _now(),
-    })
-    try:
-        _atomic_json(Path(str(observation["record_path"])), record)
-        if result_path is not None and not result_path.exists():
-            _atomic_text(result_path, final_text)
-        sidecar = dict(observation.get("sidecar") or {})
-        sidecar.update({
-            "local_state": "result_collected",
-            "updated_at": _now(),
-            "recovery_status": "COMPLETED_RESULT_RECOVERED",
-        })
-        _atomic_json(Path(str(observation["sidecar_path"])), sidecar)
-    except OSError:
-        return observation
-    return {
+    output_sha = _sha256(final_text.encode("utf-8"))
+    if str(record.get("final_text_sha256") or "").strip() != output_sha:
+        return {
+            **observation,
+            "state": "DEAD_OUTPUT_AMBIGUOUS",
+            "reason": "session_export_text_sha_not_bound_to_job_record",
+        }
+    for key in ("recovered_final_text_sha256", "artifact_receipt_sha256"):
+        independent_hash = str(record.get(key) or "").strip()
+        if independent_hash and independent_hash != output_sha:
+            return {
+                **observation,
+                "state": "DEAD_OUTPUT_AMBIGUOUS",
+                "reason": f"session_export_{key}_mismatch",
+            }
+    recovered = {
         **observation,
         "state": "COMPLETED_RESULT_RECOVERED",
-        "reason": "terminal_session_export_identity_and_sha_verified",
+        "reason": "session_export_corroborated_by_job_events_and_record_sha",
         "record": record,
         "final_text": final_text,
+        "terminal_reason": terminal_reason,
         "result_sha256": output_sha,
-        "artifact_ready": artifact_marker_ready,
     }
+    if not persist_observed_job_result(root, recovered):
+        return {
+            **observation,
+            "state": "DEAD_OUTPUT_AMBIGUOUS",
+            "reason": "session_export_job_local_persistence_failed",
+        }
+    return recovered
 
 
 
@@ -1900,6 +2009,7 @@ class OpenCodeCLIClient:
             )
 
         completed_matches: list[dict[str, Any]] = []
+        unconsumable_matches: list[dict[str, Any]] = []
         for observation in observations:
             state = observation.get("state")
             record = observation.get("record") or {}
@@ -1937,7 +2047,14 @@ class OpenCodeCLIClient:
                     )
             elif state == "COMPLETED_RESULT_RECOVERED":
                 if same_input:
-                    completed_matches.append(observation)
+                    if not persist_observed_job_result(root, observation):
+                        raise OpenCodeCLIError(
+                            f"Completed CLI Job {job_id} was verified but its Job-local recovery copy/receipt could not be safely created. No Worker was dispatched."
+                        )
+                    if observation.get("artifact_ready") or observation.get("result_path_ready"):
+                        completed_matches.append(observation)
+                    else:
+                        unconsumable_matches.append(observation)
                 else:
                     identity_conflict = (
                         record.get("model_id") != model_id
@@ -1945,13 +2062,18 @@ class OpenCodeCLIClient:
                         or record.get("task_sha256") != task_sha256
                         or record.get("agent_policy_sha256") != agent_policy_sha256
                     )
-                    if _job_output_paths_conflict(
+                    output_conflicts = _job_output_paths_conflict(
                         record, expected_artifact=expected_artifact, expected_result=expected_result
-                    ):
+                    )
+                    if not persist_observed_job_result(root, observation):
+                        raise OpenCodeCLIError(
+                            f"Completed CLI Job {job_id} was verified but its result could not be preserved in its own Job directory. No Worker was dispatched."
+                        )
+                    if output_conflicts:
                         if identity_conflict:
                             raise OpenCodeCLIError(
                                 f"Completed CLI Job {job_id} has a verified result for a different identity, "
-                                "but its output path overlaps this request. No output was overwritten."
+                                "but its output path overlaps this request. The Job-local evidence was preserved; no output was overwritten."
                             )
                         # Same chunk/input, different authorized model: preserve the
                         # historical answer in the Job's own isolated evidence copy so
@@ -1961,11 +2083,6 @@ class OpenCodeCLIClient:
                                 f"Completed CLI Job {job_id} was verified but its result could not be "
                                 "preserved in an isolated evidence copy. No Worker was dispatched."
                             )
-                    if not persist_observed_job_result(root, observation):
-                        raise OpenCodeCLIError(
-                            f"Completed CLI Job {job_id} was verified but its original result could not be "
-                            "preserved without overwriting evidence. No Worker was dispatched."
-                        )
             elif state in {"TERMINAL_FAILED", "TERMINAL_INTERRUPTED", "TERMINAL_CANCELLED"}:
                 continue
 
@@ -2018,6 +2135,14 @@ class OpenCodeCLIClient:
                 "start_failed": bool(refreshed.get("start_failed", False)),
                 "error": refreshed.get("error"),
             }
+
+        if unconsumable_matches:
+            recovered = unconsumable_matches[0]
+            raise OpenCodeCLIError(
+                f"Completed CLI Job {recovered.get('job_id')} matches this request, but the existing handoff "
+                f"cannot consume its Job-local recovery copy at {recovered.get('recovered_result_path')!r}. "
+                f"The evidence receipt is {recovered.get('recovery_receipt_path')!r}; no duplicate Worker was dispatched."
+            )
 
         if len(completed_matches) > 1:
             ids = ", ".join(str(item.get("job_id")) for item in completed_matches)

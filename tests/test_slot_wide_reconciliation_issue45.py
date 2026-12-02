@@ -238,11 +238,13 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             with self.assertRaisesRegex(cli.OpenCodeCLIError, "Verified active CLI Job"):
                 self._find(client)
 
-    def test_dead_old_job_session_export_is_recovered_before_slot_release(self):
+    def test_session_export_without_matching_event_text_and_record_hash_is_not_promoted(self):
         result_path = self.root / "old-result.md"
         job_id, directory, record = self._job("e", result_path=result_path)
         record["session_id"] = "ses-old"
         (directory / "job.json").write_text(json.dumps(record), encoding="utf-8")
+        before_record = (directory / "job.json").read_bytes()
+        before_sidecar = (directory / f"{job_id}.supervisor.json").read_bytes()
         client = cli.OpenCodeCLIClient()
         with patch.object(cli, "_pid_running", return_value=False), \
              patch.object(cli, "_list_job_processes", return_value={}), \
@@ -261,14 +263,12 @@ class SlotWideReconciliationIssue45Tests(unittest.TestCase):
             )
         saved = json.loads((directory / "job.json").read_text(encoding="utf-8"))
         self.assertIsNone(found)
-        self.assertEqual(saved["state"], "completed")
-        self.assertEqual(saved["recovery_status"], "COMPLETED_RESULT_RECOVERED")
-        self.assertEqual(result_path.read_text(encoding="utf-8"), "old verified session answer")
-        self.assertEqual(
-            saved["final_text_sha256"],
-            hashlib.sha256(b"old verified session answer").hexdigest(),
-        )
-
+        self.assertEqual(saved["state"], record["state"])
+        self.assertEqual((directory / "job.json").read_bytes(), before_record)
+        self.assertEqual((directory / f"{job_id}.supervisor.json").read_bytes(), before_sidecar)
+        self.assertFalse(result_path.exists())
+        self.assertFalse((directory / "recovered_result.md").exists())
+        self.assertFalse((directory / "recovery_receipt.json").exists())
     def test_start_worker_dispatches_exactly_one_new_job_after_dead_old_identity(self):
         agent = self.root / ".opencode" / "agents" / "wechat-worker.md"
         agent.parent.mkdir(parents=True)
