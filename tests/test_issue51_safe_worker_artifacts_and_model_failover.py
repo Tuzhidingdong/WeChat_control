@@ -127,5 +127,52 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
                 orchestrator._MODEL_UNAVAILABLE_UNTIL.pop(model_id, None)
 
 
+    def test_removed_model_is_resume_only_and_does_not_reenter_new_dispatch_route(self):
+        current_route = [
+            {"model_id": "opencode-go/current-a", "pricing_class": "free"},
+            {"model_id": "openai/current-b", "pricing_class": "paid"},
+        ]
+        job = {
+            "job_id": "already-submitted-job",
+            "model_id": "opencode-go/removed-model",
+            "authorization_context": {"catalog_snapshot_sha256": "old-catalog"},
+            "catalog_snapshot_sha256": "old-catalog",
+            "catalog_fetched_at": "2026-12-01T10:00:00+08:00",
+            "policy_fingerprint": "old-policy",
+        }
+        ordered = orchestrator._prioritize_existing_job_for_resume(current_route, job)
+        self.assertEqual(ordered[0]["model_id"], "opencode-go/removed-model")
+        self.assertTrue(ordered[0]["resume_existing_job_only"])
+        self.assertEqual(
+            [item["model_id"] for item in ordered[1:]],
+            ["opencode-go/current-a", "openai/current-b"],
+        )
+        self.assertEqual(
+            [item["model_id"] for item in current_route],
+            ["opencode-go/current-a", "openai/current-b"],
+        )
+
+        # A fresh dispatch pass without the old active Job sees only the live route.
+        new_dispatch = orchestrator._prioritize_existing_job_for_resume(current_route, None)
+        self.assertTrue(all(not item.get("resume_existing_job_only") for item in new_dispatch))
+        self.assertNotIn("opencode-go/removed-model", [item["model_id"] for item in new_dispatch])
+
+    def test_active_job_already_on_current_route_is_resumed_first_without_synthetic_authority(self):
+        current_route = [
+            {"model_id": "opencode-go/model-a"},
+            {"model_id": "opencode-go/model-b"},
+        ]
+        ordered = orchestrator._prioritize_existing_job_for_resume(
+            current_route,
+            {"job_id": "job-1", "model_id": "opencode-go/model-b"},
+        )
+        self.assertEqual(
+            [item["model_id"] for item in ordered],
+            ["opencode-go/model-b", "opencode-go/model-a"],
+        )
+        self.assertTrue(all(not item.get("resume_existing_job_only") for item in ordered))
+
+
+
 if __name__ == "__main__":
     unittest.main()
