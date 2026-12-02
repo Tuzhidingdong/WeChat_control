@@ -53,6 +53,11 @@ class ExplicitResearchRunResolutionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "was not found"):
                 windows_launcher._resolve_explicit_research_controller(RUN_ID, Path(temp))
 
+    def test_blank_run_id_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(ValueError, "non-empty"):
+                windows_launcher._resolve_explicit_research_controller("  ", Path(temp))
+
     def test_non_unique_manifest_mapping_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -181,6 +186,24 @@ class ExplicitResearchLauncherFlowTests(unittest.TestCase):
         self.assertIn("--preflight-only", calls[0])
         self.assertNotIn("--resume-run", calls[1])
         discover.assert_called_once_with("research_subscription")
+
+    def test_missing_explicit_id_stops_before_preflight_or_auto_discovery(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        with (
+            patch.object(windows_launcher, "ROOT", root),
+            patch.object(windows_launcher, "LOG_ROOT", root / "logs" / "launcher"),
+            patch.object(sys, "argv", [
+                "windows_launcher.py", "--account", "research_subscription",
+                "--resume-run", "20261201T093908-not-present",
+            ]),
+            patch.object(windows_launcher, "_run_streaming") as run,
+            patch.object(windows_launcher, "_discover_recoverable_controller") as discover,
+        ):
+            self.assertEqual(windows_launcher.main(), 2)
+        run.assert_not_called()
+        discover.assert_not_called()
 
     def test_resume_argument_is_rejected_for_wrong_scope_or_non_manual_mode(self):
         temp = tempfile.TemporaryDirectory()
