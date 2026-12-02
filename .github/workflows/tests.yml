@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+        run: python -m pip install --upgrade pip "pytest>=8,<9" "requests>=2.31,<3" "playwright>=1.45,<2" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
       - name: Compile on targeted Python version
         run: python -m compileall -q scripts tests
       - name: Run every required regression file separately
@@ -72,7 +72,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+        run: python -m pip install --upgrade pip "pytest>=8,<9" "requests>=2.31,<3" "playwright>=1.45,<2" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
       - name: Full unit suite with machine-readable test counts
         run: |
           mkdir -p test-results
@@ -100,7 +100,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install identical test dependencies
-        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+        run: python -m pip install --upgrade pip "pytest>=8,<9" "requests>=2.31,<3" "playwright>=1.45,<2" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
       - name: "Full PR #37 baseline suite (failure is classified, not hidden)"
         continue-on-error: true
         run: |
@@ -206,6 +206,6 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+        run: python -m pip install --upgrade pip "pytest>=8,<9" "requests>=2.31,<3" "playwright>=1.45,<2" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
       - name: Execute Windows BAT parsing tests with a stub PowerShell target
         run: python -m pytest -q -ra tests/test_issue57_explicit_research_resume.py tests/test_windows_launcher.py
