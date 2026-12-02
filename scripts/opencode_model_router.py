@@ -22,7 +22,9 @@ class ModelAuthorizationContext:
     paid_fallback_enabled: bool
     role_paid_fallback_enabled: bool
     unknown_price_policy: str
+    max_estimated_cost_usd: float | None
     allow_over_limit: bool
+    allowed_model_pricing: tuple[tuple[str, str, float | None, float | None, float | None, float | None, float | None], ...]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -34,7 +36,23 @@ class ModelAuthorizationContext:
             "paid_fallback_enabled": self.paid_fallback_enabled,
             "role_paid_fallback_enabled": self.role_paid_fallback_enabled,
             "unknown_price_policy": self.unknown_price_policy,
+            "max_estimated_cost_usd": self.max_estimated_cost_usd,
             "allow_over_limit": self.allow_over_limit,
+            "allowed_model_pricing": [
+                {
+                    "model_id": model_id,
+                    "pricing_class": pricing_class,
+                    "estimated_cost_usd": estimated,
+                    "input": input_price,
+                    "output": output_price,
+                    "cache_read": cache_read,
+                    "cache_write": cache_write,
+                }
+                for (
+                    model_id, pricing_class, estimated, input_price,
+                    output_price, cache_read, cache_write,
+                ) in self.allowed_model_pricing
+            ],
         }
 
 
@@ -48,10 +66,27 @@ def build_model_authorization_context(
     role_key = str(role or "").strip().lower()
     roles = policy.get("roles", {}) if isinstance(policy.get("roles"), dict) else {}
     role_policy = roles.get(role_key, {}) if isinstance(roles.get(role_key), dict) else {}
-    ids = tuple(
-        str(item.get("model_id") or "")
-        for item in candidates
-        if isinstance(item, dict) and str(item.get("model_id") or "").count("/") == 1
+    valid_candidates = [
+        item for item in candidates
+        if isinstance(item, dict)
+        and str(item.get("model_id") or "").count("/") == 1
+    ]
+    ids = tuple(str(item["model_id"]) for item in valid_candidates)
+    pricing = tuple(
+        (
+            str(item["model_id"]),
+            str(item.get("pricing_class") or "unknown"),
+            _number(item.get("estimated_cost_usd")),
+            _number((item.get("prices_per_million_tokens") or {}).get("input"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+            _number((item.get("prices_per_million_tokens") or {}).get("output"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+            _number((item.get("prices_per_million_tokens") or {}).get("cache_read"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+            _number((item.get("prices_per_million_tokens") or {}).get("cache_write"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+        )
+        for item in valid_candidates
     )
     return ModelAuthorizationContext(
         role=role_key,
@@ -62,7 +97,9 @@ def build_model_authorization_context(
         paid_fallback_enabled=bool(policy.get("paid_fallback_enabled", False)),
         role_paid_fallback_enabled=bool(role_policy.get("allow_paid_fallback", False)),
         unknown_price_policy=str(policy.get("unknown_price_policy") or "exclude"),
+        max_estimated_cost_usd=_number(role_policy.get("max_estimated_cost_usd")),
         allow_over_limit=bool(policy.get("allow_over_limit", False)),
+        allowed_model_pricing=pricing,
     )
 
 
