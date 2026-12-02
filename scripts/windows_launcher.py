@@ -801,6 +801,12 @@ def main() -> int:
     started_epoch = time.time()
     started_at = datetime.now().astimezone().isoformat(timespec="seconds")
     skip_collections = bool(getattr(args, "skip_collections", False))
+    resume_use_api_draft = False
+    if explicit_resume is not None:
+        saved_options = explicit_resume[1]
+        if "skip_collections" in saved_options:
+            skip_collections = bool(saved_options.get("skip_collections"))
+        resume_use_api_draft = bool(saved_options.get("use_api_draft", False))
     scope_label = "双账号 (all)" if account_scope == "all" else account_scope
 
     print("============================================================")
@@ -819,6 +825,8 @@ def main() -> int:
             preflight_cmd = [sys.executable, "-u", str(AUTONOMOUS), "--preflight-only", "--accounts", account_scope]
             if skip_collections:
                 preflight_cmd.append("--skip-collections")
+            if resume_use_api_draft:
+                preflight_cmd.append("--use-api-draft")
             print("[阶段 1/8] 环境检查 & [阶段 2/8] 账号会话检查：开始执行...")
             preflight_code = _run_streaming(preflight_cmd, log_path, "manual", started_at)
             preflight = _load_preflight_report(preflight_report_path)
@@ -861,6 +869,8 @@ def main() -> int:
                     ]
                     if skip_collections:
                         command.append("--skip-collections")
+                    if resume_use_api_draft:
+                        command.append("--use-api-draft")
                     # Explicit resume is a one-way path: any resolution or execution
                     # failure exits nonzero and can never fall through to a fresh run.
                     exit_code = _run_streaming(command, log_path, "manual", started_at)
