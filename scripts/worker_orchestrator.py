@@ -4841,7 +4841,8 @@ def _translate_text_asset(
                     ):
                         print(
                             f"  [模型跳过] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
-                            f"模型={model_id} 暂时不可用 (剩余 ~{rem_s:.0f}s: {block_reason[:80]})，切换下一个已授权模型。"
+                            f"模型={model_id} selection_reason=cooldown_skip "
+                            f"暂时不可用 (剩余 ~{rem_s:.0f}s: {block_reason[:80]})，切换下一个已授权模型。"
                         )
                         continue
 
