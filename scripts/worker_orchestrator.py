@@ -10396,8 +10396,6 @@ def run_free_reviewer_worker(
             allow_over_limit = bool(policy.get("allow_over_limit", False))
     except Exception as exc:
         return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
-    if not model_candidates:
-        return {"success": False, "error": "No authorized Reviewer model is available."}
     candidate_map = {item["model_id"]: item for item in model_candidates}
 
     report_file = run_dir / "review_report.md"
@@ -10416,8 +10414,19 @@ def run_free_reviewer_worker(
             raise RuntimeError("An in-flight Reviewer job belongs to different article inputs; reconcile it before retrying.")
         if active_job and not active_job.get("job_id"):
             raise RuntimeError("Reviewer dispatch outcome is unknown because its in-flight job record has no job_id.")
-        if active_job.get("model_id") not in {item["model_id"] for item in model_candidates}:
-            raise RuntimeError("An in-flight Reviewer job uses a model outside the current authorized route.")
+        active_model_id = str(active_job.get("model_id") or "")
+        if active_model_id and active_model_id not in candidate_map:
+            # This is only an attachment to an already-submitted Job, not a
+            # reauthorization of the model for any new Reviewer dispatch.
+            candidate_map[active_model_id] = {
+                "model_id": active_model_id,
+                "resume_existing_job_only": True,
+                "selection_reason": "resume_existing_job",
+                "authorization_context": active_job.get("authorization_context"),
+                "catalog_snapshot_sha256": active_job.get("catalog_snapshot_sha256"),
+                "catalog_fetched_at": active_job.get("catalog_fetched_at"),
+                "policy_fingerprint": active_job.get("policy_fingerprint"),
+            }
         if active_job.get("state") == "completed" and not report_file.is_file():
             active_job = None
         elif active_job.get("state") == "completed" and report_file.is_file():
@@ -10428,6 +10437,8 @@ def run_free_reviewer_worker(
                 "model": active_job.get("model_id"), "terminal_state": "completed",
                 "report_file": str(report_file), "usage": {}, "reused_job": True,
             }
+    if not model_candidates and not active_job:
+        return {"success": False, "error": "No authorized Reviewer model is available."}
     if not active_job:
         try:
             report_file.unlink(missing_ok=True)
@@ -10494,19 +10505,22 @@ Rules:
 - Do not write files or execute shell commands. The Python Controller will save your final response to:
 {report_file.resolve()}"""
 
-    ordered_candidates = (
-        model_candidates
-        if active_job is not None
-        else _order_available_candidates(
+    if active_job is not None:
+        resume_candidate = candidate_map[str(active_job.get("model_id") or "")]
+        ordered_candidates = [resume_candidate] + [
+            item for item in model_candidates
+            if item.get("model_id") != active_job.get("model_id")
+        ]
+    else:
+        ordered_candidates = _order_available_candidates(
             _apply_model_success_preference(
                 project_root,
                 model_candidates,
                 role="reviewer",
                 task_scope="wechat_article_editorial_review",
-                active_job=active_job,
+                active_job=None,
             )
         )
-    )
     cascade_chain = [item["model_id"] for item in ordered_candidates]
     last_error = ""
 
@@ -10514,6 +10528,8 @@ Rules:
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
         resuming_job = bool(pending_job and pending_job.get("model_id") == model_id)
         if pending_job and not resuming_job:
+            continue
+        if candidate_map.get(model_id, {}).get("resume_existing_job_only") and not resuming_job:
             continue
         if not resuming_job:
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
