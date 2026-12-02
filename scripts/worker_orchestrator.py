@@ -409,6 +409,22 @@ def _classify_worker_error(
             "retry_after_ms": retry_after_ms,
         }
 
+    if reason == "EMPTY_OUTPUT":
+        try:
+            cooldown = float(os.environ.get("WECHAT_EMPTY_OUTPUT_COOLDOWN", "120.0"))
+        except ValueError:
+            cooldown = 120.0
+        try:
+            max_cooldown = float(os.environ.get("WECHAT_MODEL_MAX_UNAVAILABLE_SECONDS", "900.0"))
+        except ValueError:
+            max_cooldown = 900.0
+        return {
+            "category": "EMPTY_OUTPUT",
+            "retryable_same_model": False,
+            "model_unavailable_seconds": min(max(30.0, cooldown), max(30.0, max_cooldown)),
+            "retry_after_ms": retry_after_ms,
+        }
+
     if (
         state in ("timeout", "interrupted", "outcome_unknown")
         or state.startswith("outcome_unknown")
@@ -424,7 +440,7 @@ def _classify_worker_error(
             "retry_after_ms": retry_after_ms,
         }
 
-    if reason == "EMPTY_OUTPUT" or (state == "failed" and not text):
+    if state == "failed" and not text:
         try:
             cooldown = float(os.environ.get("WECHAT_EMPTY_OUTPUT_COOLDOWN", "120.0"))
         except ValueError:
@@ -503,8 +519,6 @@ def _note_worker_rate_limit(
     """Apply bounded per-model unavailability or global cooldown on provider rate-limiting."""
     global _COOLDOWN_UNTIL_MONO
     text = str(error_text or "")
-    if not text:
-        return False
     info = _classify_worker_error(remote_state, text, reason_code)
     if info["category"] == "EMPTY_OUTPUT" and model_id:
         block_s = float(info["model_unavailable_seconds"])
@@ -2503,9 +2517,7 @@ def _recover_chunk_fine_grained(
         for cand_idx, cand in ([] if sub_success is not None or force_pdf_vision else enumerate(ordered_candidates, start=1)):
             model_id = cand["model_id"]
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
-            if blocked and rem_s > 65.0 and any(
-                not _is_model_temporarily_unavailable(c["model_id"])[0] for c in ordered_candidates
-            ):
+            if blocked and rem_s > 0:
                 continue
 
             attempt_sig = _sha256_bytes(f"{sub_sha}:sub:{cand_idx}:{model_id}".encode("utf-8"))
@@ -3967,7 +3979,8 @@ def _execute_translation_attempt(
                 pass
         _note_worker_rate_limit(
             remote_error, model_id=model_id,
-            reason_code=validation.reason_code, remote_state=state,
+            reason_code="EMPTY_OUTPUT" if not translated_text.strip() else validation.reason_code,
+            remote_state=state,
         )
         return {
             "valid": False,
@@ -4946,10 +4959,7 @@ def _translate_text_asset(
 
                 if not resuming_job:
                     blocked, rem_s, block_reason = _is_model_temporarily_unavailable(model_id)
-                    if blocked and rem_s > 65.0 and any(
-                        not _is_model_temporarily_unavailable(c["model_id"])[0]
-                        for c in candidate_list
-                    ):
+                    if blocked and rem_s > 0:
                         print(
                             f"  [模型跳过] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
                             f"模型={model_id} selection_reason=cooldown_skip "
@@ -9601,9 +9611,7 @@ Do not use shell commands or write files."""
             continue
         if not resuming_job:
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
-            if blocked and rem_s > 65.0 and any(
-                not _is_model_temporarily_unavailable(mid)[0] for mid in cascade_chain
-            ):
+            if blocked and rem_s > 0:
                 continue
         job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
