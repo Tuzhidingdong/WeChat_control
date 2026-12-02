@@ -14,6 +14,7 @@ from scripts.worker_artifacts import (
     worker_artifact_is_usable,
     worker_attempt_output_path,
     promote_worker_artifact,
+    consume_legacy_worker_artifact,
 )
 
 
@@ -286,6 +287,69 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
                     expected_identity=wrong_identity,
                 )
             self.assertEqual(formal.read_text(encoding="utf-8"), old)
+
+
+
+    def test_legacy_inflight_job_isolated_without_changing_formal_document_or_sidecars(self):
+        with tempfile.TemporaryDirectory() as temp:
+            formal = Path(temp) / "body_0006.zh.md"
+            previous_document = b"# Previously verified translation\nverified body\n"
+            formal.write_bytes(previous_document)
+
+            legacy_content = "恢复中的旧 Job 候选译文。" * 40 + "\n"
+            prepare_worker_artifact(
+                formal,
+                content=legacy_content,
+                role="translator",
+                model_id="opencode-go/legacy-model",
+                input_signature="same-input-signature",
+            )
+            formal_paths = worker_artifact_paths(formal)
+            previous_sidecars = {
+                "staging": formal_paths["staging"].read_bytes(),
+                "ready": formal_paths["ready"].read_bytes(),
+                "receipt": b'{"older_receipt":"keep-me"}\n',
+            }
+            formal_paths["receipt"].write_bytes(previous_sidecars["receipt"])
+
+            attempt = worker_attempt_output_path(formal, "legacy-resume-001")
+            receipt = consume_legacy_worker_artifact(
+                formal,
+                attempt,
+                role="translator",
+                model_id="opencode-go/legacy-model",
+                input_signature="same-input-signature",
+                job_id="legacy-job-006",
+                remote_job_state="completed",
+                session_id="legacy-session",
+            )
+
+            self.assertIsNotNone(receipt)
+            self.assertTrue(receipt["legacy_resume_isolated"])
+            self.assertEqual(receipt["job_id"], "legacy-job-006")
+            self.assertEqual(attempt.read_text(encoding="utf-8"), legacy_content)
+            attempt_paths = worker_artifact_paths(attempt)
+            self.assertEqual(attempt_paths["staging"].read_bytes(), previous_sidecars["staging"])
+            self.assertEqual(attempt_paths["ready"].read_bytes(), previous_sidecars["ready"])
+            isolated_receipt = json.loads(attempt_paths["receipt"].read_text(encoding="utf-8"))
+            self.assertEqual(isolated_receipt["output_sha256"], receipt["output_sha256"])
+
+            # The old CLI's formal-folder staging/ready files may be consumed,
+            # but the previously validated formal bytes must be restored exactly.
+            self.assertEqual(formal.read_bytes(), previous_document)
+            for key, old_bytes in previous_sidecars.items():
+                self.assertEqual(formal_paths[key].read_bytes(), old_bytes)
+
+            promoted = promote_worker_artifact(attempt, formal, receipt=receipt)
+            self.assertTrue(promoted["promoted"])
+            self.assertEqual(formal.read_text(encoding="utf-8"), legacy_content)
+            self.assertEqual(
+                Path(promoted["archive_manifest"]["final"]["path"]).read_bytes(),
+                previous_document,
+            )
+            for key, old_bytes in previous_sidecars.items():
+                archive = promoted["archive_manifest"][key]
+                self.assertEqual(Path(archive["path"]).read_bytes(), old_bytes)
 
 
 
