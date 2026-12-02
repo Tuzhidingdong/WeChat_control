@@ -12,6 +12,18 @@ from scripts.worker_orchestrator import (
 )
 
 
+
+def _fake_worker_identity(*, attempt_id, job_id, role, worker_slot, model_id, input_signature):
+    return worker_artifact_identity_from_job({
+        "attempt_id": attempt_id,
+        "job_id": job_id,
+        "role": role,
+        "worker_slot": worker_slot,
+        "model_id": model_id,
+        "input_signature": input_signature,
+    })
+
+
 class WriterSlotCacheSafetyTests(unittest.TestCase):
     def test_translation_numeric_multiset_must_match_exactly(self):
         source = "容量达到 120 mAh g-1，循环 500 次，效率 99.5%。"
@@ -233,7 +245,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from scripts import worker_orchestrator
-        from scripts.worker_artifacts import prepare_worker_artifact
+        from scripts.worker_artifacts import prepare_worker_artifact, worker_artifact_identity_from_job
 
         source = (
             "At 20 GPa and 2273 K, diamond nuclei grow into extended domains "
@@ -247,8 +259,10 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
             def start_worker(
                 self, raw_root, role, task, model_id, worker_slot,
                 session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
+                attempt_id=None, authorization_context=None,
             ):
                 self.calls.append((model_id, worker_slot, task))
+                job_id = f"job-{len(self.calls)}"
                 if len(self.calls) == 1:
                     # First attempt omits 13-18; must be isolated and NOT left in official cache.
                     bad_text = (
@@ -349,6 +363,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
             ):
                 self.calls.append(model_id)
                 idx = len(self.calls)
+                job_id = f"job-{idx}"
                 if model_id == "model-a":
                     # Rate limit / remote failure with no output
                     return {"job_id": f"job-{idx}"}
@@ -426,12 +441,17 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                 session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
             ):
                 self.calls += 1
+                job_id = f"bad-{self.calls}"
                 prepare_worker_artifact(
                     artifact_path,
                     content="在 25 °C 下电导率为 9.99 mS cm-1。" + "详细测量实验数据结果分析。" * 5,
                     role=role, model_id=model_id, input_signature=input_signature,
+                    identity=_fake_worker_identity(
+                        attempt_id=attempt_id, job_id=job_id, role=role,
+                        worker_slot=worker_slot, model_id=model_id, input_signature=input_signature,
+                    ),
                 )
-                return {"job_id": f"bad-{self.calls}"}
+                return {"job_id": job_id}
 
             def wait_result(self, job_id, raw_root, timeout_seconds, poll_interval):
                 return {"state": "completed"}
@@ -563,7 +583,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                 self._jobs = {}
                 self._seq = 0
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None, attempt_id=None, authorization_context=None):
                 self._seq += 1
                 job_id = f"job-surg-{self._seq}"
                 self.calls.append({"model_id": model_id, "worker_slot": worker_slot, "task": task})
@@ -585,6 +605,10 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                     role=role,
                     model_id=model_id,
                     input_signature=input_signature or "",
+                    identity=_fake_worker_identity(
+                        attempt_id=attempt_id, job_id=job_id, role=role,
+                        worker_slot=worker_slot, model_id=model_id, input_signature=input_signature,
+                    ),
                 )
                 self._jobs[job_id] = {"state": "completed"}
                 return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
@@ -747,7 +771,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                 self._seq = 0
                 self.beam_calls = 0
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None, attempt_id=None, authorization_context=None):
                 self._seq += 1
                 job_id = f"job-tr-{self._seq}"
                 self.calls.append((model_id, worker_slot))
@@ -770,6 +794,10 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                             role=role,
                             model_id=model_id,
                             input_signature=input_signature or "",
+                            identity=_fake_worker_identity(
+                                attempt_id=attempt_id, job_id=job_id, role=role,
+                                worker_slot=worker_slot, model_id=model_id, input_signature=input_signature,
+                            ),
                         )
                         self._jobs[job_id] = {"state": "completed"}
                 return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
@@ -853,6 +881,10 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                         role=role,
                         model_id=model_id,
                         input_signature=input_signature or "",
+                        identity=_fake_worker_identity(
+                            attempt_id=attempt_id, job_id=job_id, role=role,
+                            worker_slot=worker_slot, model_id=model_id, input_signature=input_signature,
+                        ),
                     )
                     self._jobs[job_id] = {"state": "completed"}
                 elif self.fail_second:
