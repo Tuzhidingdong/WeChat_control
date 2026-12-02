@@ -12,6 +12,7 @@ jobs:
           python-version: '3.13'
       - name: Compile
         run: python -m compileall -q scripts tests
+
   targeted-tests:
     needs: compile
     runs-on: ubuntu-latest
@@ -24,27 +25,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install runtime test dependencies
-        run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
       - name: Compile on targeted Python version
         run: python -m compileall -q scripts tests
-      - name: Worker artifact isolation and promotion
-        run: python -m unittest discover -s tests -p "test_worker_artifacts.py" -v
-      - name: Pinned authorization and CLI submission safety
-        run: python -m unittest discover -s tests -p "test_dispatch_model_whitelist.py" -v
-      - name: Issue 51 Worker artifact and model failover regression
-        run: python -m unittest discover -s tests -p "test_issue51_safe_worker_artifacts_and_model_failover.py" -v
-      - name: Existing Worker lifecycle regressions
+      - name: Run every required regression file separately
+        shell: bash
         run: |
-          python -m unittest discover -s tests -p "test_p0_lifecycle_closure.py" -v
-          python -m unittest discover -s tests -p "test_worker_lifecycle_race_fixes.py" -v
-          python -m unittest discover -s tests -p "test_worker_lifecycle_recovery.py" -v
-          python -m unittest discover -s tests -p "test_worker_recovery_and_run_id_isolation.py" -v
-          python -m unittest discover -s tests -p "test_worker_cache_safety.py" -v
-      - name: Research manifest and Issue 55 end-to-end simulation
-        run: |
-          python -m unittest discover -s tests -p "test_run_autonomous_resume.py" -v
-          python -m unittest discover -s tests -p "test_issue55_*.py" -v
+          set -euo pipefail
+          for test_file in \
+            test_worker_artifacts.py \
+            test_dispatch_model_whitelist.py \
+            test_issue51_safe_worker_artifacts_and_model_failover.py \
+            test_p0_lifecycle_closure.py \
+            test_worker_lifecycle_race_fixes.py \
+            test_worker_lifecycle_recovery.py \
+            test_worker_recovery_and_run_id_isolation.py \
+            test_worker_cache_safety.py \
+            test_run_autonomous_resume.py \
+            test_issue55_worker_reconciliation.py \
+            test_issue55_research_resume_integration.py \
+            test_issue57_explicit_research_resume.py
+          do
+            echo "::group::${test_file}"
+            python -m pytest -q -ra "tests/${test_file}"
+            echo "::endgroup::"
+          done
+
   unit-tests:
     needs: [compile, targeted-tests]
     runs-on: ubuntu-latest
@@ -57,7 +64,58 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Install runtime test dependencies
-        run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
-      - name: Full unit suite
-        run: python -m unittest discover -s tests -v
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+      - name: Full unit suite with machine-readable test counts
+        run: |
+          mkdir -p test-results
+          python -m pytest -q -ra --junitxml="test-results/full-suite-py${{ matrix.python-version }}.xml" tests
+      - name: Upload full-suite result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-suite-py${{ matrix.python-version }}
+          path: test-results/*.xml
+          if-no-files-found: ignore
+
+  baseline-unit-tests:
+    name: PR #37 baseline full suite (same dependencies)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bd8c819aec32cc3e4ae89a64e421532e461f46ed
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install identical test dependencies
+        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+      - name: Full PR #37 baseline suite (failure is classified, not hidden)
+        continue-on-error: true
+        run: |
+          mkdir -p test-results
+          python -m pytest -q -ra --junitxml="test-results/pr37-baseline-py${{ matrix.python-version }}.xml" tests
+      - name: Upload PR #37 baseline result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr37-baseline-py${{ matrix.python-version }}
+          path: test-results/*.xml
+          if-no-files-found: ignore
+
+  windows-entrypoint:
+    name: Windows Research BAT argument integration
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip "pytest>=8,<10" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+      - name: Execute Windows BAT parsing tests with a stub PowerShell target
+        run: python -m pytest -q -ra tests/test_issue57_explicit_research_resume.py tests/test_windows_launcher.py
