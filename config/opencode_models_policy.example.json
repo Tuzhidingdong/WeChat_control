@@ -8,6 +8,7 @@
   "paid_fallback_enabled": false,
   "unknown_price_policy": "exclude",
   "allow_over_limit": false,
+  "dynamic_success_preference_enabled": true,
   "roles": {
     "translator": {
       "min_context_tokens": 0,
