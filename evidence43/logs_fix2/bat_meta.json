@@ -1,0 +1,9 @@
+﻿{
+    "account":  "research_subscription",
+    "attempt":  "bat_after_pid_fix",
+    "started":  "2026-12-01T23:35:14.8218404+08:00",
+    "worktree":  "E:\\Agent\\WeChat_issue26_qa",
+    "branch":  "fix/issue43-body0006-slot-reconcile",
+    "head":  "dc87063178afa7d42c991ed81277454c41a7c98d",
+    "run_id":  "20261201T093908-523ab243"
+}

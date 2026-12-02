@@ -1,0 +1,10 @@
+﻿{
+    "started":  "2026-12-02T00:13:09.4145492+08:00",
+    "run_id":  "20261201T093908-523ab243",
+    "fixes":  "legacy sidecar v2 tokens + PID normalization + isolated result copy + ready-artifact promotion",
+    "worktree":  "E:\\Agent\\WeChat_issue26_qa",
+    "branch":  "fix/issue43-body0006-slot-reconcile",
+    "attempt":  "bat_after_promote_fix",
+    "head":  "2c9a29f422d6578533146f49b3bb621c3d845a39",
+    "account":  "research_subscription"
+}

@@ -1,0 +1,11 @@
+﻿{
+    "branch":  "fix/issue43-body0006-slot-reconcile",
+    "fix":  "legacy sidecar v2 without start tokens + COMPLETED_RESULT_RECOVERED classification",
+    "base":  "423af05dd64054c433f5796ee558527f8665887b",
+    "started":  "2026-12-01T23:06:15.6963721+08:00",
+    "worktree":  "E:\\Agent\\WeChat_issue26_qa",
+    "run_id":  "20261201T093908-523ab243",
+    "account":  "research_subscription",
+    "head":  "1b1d9270e0630ec9e593976282cabeaa22717ead",
+    "attempt":  "bat_after_slot_fix"
+}
