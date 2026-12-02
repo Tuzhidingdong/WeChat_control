@@ -3687,26 +3687,30 @@ def _execute_translation_attempt(
         else:
             running_record = dict(active_resume)
 
-        artifact_identity = {
-            "attempt_id": attempt_id if not resuming_job or active_resume.get("attempt_output_path") else None,
-            "job_id": job_id,
-            "role": "translator",
-            "worker_slot": worker_slot,
-            "model_id": model_id,
-            "input_signature": attempt_input_sig,
-            "catalog_snapshot_sha256": (
-                active_resume.get("catalog_snapshot_sha256") if resuming_job
-                else candidate.get("catalog_snapshot_sha256")
-            ),
-            "catalog_fetched_at": (
-                active_resume.get("catalog_fetched_at") if resuming_job
-                else candidate.get("catalog_fetched_at")
-            ),
-            "policy_fingerprint": (
-                active_resume.get("policy_fingerprint") if resuming_job
-                else candidate.get("policy_fingerprint")
-            ),
-        }
+        artifact_identity = (
+            {}
+            if resuming_job and not active_resume.get("attempt_output_path")
+            else {
+                "attempt_id": attempt_id,
+                "job_id": job_id,
+                "role": "translator",
+                "worker_slot": worker_slot,
+                "model_id": model_id,
+                "input_signature": attempt_input_sig,
+                "catalog_snapshot_sha256": (
+                    active_resume.get("catalog_snapshot_sha256") if resuming_job
+                    else candidate.get("catalog_snapshot_sha256")
+                ),
+                "catalog_fetched_at": (
+                    active_resume.get("catalog_fetched_at") if resuming_job
+                    else candidate.get("catalog_fetched_at")
+                ),
+                "policy_fingerprint": (
+                    active_resume.get("policy_fingerprint") if resuming_job
+                    else candidate.get("policy_fingerprint")
+                ),
+            }
+        )
         state = None
         artifact_receipt = None
         terminal: dict[str, Any] = {}
@@ -3899,12 +3903,13 @@ def _execute_translation_attempt(
             remote_job_state=state,
         )
         if usable and state == "completed":
-            promoted_receipt = promote_worker_artifact(
-                output_path, formal_output_path,
-                receipt=artifact_receipt,
-                expected_identity=artifact_identity,
-            )
-            artifact_receipt = promoted_receipt
+            if output_path.resolve() != formal_output_path.resolve():
+                promoted_receipt = promote_worker_artifact(
+                    output_path, formal_output_path,
+                    receipt=artifact_receipt,
+                    expected_identity=artifact_identity,
+                )
+                artifact_receipt = promoted_receipt
             output_sha = _sha256_bytes(translated_text.encode("utf-8"))
             remote_confirmed = True
             if not remote_confirmed:
@@ -9692,23 +9697,27 @@ Do not use shell commands or write files."""
             else:
                 print(f"  [Worker Writer RESUME] Reattaching to existing job {job_id} for Slot {slot_num}.")
 
-            artifact_identity = {
-                "attempt_id": attempt_id if not resuming_job or active_job.get("attempt_output_path") else None,
-                "job_id": job_id, "role": "writer", "worker_slot": worker_slot,
-                "model_id": model_id, "input_signature": resume_signature or "",
-                "catalog_snapshot_sha256": (
-                    active_job.get("catalog_snapshot_sha256") if resuming_job
-                    else candidate.get("catalog_snapshot_sha256")
-                ),
-                "catalog_fetched_at": (
-                    active_job.get("catalog_fetched_at") if resuming_job
-                    else candidate.get("catalog_fetched_at")
-                ),
-                "policy_fingerprint": (
-                    active_job.get("policy_fingerprint") if resuming_job
-                    else candidate.get("policy_fingerprint")
-                ),
-            }
+            artifact_identity = (
+                {}
+                if resuming_job and not active_job.get("attempt_output_path")
+                else {
+                    "attempt_id": attempt_id,
+                    "job_id": job_id, "role": "writer", "worker_slot": worker_slot,
+                    "model_id": model_id, "input_signature": resume_signature or "",
+                    "catalog_snapshot_sha256": (
+                        active_job.get("catalog_snapshot_sha256") if resuming_job
+                        else candidate.get("catalog_snapshot_sha256")
+                    ),
+                    "catalog_fetched_at": (
+                        active_job.get("catalog_fetched_at") if resuming_job
+                        else candidate.get("catalog_fetched_at")
+                    ),
+                    "policy_fingerprint": (
+                        active_job.get("policy_fingerprint") if resuming_job
+                        else candidate.get("policy_fingerprint")
+                    ),
+                }
+            )
 
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
@@ -9827,11 +9836,12 @@ Do not use shell commands or write files."""
                 ),
                 remote_job_state=st,
             ):
-                promoted_receipt = promote_worker_artifact(
-                    attempt_output_file, formal_output_file,
-                    receipt=artifact_receipt, expected_identity=artifact_identity,
-                )
-                artifact_receipt = promoted_receipt
+                if attempt_output_file.resolve() != formal_output_file.resolve():
+                    promoted_receipt = promote_worker_artifact(
+                        attempt_output_file, formal_output_file,
+                        receipt=artifact_receipt, expected_identity=artifact_identity,
+                    )
+                    artifact_receipt = promoted_receipt
                 _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({attempt_output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
                 _atomic_write_json(job_state_path, {
