@@ -3661,6 +3661,17 @@ def _execute_translation_attempt(
         else:
             running_record = dict(active_resume)
 
+        artifact_identity = {
+            "attempt_id": attempt_id,
+            "job_id": job_id,
+            "role": "translator",
+            "worker_slot": worker_slot,
+            "model_id": model_id,
+            "input_signature": attempt_input_sig,
+            "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+            "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+            "policy_fingerprint": candidate.get("policy_fingerprint"),
+        }
         state = None
         artifact_receipt = None
         terminal: dict[str, Any] = {}
@@ -3686,6 +3697,7 @@ def _execute_translation_attempt(
                     input_signature=attempt_input_sig, job_id=job_id,
                     remote_job_state=state,
                     session_id=running_record.get("session_id"),
+                    expected_identity=artifact_identity,
                 )
                 candidate_text = output_path.read_text(
                     encoding="utf-8", errors="replace"
@@ -3702,6 +3714,7 @@ def _execute_translation_attempt(
                 output_path, role="translator", model_id=model_id,
                 input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
                 session_id=running_record.get("session_id"),
+                expected_identity=artifact_identity,
             )
             candidate_text = output_path.read_text(
                 encoding="utf-8", errors="replace"
@@ -3850,9 +3863,15 @@ def _execute_translation_attempt(
             output_sha256=(_sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None),
             remote_job_state=state,
         )
-        if usable:
+        if usable and state == "completed":
+            promoted_receipt = promote_worker_artifact(
+                output_path, formal_output_path,
+                receipt=artifact_receipt,
+                expected_identity=artifact_identity,
+            )
+            artifact_receipt = promoted_receipt
             output_sha = _sha256_bytes(translated_text.encode("utf-8"))
-            remote_confirmed = state == "completed"
+            remote_confirmed = True
             if not remote_confirmed:
                 append_pending_worker_job(project_root, {
                     "role": "translator", "model_id": model_id, "job_id": job_id,
@@ -3872,7 +3891,9 @@ def _execute_translation_attempt(
                     "chunk_id": chunk_id,
                     "input_sha256": source_input_sha,
                     "output_sha256": output_sha,
-                    "output_path": str(output_path),
+                    "output_path": str(formal_output_path),
+                    "attempt_output_path": str(output_path),
+                    "attempt_id": attempt_id,
                     "model_id": model_id,
                     "job_id": job_id,
                     "session_id": running_record.get("session_id"),
@@ -3904,13 +3925,11 @@ def _execute_translation_attempt(
                 "the job ID is saved and a later run must resume this exact job, not dispatch a duplicate."
             )
 
-        # Isolate failed candidate output away from official cache and clean up staging artifacts.
-        if base_draft_for_patch:
+        # Keep every attempt's files for diagnosis/recovery. Formal output and its
+        # sidecars are never part of an attempt failure cleanup path.
+        if base_draft_for_patch and output_path.is_file():
+            # Preserve the patch base only inside this attempt namespace.
             _atomic_write_text(output_path, base_draft_for_patch)
-        else:
-            output_path.unlink(missing_ok=True)
-        for artifact_path in artifact_paths.values():
-            artifact_path.unlink(missing_ok=True)
 
         error_info = _classify_worker_error(state, remote_error, validation.reason_code)
         _record_model_attempt(
@@ -3923,7 +3942,10 @@ def _execute_translation_attempt(
                 core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
             except Exception:
                 pass
-        _note_worker_rate_limit(remote_error, model_id=model_id)
+        _note_worker_rate_limit(
+            remote_error, model_id=model_id,
+            reason_code=validation.reason_code, remote_state=state,
+        )
         return {
             "valid": False,
             "model_id": model_id,
