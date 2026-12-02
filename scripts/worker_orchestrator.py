@@ -95,6 +95,8 @@ def dispatch_with_free_model_pool(
 
 from scripts.worker_artifacts import (
     worker_artifact_paths,
+    worker_attempt_output_path,
+    promote_worker_artifact,
     consume_worker_artifact,
     worker_artifact_instruction,
     append_pending_worker_job,
@@ -132,6 +134,27 @@ def _load_runtime_model_routes(project_root: str, *, force_refresh: bool = False
         force_refresh=force_refresh,
         catalog_loader=load_model_catalog,
     )
+
+
+def _refresh_candidate_for_dispatch(
+    project_root: str,
+    role: str,
+    candidate: dict,
+) -> dict:
+    """Explicitly refresh authorization immediately before dispatch, then pin that snapshot."""
+    model_id = str((candidate or {}).get("model_id") or "")
+    _snapshot, _policy, routes = _load_runtime_model_routes(project_root, force_refresh=True)
+    role_candidates = routes.get(str(role or "").strip().lower(), [])
+    fresh = next((item for item in role_candidates if item.get("model_id") == model_id), None)
+    if fresh is None:
+        raise core.ModelNotAuthorizedError(
+            role,
+            model_id,
+            "candidate_removed_or_no_longer_authorized_after_explicit_catalogue_refresh",
+        )
+    selected = dict(fresh)
+    selected["selection_reason"] = (candidate or {}).get("selection_reason") or selected.get("selection_reason")
+    return selected
 
 
 def _apply_model_success_preference(
@@ -402,10 +425,18 @@ def _classify_worker_error(
         }
 
     if reason == "EMPTY_OUTPUT" or (state == "failed" and not text):
+        try:
+            cooldown = float(os.environ.get("WECHAT_EMPTY_OUTPUT_COOLDOWN", "120.0"))
+        except ValueError:
+            cooldown = 120.0
+        try:
+            max_cooldown = float(os.environ.get("WECHAT_MODEL_MAX_UNAVAILABLE_SECONDS", "900.0"))
+        except ValueError:
+            max_cooldown = 900.0
         return {
             "category": "EMPTY_OUTPUT",
-            "retryable_same_model": True,
-            "model_unavailable_seconds": 5.0,
+            "retryable_same_model": False,
+            "model_unavailable_seconds": min(max(30.0, cooldown), max(30.0, max_cooldown)),
             "retry_after_ms": retry_after_ms,
         }
 
@@ -462,13 +493,30 @@ def _order_available_candidates(candidates: list[dict]) -> list[dict]:
     return [pair[1] for pair in sorted(long_blocked, key=lambda x: x[0])]
 
 
-def _note_worker_rate_limit(error_text: str | None, model_id: str | None = None) -> bool:
+def _note_worker_rate_limit(
+    error_text: str | None,
+    model_id: str | None = None,
+    *,
+    reason_code: str | None = None,
+    remote_state: str | None = None,
+) -> bool:
     """Apply bounded per-model unavailability or global cooldown on provider rate-limiting."""
     global _COOLDOWN_UNTIL_MONO
     text = str(error_text or "")
     if not text:
         return False
-    info = _classify_worker_error(None, text)
+    info = _classify_worker_error(remote_state, text, reason_code)
+    if info["category"] == "EMPTY_OUTPUT" and model_id:
+        block_s = float(info["model_unavailable_seconds"])
+        now = time.monotonic()
+        with _WORKER_DISPATCH_LOCK:
+            _MODEL_UNAVAILABLE_UNTIL[model_id] = (now + block_s, "EMPTY_OUTPUT")
+            _persist_model_cooldown_locked(model_id, block_s, "EMPTY_OUTPUT")
+        print(
+            f"  [模型降级] 模型 {model_id} 返回空输出，进入 {block_s:.0f}s 模型级冷却；"
+            "本轮跳过该模型并切换其他已授权候选。"
+        )
+        return True
     if info["category"] not in ("RATE_LIMIT_LONG", "RATE_LIMIT_TRANSIENT"):
         return False
 
