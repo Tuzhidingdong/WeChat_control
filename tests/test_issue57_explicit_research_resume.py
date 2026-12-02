@@ -25,6 +25,8 @@ def write_research_manifest(root: Path, *, run_id: str = RUN_ID, controller_id: 
         "controller_run_id": controller_id,
         "controller_scope": "research_subscription",
         "target_accounts": ["research_subscription"],
+        "skip_collections": True,
+        "use_api_draft": True,
         "status": "NEEDS_RECOVERY",
         "accounts": {
             "research_subscription": {
@@ -141,7 +143,11 @@ class ExplicitResearchLauncherFlowTests(unittest.TestCase):
         ])
         self.assertEqual(code, 2)  # mocked recovery command returns failure
         self.assertEqual(len(calls), 2)
+        self.assertIn("--skip-collections", calls[0])
+        self.assertIn("--use-api-draft", calls[0])
         worker_command = calls[1]
+        self.assertIn("--skip-collections", worker_command)
+        self.assertIn("--use-api-draft", worker_command)
         self.assertIn("--resume-run", worker_command)
         self.assertEqual(worker_command[worker_command.index("--resume-run") + 1], RUN_ID)
         self.assertIn("research_subscription", worker_command)
