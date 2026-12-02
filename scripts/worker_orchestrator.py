@@ -123,6 +123,10 @@ def count_chinese_chars(text: str) -> int:
 
 from scripts import opencode_cli_runner as core
 
+# Keep the exception type stable when tests or adapters replace the CLI module
+# with a narrow compatibility stub.
+_ModelNotAuthorizedError = core.ModelNotAuthorizedError
+
 HAS_OPENCODE = core.available()
 
 
@@ -147,14 +151,14 @@ def _refresh_candidate_for_dispatch(
     try:
         _snapshot, _policy, routes = _load_runtime_model_routes(project_root, force_refresh=True)
     except Exception as exc:
-        raise core.ModelNotAuthorizedError(
+        raise _ModelNotAuthorizedError(
             role, model_id,
             "authorization_snapshot_refresh_failed:" + type(exc).__name__,
         ) from exc
     role_candidates = routes.get(str(role or "").strip().lower(), [])
     fresh = next((item for item in role_candidates if item.get("model_id") == model_id), None)
     if fresh is None:
-        raise core.ModelNotAuthorizedError(
+        raise _ModelNotAuthorizedError(
             role,
             model_id,
             "candidate_removed_or_no_longer_authorized_after_explicit_catalogue_refresh",
@@ -3606,7 +3610,7 @@ def _execute_translation_attempt(
                 )
             except Exception as start_exc:
                 err_text = str(start_exc)
-                if isinstance(start_exc, core.ModelNotAuthorizedError) or is_proven_pre_submission_error(err_text):
+                if isinstance(start_exc, _ModelNotAuthorizedError) or is_proven_pre_submission_error(err_text):
                     is_policy_mismatch = any(
                         marker in err_text
                         for marker in (
@@ -3618,8 +3622,8 @@ def _execute_translation_attempt(
                         )
                     )
                     err_category = (
-                        core.ModelNotAuthorizedError.code
-                        if isinstance(start_exc, core.ModelNotAuthorizedError)
+                        _ModelNotAuthorizedError.code
+                        if isinstance(start_exc, _ModelNotAuthorizedError)
                         else "AGENT_POLICY_MISMATCH" if is_policy_mismatch
                         else "PRE_SUBMISSION_REJECTED"
                     )
@@ -6752,7 +6756,7 @@ def _request_reviewer_evidence_correction(
             "path": str(evidence_path) if raw_output else None,
             "error": None if success else f"Evidence-correction Worker returned no usable completed output (state={state!r}).",
         }
-    except core.ModelNotAuthorizedError as exc:
+    except _ModelNotAuthorizedError as exc:
         _record_model_attempt(
             project_root, "reviewer", model_id, None,
             "model_not_authorized_pre_submission",
@@ -8859,7 +8863,7 @@ def run_full_translation_worker(
                     project_root, "reviewer", model_id, job_id, "translation_review_format_invalid",
                     attempt_started, catalog_source, candidate, usage,
                 )
-            except core.ModelNotAuthorizedError as exc:
+            except _ModelNotAuthorizedError as exc:
                 last_error = str(exc)
                 _atomic_write_json(review_job_path, {
                     "state": "rejected_pre_submission",
@@ -9959,7 +9963,7 @@ Do not use shell commands or write files."""
                     "error": last_error,
                 })
                 pending_job = None
-        except core.ModelNotAuthorizedError as e:
+        except _ModelNotAuthorizedError as e:
             last_error = str(e)
             _atomic_write_json(job_state_path, {
                 "state": "rejected_pre_submission", "input_signature": resume_signature,
@@ -10565,7 +10569,7 @@ Rules:
                     "model_id": model_id, "job_id": job_id, "error": last_error,
                 })
                 pending_job = None
-        except core.ModelNotAuthorizedError as e:
+        except _ModelNotAuthorizedError as e:
             last_error = str(e)
             _atomic_write_json(job_state_path, {
                 "state": "rejected_pre_submission",
