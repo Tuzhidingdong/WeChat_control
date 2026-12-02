@@ -99,6 +99,7 @@ from scripts.worker_artifacts import (
     promote_worker_artifact,
     prepare_worker_artifact,
     consume_worker_artifact,
+    consume_legacy_worker_artifact,
     worker_artifact_instruction,
     append_pending_worker_job,
     worker_artifact_is_usable,
@@ -3502,9 +3503,12 @@ def _execute_translation_attempt(
         str((active_resume or {}).get("attempt_id") or attempt_id or new_attempt_id())
         if resuming_job else str(attempt_id or new_attempt_id())
     )
-    if resuming_job:
-        output_path = Path((active_resume or {}).get("attempt_output_path") or formal_output_path)
+    legacy_resume = bool(resuming_job and not (active_resume or {}).get("attempt_output_path"))
+    if resuming_job and not legacy_resume:
+        output_path = Path((active_resume or {}).get("attempt_output_path"))
     else:
+        # Legacy Jobs still publish next to the formal path; isolate recovery bytes
+        # before running the same validation and promotion path as new attempts.
         output_path = worker_attempt_output_path(formal_output_path, attempt_id)
     artifact_paths = worker_artifact_paths(output_path)
     terminal: dict = {}
@@ -3726,6 +3730,29 @@ def _execute_translation_attempt(
                 ),
             }
         )
+        def _consume_translator_artifact(remote_state: str | None, current_session_id: str | None):
+            if legacy_resume:
+                return consume_legacy_worker_artifact(
+                    formal_output_path,
+                    output_path,
+                    role="translator",
+                    model_id=model_id,
+                    input_signature=attempt_input_sig,
+                    job_id=job_id,
+                    remote_job_state=remote_state,
+                    session_id=current_session_id,
+                )
+            return consume_worker_artifact(
+                output_path,
+                role="translator",
+                model_id=model_id,
+                input_signature=attempt_input_sig,
+                job_id=job_id,
+                remote_job_state=remote_state,
+                session_id=current_session_id,
+                expected_identity=artifact_identity,
+            )
+
         state = None
         artifact_receipt = None
         terminal: dict[str, Any] = {}
@@ -3746,12 +3773,8 @@ def _execute_translation_attempt(
                 retry_delay = 1.0
             except Exception as exc:
                 state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
-                artifact_receipt = consume_worker_artifact(
-                    output_path, role="translator", model_id=model_id,
-                    input_signature=attempt_input_sig, job_id=job_id,
-                    remote_job_state=state,
-                    session_id=running_record.get("session_id"),
-                    expected_identity=artifact_identity,
+                artifact_receipt = _consume_translator_artifact(
+                    state, running_record.get("session_id")
                 )
                 candidate_text = output_path.read_text(
                     encoding="utf-8", errors="replace"
@@ -3764,11 +3787,8 @@ def _execute_translation_attempt(
                 retry_delay = min(10.0, retry_delay * 2.0)
                 continue
 
-            artifact_receipt = consume_worker_artifact(
-                output_path, role="translator", model_id=model_id,
-                input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
-                session_id=running_record.get("session_id"),
-                expected_identity=artifact_identity,
+            artifact_receipt = _consume_translator_artifact(
+                state, running_record.get("session_id")
             )
             candidate_text = output_path.read_text(
                 encoding="utf-8", errors="replace"
@@ -3795,10 +3815,8 @@ def _execute_translation_attempt(
                             time.sleep(1.0 * (result_attempt + 1))
                 state = terminal.get("state") or terminal.get("terminal_state") or state
                 if artifact_receipt:
-                    artifact_receipt = consume_worker_artifact(
-                        output_path, role="translator", model_id=model_id,
-                        input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
-                        session_id=running_record.get("session_id"),
+                    artifact_receipt = _consume_translator_artifact(
+                        state, running_record.get("session_id")
                     )
                 break
             if artifact_ok:
@@ -3817,10 +3835,8 @@ def _execute_translation_attempt(
             except Exception:
                 pass
             if state == "completed":
-                artifact_receipt = consume_worker_artifact(
-                    output_path, role="translator", model_id=model_id,
-                    input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
-                    session_id=running_record.get("session_id"),
+                artifact_receipt = _consume_translator_artifact(
+                    state, running_record.get("session_id")
                 )
 
         raw_worker_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
@@ -3918,15 +3934,8 @@ def _execute_translation_attempt(
                     input_signature=attempt_input_sig,
                     identity=artifact_identity,
                 )
-                artifact_receipt = consume_worker_artifact(
-                    output_path,
-                    role="translator",
-                    model_id=model_id,
-                    input_signature=attempt_input_sig,
-                    job_id=job_id,
-                    remote_job_state=state,
-                    session_id=running_record.get("session_id"),
-                    expected_identity=artifact_identity,
+                artifact_receipt = _consume_translator_artifact(
+                    state, running_record.get("session_id")
                 )
                 if not isinstance(artifact_receipt, dict):
                     raise RuntimeError(
