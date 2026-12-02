@@ -88,5 +88,81 @@ class DispatchModelWhitelistTests(unittest.TestCase):
                 self.assertTrue(result["job_id"].startswith("cli-"))
 
 
+    def test_explicit_authorization_context_is_shared_without_a_second_route_load(self):
+        model_id = "opencode-go/test-free"
+        context = {
+            "role": "translator",
+            "allowed_model_ids": [model_id, "openai/gpt-vision"],
+            "catalog_snapshot_sha256": "a" * 64,
+            "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
+            "policy_fingerprint": "b" * 64,
+            "paid_fallback_enabled": False,
+            "role_paid_fallback_enabled": False,
+            "unknown_price_policy": "exclude",
+            "allow_over_limit": False,
+        }
+        with (
+            patch.object(runner, "load_runtime_model_routes", side_effect=AssertionError("route must not be reloaded")),
+            patch.object(runner, "resolve_cli", return_value="opencode"),
+            patch.object(runner, "_validate_worker_agent", return_value="agent-policy-sha"),
+            patch.object(self.cli_runner, "_find_active_worker", return_value=None),
+            patch.object(runner, "run_supervised_cli_job", return_value={"supervisor_pid": 12345}),
+            patch.object(runner, "_process_start_token", return_value="supervisor:12345"),
+        ):
+            result = self.cli_runner.start_worker(
+                raw_root=str(self.root),
+                role="translator",
+                task="translate chunk",
+                model_id=model_id,
+                worker_slot="chunk_1",
+                attempt_id="attempt-unique-001",
+                authorization_context=context,
+            )
+        self.assertEqual(result["state"], "running")
+        job_paths = self.cli_runner._job_paths(self.root, result["job_id"])
+        record = __import__("json").loads(job_paths["record"].read_text(encoding="utf-8"))
+        self.assertEqual(record["attempt_id"], "attempt-unique-001")
+        self.assertEqual(record["catalog_snapshot_sha256"], context["catalog_snapshot_sha256"])
+        self.assertEqual(record["policy_fingerprint"], context["policy_fingerprint"])
+        self.assertEqual(record["task_sha256"], runner._sha256(b"translate chunk"))
+        self.assertEqual(record["agent_policy_sha256"], "agent-policy-sha")
+
+    def test_explicit_stale_authorization_rejects_before_job_or_process_creation(self):
+        context = {
+            "role": "translator",
+            "allowed_model_ids": ["openai/authorized-model"],
+            "catalog_snapshot_sha256": "a" * 64,
+            "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
+            "policy_fingerprint": "b" * 64,
+            "paid_fallback_enabled": False,
+            "role_paid_fallback_enabled": False,
+            "unknown_price_policy": "exclude",
+            "allow_over_limit": False,
+        }
+        with (
+            patch.object(runner, "load_runtime_model_routes", side_effect=AssertionError("route must not be reloaded")),
+            patch.object(runner, "resolve_cli", return_value="opencode"),
+            patch.object(runner, "_validate_worker_agent", return_value="agent-policy-sha"),
+            patch.object(self.cli_runner, "_find_active_worker") as mock_find,
+            patch.object(runner, "run_supervised_cli_job") as mock_supervisor,
+        ):
+            with self.assertRaises(runner.ModelNotAuthorizedError) as raised:
+                self.cli_runner.start_worker(
+                    raw_root=str(self.root),
+                    role="translator",
+                    task="translate chunk",
+                    model_id="opencode-go/not-authorized",
+                    worker_slot="chunk_1",
+                    authorization_context=context,
+                )
+        self.assertEqual(raised.exception.code, "MODEL_NOT_AUTHORIZED_PRE_SUBMISSION")
+        self.assertFalse(raised.exception.job_created)
+        self.assertFalse(raised.exception.subprocess_started)
+        mock_find.assert_not_called()
+        mock_supervisor.assert_not_called()
+        self.assertFalse(list((self.root / ".opencode").glob("**/cli-*/job.json")))
+
+
+
 if __name__ == "__main__":
     unittest.main()
