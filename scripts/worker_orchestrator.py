@@ -3600,12 +3600,13 @@ def _execute_translation_attempt(
                 "chunks": new_records + [starting_record],
             })
             prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
-            candidate = _refresh_candidate_for_dispatch(project_root, "translator", candidate)
-            starting_record["catalog_snapshot_sha256"] = candidate.get("catalog_snapshot_sha256")
-            starting_record["catalog_fetched_at"] = candidate.get("catalog_fetched_at")
-            starting_record["policy_fingerprint"] = candidate.get("policy_fingerprint")
-            _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
             try:
+                candidate = _refresh_candidate_for_dispatch(project_root, "translator", candidate)
+                model_id = candidate["model_id"]
+                starting_record["catalog_snapshot_sha256"] = candidate.get("catalog_snapshot_sha256")
+                starting_record["catalog_fetched_at"] = candidate.get("catalog_fetched_at")
+                starting_record["policy_fingerprint"] = candidate.get("policy_fingerprint")
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
                 start_result = core.CLIENT.start_worker(
                     raw_root=project_root,
                     role="translator",
