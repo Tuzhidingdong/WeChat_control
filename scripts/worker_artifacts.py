@@ -67,7 +67,7 @@ def worker_artifact_instruction(
         f"- Input signature: {input_signature}\n"
         f"- Attempt ID: {attempt_id or 'legacy'}\n"
         + f"- Attempt output path: {attempt_output.resolve()}\n"
-        + "".join(f"- {key}: {value}\\n" for key, value in _clean_identity(identity).items())
+        + "".join(f"- {key}: {value}\n" for key, value in _clean_identity(identity).items())
         + f"- Python Controller will persist your complete final response to staging file: {paths['staging'].resolve()}\n"
         f"- Python Controller will create the ready marker: {paths['ready'].resolve()}\n"
         "- Return the entire deliverable as your final assistant response. Do not use a code fence or add a preamble.\n"
