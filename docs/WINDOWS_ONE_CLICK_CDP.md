@@ -66,3 +66,17 @@ BAT 在手动模式下结束时会暂停窗口（成功或失败均可看到结�
 - 统一连接器：`scripts/edge_cdp.py`（端点解析/可用性检查、`connect_over_cdp` 连接、枚举现有 contexts/pages、按账号身份定位唯一标签页、安全断开、未保存内容检查、同账号并发锁）。
 - `scripts/browser_control.py` 与 `scripts/native_collection_assigner.py` 及主草稿交付/上传路径复用该连接器，不再在核心流程中各自启动独立 persistent context。
 - 断开策略：不关闭用户 contexts/pages；对 CDP `browser` 执行断开并停止 Playwright 客户端，避免关闭用户 Edge 与其他标签页。
+
+## 显式恢复历史 Research run
+
+日常 Research 启动仍使用原有方式，不带参数时继续执行现有的当日恢复发现逻辑。需要恢复指定日期的历史 Research run 时，在 Windows 项目目录中运行：
+
+```powershell
+.\Run_WeChat_Drafts_Research.bat --resume-run 20261201T093908-523ab243
+```
+
+该参数是 Research Pipeline run ID。入口会按该 ID 查找唯一的 Controller manifest，并要求该 Controller 仅属于 `research_subscription`（「成核生长」）。即使目标 run 位于前一日，也不会被“仅查找当天 run”的自动发现规则跳过。解析成功后仍执行完整的手动 preflight 和既有 Worker 启动确认，再把原始 run ID 传给 `run_autonomous.py --resume-run`。
+
+缺少参数值、同一 run ID 对应多个 manifest、账号不符、目标 run 不存在或目标 run 已完成时，入口明确报错并停止。显式恢复过程中任何错误都不会回退创建新 Controller/run。不带 `--resume-run` 时，原日常 BAT 行为保持不变。
+
+**运行边界：** 代码和 CI 测试不会启动真实 BAT、模型或微信，也不会修改 run/checkpoint/Job。真正恢复前，本地验收必须在历史 Controller manifest 和 Worker Job registry 所在的同一工作树中执行；不能把新 worktree 中缺少旧 registry 误判成历史 Job 不存在。恢复失败时保留原 run，不要用新 run 替代。

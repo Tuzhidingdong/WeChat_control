@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import sys
+from unittest.mock import patch
 from pathlib import Path
 
+from scripts import run_autonomous
 from scripts.run_autonomous import _resolve_resume_run_arg
 
 
@@ -52,6 +55,21 @@ class RunAutonomousResumeIdTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(RuntimeError, "was not found"):
                 _resolve_resume_run_arg("20261201T093908-523ab243", root)
+
+    def test_unknown_explicit_resume_does_not_create_a_fresh_controller(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with (
+                patch.object(run_autonomous, "ROOT", root),
+                patch.object(sys, "argv", [
+                    "run_autonomous.py",
+                    "--resume-run", "20261201T093908-missing",
+                    "--accounts", "research_subscription",
+                ]),
+            ):
+                code = run_autonomous.main()
+            self.assertEqual(code, 2)
+            self.assertFalse((root / "data" / "autonomous_runs").exists())
 
 
 if __name__ == "__main__":
