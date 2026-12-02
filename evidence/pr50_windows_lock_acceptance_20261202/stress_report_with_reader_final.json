@@ -1,0 +1,1425 @@
+{
+  "started_at": "2026-12-02T05:18:16.440992+00:00",
+  "worktree": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_windows_qa_20261202",
+  "python": "D:\\Anaconda\\python.exe",
+  "python_version": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+  "os_name": "nt",
+  "reader_enabled": true,
+  "rounds": [
+    {
+      "round": 1,
+      "scenarios": [
+        {
+          "name": "A_distinct_scopes",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_1\\a",
+          "procs": 8,
+          "writes_per_proc": 5,
+          "total_writes": 40,
+          "elapsed_s": 0.434,
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 10452, \"task_scope\": \"stress_a_p0\", \"profile\": \"default\", \"model\": \"provider/stress-a-0\", \"writes_requested\": 5, \"writes_ok\": 5, \"writes_failed\": 0, \"max_write_ms\": 4.79, \"error\": null}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 10452,
+                "task_scope": "stress_a_p0",
+                "profile": "default",
+                "model": "provider/stress-a-0",
+                "writes_requested": 5,
+                "writes_ok": 5,
+                "writes_failed": 0,
+                "max_write_ms": 4.79,
+                "error": null
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 22984, \"task_scope\": \"stress_a_p1\", \"profile\": \"default\", \"model\": \"provider/stress-a-1\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 53.23, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 22984,
+                "task_scope": "stress_a_p1",
+                "profile": "default",
+                "model": "provider/stress-a-1",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 53.23,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 7380, \"task_scope\": \"stress_a_p2\", \"profile\": \"default\", \"model\": \"provider/stress-a-2\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 54.01, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 7380,
+                "task_scope": "stress_a_p2",
+                "profile": "default",
+                "model": "provider/stress-a-2",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 54.01,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 24188, \"task_scope\": \"stress_a_p3\", \"profile\": \"default\", \"model\": \"provider/stress-a-3\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 256.14, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 24188,
+                "task_scope": "stress_a_p3",
+                "profile": "default",
+                "model": "provider/stress-a-3",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 256.14,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 22624, \"task_scope\": \"stress_a_p4\", \"profile\": \"default\", \"model\": \"provider/stress-a-4\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 154.74, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 22624,
+                "task_scope": "stress_a_p4",
+                "profile": "default",
+                "model": "provider/stress-a-4",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 154.74,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 14964, \"task_scope\": \"stress_a_p5\", \"profile\": \"default\", \"model\": \"provider/stress-a-5\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 3.65, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 14964,
+                "task_scope": "stress_a_p5",
+                "profile": "default",
+                "model": "provider/stress-a-5",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 3.65,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 23344, \"task_scope\": \"stress_a_p6\", \"profile\": \"default\", \"model\": \"provider/stress-a-6\", \"writes_requested\": 5, \"writes_ok\": 1, \"writes_failed\": 4, \"max_write_ms\": 204.95, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 23344,
+                "task_scope": "stress_a_p6",
+                "profile": "default",
+                "model": "provider/stress-a-6",
+                "writes_requested": 5,
+                "writes_ok": 1,
+                "writes_failed": 4,
+                "max_write_ms": 204.95,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 16600, \"task_scope\": \"stress_a_p7\", \"profile\": \"default\", \"model\": \"provider/stress-a-7\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 103.65, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 16600,
+                "task_scope": "stress_a_p7",
+                "profile": "default",
+                "model": "provider/stress-a-7",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 103.65,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 18724,
+            "iterations": 6710,
+            "parses_ok": 6265,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 21,
+            "missing_before_first_write": 424,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": true,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": false,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "worker_4_exit0": true,
+            "worker_4_all_writes_ok": false,
+            "worker_5_exit0": true,
+            "worker_5_all_writes_ok": false,
+            "worker_6_exit0": true,
+            "worker_6_all_writes_ok": false,
+            "worker_7_exit0": true,
+            "worker_7_all_writes_ok": false,
+            "scope_p0_preserved": true,
+            "scope_p1_preserved": false,
+            "scope_p2_preserved": false,
+            "scope_p3_preserved": false,
+            "scope_p4_preserved": false,
+            "scope_p5_preserved": false,
+            "scope_p6_preserved": false,
+            "scope_p7_preserved": false,
+            "reader_zero_torn_reads": true,
+            "reader_zero_odd_content": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        },
+        {
+          "name": "B_same_scope",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_1\\b",
+          "procs": 4,
+          "writes_per_proc": 10,
+          "total_writes": 40,
+          "elapsed_s": 0.397,
+          "final_success_count": 34,
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 17912, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 9, \"writes_failed\": 1, \"max_write_ms\": 154.36, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 17912,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 9,
+                "writes_failed": 1,
+                "max_write_ms": 154.36,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 22636, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 7, \"writes_failed\": 3, \"max_write_ms\": 3.7, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 22636,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 7,
+                "writes_failed": 3,
+                "max_write_ms": 3.7,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 12996, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 9, \"writes_failed\": 1, \"max_write_ms\": 204.33, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 12996,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 9,
+                "writes_failed": 1,
+                "max_write_ms": 204.33,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 23840, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 9, \"writes_failed\": 1, \"max_write_ms\": 103.99, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 23840,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 9,
+                "writes_failed": 1,
+                "max_write_ms": 103.99,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 18840,
+            "iterations": 7960,
+            "parses_ok": 7246,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 45,
+            "missing_before_first_write": 669,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "release_probe": {
+            "exitcode": 0,
+            "stdout": "{\"pid\": 20424, \"task_scope\": \"stress_b_release_probe\", \"profile\": \"default\", \"model\": \"provider/stress-b-release\", \"writes_requested\": 1, \"writes_ok\": 1, \"writes_failed\": 0, \"max_write_ms\": 3.72, \"error\": null}\n",
+            "stderr": "",
+            "timed_out": false
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": false,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "success_count_exact": false,
+            "model_intact": true,
+            "last_success_at_valid": true,
+            "lock_released_post_run": true,
+            "reader_zero_torn_reads": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        },
+        {
+          "name": "C_profile_isolation",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_1\\c",
+          "procs": 4,
+          "writes_per_proc": 5,
+          "total_writes": 20,
+          "elapsed_s": 0.254,
+          "research_record": {
+            "catalog_snapshot_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "task_scope": "stress_c_profile",
+            "success_count": 10,
+            "schema_version": 1,
+            "policy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "role": "translator",
+            "profile_scope": "research_subscription",
+            "last_success_at": "2026-12-02T05:18:17+00:00",
+            "model_id": "provider/stress-research",
+            "verification_category": "translator_pdf_text_validation_artifact_provenance"
+          },
+          "guoke_record": {
+            "catalog_snapshot_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "task_scope": "stress_c_profile",
+            "success_count": 8,
+            "schema_version": 1,
+            "policy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "role": "translator",
+            "profile_scope": "guoke_lowcarbon",
+            "last_success_at": "2026-12-02T05:18:17+00:00",
+            "model_id": "provider/stress-guoke",
+            "verification_category": "translator_pdf_text_validation_artifact_provenance"
+          },
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 14756, \"task_scope\": \"stress_c_profile\", \"profile\": \"research_subscription\", \"model\": \"provider/stress-research\", \"writes_requested\": 5, \"writes_ok\": 5, \"writes_failed\": 0, \"max_write_ms\": 3.41, \"error\": null}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 14756,
+                "task_scope": "stress_c_profile",
+                "profile": "research_subscription",
+                "model": "provider/stress-research",
+                "writes_requested": 5,
+                "writes_ok": 5,
+                "writes_failed": 0,
+                "max_write_ms": 3.41,
+                "error": null
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 17860, \"task_scope\": \"stress_c_profile\", \"profile\": \"research_subscription\", \"model\": \"provider/stress-research\", \"writes_requested\": 5, \"writes_ok\": 5, \"writes_failed\": 0, \"max_write_ms\": 103.99, \"error\": null}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 17860,
+                "task_scope": "stress_c_profile",
+                "profile": "research_subscription",
+                "model": "provider/stress-research",
+                "writes_requested": 5,
+                "writes_ok": 5,
+                "writes_failed": 0,
+                "max_write_ms": 103.99,
+                "error": null
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 6384, \"task_scope\": \"stress_c_profile\", \"profile\": \"guoke_lowcarbon\", \"model\": \"provider/stress-guoke\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 153.57, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 6384,
+                "task_scope": "stress_c_profile",
+                "profile": "guoke_lowcarbon",
+                "model": "provider/stress-guoke",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 153.57,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 16344, \"task_scope\": \"stress_c_profile\", \"profile\": \"guoke_lowcarbon\", \"model\": \"provider/stress-guoke\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 53.55, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 16344,
+                "task_scope": "stress_c_profile",
+                "profile": "guoke_lowcarbon",
+                "model": "provider/stress-guoke",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 53.55,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 23484,
+            "iterations": 4570,
+            "parses_ok": 3952,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 22,
+            "missing_before_first_write": 596,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_1\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": true,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": true,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "research_model_isolated": true,
+            "guoke_model_isolated": false,
+            "profiles_not_crossed": true,
+            "reader_zero_torn_reads": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "scenarios": [
+        {
+          "name": "A_distinct_scopes",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_2\\a",
+          "procs": 8,
+          "writes_per_proc": 5,
+          "total_writes": 40,
+          "elapsed_s": 0.273,
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 6608, \"task_scope\": \"stress_a_p0\", \"profile\": \"default\", \"model\": \"provider/stress-a-0\", \"writes_requested\": 5, \"writes_ok\": 1, \"writes_failed\": 4, \"max_write_ms\": 3.17, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 6608,
+                "task_scope": "stress_a_p0",
+                "profile": "default",
+                "model": "provider/stress-a-0",
+                "writes_requested": 5,
+                "writes_ok": 1,
+                "writes_failed": 4,
+                "max_write_ms": 3.17,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 16364, \"task_scope\": \"stress_a_p1\", \"profile\": \"default\", \"model\": \"provider/stress-a-1\", \"writes_requested\": 5, \"writes_ok\": 5, \"writes_failed\": 0, \"max_write_ms\": 4.5, \"error\": null}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 16364,
+                "task_scope": "stress_a_p1",
+                "profile": "default",
+                "model": "provider/stress-a-1",
+                "writes_requested": 5,
+                "writes_ok": 5,
+                "writes_failed": 0,
+                "max_write_ms": 4.5,
+                "error": null
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 12700, \"task_scope\": \"stress_a_p2\", \"profile\": \"default\", \"model\": \"provider/stress-a-2\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 104.0, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 12700,
+                "task_scope": "stress_a_p2",
+                "profile": "default",
+                "model": "provider/stress-a-2",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 104.0,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 24568, \"task_scope\": \"stress_a_p3\", \"profile\": \"default\", \"model\": \"provider/stress-a-3\", \"writes_requested\": 5, \"writes_ok\": 1, \"writes_failed\": 4, \"max_write_ms\": 103.74, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 24568,
+                "task_scope": "stress_a_p3",
+                "profile": "default",
+                "model": "provider/stress-a-3",
+                "writes_requested": 5,
+                "writes_ok": 1,
+                "writes_failed": 4,
+                "max_write_ms": 103.74,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 24172, \"task_scope\": \"stress_a_p4\", \"profile\": \"default\", \"model\": \"provider/stress-a-4\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 53.85, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 24172,
+                "task_scope": "stress_a_p4",
+                "profile": "default",
+                "model": "provider/stress-a-4",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 53.85,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 18868, \"task_scope\": \"stress_a_p5\", \"profile\": \"default\", \"model\": \"provider/stress-a-5\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 52.82, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 18868,
+                "task_scope": "stress_a_p5",
+                "profile": "default",
+                "model": "provider/stress-a-5",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 52.82,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 1712, \"task_scope\": \"stress_a_p6\", \"profile\": \"default\", \"model\": \"provider/stress-a-6\", \"writes_requested\": 5, \"writes_ok\": 1, \"writes_failed\": 4, \"max_write_ms\": 53.28, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 1712,
+                "task_scope": "stress_a_p6",
+                "profile": "default",
+                "model": "provider/stress-a-6",
+                "writes_requested": 5,
+                "writes_ok": 1,
+                "writes_failed": 4,
+                "max_write_ms": 53.28,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 21824, \"task_scope\": \"stress_a_p7\", \"profile\": \"default\", \"model\": \"provider/stress-a-7\", \"writes_requested\": 5, \"writes_ok\": 0, \"writes_failed\": 5, \"max_write_ms\": 102.85, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 21824,
+                "task_scope": "stress_a_p7",
+                "profile": "default",
+                "model": "provider/stress-a-7",
+                "writes_requested": 5,
+                "writes_ok": 0,
+                "writes_failed": 5,
+                "max_write_ms": 102.85,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 13456,
+            "iterations": 4012,
+            "parses_ok": 3469,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 9,
+            "missing_before_first_write": 534,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": true,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "worker_4_exit0": true,
+            "worker_4_all_writes_ok": false,
+            "worker_5_exit0": true,
+            "worker_5_all_writes_ok": false,
+            "worker_6_exit0": true,
+            "worker_6_all_writes_ok": false,
+            "worker_7_exit0": true,
+            "worker_7_all_writes_ok": false,
+            "scope_p0_preserved": false,
+            "scope_p1_preserved": true,
+            "scope_p2_preserved": false,
+            "scope_p3_preserved": false,
+            "scope_p4_preserved": false,
+            "scope_p5_preserved": false,
+            "scope_p6_preserved": false,
+            "scope_p7_preserved": false,
+            "reader_zero_torn_reads": true,
+            "reader_zero_odd_content": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        },
+        {
+          "name": "B_same_scope",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_2\\b",
+          "procs": 4,
+          "writes_per_proc": 10,
+          "total_writes": 40,
+          "elapsed_s": 0.297,
+          "final_success_count": 31,
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 20636, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 8, \"writes_failed\": 2, \"max_write_ms\": 3.83, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 20636,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 8,
+                "writes_failed": 2,
+                "max_write_ms": 3.83,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 10656, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 7, \"writes_failed\": 3, \"max_write_ms\": 53.51, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 10656,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 7,
+                "writes_failed": 3,
+                "max_write_ms": 53.51,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 12928, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 6, \"writes_failed\": 4, \"max_write_ms\": 53.37, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 12928,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 6,
+                "writes_failed": 4,
+                "max_write_ms": 53.37,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 19932, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 10, \"writes_failed\": 0, \"max_write_ms\": 104.07, \"error\": null}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 19932,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 10,
+                "writes_failed": 0,
+                "max_write_ms": 104.07,
+                "error": null
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 18232,
+            "iterations": 5688,
+            "parses_ok": 4989,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 30,
+            "missing_before_first_write": 669,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "release_probe": {
+            "exitcode": 0,
+            "stdout": "{\"pid\": 19936, \"task_scope\": \"stress_b_release_probe\", \"profile\": \"default\", \"model\": \"provider/stress-b-release\", \"writes_requested\": 1, \"writes_ok\": 1, \"writes_failed\": 0, \"max_write_ms\": 4.08, \"error\": null}\n",
+            "stderr": "",
+            "timed_out": false
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": false,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": true,
+            "success_count_exact": false,
+            "model_intact": true,
+            "last_success_at_valid": true,
+            "lock_released_post_run": true,
+            "reader_zero_torn_reads": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        },
+        {
+          "name": "C_profile_isolation",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_2\\c",
+          "procs": 4,
+          "writes_per_proc": 5,
+          "total_writes": 20,
+          "elapsed_s": 0.256,
+          "research_record": {
+            "catalog_snapshot_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "task_scope": "stress_c_profile",
+            "success_count": 8,
+            "schema_version": 1,
+            "policy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "role": "translator",
+            "profile_scope": "research_subscription",
+            "last_success_at": "2026-12-02T05:18:18+00:00",
+            "model_id": "provider/stress-research",
+            "verification_category": "translator_pdf_text_validation_artifact_provenance"
+          },
+          "guoke_record": {
+            "catalog_snapshot_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "task_scope": "stress_c_profile",
+            "success_count": 5,
+            "schema_version": 1,
+            "policy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "role": "translator",
+            "profile_scope": "guoke_lowcarbon",
+            "last_success_at": "2026-12-02T05:18:18+00:00",
+            "model_id": "provider/stress-guoke",
+            "verification_category": "translator_pdf_text_validation_artifact_provenance"
+          },
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 4004, \"task_scope\": \"stress_c_profile\", \"profile\": \"research_subscription\", \"model\": \"provider/stress-research\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 103.21, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 4004,
+                "task_scope": "stress_c_profile",
+                "profile": "research_subscription",
+                "model": "provider/stress-research",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 103.21,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 1508, \"task_scope\": \"stress_c_profile\", \"profile\": \"research_subscription\", \"model\": \"provider/stress-research\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 3.76, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 1508,
+                "task_scope": "stress_c_profile",
+                "profile": "research_subscription",
+                "model": "provider/stress-research",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 3.76,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 13220, \"task_scope\": \"stress_c_profile\", \"profile\": \"guoke_lowcarbon\", \"model\": \"provider/stress-guoke\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 104.49, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 13220,
+                "task_scope": "stress_c_profile",
+                "profile": "guoke_lowcarbon",
+                "model": "provider/stress-guoke",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 104.49,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 24236, \"task_scope\": \"stress_c_profile\", \"profile\": \"guoke_lowcarbon\", \"model\": \"provider/stress-guoke\", \"writes_requested\": 5, \"writes_ok\": 1, \"writes_failed\": 4, \"max_write_ms\": 53.78, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 24236,
+                "task_scope": "stress_c_profile",
+                "profile": "guoke_lowcarbon",
+                "model": "provider/stress-guoke",
+                "writes_requested": 5,
+                "writes_ok": 1,
+                "writes_failed": 4,
+                "max_write_ms": 53.78,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 24384,
+            "iterations": 4642,
+            "parses_ok": 3984,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 9,
+            "missing_before_first_write": 649,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_2\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": false,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "research_model_isolated": false,
+            "guoke_model_isolated": false,
+            "profiles_not_crossed": true,
+            "reader_zero_torn_reads": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "scenarios": [
+        {
+          "name": "A_distinct_scopes",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_3\\a",
+          "procs": 8,
+          "writes_per_proc": 5,
+          "total_writes": 40,
+          "elapsed_s": 0.376,
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 3996, \"task_scope\": \"stress_a_p0\", \"profile\": \"default\", \"model\": \"provider/stress-a-0\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 103.98, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 3996,
+                "task_scope": "stress_a_p0",
+                "profile": "default",
+                "model": "provider/stress-a-0",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 103.98,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 24332, \"task_scope\": \"stress_a_p1\", \"profile\": \"default\", \"model\": \"provider/stress-a-1\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 103.49, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 24332,
+                "task_scope": "stress_a_p1",
+                "profile": "default",
+                "model": "provider/stress-a-1",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 103.49,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 22092, \"task_scope\": \"stress_a_p2\", \"profile\": \"default\", \"model\": \"provider/stress-a-2\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 156.31, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 22092,
+                "task_scope": "stress_a_p2",
+                "profile": "default",
+                "model": "provider/stress-a-2",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 156.31,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 12432, \"task_scope\": \"stress_a_p3\", \"profile\": \"default\", \"model\": \"provider/stress-a-3\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 53.45, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 12432,
+                "task_scope": "stress_a_p3",
+                "profile": "default",
+                "model": "provider/stress-a-3",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 53.45,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 3972, \"task_scope\": \"stress_a_p4\", \"profile\": \"default\", \"model\": \"provider/stress-a-4\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 103.66, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 3972,
+                "task_scope": "stress_a_p4",
+                "profile": "default",
+                "model": "provider/stress-a-4",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 103.66,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 17180, \"task_scope\": \"stress_a_p5\", \"profile\": \"default\", \"model\": \"provider/stress-a-5\", \"writes_requested\": 5, \"writes_ok\": 2, \"writes_failed\": 3, \"max_write_ms\": 53.46, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 17180,
+                "task_scope": "stress_a_p5",
+                "profile": "default",
+                "model": "provider/stress-a-5",
+                "writes_requested": 5,
+                "writes_ok": 2,
+                "writes_failed": 3,
+                "max_write_ms": 53.46,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 18304, \"task_scope\": \"stress_a_p6\", \"profile\": \"default\", \"model\": \"provider/stress-a-6\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 2.83, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 18304,
+                "task_scope": "stress_a_p6",
+                "profile": "default",
+                "model": "provider/stress-a-6",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 2.83,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 23616, \"task_scope\": \"stress_a_p7\", \"profile\": \"default\", \"model\": \"provider/stress-a-7\", \"writes_requested\": 5, \"writes_ok\": 2, \"writes_failed\": 3, \"max_write_ms\": 206.04, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 23616,
+                "task_scope": "stress_a_p7",
+                "profile": "default",
+                "model": "provider/stress-a-7",
+                "writes_requested": 5,
+                "writes_ok": 2,
+                "writes_failed": 3,
+                "max_write_ms": 206.04,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 1652,
+            "iterations": 5862,
+            "parses_ok": 5340,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 17,
+            "missing_before_first_write": 505,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\a\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": false,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "worker_4_exit0": true,
+            "worker_4_all_writes_ok": false,
+            "worker_5_exit0": true,
+            "worker_5_all_writes_ok": false,
+            "worker_6_exit0": true,
+            "worker_6_all_writes_ok": false,
+            "worker_7_exit0": true,
+            "worker_7_all_writes_ok": false,
+            "scope_p0_preserved": false,
+            "scope_p1_preserved": false,
+            "scope_p2_preserved": false,
+            "scope_p3_preserved": false,
+            "scope_p4_preserved": false,
+            "scope_p5_preserved": false,
+            "scope_p6_preserved": false,
+            "scope_p7_preserved": false,
+            "reader_zero_torn_reads": true,
+            "reader_zero_odd_content": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        },
+        {
+          "name": "B_same_scope",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_3\\b",
+          "procs": 4,
+          "writes_per_proc": 10,
+          "total_writes": 40,
+          "elapsed_s": 0.397,
+          "final_success_count": 31,
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 22476, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 7, \"writes_failed\": 3, \"max_write_ms\": 256.09, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 22476,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 7,
+                "writes_failed": 3,
+                "max_write_ms": 256.09,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 21788, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 6, \"writes_failed\": 4, \"max_write_ms\": 53.45, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 21788,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 6,
+                "writes_failed": 4,
+                "max_write_ms": 53.45,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 3556, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 9, \"writes_failed\": 1, \"max_write_ms\": 3.41, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 3556,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 9,
+                "writes_failed": 1,
+                "max_write_ms": 3.41,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 18128, \"task_scope\": \"stress_b_shared\", \"profile\": \"default\", \"model\": \"provider/stress-b-shared\", \"writes_requested\": 10, \"writes_ok\": 9, \"writes_failed\": 1, \"max_write_ms\": 154.72, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 18128,
+                "task_scope": "stress_b_shared",
+                "profile": "default",
+                "model": "provider/stress-b-shared",
+                "writes_requested": 10,
+                "writes_ok": 9,
+                "writes_failed": 1,
+                "max_write_ms": 154.72,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 6904,
+            "iterations": 8002,
+            "parses_ok": 7245,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 35,
+            "missing_before_first_write": 722,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\b\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "release_probe": {
+            "exitcode": 0,
+            "stdout": "{\"pid\": 12680, \"task_scope\": \"stress_b_release_probe\", \"profile\": \"default\", \"model\": \"provider/stress-b-release\", \"writes_requested\": 1, \"writes_ok\": 1, \"writes_failed\": 0, \"max_write_ms\": 3.05, \"error\": null}\n",
+            "stderr": "",
+            "timed_out": false
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": false,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "success_count_exact": false,
+            "model_intact": true,
+            "last_success_at_valid": true,
+            "lock_released_post_run": true,
+            "reader_zero_torn_reads": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        },
+        {
+          "name": "C_profile_isolation",
+          "root": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\WeChat_pr50_stress_20261202\\runs_reader_final\\round_3\\c",
+          "procs": 4,
+          "writes_per_proc": 5,
+          "total_writes": 20,
+          "elapsed_s": 0.255,
+          "research_record": {
+            "catalog_snapshot_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "task_scope": "stress_c_profile",
+            "success_count": 9,
+            "schema_version": 1,
+            "policy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "role": "translator",
+            "profile_scope": "research_subscription",
+            "last_success_at": "2026-12-02T05:18:19+00:00",
+            "model_id": "provider/stress-research",
+            "verification_category": "translator_pdf_text_validation_artifact_provenance"
+          },
+          "guoke_record": {
+            "catalog_snapshot_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "task_scope": "stress_c_profile",
+            "success_count": 7,
+            "schema_version": 1,
+            "policy_fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "role": "translator",
+            "profile_scope": "guoke_lowcarbon",
+            "last_success_at": "2026-12-02T05:18:19+00:00",
+            "model_id": "provider/stress-guoke",
+            "verification_category": "translator_pdf_text_validation_artifact_provenance"
+          },
+          "workers": [
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 2708, \"task_scope\": \"stress_c_profile\", \"profile\": \"research_subscription\", \"model\": \"provider/stress-research\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 3.54, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 2708,
+                "task_scope": "stress_c_profile",
+                "profile": "research_subscription",
+                "model": "provider/stress-research",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 3.54,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 14072, \"task_scope\": \"stress_c_profile\", \"profile\": \"research_subscription\", \"model\": \"provider/stress-research\", \"writes_requested\": 5, \"writes_ok\": 5, \"writes_failed\": 0, \"max_write_ms\": 155.25, \"error\": null}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 14072,
+                "task_scope": "stress_c_profile",
+                "profile": "research_subscription",
+                "model": "provider/stress-research",
+                "writes_requested": 5,
+                "writes_ok": 5,
+                "writes_failed": 0,
+                "max_write_ms": 155.25,
+                "error": null
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 14912, \"task_scope\": \"stress_c_profile\", \"profile\": \"guoke_lowcarbon\", \"model\": \"provider/stress-guoke\", \"writes_requested\": 5, \"writes_ok\": 3, \"writes_failed\": 2, \"max_write_ms\": 104.45, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 14912,
+                "task_scope": "stress_c_profile",
+                "profile": "guoke_lowcarbon",
+                "model": "provider/stress-guoke",
+                "writes_requested": 5,
+                "writes_ok": 3,
+                "writes_failed": 2,
+                "max_write_ms": 104.45,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            },
+            {
+              "exitcode": 0,
+              "stdout": "{\"pid\": 3348, \"task_scope\": \"stress_c_profile\", \"profile\": \"guoke_lowcarbon\", \"model\": \"provider/stress-guoke\", \"writes_requested\": 5, \"writes_ok\": 4, \"writes_failed\": 1, \"max_write_ms\": 53.48, \"error\": \"record_model_success returned False\"}\n",
+              "stderr": "",
+              "timed_out": false,
+              "worker": {
+                "pid": 3348,
+                "task_scope": "stress_c_profile",
+                "profile": "guoke_lowcarbon",
+                "model": "provider/stress-guoke",
+                "writes_requested": 5,
+                "writes_ok": 4,
+                "writes_failed": 1,
+                "max_write_ms": 53.48,
+                "error": "record_model_success returned False"
+              },
+              "stderr_tail": ""
+            }
+          ],
+          "reader": {
+            "pid": 18340,
+            "iterations": 4712,
+            "parses_ok": 4057,
+            "json_decode_errors": 0,
+            "unicode_decode_errors": 0,
+            "os_errors": 9,
+            "missing_before_first_write": 646,
+            "odd_content": 0,
+            "os_error_samples": [
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'",
+              "winerror=None errno=13: [Errno 13] Permission denied: 'C:\\\\Users\\\\ADMINI~1\\\\AppData\\\\Local\\\\Temp\\\\WeChat_pr50_stress_20261202\\\\runs_reader_final\\\\round_3\\\\c\\\\data\\\\runtime\\\\opencode\\\\model_selection_state.json'"
+            ],
+            "json_error_samples": [],
+            "torn_reads": 0
+          },
+          "tmp_leftovers": [],
+          "checks": {
+            "worker_0_exit0": true,
+            "worker_0_all_writes_ok": false,
+            "worker_1_exit0": true,
+            "worker_1_all_writes_ok": true,
+            "worker_2_exit0": true,
+            "worker_2_all_writes_ok": false,
+            "worker_3_exit0": true,
+            "worker_3_all_writes_ok": false,
+            "research_model_isolated": false,
+            "guoke_model_isolated": false,
+            "profiles_not_crossed": true,
+            "reader_zero_torn_reads": true,
+            "no_tmp_leftovers": true
+          },
+          "all_passed": false
+        }
+      ]
+    }
+  ],
+  "finished_at": "2026-12-02T05:18:19.567678+00:00",
+  "overall_passed": false
+}

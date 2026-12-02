@@ -1,0 +1,4 @@
+﻿round 1 A_distinct_scopes: procs=8 writes=40 elapsed=0.365s passed=True failed_checks=[]
+round 1 B_same_scope: procs=4 writes=40 elapsed=0.287s passed=True failed_checks=[]
+round 1 C_profile_isolation: procs=4 writes=20 elapsed=0.251s passed=True failed_checks=[]
+OVERALL: PASS  report=C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_stress_20261202\stress_report.json

@@ -1,0 +1,591 @@
+===== test_opencode_model_governance.py (exit=1) =====
+python : test_failed_query_uses_last_valid_project_cache_for_diagnostics (test_opencode_model_governance.ModelCatalogTe
+sts.test_failed_query_uses_last_valid_project_cache_for_diagnostics) ... ok
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_failed_que...nostics) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_invalid_live_response_does_not_replace_valid_cache (test_opencode_model_governance.ModelCatalogTests.test_invalid_
+live_response_does_not_replace_valid_cache) ... ok
+test_legacy_cache_credentials_are_removed_from_disk_on_read (test_opencode_model_governance.ModelCatalogTests.test_lega
+cy_cache_credentials_are_removed_from_disk_on_read) ... ok
+test_live_project_catalog_is_lossless_and_uses_provider_qualified_identity (test_opencode_model_governance.ModelCatalog
+Tests.test_live_project_catalog_is_lossless_and_uses_provider_qualified_identity) ... ok
+test_model_cache_strips_raw_credential_fields (test_opencode_model_governance.ModelCatalogTests.test_model_cache_strips
+_raw_credential_fields) ... ok
+test_no_cache_and_failed_project_query_is_fatal (test_opencode_model_governance.ModelCatalogTests.test_no_cache_and_fai
+led_project_query_is_fatal) ... ok
+test_dynamic_model_names_and_availability_are_taken_from_live_catalogue (test_opencode_model_governance.ModelRouterTest
+s.test_dynamic_model_names_and_availability_are_taken_from_live_catalogue) ... ok
+test_free_models_first_then_paid_models_by_estimated_cost (test_opencode_model_governance.ModelRouterTests.test_free_mo
+dels_first_then_paid_models_by_estimated_cost) ... ok
+test_model_attempt_ledger_records_name_status_and_catalogue_provenance (test_opencode_model_governance.ModelRouterTests
+.test_model_attempt_ledger_records_name_status_and_catalogue_provenance) ... ok
+test_paid_model_requires_allowlist_and_cost_cap (test_opencode_model_governance.ModelRouterTests.test_paid_model_requir
+es_allowlist_and_cost_cap) ... ok
+test_paid_models_are_not_used_without_explicit_policy (test_opencode_model_governance.ModelRouterTests.test_paid_models
+_are_not_used_without_explicit_policy) ... ok
+test_provider_qualified_ids_and_vision_capabilities_are_preserved (test_opencode_model_governance.ModelRouterTests.test
+_provider_qualified_ids_and_vision_capabilities_are_preserved) ... ok
+test_runtime_dispatch_routes_reject_stale_catalogue_fallback (test_opencode_model_governance.ModelRouterTests.test_runt
+ime_dispatch_routes_reject_stale_catalogue_fallback) ... ok
+test_tiered_price_requires_explicit_zero_for_all_components_and_tiers (test_opencode_model_governance.ModelRouterTests.
+test_tiered_price_requires_explicit_zero_for_all_components_and_tiers) ... ok
+test_unknown_cache_price_is_not_mistaken_for_free (test_opencode_model_governance.ModelRouterTests.test_unknown_cache_p
+rice_is_not_mistaken_for_free) ... ok
+test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass (test_opencode_model_governance.TranslationWo
+rkerTests.test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass) ... FAIL
+test_chunk_split_preserves_long_paragraph_characters (test_opencode_model_governance.TranslationWorkerTests.test_chunk_
+split_preserves_long_paragraph_characters) ... FAIL
+
+[Orchestrator] Starting resumable sequential generation in C:\Users\ADMINI~1\AppData\Local\Temp\tmpz0n2e0yg\articles...
+
+[Orchestrator] Dispatching Writer for Slot 1: T1...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 1...
+  [Worker Writer SUCCESS] Article authored by m-free (6153 bytes, 1866 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 2: T2...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 2...
+  [Worker Writer SUCCESS] Article authored by m-free (4653 bytes, 1406 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 3: T3...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 3...
+  [Worker Writer SUCCESS] Article authored by m-free (4653 bytes, 1406 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 4: T4...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 4...
+  [Worker Writer SUCCESS] Article authored by m-free (4653 bytes, 1406 Chinese chars)!
+
+[Orchestrator] Dispatching Reviewer for quality assurance (attempt 1, output_retries=0, quality_repairs=0)...
+  [文章审核] 正在启动总编审核 Worker (模型=m-free)...
+  [文章审核闭环] Reviewer 输出异常 (OUTPUT_INVALID)，不重写文章，仅重试 Reviewer (1/2)...
+
+[Orchestrator] Dispatching Reviewer for quality assurance (attempt 2, output_retries=1, quality_repairs=0)...
+  [文章审核] 正在启动总编审核 Worker (模型=m-free)...
+  [文章审核闭环] Reviewer 输出异常 (OUTPUT_INVALID)，不重写文章，仅重试 Reviewer (2/2)...
+
+[Orchestrator] Dispatching Reviewer for quality assurance (attempt 3, output_retries=2, quality_repairs=0)...
+  [文章审核] 正在启动总编审核 Worker (模型=m-free)...
+  [翻译进度] body 块 1/1 (body_0001_223cb18b3e) | 模型=test-free-translator | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0001_223cb18b3e job_id=None error=TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3444, in _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+test_full_translation_is_reviewed_and_reused_by_hash (test_opencode_model_governance.TranslationWorkerTests.test_full_t
+ranslation_is_reviewed_and_reused_by_hash) ... ERROR
+test_translation_numeric_guard_detects_missing_values (test_opencode_model_governance.TranslationWorkerTests.test_trans
+lation_numeric_guard_detects_missing_values) ... ok
+  [翻译进度] body 块 1/1 (body_0001_e5f6aff5cd) | 模型=test-model | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0001_e5f6aff5cd job_id=None error=TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3444, in _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+test_translation_reviewer_fail_blocks_complete_package (test_opencode_model_governance.TranslationWorkerTests.test_tran
+slation_reviewer_fail_blocks_complete_package) ... ERROR
+  [翻译进度] body 块 1/2 (body_0001_2c64e99bf4) | 模型=test-model | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0001_2c64e99bf4 job_id=None error=TypeError: TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass.<locals>.ClosedLoopTranslationClient.start_worker() got an unexpected keyword argument 'session_id'
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3444, in _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass.<locals>.ClosedLoopTranslationClient.start_worker() got an unexpected keyword argument 'session_id'
+
+test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass (test_opencode_model_governance.Translat
+ionWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass) ... ERROR
+
+======================================================================
+ERROR: test_full_translation_is_reviewed_and_reused_by_hash (test_opencode_model_governance.TranslationWorkerTests.test
+_full_translation_is_reviewed_and_reused_by_hash)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3444, in
+ _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_opencode_model_governance.py", line
+ 538, in test_full_translation_is_reviewed_and_reused_by_hash
+    first = worker_orchestrator.run_full_translation_worker(
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 7981, in
+ run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+                                    ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 5298, in
+ _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 4933, in
+ _run_candidate_pass
+    outcome = _execute_translation_attempt(
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3854, in
+ _execute_translation_attempt
+    raise RuntimeError(
+RuntimeError: Translator dispatch for chunk body_0001_223cb18b3e raised before a job_id was returned; inspect the saved
+ local CLI job record before any retry.
+
+======================================================================
+ERROR: test_translation_reviewer_fail_blocks_complete_package (test_opencode_model_governance.TranslationWorkerTests.te
+st_translation_reviewer_fail_blocks_complete_package)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3444, in
+ _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_opencode_model_governance.py", line
+ 619, in test_translation_reviewer_fail_blocks_complete_package
+    result = worker_orchestrator.run_full_translation_worker(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 7981, in
+ run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+                                    ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 5298, in
+ _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 4933, in
+ _run_candidate_pass
+    outcome = _execute_translation_attempt(
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3854, in
+ _execute_translation_attempt
+    raise RuntimeError(
+RuntimeError: Translator dispatch for chunk body_0001_e5f6aff5cd raised before a job_id was returned; inspect the saved
+ local CLI job record before any retry.
+
+======================================================================
+ERROR: test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass (test_opencode_model_governance.T
+ranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3444, in
+ _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass.<local
+s>.ClosedLoopTranslationClient.start_worker() got an unexpected keyword argument 'session_id'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_opencode_model_governance.py", line
+ 717, in test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass
+    result = worker_orchestrator.run_full_translation_worker(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 7981, in
+ run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+                                    ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 5298, in
+ _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 4933, in
+ _run_candidate_pass
+    outcome = _execute_translation_attempt(
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\worker_orchestrator.py", line 3854, in
+ _execute_translation_attempt
+    raise RuntimeError(
+RuntimeError: Translator dispatch for chunk body_0001_2c64e99bf4 raised before a job_id was returned; inspect the saved
+ local CLI job record before any retry.
+
+======================================================================
+FAIL: test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass (test_opencode_model_governance.Transla
+tionWorkerTests.test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_opencode_model_governance.py", line
+ 822, in test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass
+    self.assertEqual(res["reviewer"]["review_recovery_rounds"], 1)
+AssertionError: 0 != 1
+
+======================================================================
+FAIL: test_chunk_split_preserves_long_paragraph_characters (test_opencode_model_governance.TranslationWorkerTests.test_
+chunk_split_preserves_long_paragraph_characters)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_opencode_model_governance.py", line
+ 473, in test_chunk_split_preserves_long_paragraph_characters
+    self.assertEqual("".join(chunks), paragraph)
+AssertionError: 'A sc[126 chars]scientific paragraph with values 1.25 mS cm-1 and 25 degrees.' != 'A sc[126 chars]scien
+tific paragraph with values 1.25 mS cm-1 and 25 degrees. '
+- A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. A scientific paragraph with values 1.25 mS cm-1 and 2
+5 degrees. A scientific paragraph with values 1.25 mS cm-1 and 25 degrees.
++ A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. A scientific paragraph with values 1.25 mS cm-1 and 2
+5 degrees. A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. 
+?                                                                                                                      
+                                                                          +
+
+
+----------------------------------------------------------------------
+Ran 21 tests in 0.613s
+
+FAILED (failures=2, errors=3)
+
+===== test_pdf_vision_model_selection.py (exit=0) =====
+python : test_current_capabilities_input_image_metadata_is_selected (test_pdf_vision_model_selection.PDFVisionDynamicSe
+lectionTests.test_current_capabilities_input_image_metadata_is_selected) ... ok
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_current_ca...elected) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_historical_bare_id_migrates_only_to_recorded_provider (test_pdf_vision_model_selection.PDFVisionDynamicSelectionTe
+sts.test_historical_bare_id_migrates_only_to_recorded_provider) ... ok
+test_legacy_modalities_input_remains_supported (test_pdf_vision_model_selection.PDFVisionDynamicSelectionTests.test_leg
+acy_modalities_input_remains_supported) ... ok
+test_missing_or_malformed_image_capability_metadata_fails_closed (test_pdf_vision_model_selection.PDFVisionDynamicSelec
+tionTests.test_missing_or_malformed_image_capability_metadata_fails_closed) ... ok
+test_model_directory_changes_are_filtered_dynamically (test_pdf_vision_model_selection.PDFVisionDynamicSelectionTests.t
+est_model_directory_changes_are_filtered_dynamically) ... ok
+test_providerless_legacy_record_is_not_guessed_even_when_name_is_unique (test_pdf_vision_model_selection.PDFVisionDynam
+icSelectionTests.test_providerless_legacy_record_is_not_guessed_even_when_name_is_unique) ... ok
+test_recorded_outcome_migrates_only_matching_provider_history (test_pdf_vision_model_selection.PDFVisionDynamicSelectio
+nTests.test_recorded_outcome_migrates_only_matching_provider_history) ... ok
+test_recorded_outcome_uses_exact_provider_qualified_identity (test_pdf_vision_model_selection.PDFVisionDynamicSelection
+Tests.test_recorded_outcome_uses_exact_provider_qualified_identity) ... ok
+test_vision_cli_dispatch_uses_shared_translator_route_authorization (test_pdf_vision_model_selection.PDFVisionDynamicSe
+lectionTests.test_vision_cli_dispatch_uses_shared_translator_route_authorization) ... ok
+test_vision_filter_keeps_existing_policy_and_rotation_order (test_pdf_vision_model_selection.PDFVisionDynamicSelectionT
+ests.test_vision_filter_keeps_existing_policy_and_rotation_order) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.042s
+
+OK
+
+===== test_problem_b_efficiency_fixes.py (exit=5) =====
+python : 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+
+===== test_dispatch_model_whitelist.py (exit=1) =====
+python : test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchMode
+lWhitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) ... 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_dispatch_p...id_to_cli) ... :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchModelWhitel
+istTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) (model_id='openai/gpt-vision') ... ERROR
+  test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchModelWhitel
+istTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) (model_id='anthropic/claude-haiku') ... ER
+ROR
+  test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchModelWhitel
+istTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) (model_id='opencode-go/beam-free') ... ERR
+OR
+test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelistTe
+sts.test_dispatch_rejects_ids_outside_central_role_route_before_cli) ... 
+  test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelist
+Tests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='gpt-4o') ... ERROR
+  test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelist
+Tests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='openai/not-in-route') ... ERROR
+  test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelist
+Tests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='anthropic/not-in-route') ... ERROR
+  test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelist
+Tests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='opencode-go/beam-free') ... ERROR
+  test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelist
+Tests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='unknown-provider/model-x') ... ERROR
+  test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhitelist
+Tests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='') ... ERROR
+
+======================================================================
+ERROR: test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchModelW
+hitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) (model_id='openai/gpt-vision')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+79, in test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli
+    result = self.cli_runner.start_worker(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmp43gry6to\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchModelW
+hitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) (model_id='anthropic/claude-haiku')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+79, in test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli
+    result = self.cli_runner.start_worker(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmp43gry6to\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (test_dispatch_model_whitelist.DispatchModelW
+hitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli) (model_id='opencode-go/beam-free')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+79, in test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli
+    result = self.cli_runner.start_worker(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmp43gry6to\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhit
+elistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='gpt-4o')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+50, in test_dispatch_rejects_ids_outside_central_role_route_before_cli
+    self.cli_runner.start_worker(
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmpezu1pyyy\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhit
+elistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='openai/not-in-route')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+50, in test_dispatch_rejects_ids_outside_central_role_route_before_cli
+    self.cli_runner.start_worker(
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmpezu1pyyy\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhit
+elistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='anthropic/not-in-route')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+50, in test_dispatch_rejects_ids_outside_central_role_route_before_cli
+    self.cli_runner.start_worker(
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmpezu1pyyy\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhit
+elistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='opencode-go/beam-free')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+50, in test_dispatch_rejects_ids_outside_central_role_route_before_cli
+    self.cli_runner.start_worker(
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmpezu1pyyy\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhit
+elistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='unknown-provider/model-x')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+50, in test_dispatch_rejects_ids_outside_central_role_route_before_cli
+    self.cli_runner.start_worker(
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmpezu1pyyy\.opencode\agents\wechat-translator.md
+
+======================================================================
+ERROR: test_dispatch_rejects_ids_outside_central_role_route_before_cli (test_dispatch_model_whitelist.DispatchModelWhit
+elistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli) (model_id='')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\tests\test_dispatch_model_whitelist.py", line 
+50, in test_dispatch_rejects_ids_outside_central_role_route_before_cli
+    self.cli_runner.start_worker(
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_base_check\scripts\opencode_cli_runner.py", line 2080, in
+ start_worker
+    raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local
+\Temp\tmpezu1pyyy\.opencode\agents\wechat-translator.md
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.012s
+
+FAILED (errors=9)
+
+===== test_worker_restart_recovery_issue41.py (exit=0) =====
+python : test_completed_job_result_is_recovered_instead_of_marked_retryable (test_worker_restart_recovery_issue41.Worke
+rRestartRecoveryIssue41Tests.test_completed_job_result_is_recovered_instead_of_marked_retryable) ... ok
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_completed_...tryable) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_dead_pid_no_output_is_closed_as_interrupted_and_retryable (test_worker_restart_recovery_issue41.WorkerRestartRecov
+eryIssue41Tests.test_dead_pid_no_output_is_closed_as_interrupted_and_retryable) ... ok
+test_hash_bound_result_path_is_recovered_before_process_termination (test_worker_restart_recovery_issue41.WorkerRestart
+RecoveryIssue41Tests.test_hash_bound_result_path_is_recovered_before_process_termination) ... ok
+test_interrupted_job_is_not_reattached_as_an_unresolved_worker (test_worker_restart_recovery_issue41.WorkerRestartRecov
+eryIssue41Tests.test_interrupted_job_is_not_reattached_as_an_unresolved_worker) ... ok
+test_lifecycle_scan_reads_actual_job_json_record (test_worker_restart_recovery_issue41.WorkerRestartRecoveryIssue41Test
+s.test_lifecycle_scan_reads_actual_job_json_record) ... ok
+test_live_cli_child_prevents_dead_no_output_retirement (test_worker_restart_recovery_issue41.WorkerRestartRecoveryIssue
+41Tests.test_live_cli_child_prevents_dead_no_output_retirement) ... ok
+test_pid_reuse_or_creation_token_mismatch_is_never_killed (test_worker_restart_recovery_issue41.WorkerRestartRecoveryIs
+sue41Tests.test_pid_reuse_or_creation_token_mismatch_is_never_killed) ... ok
+test_ready_translation_is_recovered_without_killing_worker (test_worker_restart_recovery_issue41.WorkerRestartRecoveryI
+ssue41Tests.test_ready_translation_is_recovered_without_killing_worker) ... ok
+test_restart_stops_exact_supervisor_and_cli_child_before_releasing_chunk (test_worker_restart_recovery_issue41.WorkerRe
+startRecoveryIssue41Tests.test_restart_stops_exact_supervisor_and_cli_child_before_releasing_chunk) ... ok
+test_terminal_session_export_is_saved_to_result_path_before_termination (test_worker_restart_recovery_issue41.WorkerRes
+tartRecoveryIssue41Tests.test_terminal_session_export_is_saved_to_result_path_before_termination) ... ok
+test_termination_failure_keeps_job_occupied (test_worker_restart_recovery_issue41.WorkerRestartRecoveryIssue41Tests.tes
+t_termination_failure_keeps_job_occupied) ... ok
+test_windows_job_directory_path_is_normalized_for_legacy_process_matching (test_worker_restart_recovery_issue41.WorkerR
+estartRecoveryIssue41Tests.test_windows_job_directory_path_is_normalized_for_legacy_process_matching) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.562s
+
+OK
+
+===== test_worker_recovery_and_run_id_isolation.py (exit=5) =====
+python : 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+
+===== test_p0_lifecycle_closure.py (exit=5) =====
+python : 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+
+===== test_followup_20261124_fixes.py (exit=5) =====
+python : 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+
+===== test_cross_run_reliability_fixes_20261125.py (exit=5) =====
+python : 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+
+===== test_20261120_orchestrator_fixes.py (exit=5) =====
+python : 
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+
+===== test_free_model_pool.py (exit=0) =====
+python : test_duplicate_pool_ids_are_rejected (test_free_model_pool.FreeModelPoolTests.test_duplicate_pool_ids_are_reje
+cted) ... ok
+所在位置 行:1 字符: 505
++ ... s) { $out = python -m unittest discover -s tests -p $f -v 2>&1 | Out- ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_duplicate_...ejected) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_first_model_429_second_succeeds (test_free_model_pool.FreeModelPoolTests.test_first_model_429_second_succeeds) ...
+ ok
+test_first_model_timeout_other_models_continue (test_free_model_pool.FreeModelPoolTests.test_first_model_timeout_other_
+models_continue) ... ok
+test_global_config_error_stops_immediately (test_free_model_pool.FreeModelPoolTests.test_global_config_error_stops_imme
+diately) ... ok
+test_long_retry_after_on_one_provider_does_not_block_others (test_free_model_pool.FreeModelPoolTests.test_long_retry_af
+ter_on_one_provider_does_not_block_others) ... ok
+test_orchestrator_dispatch_entry_uses_the_project_role_route (test_free_model_pool.FreeModelPoolTests.test_orchestrator
+_dispatch_entry_uses_the_project_role_route) ... ok
+test_orchestrator_does_not_dispatch_when_no_free_model_is_authorized (test_free_model_pool.FreeModelPoolTests.test_orch
+estrator_does_not_dispatch_when_no_free_model_is_authorized) ... ok
+test_recovers_after_multiple_rounds_within_15_min (test_free_model_pool.FreeModelPoolTests.test_recovers_after_multiple
+_rounds_within_15_min) ... ok
+test_returns_unavailable_only_after_full_15_min_window (test_free_model_pool.FreeModelPoolTests.test_returns_unavailabl
+e_only_after_full_15_min_window) ... ok
+test_single_model_permanent_error_isolates_only_that_model (test_free_model_pool.FreeModelPoolTests.test_single_model_p
+ermanent_error_isolates_only_that_model) ... ok
+test_unqualified_or_unlisted_ids_are_rejected_before_cli (test_free_model_pool.FreeModelPoolTests.test_unqualified_or_u
+nlisted_ids_are_rejected_before_cli) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.027s
+
+OK
+

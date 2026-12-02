@@ -1,0 +1,44 @@
+﻿python : test_active_job_bypasses_dynamic_preference_and_keeps_original_candidate_list (test_dynamic_model_success_pref
+erence_issue49.DynamicModelSuccessPreferenceTests.test_active_job_bypasses_dynamic_preference_and_keeps_original_candid
+ate_list) ... ok
+所在位置 行:1 字符: 1
++ python -m unittest discover -s tests -p "test_dynamic_model_success_p ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_active_job...te_list) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_cooldown_blocks_dynamic_promotion (test_dynamic_model_success_preference_issue49.DynamicModelSuccessPreferenceTest
+s.test_cooldown_blocks_dynamic_promotion) ... ok
+test_corrupt_and_unknown_schema_files_fall_back_to_static_order (test_dynamic_model_success_preference_issue49.DynamicM
+odelSuccessPreferenceTests.test_corrupt_and_unknown_schema_files_fall_back_to_static_order) ... ok
+test_cross_process_writes_do_not_lose_independent_scopes (test_dynamic_model_success_preference_issue49.DynamicModelSuc
+cessPreferenceTests.test_cross_process_writes_do_not_lose_independent_scopes) ... ok
+test_disabled_feature_toggle_keeps_static_order (test_dynamic_model_success_preference_issue49.DynamicModelSuccessPrefe
+renceTests.test_disabled_feature_toggle_keeps_static_order) ... ok
+test_expired_records_are_ignored (test_dynamic_model_success_preference_issue49.DynamicModelSuccessPreferenceTests.test
+_expired_records_are_ignored) ... ok
+test_last_success_is_first_within_free_tier_and_keeps_fallback_order (test_dynamic_model_success_preference_issue49.Dyn
+amicModelSuccessPreferenceTests.test_last_success_is_first_within_free_tier_and_keeps_fallback_order) ... ok
+test_missing_state_preserves_the_existing_order (test_dynamic_model_success_preference_issue49.DynamicModelSuccessPrefe
+renceTests.test_missing_state_preserves_the_existing_order) ... ok
+test_model_removed_from_current_route_is_never_reintroduced (test_dynamic_model_success_preference_issue49.DynamicModel
+SuccessPreferenceTests.test_model_removed_from_current_route_is_never_reintroduced) ... ok
+test_paid_success_never_moves_a_paid_model_ahead_of_free_models (test_dynamic_model_success_preference_issue49.DynamicM
+odelSuccessPreferenceTests.test_paid_success_never_moves_a_paid_model_ahead_of_free_models) ... ok
+test_profile_scope_isolated (test_dynamic_model_success_preference_issue49.DynamicModelSuccessPreferenceTests.test_prof
+ile_scope_isolated) ... ok
+test_role_and_task_scopes_are_isolated (test_dynamic_model_success_preference_issue49.DynamicModelSuccessPreferenceTest
+s.test_role_and_task_scopes_are_isolated) ... ok
+test_success_count_and_audit_fingerprints_are_persisted (test_dynamic_model_success_preference_issue49.DynamicModelSucc
+essPreferenceTests.test_success_count_and_audit_fingerprints_are_persisted) ... ok
+test_unavailable_or_unpriced_candidate_is_not_promoted (test_dynamic_model_success_preference_issue49.DynamicModelSucce
+ssPreferenceTests.test_unavailable_or_unpriced_candidate_is_not_promoted) ... ok
+test_unknown_fields_in_existing_state_are_not_carried_forward (test_dynamic_model_success_preference_issue49.DynamicMod
+elSuccessPreferenceTests.test_unknown_fields_in_existing_state_are_not_carried_forward) ... ok
+test_unverified_or_unsupported_success_cannot_be_written (test_dynamic_model_success_preference_issue49.DynamicModelSuc
+cessPreferenceTests.test_unverified_or_unsupported_success_cannot_be_written) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.203s
+
+OK

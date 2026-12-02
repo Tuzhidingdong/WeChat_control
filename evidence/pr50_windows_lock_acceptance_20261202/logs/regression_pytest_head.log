@@ -1,0 +1,3370 @@
+﻿python : D:\Anaconda\Lib\site-packages\pytest_asyncio\plugin.py:300: PytestDeprecationWarning: The configuration option
+ "asyncio_default_fixture_loop_scope" is unset.
+所在位置 行:1 字符: 59
++ ... _20261202"; python -m pytest tests/test_opencode_model_governance.py  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (D:\Anaconda\Lib...cope" is unset.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-a
+syncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope ex
+plicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modu
+le", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+...............FFF.FF....................................... [ 73%]
+.....F..F.............                                                   [100%]
+================================== FAILURES ===================================
+_ TranslationWorkerTests.test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass _
+
+self = <test_opencode_model_governance.TranslationWorkerTests testMethod=test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass>
+
+    def test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts import worker_orchestrator
+        from scripts.worker_artifacts import prepare_worker_artifact
+    
+        class ClosedLoopArticleClient:
+            def __init__(self):
+                self.calls = []
+                self._jobs = {}
+                self._seq = 0
+                self.review_round = 0
+    
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+                self._seq += 1
+                job_id = f"job-art-{self._seq}"
+                self.calls.append({"role": role, "worker_slot": worker_slot, "task": task})
+                if role == "writer":
+                    p = Path(artifact_path)
+                    is_slot1 = "writer_slot_1_" in worker_slot
+                    min_body = "研究机制与原位表征分析详情如下，数值保持精确无误。" * (80 if is_slot1 else 60)
+                    title = "# 学者团队最新Nature：电催化机制解析与定量验证"
+                    prepare_worker_artifact(
+                        p,
+                        content=f"<!-- COLLECTION_PILLAR_ID: scientific_agents -->\n{title}\n\n> 导语摘要\n\n## 1. 主体分析\n\n{min_body}\n",
+                        role=role,
+                        model_id=model_id,
+                        input_signature=input_signature or "",
+                    )
+                elif role == "reviewer":
+                    self.review_round += 1
+                    rp = Path(result_path)
+                    if self.review_round == 1:
+                        rp.write_text(
+                            "AUDIT_STATUS: FAIL\n"
+                            "[Slot 2] 第 2 篇缺少行业对照数据，请定向补充。\n",
+                            encoding="utf-8",
+                        )
+                    else:
+                        rp.write_text(
+                            "AUDIT_STATUS: PASS\nAll 4 slots audited and verified.\n",
+                            encoding="utf-8",
+                        )
+                self._jobs[job_id] = {"state": "completed"}
+                return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
+    
+            def wait_result(self, job_id, raw_root, timeout_seconds=45, poll_interval=5.0):
+                return self._jobs[job_id]
+    
+            def job_result(self, job_id, raw_root):
+                return {**self._jobs[job_id], "usage": {"input_tokens": 300, "output_tokens": 150}}
+    
+            def cancel_worker(self, job_id, raw_root):
+                return True
+    
+        client = ClosedLoopArticleClient()
+        bundle_plan = [
+            {"slot": 1, "slot_type": "header", "topic_name": "T1", "collection_pillar_id": "scientific_agents"},
+            {"slot": 2, "slot_type": "sub", "topic_name": "T2", "collection_pillar_id": "scientific_agents"},
+            {"slot": 3, "slot_type": "sub", "topic_name": "T3", "collection_pillar_id": "scientific_agents"},
+            {"slot": 4, "slot_type": "sub", "topic_name": "T4", "collection_pillar_id": "scientific_agents"},
+        ]
+        routes = {
+            "translator": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "writer": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "reviewer": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "recovery": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+            "classification": [{"model_id": "m-free", "pricing_class": "free", "estimated_cost_usd": 0.0}],
+        }
+        snapshot = SimpleNamespace(source="test", fetched_at="2026-11-14T00:00:00Z", snapshot_sha256="abc", warning=None)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target_dir = root / "articles"
+            worker_orchestrator._reset_worker_throttle_state()
+            with (
+                patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_load_runtime_model_routes", return_value=(snapshot, {"allow_over_limit": False}, routes)),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+            ):
+                res = worker_orchestrator.orchestrate_daily_bundle(
+                    project_root=str(root),
+                    bundle_plan=bundle_plan,
+                    target_dir=target_dir,
+                )
+            self.assertTrue(res["reviewer"]["success"])
+>           self.assertEqual(res["reviewer"]["review_recovery_rounds"], 1)
+E           AssertionError: 0 != 1
+
+tests\test_opencode_model_governance.py:822: AssertionError
+---------------------------- Captured stdout call -----------------------------
+
+[Orchestrator] Starting resumable sequential generation in C:\Users\ADMINI~1\AppData\Local\Temp\tmprqxm8ft4\articles...
+
+[Orchestrator] Dispatching Writer for Slot 1: T1...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 1...
+  [Worker Writer SUCCESS] Article authored by m-free (6153 bytes, 1866 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 2: T2...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 2...
+  [Worker Writer SUCCESS] Article authored by m-free (4653 bytes, 1406 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 3: T3...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 3...
+  [Worker Writer SUCCESS] Article authored by m-free (4653 bytes, 1406 Chinese chars)!
+
+[Orchestrator] Dispatching Writer for Slot 4: T4...
+  [Worker Writer Attempt 1/1] Trying free model 'm-free' for Slot 4...
+  [Worker Writer SUCCESS] Article authored by m-free (4653 bytes, 1406 Chinese chars)!
+
+[Orchestrator] Dispatching Reviewer for quality assurance (attempt 1, output_retries=0, quality_repairs=0)...
+  [文章审核] 正在启动总编审核 Worker (模型=m-free)...
+  [文章审核闭环] Reviewer 输出异常 (OUTPUT_INVALID)，不重写文章，仅重试 Reviewer (1/2)...
+
+[Orchestrator] Dispatching Reviewer for quality assurance (attempt 2, output_retries=1, quality_repairs=0)...
+  [文章审核] 正在启动总编审核 Worker (模型=m-free)...
+  [文章审核闭环] Reviewer 输出异常 (OUTPUT_INVALID)，不重写文章，仅重试 Reviewer (2/2)...
+
+[Orchestrator] Dispatching Reviewer for quality assurance (attempt 3, output_retries=2, quality_repairs=0)...
+  [文章审核] 正在启动总编审核 Worker (模型=m-free)...
+_ TranslationWorkerTests.test_chunk_split_preserves_long_paragraph_characters _
+
+self = <test_opencode_model_governance.TranslationWorkerTests testMethod=test_chunk_split_preserves_long_paragraph_characters>
+
+    def test_chunk_split_preserves_long_paragraph_characters(self):
+        from scripts import worker_orchestrator
+    
+        paragraph = "A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. " * 3
+        chunks = worker_orchestrator._split_translation_chunks(
+            paragraph,
+            max_chars=40,
+        )
+        self.assertGreater(len(chunks), 1)
+>       self.assertEqual("".join(chunks), paragraph)
+E       AssertionError: 'A sc[126 chars]scientific paragraph with values 1.25 mS cm-1 and 25 degrees.' != 'A sc[126 chars]scientific paragraph with values 1.25 mS cm-1 and 25 degrees. '
+E       - A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. A scientific paragraph with values 1.25 mS cm-1 and 25 degrees.
+E       + A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. A scientific paragraph with values 1.25 mS cm-1 and 25 degrees. 
+E       ?                                                                                                                                                                                                +
+
+tests\test_opencode_model_governance.py:473: AssertionError
+_ TranslationWorkerTests.test_full_translation_is_reviewed_and_reused_by_hash _
+
+project_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmpvm214f1p'
+asset_name = 'body', chunk_id = 'body_0001_223cb18b3e'
+source_chunk = '# Results\n\nThe capacity reached 245 mAh g-1 at 25 °C.\n\nThe ionic conductivity was 1.25 mS cm-1.'
+source_input_sha = '223cb18b3e9755681c434bcff14b4fa59de667ea5e0ec931b98421fc716a2987'
+attempt_input_sig = '223cb18b3e9755681c434bcff14b4fa59de667ea5e0ec931b98421fc716a2987'
+output_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpvm214f1p/run/translation/sections/body_0001_223cb18b3e.zh.md')
+progress_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpvm214f1p/run/translation/sections/chunks_manifest.json')
+new_records = []
+candidate = {'model_id': 'test-free-translator', 'pricing_class': 'free', 'estimated_cost_usd': 0.0, 'selection_reason': 'catalog_order'}
+attempt_index = 1, attempt_kind = 'initial', repair_round = 0
+worker_slot = 'translator_body_1_c3b0640d'
+prompt = '[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]\nTranslate the complete source chunk below into precis... translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.\n'
+catalog_source = 'test', allow_over_limit = False, timeout_seconds = 599
+active_resume = None, base_draft_for_patch = None
+protection_manifest = ProtectionManifest(schema_version='2.0', chunk_id='body_0001_223cb18b3e', attempt_id='223cb18b3e9755681c434bcff14b4fa59de667ea5e0ec931b98421fc716a2987', items=[])
+session_id = None
+
+    def _execute_translation_attempt(
+        *,
+        project_root: str,
+        asset_name: str,
+        chunk_id: str,
+        source_chunk: str,
+        source_input_sha: str,
+        attempt_input_sig: str,
+        output_path: Path,
+        progress_path: Path,
+        new_records: list[dict],
+        candidate: dict,
+        attempt_index: int,
+        attempt_kind: str,
+        repair_round: int,
+        worker_slot: str,
+        prompt: str,
+        catalog_source: str,
+        allow_over_limit: bool,
+        timeout_seconds: int,
+        active_resume: dict | None = None,
+        base_draft_for_patch: str | None = None,
+        protection_manifest: dict | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Run or resume one bounded Translator Worker attempt and validate its result."""
+        model_id = candidate["model_id"]
+        resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+        attempt_started = time.monotonic()
+        job_id = active_resume.get("job_id") if resuming_job else None
+        terminal: dict = {}
+        artifact_paths = worker_artifact_paths(output_path)
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        canonical_doi = None
+        bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+        if bundle_path.exists():
+            try:
+                canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+            except Exception:
+                canonical_doi = None
+        if protection_manifest is None:
+            protected_chunk, protection_manifest = protect_high_risk_identifiers(
+                source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+            )
+            if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+                prompt = prompt.replace(source_chunk, protected_chunk)
+        base_draft_path_str = None
+        base_draft_sha256 = None
+        if base_draft_for_patch and not resuming_job:
+            base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+            _atomic_write_text(base_snap, base_draft_for_patch)
+            base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+            base_draft_path_str = str(base_snap)
+        elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+            snap_p = (active_resume or {}).get("base_draft_path")
+            snap_sha = (active_resume or {}).get("base_draft_sha256")
+            if snap_p and Path(snap_p).is_file():
+                snap_bytes = Path(snap_p).read_bytes()
+                if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                    raise RuntimeError(
+                        f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                    )
+                base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+                base_draft_path_str = snap_p
+                base_draft_sha256 = snap_sha
+            else:
+                raise RuntimeError(
+                    f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+                )
+    
+        if not resuming_job:
+            output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+        attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+        requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        starting_record = {
+            "chunk_id": chunk_id,
+            "attempt_id": attempt_id,
+            "input_sha256": source_input_sha,
+            "attempt_input_sha": attempt_input_sig,
+            "output_path": str(output_path),
+            "model_id": model_id,
+            "requested_session_id": requested_session_id,
+            "attempt": attempt_index,
+            "attempt_kind": attempt_kind,
+            "repair_round": repair_round,
+            "worker_slot": worker_slot,
+            "state": "starting",
+            "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
+        }
+        if base_draft_path_str:
+            starting_record["base_draft_path"] = base_draft_path_str
+            starting_record["base_draft_sha256"] = base_draft_sha256
+    
+        if not resuming_job and protection_manifest is not None:
+            expected_placeholders = [
+                item.placeholder_id
+                for item in (getattr(protection_manifest, "items", None) or [])
+                if getattr(item, "placeholder_id", None)
+            ]
+            missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+            if missing_in_prompt:
+                raise ValueError(
+                    f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                    f"missing from dispatched prompt for chunk {chunk_id}"
+                )
+    
+        try:
+            if not resuming_job:
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [starting_record],
+                })
+                prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
+                try:
+>                   start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=worker_slot,
+                        session_strategy="reuse" if requested_session_id else "new",
+                        session_id=requested_session_id,
+                        allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=attempt_input_sig,
+                    )
+E                   TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+scripts\worker_orchestrator.py:3506: TypeError
+
+The above exception was the direct cause of the following exception:
+
+self = <test_opencode_model_governance.TranslationWorkerTests testMethod=test_full_translation_is_reviewed_and_reused_by_hash>
+
+    def test_full_translation_is_reviewed_and_reused_by_hash(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+    
+        from scripts import worker_orchestrator
+    
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paper_dir = root / "run" / "paper"
+            paper_dir.mkdir(parents=True)
+            source_path = paper_dir / "full_text_extracted.md"
+            source_path.write_text(
+                "# Results\n\nThe capacity reached 245 mAh g-1 at 25 °C.\n\n"
+                "The ionic conductivity was 1.25 mS cm-1.\n",
+                encoding="utf-8",
+            )
+            bundle_path = paper_dir / "full_paper_bundle.json"
+            bundle_path.write_text(
+                json.dumps(
+                    {
+                        "meta": {"title": "Test paper"},
+                        "figures": [
+                            {
+                                "fig_id": 1,
+                                "subpanels_detected": ["a", "b"],
+                                "full_caption": "Figure 1. (a) Capacity 245; (b) conductivity 1.25.",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            client = FakeTranslationWorkerClient()
+            candidate = {
+                "model_id": "test-free-translator",
+                "pricing_class": "free",
+                "estimated_cost_usd": 0.0,
+            }
+    
+            with (
+                patch.object(
+                    worker_orchestrator,
+                    "core",
+                    SimpleNamespace(CLIENT=client),
+                    create=True,
+                ),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+            ):
+>               first = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test",
+                )
+
+tests\test_opencode_model_governance.py:538: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\worker_orchestrator.py:8077: in run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+scripts\worker_orchestrator.py:5368: in _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+scripts\worker_orchestrator.py:5003: in _run_candidate_pass
+    outcome = _execute_translation_attempt(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+project_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmpvm214f1p'
+asset_name = 'body', chunk_id = 'body_0001_223cb18b3e'
+source_chunk = '# Results\n\nThe capacity reached 245 mAh g-1 at 25 °C.\n\nThe ionic conductivity was 1.25 mS cm-1.'
+source_input_sha = '223cb18b3e9755681c434bcff14b4fa59de667ea5e0ec931b98421fc716a2987'
+attempt_input_sig = '223cb18b3e9755681c434bcff14b4fa59de667ea5e0ec931b98421fc716a2987'
+output_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpvm214f1p/run/translation/sections/body_0001_223cb18b3e.zh.md')
+progress_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpvm214f1p/run/translation/sections/chunks_manifest.json')
+new_records = []
+candidate = {'model_id': 'test-free-translator', 'pricing_class': 'free', 'estimated_cost_usd': 0.0, 'selection_reason': 'catalog_order'}
+attempt_index = 1, attempt_kind = 'initial', repair_round = 0
+worker_slot = 'translator_body_1_c3b0640d'
+prompt = '[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]\nTranslate the complete source chunk below into precis... translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.\n'
+catalog_source = 'test', allow_over_limit = False, timeout_seconds = 599
+active_resume = None, base_draft_for_patch = None
+protection_manifest = ProtectionManifest(schema_version='2.0', chunk_id='body_0001_223cb18b3e', attempt_id='223cb18b3e9755681c434bcff14b4fa59de667ea5e0ec931b98421fc716a2987', items=[])
+session_id = None
+
+    def _execute_translation_attempt(
+        *,
+        project_root: str,
+        asset_name: str,
+        chunk_id: str,
+        source_chunk: str,
+        source_input_sha: str,
+        attempt_input_sig: str,
+        output_path: Path,
+        progress_path: Path,
+        new_records: list[dict],
+        candidate: dict,
+        attempt_index: int,
+        attempt_kind: str,
+        repair_round: int,
+        worker_slot: str,
+        prompt: str,
+        catalog_source: str,
+        allow_over_limit: bool,
+        timeout_seconds: int,
+        active_resume: dict | None = None,
+        base_draft_for_patch: str | None = None,
+        protection_manifest: dict | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Run or resume one bounded Translator Worker attempt and validate its result."""
+        model_id = candidate["model_id"]
+        resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+        attempt_started = time.monotonic()
+        job_id = active_resume.get("job_id") if resuming_job else None
+        terminal: dict = {}
+        artifact_paths = worker_artifact_paths(output_path)
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        canonical_doi = None
+        bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+        if bundle_path.exists():
+            try:
+                canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+            except Exception:
+                canonical_doi = None
+        if protection_manifest is None:
+            protected_chunk, protection_manifest = protect_high_risk_identifiers(
+                source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+            )
+            if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+                prompt = prompt.replace(source_chunk, protected_chunk)
+        base_draft_path_str = None
+        base_draft_sha256 = None
+        if base_draft_for_patch and not resuming_job:
+            base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+            _atomic_write_text(base_snap, base_draft_for_patch)
+            base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+            base_draft_path_str = str(base_snap)
+        elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+            snap_p = (active_resume or {}).get("base_draft_path")
+            snap_sha = (active_resume or {}).get("base_draft_sha256")
+            if snap_p and Path(snap_p).is_file():
+                snap_bytes = Path(snap_p).read_bytes()
+                if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                    raise RuntimeError(
+                        f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                    )
+                base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+                base_draft_path_str = snap_p
+                base_draft_sha256 = snap_sha
+            else:
+                raise RuntimeError(
+                    f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+                )
+    
+        if not resuming_job:
+            output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+        attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+        requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        starting_record = {
+            "chunk_id": chunk_id,
+            "attempt_id": attempt_id,
+            "input_sha256": source_input_sha,
+            "attempt_input_sha": attempt_input_sig,
+            "output_path": str(output_path),
+            "model_id": model_id,
+            "requested_session_id": requested_session_id,
+            "attempt": attempt_index,
+            "attempt_kind": attempt_kind,
+            "repair_round": repair_round,
+            "worker_slot": worker_slot,
+            "state": "starting",
+            "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
+        }
+        if base_draft_path_str:
+            starting_record["base_draft_path"] = base_draft_path_str
+            starting_record["base_draft_sha256"] = base_draft_sha256
+    
+        if not resuming_job and protection_manifest is not None:
+            expected_placeholders = [
+                item.placeholder_id
+                for item in (getattr(protection_manifest, "items", None) or [])
+                if getattr(item, "placeholder_id", None)
+            ]
+            missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+            if missing_in_prompt:
+                raise ValueError(
+                    f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                    f"missing from dispatched prompt for chunk {chunk_id}"
+                )
+    
+        try:
+            if not resuming_job:
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [starting_record],
+                })
+                prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
+                try:
+                    start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=worker_slot,
+                        session_strategy="reuse" if requested_session_id else "new",
+                        session_id=requested_session_id,
+                        allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=attempt_input_sig,
+                    )
+                except Exception as start_exc:
+                    err_text = str(start_exc)
+                    if type(start_exc).__name__ == "OpenCodeCLIError" or is_proven_pre_submission_error(err_text):
+                        is_policy_mismatch = any(
+                            marker in err_text
+                            for marker in (
+                                "Restricted Worker Agent",
+                                "Restricted Translator Agent",
+                                "Agent ID and path mismatch",
+                                "read/glob-only policy",
+                                "tool-free deny-all policy",
+                            )
+                        )
+                        err_category = "AGENT_POLICY_MISMATCH" if is_policy_mismatch else "PRE_SUBMISSION_REJECTED"
+                        _atomic_write_json(progress_path, {
+                            "schema_version": 1, "asset_name": asset_name,
+                            "prompt_version": TRANSLATION_PROMPT_VERSION,
+                            "chunks": new_records + [{
+                                **starting_record,
+                                "state": "failed",
+                                "submission_stage": STAGE_REJECTED_BEFORE_SUBMISSION,
+                                "error_category": err_category,
+                                "process_started": False,
+                                "remote_error": err_text[:500],
+                            }],
+                        })
+                        _record_model_attempt(
+                            project_root, "translator", model_id, None, err_category.lower(),
+                            attempt_started, catalog_source, candidate,
+                        )
+                        return {
+                            "valid": False,
+                            "model_id": model_id,
+                            "job_id": None,
+                            "session_id": None,
+                            "remote_state": "failed",
+                            "remote_error": err_text,
+                            "error_info": {
+                                "category": err_category,
+                                "retryable": False,
+                                "escalate": not is_policy_mismatch,
+                                "reason": err_text,
+                            },
+                            "candidate_text": "",
+                            "validation": None,
+                            "usage": {},
+                        }
+                    raise
+                job_id = start_result.get("job_id")
+                if not job_id:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+                    })
+                    _record_model_attempt(
+                        project_root, "translator", model_id, None, "start_outcome_unknown",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    raise RuntimeError(
+                        f"Translator start for chunk {chunk_id} returned no job_id; "
+                        "inspect the saved local CLI job record before any retry."
+                    )
+                running_record = {
+                    **starting_record,
+                    "job_id": job_id,
+                    "session_id": start_result.get("session_id") or start_result.get("sessionId"),
+                    "pid": start_result.get("pid"),
+                    "process_started": not bool(start_result.get("start_failed")),
+                    "submission_stage": STAGE_SUBMITTED,
+                    "state": "running",
+                }
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [running_record],
+                })
+            else:
+                running_record = dict(active_resume)
+    
+            state = None
+            artifact_receipt = None
+            terminal: dict[str, Any] = {}
+            retry_delay = 1.0
+            poll_slice = max(2, min(int(timeout_seconds or 30), 30))
+            while True:
+                try:
+                    wait_result = core.CLIENT.wait_result(
+                        job_id=job_id,
+                        raw_root=project_root,
+                        timeout_seconds=poll_slice,
+                        poll_interval=2.0,
+                    )
+                    state = wait_result.get("state") or wait_result.get("terminal_state")
+                    session_id = wait_result.get("session_id") or wait_result.get("sessionId")
+                    if session_id:
+                        running_record["session_id"] = session_id
+                    retry_delay = 1.0
+                except Exception as exc:
+                    state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=attempt_input_sig, job_id=job_id,
+                        remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+                    candidate_text = output_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ) if output_path.is_file() else ""
+                    if base_draft_for_patch and candidate_text:
+                        candidate_text, _ = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                    if artifact_receipt and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text)):
+                        break
+                    time.sleep(retry_delay)
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
+    
+                artifact_receipt = consume_worker_artifact(
+                    output_path, role="translator", model_id=model_id,
+                    input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                    session_id=running_record.get("session_id"),
+                )
+                candidate_text = output_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ) if output_path.is_file() else ""
+                _poll_patch_ok = True
+                if base_draft_for_patch and candidate_text and _contains_patch_protocol_markers(candidate_text):
+                    candidate_text, _poll_applied = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                    _poll_patch_ok = _poll_applied > 0
+                artifact_ok = bool(
+                    artifact_receipt
+                    and _poll_patch_ok
+                    and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text))
+                )
+                if state in ("completed", "failed", "interrupted"):
+                    terminal = {}
+                    for result_attempt in range(3):
+                        try:
+                            terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                terminal = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
+                    state = terminal.get("state") or terminal.get("terminal_state") or state
+                    if artifact_receipt:
+                        artifact_receipt = consume_worker_artifact(
+                            output_path, role="translator", model_id=model_id,
+                            input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                            session_id=running_record.get("session_id"),
+                        )
+                    break
+                if artifact_ok:
+                    break
+                if state == "outcome_unknown":
+                    break
+    
+            if job_id and state not in ("completed", "failed", "interrupted"):
+                try:
+                    refreshed_terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                    if isinstance(refreshed_terminal, dict):
+                        terminal = refreshed_terminal
+                        refreshed_state = terminal.get("state") or terminal.get("terminal_state")
+                        if refreshed_state:
+                            state = refreshed_state
+                except Exception:
+                    pass
+                if state == "completed":
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+    
+            raw_worker_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
+            translated_text, uncertain_segments = _split_translation_and_uncertain_segments(raw_worker_text)
+            if uncertain_segments:
+                unc_diag_path = output_path.with_name(f"{output_path.name}.uncertain_segments.json")
+                _atomic_write_json(unc_diag_path, {
+                    "chunk_id": chunk_id,
+                    "model_id": model_id,
+                    "attempt_input_sha": attempt_input_sig,
+                    "uncertain_segments": uncertain_segments,
+                })
+            if not base_draft_for_patch and translated_text != raw_worker_text and translated_text:
+                _atomic_write_text(output_path, translated_text.strip() + "\n")
+                if isinstance(artifact_receipt, dict):
+                    artifact_receipt = dict(artifact_receipt)
+                    artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            patch_apply_failed = False
+            if base_draft_for_patch and raw_worker_text:
+                # Persist raw Worker repair output separately for traceability before touching output_path
+                raw_snap = output_path.with_name(f"{output_path.name}.repair_raw.{attempt_input_sig[:12]}.txt")
+                _atomic_write_text(raw_snap, raw_worker_text)
+                if _contains_patch_protocol_markers(raw_worker_text):
+                    patched_text, patches_applied = _apply_surgical_patches(base_draft_for_patch, translated_text)
+                    if patches_applied > 0:
+                        translated_text = patched_text
+                        _atomic_write_text(output_path, translated_text)
+                        if isinstance(artifact_receipt, dict):
+                            artifact_receipt = dict(artifact_receipt)
+                            artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                            artifact_receipt["surgical_patches_applied"] = patches_applied
+                    else:
+                        # Transactional rollback: never leave unapplied/partial patch markers on disk
+                        patch_apply_failed = True
+                        translated_text = raw_worker_text
+                        _atomic_write_text(output_path, base_draft_for_patch)
+                        if isinstance(artifact_receipt, dict):
+                            artifact_receipt = dict(artifact_receipt)
+                            artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                            artifact_receipt["surgical_patches_applied"] = 0
+            usage = terminal.get("usage_so_far", terminal.get("usage", {}))
+            _reconcile_worker_usage(model_id, usage)
+            final_session_id = terminal.get("session_id") or terminal.get("sessionId") or running_record.get("session_id")
+            if final_session_id:
+                running_record["session_id"] = final_session_id
+            effective_req_sid = terminal.get("requested_session_id") or running_record.get("requested_session_id") or requested_session_id
+            last_message_id = terminal.get("last_message_id")
+            session_continued = bool(
+                effective_req_sid
+                and final_session_id == effective_req_sid
+                and terminal.get("session_continued", True)
+            )
+            session_mismatch = bool(
+                terminal.get("session_mismatch")
+                or (effective_req_sid and final_session_id and final_session_id != effective_req_sid)
+            )
+            remote_error = terminal.get("error")
+            from scripts.translation_validator import TranslationValidationResult, validate_translation_chunk_v2
+            if patch_apply_failed:
+                validation = TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="PATCH_APPLY_FAILED",
+                    summary="局部修复补丁未能全部匹配原译文（事务回滚，已保留原有效译文）。",
+                    blocking_errors=["PATCH_APPLY_FAILED: FIND block(s) did not match base draft"],
+                )
+            elif _contains_internal_placeholder_markers(translated_text):
+                placeholder_diag = output_path.with_name(f"{output_path.name}.placeholder_rejected.{attempt_input_sig[:12]}.txt")
+                _atomic_write_text(placeholder_diag, raw_worker_text)
+                validation = TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="INTERNAL_PLACEHOLDER_CONTAMINATION",
+                    summary="译文正文包含内部占位符或诊断标记，已拒绝写入正式译文。",
+                    blocking_errors=["INTERNAL_PLACEHOLDER_CONTAMINATION: internal diagnostic placeholder found in translated_text"],
+                )
+            else:
+                validation = validate_translation_chunk_v2(
+                    source_chunk, translated_text, protection_manifest=protection_manifest
+                )
+            if not _is_validation_valid(validation) and base_draft_for_patch:
+                # Ensure failed repair attempt never leaves corrupted draft on output_path
+                _atomic_write_text(output_path, base_draft_for_patch)
+            if _is_validation_valid(validation) and protection_manifest is not None and getattr(protection_manifest, "items", None):
+                from scripts.scientific_protection import restore_and_verify_placeholders
+                _restored_text, _ph_chk = restore_and_verify_placeholders(translated_text, protection_manifest)
+                if _ph_chk.ok and _restored_text != translated_text:
+                    translated_text = _restored_text
+                    _atomic_write_text(output_path, translated_text)
+                    if isinstance(artifact_receipt, dict):
+                        artifact_receipt = dict(artifact_receipt)
+                        artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            usable = worker_artifact_is_usable(
+                artifact_receipt,
+                content_valid=_is_validation_valid(validation),
+                output_sha256=(_sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None),
+                remote_job_state=state,
+            )
+            if usable:
+                output_sha = _sha256_bytes(translated_text.encode("utf-8"))
+                remote_confirmed = state == "completed"
+                if not remote_confirmed:
+                    append_pending_worker_job(project_root, {
+                        "role": "translator", "model_id": model_id, "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
+                        "input_signature": attempt_input_sig, "output_path": str(output_path),
+                        "receipt_path": str(artifact_paths["receipt"]),
+                        "remote_job_state": state or "UNKNOWN",
+                    })
+                _record_model_attempt(
+                    project_root, "translator", model_id, job_id,
+                    "completed" if remote_confirmed else "artifact_ready_unconfirmed",
+                    attempt_started, catalog_source, candidate, usage,
+                )
+                return {
+                    "valid": True,
+                    "record": {
+                        "chunk_id": chunk_id,
+                        "input_sha256": source_input_sha,
+                        "output_sha256": output_sha,
+                        "output_path": str(output_path),
+                        "model_id": model_id,
+                        "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
+                        "requested_session_id": effective_req_sid,
+                        "session_continued": session_continued,
+                        "session_mismatch": session_mismatch,
+                        "last_message_id": last_message_id,
+                        "attempt": attempt_index,
+                        "attempt_kind": attempt_kind,
+                        "repair_round": repair_round,
+                        "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                        "remote_job_state": state or "UNKNOWN",
+                        "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
+                        "usage": usage if isinstance(usage, dict) else {},
+                    },
+                    "validation": validation,
+                    "candidate_text": translated_text,
+                    "usage": usage,
+                }
+    
+            if state not in ("completed", "failed", "interrupted"):
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [{**running_record, "state": "outcome_unknown"}],
+                })
+                raise RuntimeError(
+                    f"Translation chunk {chunk_id} still has non-terminal Worker job {job_id}; "
+                    "the job ID is saved and a later run must resume this exact job, not dispatch a duplicate."
+                )
+    
+            # Isolate failed candidate output away from official cache and clean up staging artifacts.
+            if base_draft_for_patch:
+                _atomic_write_text(output_path, base_draft_for_patch)
+            else:
+                output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+            error_info = _classify_worker_error(state, remote_error, validation.reason_code)
+            _record_model_attempt(
+                project_root, "translator", model_id, job_id,
+                f"{state or 'timeout'}_{validation.reason_code.lower()}",
+                attempt_started, catalog_source, candidate, usage,
+            )
+            if job_id:
+                try:
+                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
+                except Exception:
+                    pass
+            _note_worker_rate_limit(remote_error, model_id=model_id)
+            return {
+                "valid": False,
+                "model_id": model_id,
+                "job_id": job_id,
+                "session_id": running_record.get("session_id"),
+                "requested_session_id": effective_req_sid,
+                "session_continued": session_continued,
+                "session_mismatch": session_mismatch,
+                "last_message_id": last_message_id,
+                "remote_state": state,
+                "remote_error": remote_error,
+                "error_info": error_info,
+                "candidate_text": translated_text,
+                "validation": validation,
+                "usage": usage if isinstance(usage, dict) else {},
+            }
+        except Exception as exc:
+            import traceback as _tb
+            orig_exc_summary = f"{type(exc).__name__}: {exc}"
+            orig_tb = _tb.format_exc()
+            print(f"[Translator Exception] chunk={chunk_id} job_id={job_id} error={orig_exc_summary}\n{orig_tb}", flush=True)
+            if job_id:
+                try:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{
+                            **running_record,
+                            "state": "outcome_unknown",
+                            "last_exception": orig_exc_summary,
+                            "last_traceback": orig_tb,
+                        }],
+                    })
+                except Exception as checkpoint_exc:
+                    raise RuntimeError(
+                        f"Translator job {job_id} exists but its checkpoint could not be persisted "
+                        f"(original error: {orig_exc_summary}); inspect the saved local CLI job record before any retry."
+                    ) from checkpoint_exc
+                _record_model_attempt(
+                    project_root, "translator", model_id, job_id, "outcome_unknown",
+                    attempt_started, catalog_source, candidate,
+                )
+                raise RuntimeError(
+                    f"Translator job {job_id} may still be active after an exception ({orig_exc_summary}); "
+                    "resume this exact job instead of dispatching a duplicate."
+                ) from exc
+            _atomic_write_json(progress_path, {
+                "schema_version": 1, "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+            })
+            _record_model_attempt(
+                project_root, "translator", model_id, None, "start_outcome_unknown",
+                attempt_started, catalog_source, candidate,
+            )
+>           raise RuntimeError(
+                f"Translator dispatch for chunk {chunk_id} raised before a job_id was returned; "
+                "inspect the saved local CLI job record before any retry."
+            ) from exc
+E           RuntimeError: Translator dispatch for chunk body_0001_223cb18b3e raised before a job_id was returned; inspect the saved local CLI job record before any retry.
+
+scripts\worker_orchestrator.py:3916: RuntimeError
+---------------------------- Captured stdout call -----------------------------
+  [翻译进度] body 块 1/1 (body_0001_223cb18b3e) | 模型=test-free-translator | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0001_223cb18b3e job_id=None error=TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_windows_qa_20261202\scripts\worker_orchestrator.py", line 3506, in _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+_ TranslationWorkerTests.test_translation_reviewer_fail_blocks_complete_package _
+
+project_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmpxni4a69q'
+asset_name = 'body', chunk_id = 'body_0001_e5f6aff5cd'
+source_chunk = 'The capacity was 245 mAh g-1 at 25 °C.'
+source_input_sha = 'e5f6aff5cd0927d3388a339c856d1ac202e94a672b8ae24eecb79eb4cba0ce68'
+attempt_input_sig = 'e5f6aff5cd0927d3388a339c856d1ac202e94a672b8ae24eecb79eb4cba0ce68'
+output_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpxni4a69q/run/translation/sections/body_0001_e5f6aff5cd.zh.md')
+progress_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpxni4a69q/run/translation/sections/chunks_manifest.json')
+new_records = []
+candidate = {'model_id': 'test-model', 'pricing_class': 'free', 'estimated_cost_usd': 0.0, 'selection_reason': 'catalog_order'}
+attempt_index = 1, attempt_kind = 'initial', repair_round = 0
+worker_slot = 'translator_body_1_92205745'
+prompt = '[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]\nTranslate the complete source chunk below into precis... translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.\n'
+catalog_source = 'test', allow_over_limit = False, timeout_seconds = 600
+active_resume = None, base_draft_for_patch = None
+protection_manifest = ProtectionManifest(schema_version='2.0', chunk_id='body_0001_e5f6aff5cd', attempt_id='e5f6aff5cd0927d3388a339c856d1ac202e94a672b8ae24eecb79eb4cba0ce68', items=[])
+session_id = None
+
+    def _execute_translation_attempt(
+        *,
+        project_root: str,
+        asset_name: str,
+        chunk_id: str,
+        source_chunk: str,
+        source_input_sha: str,
+        attempt_input_sig: str,
+        output_path: Path,
+        progress_path: Path,
+        new_records: list[dict],
+        candidate: dict,
+        attempt_index: int,
+        attempt_kind: str,
+        repair_round: int,
+        worker_slot: str,
+        prompt: str,
+        catalog_source: str,
+        allow_over_limit: bool,
+        timeout_seconds: int,
+        active_resume: dict | None = None,
+        base_draft_for_patch: str | None = None,
+        protection_manifest: dict | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Run or resume one bounded Translator Worker attempt and validate its result."""
+        model_id = candidate["model_id"]
+        resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+        attempt_started = time.monotonic()
+        job_id = active_resume.get("job_id") if resuming_job else None
+        terminal: dict = {}
+        artifact_paths = worker_artifact_paths(output_path)
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        canonical_doi = None
+        bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+        if bundle_path.exists():
+            try:
+                canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+            except Exception:
+                canonical_doi = None
+        if protection_manifest is None:
+            protected_chunk, protection_manifest = protect_high_risk_identifiers(
+                source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+            )
+            if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+                prompt = prompt.replace(source_chunk, protected_chunk)
+        base_draft_path_str = None
+        base_draft_sha256 = None
+        if base_draft_for_patch and not resuming_job:
+            base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+            _atomic_write_text(base_snap, base_draft_for_patch)
+            base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+            base_draft_path_str = str(base_snap)
+        elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+            snap_p = (active_resume or {}).get("base_draft_path")
+            snap_sha = (active_resume or {}).get("base_draft_sha256")
+            if snap_p and Path(snap_p).is_file():
+                snap_bytes = Path(snap_p).read_bytes()
+                if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                    raise RuntimeError(
+                        f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                    )
+                base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+                base_draft_path_str = snap_p
+                base_draft_sha256 = snap_sha
+            else:
+                raise RuntimeError(
+                    f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+                )
+    
+        if not resuming_job:
+            output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+        attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+        requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        starting_record = {
+            "chunk_id": chunk_id,
+            "attempt_id": attempt_id,
+            "input_sha256": source_input_sha,
+            "attempt_input_sha": attempt_input_sig,
+            "output_path": str(output_path),
+            "model_id": model_id,
+            "requested_session_id": requested_session_id,
+            "attempt": attempt_index,
+            "attempt_kind": attempt_kind,
+            "repair_round": repair_round,
+            "worker_slot": worker_slot,
+            "state": "starting",
+            "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
+        }
+        if base_draft_path_str:
+            starting_record["base_draft_path"] = base_draft_path_str
+            starting_record["base_draft_sha256"] = base_draft_sha256
+    
+        if not resuming_job and protection_manifest is not None:
+            expected_placeholders = [
+                item.placeholder_id
+                for item in (getattr(protection_manifest, "items", None) or [])
+                if getattr(item, "placeholder_id", None)
+            ]
+            missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+            if missing_in_prompt:
+                raise ValueError(
+                    f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                    f"missing from dispatched prompt for chunk {chunk_id}"
+                )
+    
+        try:
+            if not resuming_job:
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [starting_record],
+                })
+                prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
+                try:
+>                   start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=worker_slot,
+                        session_strategy="reuse" if requested_session_id else "new",
+                        session_id=requested_session_id,
+                        allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=attempt_input_sig,
+                    )
+E                   TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+scripts\worker_orchestrator.py:3506: TypeError
+
+The above exception was the direct cause of the following exception:
+
+self = <test_opencode_model_governance.TranslationWorkerTests testMethod=test_translation_reviewer_fail_blocks_complete_package>
+
+    def test_translation_reviewer_fail_blocks_complete_package(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+    
+        from scripts import worker_orchestrator
+    
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paper_dir = root / "run" / "paper"
+            paper_dir.mkdir(parents=True)
+            source_path = paper_dir / "full_text_extracted.md"
+            source_path.write_text(
+                "The capacity was 245 mAh g-1 at 25 °C.\n",
+                encoding="utf-8",
+            )
+            bundle_path = paper_dir / "full_paper_bundle.json"
+            bundle_path.write_text(
+                json.dumps({"meta": {}, "figures": []}),
+                encoding="utf-8",
+            )
+            client = FakeTranslationWorkerClient(translation_status="FAIL")
+            candidate = {
+                "model_id": "test-model",
+                "pricing_class": "free",
+                "estimated_cost_usd": 0.0,
+            }
+            with (
+                patch.object(
+                    worker_orchestrator,
+                    "core",
+                    SimpleNamespace(CLIENT=client),
+                    create=True,
+                ),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+            ):
+>               result = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test",
+                )
+
+tests\test_opencode_model_governance.py:619: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\worker_orchestrator.py:8077: in run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+scripts\worker_orchestrator.py:5368: in _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+scripts\worker_orchestrator.py:5003: in _run_candidate_pass
+    outcome = _execute_translation_attempt(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+project_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmpxni4a69q'
+asset_name = 'body', chunk_id = 'body_0001_e5f6aff5cd'
+source_chunk = 'The capacity was 245 mAh g-1 at 25 °C.'
+source_input_sha = 'e5f6aff5cd0927d3388a339c856d1ac202e94a672b8ae24eecb79eb4cba0ce68'
+attempt_input_sig = 'e5f6aff5cd0927d3388a339c856d1ac202e94a672b8ae24eecb79eb4cba0ce68'
+output_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpxni4a69q/run/translation/sections/body_0001_e5f6aff5cd.zh.md')
+progress_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpxni4a69q/run/translation/sections/chunks_manifest.json')
+new_records = []
+candidate = {'model_id': 'test-model', 'pricing_class': 'free', 'estimated_cost_usd': 0.0, 'selection_reason': 'catalog_order'}
+attempt_index = 1, attempt_kind = 'initial', repair_round = 0
+worker_slot = 'translator_body_1_92205745'
+prompt = '[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]\nTranslate the complete source chunk below into precis... translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.\n'
+catalog_source = 'test', allow_over_limit = False, timeout_seconds = 600
+active_resume = None, base_draft_for_patch = None
+protection_manifest = ProtectionManifest(schema_version='2.0', chunk_id='body_0001_e5f6aff5cd', attempt_id='e5f6aff5cd0927d3388a339c856d1ac202e94a672b8ae24eecb79eb4cba0ce68', items=[])
+session_id = None
+
+    def _execute_translation_attempt(
+        *,
+        project_root: str,
+        asset_name: str,
+        chunk_id: str,
+        source_chunk: str,
+        source_input_sha: str,
+        attempt_input_sig: str,
+        output_path: Path,
+        progress_path: Path,
+        new_records: list[dict],
+        candidate: dict,
+        attempt_index: int,
+        attempt_kind: str,
+        repair_round: int,
+        worker_slot: str,
+        prompt: str,
+        catalog_source: str,
+        allow_over_limit: bool,
+        timeout_seconds: int,
+        active_resume: dict | None = None,
+        base_draft_for_patch: str | None = None,
+        protection_manifest: dict | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Run or resume one bounded Translator Worker attempt and validate its result."""
+        model_id = candidate["model_id"]
+        resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+        attempt_started = time.monotonic()
+        job_id = active_resume.get("job_id") if resuming_job else None
+        terminal: dict = {}
+        artifact_paths = worker_artifact_paths(output_path)
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        canonical_doi = None
+        bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+        if bundle_path.exists():
+            try:
+                canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+            except Exception:
+                canonical_doi = None
+        if protection_manifest is None:
+            protected_chunk, protection_manifest = protect_high_risk_identifiers(
+                source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+            )
+            if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+                prompt = prompt.replace(source_chunk, protected_chunk)
+        base_draft_path_str = None
+        base_draft_sha256 = None
+        if base_draft_for_patch and not resuming_job:
+            base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+            _atomic_write_text(base_snap, base_draft_for_patch)
+            base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+            base_draft_path_str = str(base_snap)
+        elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+            snap_p = (active_resume or {}).get("base_draft_path")
+            snap_sha = (active_resume or {}).get("base_draft_sha256")
+            if snap_p and Path(snap_p).is_file():
+                snap_bytes = Path(snap_p).read_bytes()
+                if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                    raise RuntimeError(
+                        f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                    )
+                base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+                base_draft_path_str = snap_p
+                base_draft_sha256 = snap_sha
+            else:
+                raise RuntimeError(
+                    f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+                )
+    
+        if not resuming_job:
+            output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+        attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+        requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        starting_record = {
+            "chunk_id": chunk_id,
+            "attempt_id": attempt_id,
+            "input_sha256": source_input_sha,
+            "attempt_input_sha": attempt_input_sig,
+            "output_path": str(output_path),
+            "model_id": model_id,
+            "requested_session_id": requested_session_id,
+            "attempt": attempt_index,
+            "attempt_kind": attempt_kind,
+            "repair_round": repair_round,
+            "worker_slot": worker_slot,
+            "state": "starting",
+            "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
+        }
+        if base_draft_path_str:
+            starting_record["base_draft_path"] = base_draft_path_str
+            starting_record["base_draft_sha256"] = base_draft_sha256
+    
+        if not resuming_job and protection_manifest is not None:
+            expected_placeholders = [
+                item.placeholder_id
+                for item in (getattr(protection_manifest, "items", None) or [])
+                if getattr(item, "placeholder_id", None)
+            ]
+            missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+            if missing_in_prompt:
+                raise ValueError(
+                    f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                    f"missing from dispatched prompt for chunk {chunk_id}"
+                )
+    
+        try:
+            if not resuming_job:
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [starting_record],
+                })
+                prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
+                try:
+                    start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=worker_slot,
+                        session_strategy="reuse" if requested_session_id else "new",
+                        session_id=requested_session_id,
+                        allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=attempt_input_sig,
+                    )
+                except Exception as start_exc:
+                    err_text = str(start_exc)
+                    if type(start_exc).__name__ == "OpenCodeCLIError" or is_proven_pre_submission_error(err_text):
+                        is_policy_mismatch = any(
+                            marker in err_text
+                            for marker in (
+                                "Restricted Worker Agent",
+                                "Restricted Translator Agent",
+                                "Agent ID and path mismatch",
+                                "read/glob-only policy",
+                                "tool-free deny-all policy",
+                            )
+                        )
+                        err_category = "AGENT_POLICY_MISMATCH" if is_policy_mismatch else "PRE_SUBMISSION_REJECTED"
+                        _atomic_write_json(progress_path, {
+                            "schema_version": 1, "asset_name": asset_name,
+                            "prompt_version": TRANSLATION_PROMPT_VERSION,
+                            "chunks": new_records + [{
+                                **starting_record,
+                                "state": "failed",
+                                "submission_stage": STAGE_REJECTED_BEFORE_SUBMISSION,
+                                "error_category": err_category,
+                                "process_started": False,
+                                "remote_error": err_text[:500],
+                            }],
+                        })
+                        _record_model_attempt(
+                            project_root, "translator", model_id, None, err_category.lower(),
+                            attempt_started, catalog_source, candidate,
+                        )
+                        return {
+                            "valid": False,
+                            "model_id": model_id,
+                            "job_id": None,
+                            "session_id": None,
+                            "remote_state": "failed",
+                            "remote_error": err_text,
+                            "error_info": {
+                                "category": err_category,
+                                "retryable": False,
+                                "escalate": not is_policy_mismatch,
+                                "reason": err_text,
+                            },
+                            "candidate_text": "",
+                            "validation": None,
+                            "usage": {},
+                        }
+                    raise
+                job_id = start_result.get("job_id")
+                if not job_id:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+                    })
+                    _record_model_attempt(
+                        project_root, "translator", model_id, None, "start_outcome_unknown",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    raise RuntimeError(
+                        f"Translator start for chunk {chunk_id} returned no job_id; "
+                        "inspect the saved local CLI job record before any retry."
+                    )
+                running_record = {
+                    **starting_record,
+                    "job_id": job_id,
+                    "session_id": start_result.get("session_id") or start_result.get("sessionId"),
+                    "pid": start_result.get("pid"),
+                    "process_started": not bool(start_result.get("start_failed")),
+                    "submission_stage": STAGE_SUBMITTED,
+                    "state": "running",
+                }
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [running_record],
+                })
+            else:
+                running_record = dict(active_resume)
+    
+            state = None
+            artifact_receipt = None
+            terminal: dict[str, Any] = {}
+            retry_delay = 1.0
+            poll_slice = max(2, min(int(timeout_seconds or 30), 30))
+            while True:
+                try:
+                    wait_result = core.CLIENT.wait_result(
+                        job_id=job_id,
+                        raw_root=project_root,
+                        timeout_seconds=poll_slice,
+                        poll_interval=2.0,
+                    )
+                    state = wait_result.get("state") or wait_result.get("terminal_state")
+                    session_id = wait_result.get("session_id") or wait_result.get("sessionId")
+                    if session_id:
+                        running_record["session_id"] = session_id
+                    retry_delay = 1.0
+                except Exception as exc:
+                    state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=attempt_input_sig, job_id=job_id,
+                        remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+                    candidate_text = output_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ) if output_path.is_file() else ""
+                    if base_draft_for_patch and candidate_text:
+                        candidate_text, _ = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                    if artifact_receipt and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text)):
+                        break
+                    time.sleep(retry_delay)
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
+    
+                artifact_receipt = consume_worker_artifact(
+                    output_path, role="translator", model_id=model_id,
+                    input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                    session_id=running_record.get("session_id"),
+                )
+                candidate_text = output_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ) if output_path.is_file() else ""
+                _poll_patch_ok = True
+                if base_draft_for_patch and candidate_text and _contains_patch_protocol_markers(candidate_text):
+                    candidate_text, _poll_applied = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                    _poll_patch_ok = _poll_applied > 0
+                artifact_ok = bool(
+                    artifact_receipt
+                    and _poll_patch_ok
+                    and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text))
+                )
+                if state in ("completed", "failed", "interrupted"):
+                    terminal = {}
+                    for result_attempt in range(3):
+                        try:
+                            terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                terminal = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
+                    state = terminal.get("state") or terminal.get("terminal_state") or state
+                    if artifact_receipt:
+                        artifact_receipt = consume_worker_artifact(
+                            output_path, role="translator", model_id=model_id,
+                            input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                            session_id=running_record.get("session_id"),
+                        )
+                    break
+                if artifact_ok:
+                    break
+                if state == "outcome_unknown":
+                    break
+    
+            if job_id and state not in ("completed", "failed", "interrupted"):
+                try:
+                    refreshed_terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                    if isinstance(refreshed_terminal, dict):
+                        terminal = refreshed_terminal
+                        refreshed_state = terminal.get("state") or terminal.get("terminal_state")
+                        if refreshed_state:
+                            state = refreshed_state
+                except Exception:
+                    pass
+                if state == "completed":
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+    
+            raw_worker_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
+            translated_text, uncertain_segments = _split_translation_and_uncertain_segments(raw_worker_text)
+            if uncertain_segments:
+                unc_diag_path = output_path.with_name(f"{output_path.name}.uncertain_segments.json")
+                _atomic_write_json(unc_diag_path, {
+                    "chunk_id": chunk_id,
+                    "model_id": model_id,
+                    "attempt_input_sha": attempt_input_sig,
+                    "uncertain_segments": uncertain_segments,
+                })
+            if not base_draft_for_patch and translated_text != raw_worker_text and translated_text:
+                _atomic_write_text(output_path, translated_text.strip() + "\n")
+                if isinstance(artifact_receipt, dict):
+                    artifact_receipt = dict(artifact_receipt)
+                    artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            patch_apply_failed = False
+            if base_draft_for_patch and raw_worker_text:
+                # Persist raw Worker repair output separately for traceability before touching output_path
+                raw_snap = output_path.with_name(f"{output_path.name}.repair_raw.{attempt_input_sig[:12]}.txt")
+                _atomic_write_text(raw_snap, raw_worker_text)
+                if _contains_patch_protocol_markers(raw_worker_text):
+                    patched_text, patches_applied = _apply_surgical_patches(base_draft_for_patch, translated_text)
+                    if patches_applied > 0:
+                        translated_text = patched_text
+                        _atomic_write_text(output_path, translated_text)
+                        if isinstance(artifact_receipt, dict):
+                            artifact_receipt = dict(artifact_receipt)
+                            artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                            artifact_receipt["surgical_patches_applied"] = patches_applied
+                    else:
+                        # Transactional rollback: never leave unapplied/partial patch markers on disk
+                        patch_apply_failed = True
+                        translated_text = raw_worker_text
+                        _atomic_write_text(output_path, base_draft_for_patch)
+                        if isinstance(artifact_receipt, dict):
+                            artifact_receipt = dict(artifact_receipt)
+                            artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                            artifact_receipt["surgical_patches_applied"] = 0
+            usage = terminal.get("usage_so_far", terminal.get("usage", {}))
+            _reconcile_worker_usage(model_id, usage)
+            final_session_id = terminal.get("session_id") or terminal.get("sessionId") or running_record.get("session_id")
+            if final_session_id:
+                running_record["session_id"] = final_session_id
+            effective_req_sid = terminal.get("requested_session_id") or running_record.get("requested_session_id") or requested_session_id
+            last_message_id = terminal.get("last_message_id")
+            session_continued = bool(
+                effective_req_sid
+                and final_session_id == effective_req_sid
+                and terminal.get("session_continued", True)
+            )
+            session_mismatch = bool(
+                terminal.get("session_mismatch")
+                or (effective_req_sid and final_session_id and final_session_id != effective_req_sid)
+            )
+            remote_error = terminal.get("error")
+            from scripts.translation_validator import TranslationValidationResult, validate_translation_chunk_v2
+            if patch_apply_failed:
+                validation = TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="PATCH_APPLY_FAILED",
+                    summary="局部修复补丁未能全部匹配原译文（事务回滚，已保留原有效译文）。",
+                    blocking_errors=["PATCH_APPLY_FAILED: FIND block(s) did not match base draft"],
+                )
+            elif _contains_internal_placeholder_markers(translated_text):
+                placeholder_diag = output_path.with_name(f"{output_path.name}.placeholder_rejected.{attempt_input_sig[:12]}.txt")
+                _atomic_write_text(placeholder_diag, raw_worker_text)
+                validation = TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="INTERNAL_PLACEHOLDER_CONTAMINATION",
+                    summary="译文正文包含内部占位符或诊断标记，已拒绝写入正式译文。",
+                    blocking_errors=["INTERNAL_PLACEHOLDER_CONTAMINATION: internal diagnostic placeholder found in translated_text"],
+                )
+            else:
+                validation = validate_translation_chunk_v2(
+                    source_chunk, translated_text, protection_manifest=protection_manifest
+                )
+            if not _is_validation_valid(validation) and base_draft_for_patch:
+                # Ensure failed repair attempt never leaves corrupted draft on output_path
+                _atomic_write_text(output_path, base_draft_for_patch)
+            if _is_validation_valid(validation) and protection_manifest is not None and getattr(protection_manifest, "items", None):
+                from scripts.scientific_protection import restore_and_verify_placeholders
+                _restored_text, _ph_chk = restore_and_verify_placeholders(translated_text, protection_manifest)
+                if _ph_chk.ok and _restored_text != translated_text:
+                    translated_text = _restored_text
+                    _atomic_write_text(output_path, translated_text)
+                    if isinstance(artifact_receipt, dict):
+                        artifact_receipt = dict(artifact_receipt)
+                        artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            usable = worker_artifact_is_usable(
+                artifact_receipt,
+                content_valid=_is_validation_valid(validation),
+                output_sha256=(_sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None),
+                remote_job_state=state,
+            )
+            if usable:
+                output_sha = _sha256_bytes(translated_text.encode("utf-8"))
+                remote_confirmed = state == "completed"
+                if not remote_confirmed:
+                    append_pending_worker_job(project_root, {
+                        "role": "translator", "model_id": model_id, "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
+                        "input_signature": attempt_input_sig, "output_path": str(output_path),
+                        "receipt_path": str(artifact_paths["receipt"]),
+                        "remote_job_state": state or "UNKNOWN",
+                    })
+                _record_model_attempt(
+                    project_root, "translator", model_id, job_id,
+                    "completed" if remote_confirmed else "artifact_ready_unconfirmed",
+                    attempt_started, catalog_source, candidate, usage,
+                )
+                return {
+                    "valid": True,
+                    "record": {
+                        "chunk_id": chunk_id,
+                        "input_sha256": source_input_sha,
+                        "output_sha256": output_sha,
+                        "output_path": str(output_path),
+                        "model_id": model_id,
+                        "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
+                        "requested_session_id": effective_req_sid,
+                        "session_continued": session_continued,
+                        "session_mismatch": session_mismatch,
+                        "last_message_id": last_message_id,
+                        "attempt": attempt_index,
+                        "attempt_kind": attempt_kind,
+                        "repair_round": repair_round,
+                        "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                        "remote_job_state": state or "UNKNOWN",
+                        "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
+                        "usage": usage if isinstance(usage, dict) else {},
+                    },
+                    "validation": validation,
+                    "candidate_text": translated_text,
+                    "usage": usage,
+                }
+    
+            if state not in ("completed", "failed", "interrupted"):
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [{**running_record, "state": "outcome_unknown"}],
+                })
+                raise RuntimeError(
+                    f"Translation chunk {chunk_id} still has non-terminal Worker job {job_id}; "
+                    "the job ID is saved and a later run must resume this exact job, not dispatch a duplicate."
+                )
+    
+            # Isolate failed candidate output away from official cache and clean up staging artifacts.
+            if base_draft_for_patch:
+                _atomic_write_text(output_path, base_draft_for_patch)
+            else:
+                output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+            error_info = _classify_worker_error(state, remote_error, validation.reason_code)
+            _record_model_attempt(
+                project_root, "translator", model_id, job_id,
+                f"{state or 'timeout'}_{validation.reason_code.lower()}",
+                attempt_started, catalog_source, candidate, usage,
+            )
+            if job_id:
+                try:
+                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
+                except Exception:
+                    pass
+            _note_worker_rate_limit(remote_error, model_id=model_id)
+            return {
+                "valid": False,
+                "model_id": model_id,
+                "job_id": job_id,
+                "session_id": running_record.get("session_id"),
+                "requested_session_id": effective_req_sid,
+                "session_continued": session_continued,
+                "session_mismatch": session_mismatch,
+                "last_message_id": last_message_id,
+                "remote_state": state,
+                "remote_error": remote_error,
+                "error_info": error_info,
+                "candidate_text": translated_text,
+                "validation": validation,
+                "usage": usage if isinstance(usage, dict) else {},
+            }
+        except Exception as exc:
+            import traceback as _tb
+            orig_exc_summary = f"{type(exc).__name__}: {exc}"
+            orig_tb = _tb.format_exc()
+            print(f"[Translator Exception] chunk={chunk_id} job_id={job_id} error={orig_exc_summary}\n{orig_tb}", flush=True)
+            if job_id:
+                try:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{
+                            **running_record,
+                            "state": "outcome_unknown",
+                            "last_exception": orig_exc_summary,
+                            "last_traceback": orig_tb,
+                        }],
+                    })
+                except Exception as checkpoint_exc:
+                    raise RuntimeError(
+                        f"Translator job {job_id} exists but its checkpoint could not be persisted "
+                        f"(original error: {orig_exc_summary}); inspect the saved local CLI job record before any retry."
+                    ) from checkpoint_exc
+                _record_model_attempt(
+                    project_root, "translator", model_id, job_id, "outcome_unknown",
+                    attempt_started, catalog_source, candidate,
+                )
+                raise RuntimeError(
+                    f"Translator job {job_id} may still be active after an exception ({orig_exc_summary}); "
+                    "resume this exact job instead of dispatching a duplicate."
+                ) from exc
+            _atomic_write_json(progress_path, {
+                "schema_version": 1, "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+            })
+            _record_model_attempt(
+                project_root, "translator", model_id, None, "start_outcome_unknown",
+                attempt_started, catalog_source, candidate,
+            )
+>           raise RuntimeError(
+                f"Translator dispatch for chunk {chunk_id} raised before a job_id was returned; "
+                "inspect the saved local CLI job record before any retry."
+            ) from exc
+E           RuntimeError: Translator dispatch for chunk body_0001_e5f6aff5cd raised before a job_id was returned; inspect the saved local CLI job record before any retry.
+
+scripts\worker_orchestrator.py:3916: RuntimeError
+---------------------------- Captured stdout call -----------------------------
+  [翻译进度] body 块 1/1 (body_0001_e5f6aff5cd) | 模型=test-model | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0001_e5f6aff5cd job_id=None error=TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_windows_qa_20261202\scripts\worker_orchestrator.py", line 3506, in _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: FakeTranslationWorkerClient.start_worker() got an unexpected keyword argument 'session_id'
+
+_ TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass _
+
+project_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmpm4_0e0eg'
+asset_name = 'body', chunk_id = 'body_0001_2c64e99bf4'
+source_chunk = '## --- Page 1 ---\nThe capacity was 245 mAh g-1.'
+source_input_sha = '2c64e99bf4a77a1348ae4b893f1d4fafa49834b21b9135f663236ffcbba3e964'
+attempt_input_sig = '2c64e99bf4a77a1348ae4b893f1d4fafa49834b21b9135f663236ffcbba3e964'
+output_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpm4_0e0eg/run/translation/sections/body_0001_2c64e99bf4.zh.md')
+progress_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpm4_0e0eg/run/translation/sections/chunks_manifest.json')
+new_records = []
+candidate = {'model_id': 'test-model', 'pricing_class': 'free', 'estimated_cost_usd': 0.0, 'selection_reason': 'catalog_order'}
+attempt_index = 1, attempt_kind = 'initial', repair_round = 0
+worker_slot = 'translator_body_1_9bbcdfb8'
+prompt = '[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]\nTranslate the complete source chunk below into precis... translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.\n'
+catalog_source = 'test', allow_over_limit = False, timeout_seconds = 600
+active_resume = None, base_draft_for_patch = None
+protection_manifest = ProtectionManifest(schema_version='2.0', chunk_id='body_0001_2c64e99bf4', attempt_id='2c64e99bf4a77a1348ae4b893f1d4fafa49834b21b9135f663236ffcbba3e964', items=[])
+session_id = None
+
+    def _execute_translation_attempt(
+        *,
+        project_root: str,
+        asset_name: str,
+        chunk_id: str,
+        source_chunk: str,
+        source_input_sha: str,
+        attempt_input_sig: str,
+        output_path: Path,
+        progress_path: Path,
+        new_records: list[dict],
+        candidate: dict,
+        attempt_index: int,
+        attempt_kind: str,
+        repair_round: int,
+        worker_slot: str,
+        prompt: str,
+        catalog_source: str,
+        allow_over_limit: bool,
+        timeout_seconds: int,
+        active_resume: dict | None = None,
+        base_draft_for_patch: str | None = None,
+        protection_manifest: dict | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Run or resume one bounded Translator Worker attempt and validate its result."""
+        model_id = candidate["model_id"]
+        resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+        attempt_started = time.monotonic()
+        job_id = active_resume.get("job_id") if resuming_job else None
+        terminal: dict = {}
+        artifact_paths = worker_artifact_paths(output_path)
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        canonical_doi = None
+        bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+        if bundle_path.exists():
+            try:
+                canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+            except Exception:
+                canonical_doi = None
+        if protection_manifest is None:
+            protected_chunk, protection_manifest = protect_high_risk_identifiers(
+                source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+            )
+            if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+                prompt = prompt.replace(source_chunk, protected_chunk)
+        base_draft_path_str = None
+        base_draft_sha256 = None
+        if base_draft_for_patch and not resuming_job:
+            base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+            _atomic_write_text(base_snap, base_draft_for_patch)
+            base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+            base_draft_path_str = str(base_snap)
+        elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+            snap_p = (active_resume or {}).get("base_draft_path")
+            snap_sha = (active_resume or {}).get("base_draft_sha256")
+            if snap_p and Path(snap_p).is_file():
+                snap_bytes = Path(snap_p).read_bytes()
+                if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                    raise RuntimeError(
+                        f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                    )
+                base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+                base_draft_path_str = snap_p
+                base_draft_sha256 = snap_sha
+            else:
+                raise RuntimeError(
+                    f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+                )
+    
+        if not resuming_job:
+            output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+        attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+        requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        starting_record = {
+            "chunk_id": chunk_id,
+            "attempt_id": attempt_id,
+            "input_sha256": source_input_sha,
+            "attempt_input_sha": attempt_input_sig,
+            "output_path": str(output_path),
+            "model_id": model_id,
+            "requested_session_id": requested_session_id,
+            "attempt": attempt_index,
+            "attempt_kind": attempt_kind,
+            "repair_round": repair_round,
+            "worker_slot": worker_slot,
+            "state": "starting",
+            "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
+        }
+        if base_draft_path_str:
+            starting_record["base_draft_path"] = base_draft_path_str
+            starting_record["base_draft_sha256"] = base_draft_sha256
+    
+        if not resuming_job and protection_manifest is not None:
+            expected_placeholders = [
+                item.placeholder_id
+                for item in (getattr(protection_manifest, "items", None) or [])
+                if getattr(item, "placeholder_id", None)
+            ]
+            missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+            if missing_in_prompt:
+                raise ValueError(
+                    f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                    f"missing from dispatched prompt for chunk {chunk_id}"
+                )
+    
+        try:
+            if not resuming_job:
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [starting_record],
+                })
+                prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
+                try:
+>                   start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=worker_slot,
+                        session_strategy="reuse" if requested_session_id else "new",
+                        session_id=requested_session_id,
+                        allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=attempt_input_sig,
+                    )
+E                   TypeError: TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass.<locals>.ClosedLoopTranslationClient.start_worker() got an unexpected keyword argument 'session_id'
+
+scripts\worker_orchestrator.py:3506: TypeError
+
+The above exception was the direct cause of the following exception:
+
+self = <test_opencode_model_governance.TranslationWorkerTests testMethod=test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass>
+
+    def test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts import worker_orchestrator
+        from scripts.worker_artifacts import prepare_worker_artifact
+    
+        class ClosedLoopTranslationClient:
+            def __init__(self):
+                self.calls = []
+                self._jobs = {}
+                self._seq = 0
+                self.review_round = 0
+    
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+                self._seq += 1
+                job_id = f"job-loop-{self._seq}"
+                self.calls.append({"role": role, "worker_slot": worker_slot, "task": task})
+                if role == "translator":
+                    p = Path(artifact_path)
+                    if "245" in task:
+                        if "TARGETED TRANSLATION REPAIR" in task:
+                            body = "第一块修正版：电池容量为 245 mAh g-1。\n"
+                        else:
+                            body = "第一块初版：容量为 245 mAh g-1。\n"
+                    else:
+                        body = "第二块：循环寿命为 500 次。\n"
+                    prepare_worker_artifact(
+                        p,
+                        content=body,
+                        role=role,
+                        model_id=model_id,
+                        input_signature=input_signature or "",
+                    )
+                elif role == "reviewer":
+                    self.review_round += 1
+                    rp = Path(result_path)
+                    if self.review_round == 1:
+                        rp.write_text(
+                            "TRANSLATION_STATUS: FAIL\n"
+                            "- Page 1 issue: mistranslated term in '245 mAh g-1' passage; please refine to '电池容量'.\n",
+                            encoding="utf-8",
+                        )
+                    else:
+                        rp.write_text(
+                            "TRANSLATION_STATUS: PASS\nAll shards read completely and verified accurate.\n",
+                            encoding="utf-8",
+                        )
+                self._jobs[job_id] = {"state": "completed"}
+                return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
+    
+            def wait_result(self, job_id, raw_root, timeout_seconds=45, poll_interval=5.0):
+                return self._jobs[job_id]
+    
+            def job_result(self, job_id, raw_root):
+                return {**self._jobs[job_id], "usage": {"input_tokens": 200, "output_tokens": 100}}
+    
+            def cancel_worker(self, job_id, raw_root):
+                return True
+    
+        client = ClosedLoopTranslationClient()
+        candidate = {"model_id": "test-model", "pricing_class": "free", "estimated_cost_usd": 0.0}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paper_dir = root / "run" / "paper"
+            paper_dir.mkdir(parents=True)
+            source_path = paper_dir / "full_text_extracted.md"
+            source_path.write_text("## --- Page 1 ---\nThe capacity was 245 mAh g-1.\n", encoding="utf-8")
+            bundle_path = paper_dir / "full_paper_bundle.json"
+            bundle_path.write_text(json.dumps({"meta": {}, "figures": []}), encoding="utf-8")
+    
+            worker_orchestrator._reset_worker_throttle_state()
+            with (
+                patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True),
+                patch.object(worker_orchestrator, "HAS_OPENCODE", True),
+                patch.object(worker_orchestrator, "_record_model_attempt"),
+                patch.object(
+                    worker_orchestrator,
+                    "_split_translation_chunks",
+                    return_value=[
+                        "## --- Page 1 ---\nThe capacity was 245 mAh g-1.",
+                        "## --- Page 2 ---\nCycle life was 500 cycles.",
+                    ],
+                ),
+            ):
+>               result = worker_orchestrator.run_full_translation_worker(
+                    project_root=str(root),
+                    paper_bundle_path=bundle_path,
+                    translator_candidates=[candidate],
+                    reviewer_candidates=[{**candidate, "model_id": "test-reviewer"}],
+                    catalog_source="test",
+                )
+
+tests\test_opencode_model_governance.py:717: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\worker_orchestrator.py:8077: in run_full_translation_worker
+    translated_body, body_records = _translate_text_asset(
+scripts\worker_orchestrator.py:5368: in _translate_text_asset
+    _run_candidate_pass(ordered_candidates, pass_num=1)
+scripts\worker_orchestrator.py:5003: in _run_candidate_pass
+    outcome = _execute_translation_attempt(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+project_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmpm4_0e0eg'
+asset_name = 'body', chunk_id = 'body_0001_2c64e99bf4'
+source_chunk = '## --- Page 1 ---\nThe capacity was 245 mAh g-1.'
+source_input_sha = '2c64e99bf4a77a1348ae4b893f1d4fafa49834b21b9135f663236ffcbba3e964'
+attempt_input_sig = '2c64e99bf4a77a1348ae4b893f1d4fafa49834b21b9135f663236ffcbba3e964'
+output_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpm4_0e0eg/run/translation/sections/body_0001_2c64e99bf4.zh.md')
+progress_path = WindowsPath('C:/Users/ADMINI~1/AppData/Local/Temp/tmpm4_0e0eg/run/translation/sections/chunks_manifest.json')
+new_records = []
+candidate = {'model_id': 'test-model', 'pricing_class': 'free', 'estimated_cost_usd': 0.0, 'selection_reason': 'catalog_order'}
+attempt_index = 1, attempt_kind = 'initial', repair_round = 0
+worker_slot = 'translator_body_1_9bbcdfb8'
+prompt = '[ROLE: TRANSLATOR] [TASK: COMPLETE ACADEMIC CHUNK TRANSLATION]\nTranslate the complete source chunk below into precis... translation as your final assistant response, exactly as requested above. Do not use shell commands or write files.\n'
+catalog_source = 'test', allow_over_limit = False, timeout_seconds = 600
+active_resume = None, base_draft_for_patch = None
+protection_manifest = ProtectionManifest(schema_version='2.0', chunk_id='body_0001_2c64e99bf4', attempt_id='2c64e99bf4a77a1348ae4b893f1d4fafa49834b21b9135f663236ffcbba3e964', items=[])
+session_id = None
+
+    def _execute_translation_attempt(
+        *,
+        project_root: str,
+        asset_name: str,
+        chunk_id: str,
+        source_chunk: str,
+        source_input_sha: str,
+        attempt_input_sig: str,
+        output_path: Path,
+        progress_path: Path,
+        new_records: list[dict],
+        candidate: dict,
+        attempt_index: int,
+        attempt_kind: str,
+        repair_round: int,
+        worker_slot: str,
+        prompt: str,
+        catalog_source: str,
+        allow_over_limit: bool,
+        timeout_seconds: int,
+        active_resume: dict | None = None,
+        base_draft_for_patch: str | None = None,
+        protection_manifest: dict | None = None,
+        session_id: str | None = None,
+    ) -> dict:
+        """Run or resume one bounded Translator Worker attempt and validate its result."""
+        model_id = candidate["model_id"]
+        resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
+        attempt_started = time.monotonic()
+        job_id = active_resume.get("job_id") if resuming_job else None
+        terminal: dict = {}
+        artifact_paths = worker_artifact_paths(output_path)
+        from scripts.scientific_protection import protect_high_risk_identifiers
+        canonical_doi = None
+        bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+        if bundle_path.exists():
+            try:
+                canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
+            except Exception:
+                canonical_doi = None
+        if protection_manifest is None:
+            protected_chunk, protection_manifest = protect_high_risk_identifiers(
+                source_chunk, chunk_id=chunk_id, attempt_id=attempt_input_sig, canonical_doi=canonical_doi
+            )
+            if source_chunk and protected_chunk != source_chunk and source_chunk in prompt:
+                prompt = prompt.replace(source_chunk, protected_chunk)
+        base_draft_path_str = None
+        base_draft_sha256 = None
+        if base_draft_for_patch and not resuming_job:
+            base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+            _atomic_write_text(base_snap, base_draft_for_patch)
+            base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
+            base_draft_path_str = str(base_snap)
+        elif resuming_job and not base_draft_for_patch and (active_resume or {}).get("attempt_kind") == "repair":
+            snap_p = (active_resume or {}).get("base_draft_path")
+            snap_sha = (active_resume or {}).get("base_draft_sha256")
+            if snap_p and Path(snap_p).is_file():
+                snap_bytes = Path(snap_p).read_bytes()
+                if snap_sha and _sha256_bytes(snap_bytes) != snap_sha:
+                    raise RuntimeError(
+                        f"BASE_DRAFT_HASH_MISMATCH: repair base snapshot {snap_p} does not match expected sha256 {snap_sha}"
+                    )
+                base_draft_for_patch = snap_bytes.decode("utf-8", errors="replace")
+                base_draft_path_str = snap_p
+                base_draft_sha256 = snap_sha
+            else:
+                raise RuntimeError(
+                    f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
+                )
+    
+        if not resuming_job:
+            output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+        attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
+        requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        starting_record = {
+            "chunk_id": chunk_id,
+            "attempt_id": attempt_id,
+            "input_sha256": source_input_sha,
+            "attempt_input_sha": attempt_input_sig,
+            "output_path": str(output_path),
+            "model_id": model_id,
+            "requested_session_id": requested_session_id,
+            "attempt": attempt_index,
+            "attempt_kind": attempt_kind,
+            "repair_round": repair_round,
+            "worker_slot": worker_slot,
+            "state": "starting",
+            "submission_stage": STAGE_SUBMITTING if not resuming_job else STAGE_SUBMITTED,
+        }
+        if base_draft_path_str:
+            starting_record["base_draft_path"] = base_draft_path_str
+            starting_record["base_draft_sha256"] = base_draft_sha256
+    
+        if not resuming_job and protection_manifest is not None:
+            expected_placeholders = [
+                item.placeholder_id
+                for item in (getattr(protection_manifest, "items", None) or [])
+                if getattr(item, "placeholder_id", None)
+            ]
+            missing_in_prompt = [ph for ph in expected_placeholders if ph not in prompt]
+            if missing_in_prompt:
+                raise ValueError(
+                    f"PROTECTION_PLACEHOLDER_INPUT_MISMATCH: expected placeholders {missing_in_prompt} "
+                    f"missing from dispatched prompt for chunk {chunk_id}"
+                )
+    
+        try:
+            if not resuming_job:
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [starting_record],
+                })
+                prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
+                try:
+                    start_result = core.CLIENT.start_worker(
+                        raw_root=project_root,
+                        role="translator",
+                        task=prompt,
+                        model_id=model_id,
+                        worker_slot=worker_slot,
+                        session_strategy="reuse" if requested_session_id else "new",
+                        session_id=requested_session_id,
+                        allow_over_limit=allow_over_limit,
+                        artifact_path=str(output_path),
+                        input_signature=attempt_input_sig,
+                    )
+                except Exception as start_exc:
+                    err_text = str(start_exc)
+                    if type(start_exc).__name__ == "OpenCodeCLIError" or is_proven_pre_submission_error(err_text):
+                        is_policy_mismatch = any(
+                            marker in err_text
+                            for marker in (
+                                "Restricted Worker Agent",
+                                "Restricted Translator Agent",
+                                "Agent ID and path mismatch",
+                                "read/glob-only policy",
+                                "tool-free deny-all policy",
+                            )
+                        )
+                        err_category = "AGENT_POLICY_MISMATCH" if is_policy_mismatch else "PRE_SUBMISSION_REJECTED"
+                        _atomic_write_json(progress_path, {
+                            "schema_version": 1, "asset_name": asset_name,
+                            "prompt_version": TRANSLATION_PROMPT_VERSION,
+                            "chunks": new_records + [{
+                                **starting_record,
+                                "state": "failed",
+                                "submission_stage": STAGE_REJECTED_BEFORE_SUBMISSION,
+                                "error_category": err_category,
+                                "process_started": False,
+                                "remote_error": err_text[:500],
+                            }],
+                        })
+                        _record_model_attempt(
+                            project_root, "translator", model_id, None, err_category.lower(),
+                            attempt_started, catalog_source, candidate,
+                        )
+                        return {
+                            "valid": False,
+                            "model_id": model_id,
+                            "job_id": None,
+                            "session_id": None,
+                            "remote_state": "failed",
+                            "remote_error": err_text,
+                            "error_info": {
+                                "category": err_category,
+                                "retryable": False,
+                                "escalate": not is_policy_mismatch,
+                                "reason": err_text,
+                            },
+                            "candidate_text": "",
+                            "validation": None,
+                            "usage": {},
+                        }
+                    raise
+                job_id = start_result.get("job_id")
+                if not job_id:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+                    })
+                    _record_model_attempt(
+                        project_root, "translator", model_id, None, "start_outcome_unknown",
+                        attempt_started, catalog_source, candidate,
+                    )
+                    raise RuntimeError(
+                        f"Translator start for chunk {chunk_id} returned no job_id; "
+                        "inspect the saved local CLI job record before any retry."
+                    )
+                running_record = {
+                    **starting_record,
+                    "job_id": job_id,
+                    "session_id": start_result.get("session_id") or start_result.get("sessionId"),
+                    "pid": start_result.get("pid"),
+                    "process_started": not bool(start_result.get("start_failed")),
+                    "submission_stage": STAGE_SUBMITTED,
+                    "state": "running",
+                }
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [running_record],
+                })
+            else:
+                running_record = dict(active_resume)
+    
+            state = None
+            artifact_receipt = None
+            terminal: dict[str, Any] = {}
+            retry_delay = 1.0
+            poll_slice = max(2, min(int(timeout_seconds or 30), 30))
+            while True:
+                try:
+                    wait_result = core.CLIENT.wait_result(
+                        job_id=job_id,
+                        raw_root=project_root,
+                        timeout_seconds=poll_slice,
+                        poll_interval=2.0,
+                    )
+                    state = wait_result.get("state") or wait_result.get("terminal_state")
+                    session_id = wait_result.get("session_id") or wait_result.get("sessionId")
+                    if session_id:
+                        running_record["session_id"] = session_id
+                    retry_delay = 1.0
+                except Exception as exc:
+                    state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=attempt_input_sig, job_id=job_id,
+                        remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+                    candidate_text = output_path.read_text(
+                        encoding="utf-8", errors="replace"
+                    ) if output_path.is_file() else ""
+                    if base_draft_for_patch and candidate_text:
+                        candidate_text, _ = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                    if artifact_receipt and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text)):
+                        break
+                    time.sleep(retry_delay)
+                    retry_delay = min(10.0, retry_delay * 2.0)
+                    continue
+    
+                artifact_receipt = consume_worker_artifact(
+                    output_path, role="translator", model_id=model_id,
+                    input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                    session_id=running_record.get("session_id"),
+                )
+                candidate_text = output_path.read_text(
+                    encoding="utf-8", errors="replace"
+                ) if output_path.is_file() else ""
+                _poll_patch_ok = True
+                if base_draft_for_patch and candidate_text and _contains_patch_protocol_markers(candidate_text):
+                    candidate_text, _poll_applied = _apply_surgical_patches(base_draft_for_patch, candidate_text)
+                    _poll_patch_ok = _poll_applied > 0
+                artifact_ok = bool(
+                    artifact_receipt
+                    and _poll_patch_ok
+                    and _is_validation_valid(validate_translation_chunk(source_chunk, candidate_text))
+                )
+                if state in ("completed", "failed", "interrupted"):
+                    terminal = {}
+                    for result_attempt in range(3):
+                        try:
+                            terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                            break
+                        except Exception:
+                            if result_attempt == 2:
+                                terminal = {}
+                            else:
+                                time.sleep(1.0 * (result_attempt + 1))
+                    state = terminal.get("state") or terminal.get("terminal_state") or state
+                    if artifact_receipt:
+                        artifact_receipt = consume_worker_artifact(
+                            output_path, role="translator", model_id=model_id,
+                            input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                            session_id=running_record.get("session_id"),
+                        )
+                    break
+                if artifact_ok:
+                    break
+                if state == "outcome_unknown":
+                    break
+    
+            if job_id and state not in ("completed", "failed", "interrupted"):
+                try:
+                    refreshed_terminal = core.CLIENT.job_result(job_id=job_id, raw_root=project_root)
+                    if isinstance(refreshed_terminal, dict):
+                        terminal = refreshed_terminal
+                        refreshed_state = terminal.get("state") or terminal.get("terminal_state")
+                        if refreshed_state:
+                            state = refreshed_state
+                except Exception:
+                    pass
+                if state == "completed":
+                    artifact_receipt = consume_worker_artifact(
+                        output_path, role="translator", model_id=model_id,
+                        input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
+                        session_id=running_record.get("session_id"),
+                    )
+    
+            raw_worker_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
+            translated_text, uncertain_segments = _split_translation_and_uncertain_segments(raw_worker_text)
+            if uncertain_segments:
+                unc_diag_path = output_path.with_name(f"{output_path.name}.uncertain_segments.json")
+                _atomic_write_json(unc_diag_path, {
+                    "chunk_id": chunk_id,
+                    "model_id": model_id,
+                    "attempt_input_sha": attempt_input_sig,
+                    "uncertain_segments": uncertain_segments,
+                })
+            if not base_draft_for_patch and translated_text != raw_worker_text and translated_text:
+                _atomic_write_text(output_path, translated_text.strip() + "\n")
+                if isinstance(artifact_receipt, dict):
+                    artifact_receipt = dict(artifact_receipt)
+                    artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            patch_apply_failed = False
+            if base_draft_for_patch and raw_worker_text:
+                # Persist raw Worker repair output separately for traceability before touching output_path
+                raw_snap = output_path.with_name(f"{output_path.name}.repair_raw.{attempt_input_sig[:12]}.txt")
+                _atomic_write_text(raw_snap, raw_worker_text)
+                if _contains_patch_protocol_markers(raw_worker_text):
+                    patched_text, patches_applied = _apply_surgical_patches(base_draft_for_patch, translated_text)
+                    if patches_applied > 0:
+                        translated_text = patched_text
+                        _atomic_write_text(output_path, translated_text)
+                        if isinstance(artifact_receipt, dict):
+                            artifact_receipt = dict(artifact_receipt)
+                            artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                            artifact_receipt["surgical_patches_applied"] = patches_applied
+                    else:
+                        # Transactional rollback: never leave unapplied/partial patch markers on disk
+                        patch_apply_failed = True
+                        translated_text = raw_worker_text
+                        _atomic_write_text(output_path, base_draft_for_patch)
+                        if isinstance(artifact_receipt, dict):
+                            artifact_receipt = dict(artifact_receipt)
+                            artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                            artifact_receipt["surgical_patches_applied"] = 0
+            usage = terminal.get("usage_so_far", terminal.get("usage", {}))
+            _reconcile_worker_usage(model_id, usage)
+            final_session_id = terminal.get("session_id") or terminal.get("sessionId") or running_record.get("session_id")
+            if final_session_id:
+                running_record["session_id"] = final_session_id
+            effective_req_sid = terminal.get("requested_session_id") or running_record.get("requested_session_id") or requested_session_id
+            last_message_id = terminal.get("last_message_id")
+            session_continued = bool(
+                effective_req_sid
+                and final_session_id == effective_req_sid
+                and terminal.get("session_continued", True)
+            )
+            session_mismatch = bool(
+                terminal.get("session_mismatch")
+                or (effective_req_sid and final_session_id and final_session_id != effective_req_sid)
+            )
+            remote_error = terminal.get("error")
+            from scripts.translation_validator import TranslationValidationResult, validate_translation_chunk_v2
+            if patch_apply_failed:
+                validation = TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="PATCH_APPLY_FAILED",
+                    summary="局部修复补丁未能全部匹配原译文（事务回滚，已保留原有效译文）。",
+                    blocking_errors=["PATCH_APPLY_FAILED: FIND block(s) did not match base draft"],
+                )
+            elif _contains_internal_placeholder_markers(translated_text):
+                placeholder_diag = output_path.with_name(f"{output_path.name}.placeholder_rejected.{attempt_input_sig[:12]}.txt")
+                _atomic_write_text(placeholder_diag, raw_worker_text)
+                validation = TranslationValidationResult(
+                    is_valid=False,
+                    reason_code="INTERNAL_PLACEHOLDER_CONTAMINATION",
+                    summary="译文正文包含内部占位符或诊断标记，已拒绝写入正式译文。",
+                    blocking_errors=["INTERNAL_PLACEHOLDER_CONTAMINATION: internal diagnostic placeholder found in translated_text"],
+                )
+            else:
+                validation = validate_translation_chunk_v2(
+                    source_chunk, translated_text, protection_manifest=protection_manifest
+                )
+            if not _is_validation_valid(validation) and base_draft_for_patch:
+                # Ensure failed repair attempt never leaves corrupted draft on output_path
+                _atomic_write_text(output_path, base_draft_for_patch)
+            if _is_validation_valid(validation) and protection_manifest is not None and getattr(protection_manifest, "items", None):
+                from scripts.scientific_protection import restore_and_verify_placeholders
+                _restored_text, _ph_chk = restore_and_verify_placeholders(translated_text, protection_manifest)
+                if _ph_chk.ok and _restored_text != translated_text:
+                    translated_text = _restored_text
+                    _atomic_write_text(output_path, translated_text)
+                    if isinstance(artifact_receipt, dict):
+                        artifact_receipt = dict(artifact_receipt)
+                        artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+            usable = worker_artifact_is_usable(
+                artifact_receipt,
+                content_valid=_is_validation_valid(validation),
+                output_sha256=(_sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None),
+                remote_job_state=state,
+            )
+            if usable:
+                output_sha = _sha256_bytes(translated_text.encode("utf-8"))
+                remote_confirmed = state == "completed"
+                if not remote_confirmed:
+                    append_pending_worker_job(project_root, {
+                        "role": "translator", "model_id": model_id, "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
+                        "input_signature": attempt_input_sig, "output_path": str(output_path),
+                        "receipt_path": str(artifact_paths["receipt"]),
+                        "remote_job_state": state or "UNKNOWN",
+                    })
+                _record_model_attempt(
+                    project_root, "translator", model_id, job_id,
+                    "completed" if remote_confirmed else "artifact_ready_unconfirmed",
+                    attempt_started, catalog_source, candidate, usage,
+                )
+                return {
+                    "valid": True,
+                    "record": {
+                        "chunk_id": chunk_id,
+                        "input_sha256": source_input_sha,
+                        "output_sha256": output_sha,
+                        "output_path": str(output_path),
+                        "model_id": model_id,
+                        "job_id": job_id,
+                        "session_id": running_record.get("session_id"),
+                        "requested_session_id": effective_req_sid,
+                        "session_continued": session_continued,
+                        "session_mismatch": session_mismatch,
+                        "last_message_id": last_message_id,
+                        "attempt": attempt_index,
+                        "attempt_kind": attempt_kind,
+                        "repair_round": repair_round,
+                        "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                        "remote_job_state": state or "UNKNOWN",
+                        "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
+                        "usage": usage if isinstance(usage, dict) else {},
+                    },
+                    "validation": validation,
+                    "candidate_text": translated_text,
+                    "usage": usage,
+                }
+    
+            if state not in ("completed", "failed", "interrupted"):
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1, "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [{**running_record, "state": "outcome_unknown"}],
+                })
+                raise RuntimeError(
+                    f"Translation chunk {chunk_id} still has non-terminal Worker job {job_id}; "
+                    "the job ID is saved and a later run must resume this exact job, not dispatch a duplicate."
+                )
+    
+            # Isolate failed candidate output away from official cache and clean up staging artifacts.
+            if base_draft_for_patch:
+                _atomic_write_text(output_path, base_draft_for_patch)
+            else:
+                output_path.unlink(missing_ok=True)
+            for artifact_path in artifact_paths.values():
+                artifact_path.unlink(missing_ok=True)
+    
+            error_info = _classify_worker_error(state, remote_error, validation.reason_code)
+            _record_model_attempt(
+                project_root, "translator", model_id, job_id,
+                f"{state or 'timeout'}_{validation.reason_code.lower()}",
+                attempt_started, catalog_source, candidate, usage,
+            )
+            if job_id:
+                try:
+                    core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
+                except Exception:
+                    pass
+            _note_worker_rate_limit(remote_error, model_id=model_id)
+            return {
+                "valid": False,
+                "model_id": model_id,
+                "job_id": job_id,
+                "session_id": running_record.get("session_id"),
+                "requested_session_id": effective_req_sid,
+                "session_continued": session_continued,
+                "session_mismatch": session_mismatch,
+                "last_message_id": last_message_id,
+                "remote_state": state,
+                "remote_error": remote_error,
+                "error_info": error_info,
+                "candidate_text": translated_text,
+                "validation": validation,
+                "usage": usage if isinstance(usage, dict) else {},
+            }
+        except Exception as exc:
+            import traceback as _tb
+            orig_exc_summary = f"{type(exc).__name__}: {exc}"
+            orig_tb = _tb.format_exc()
+            print(f"[Translator Exception] chunk={chunk_id} job_id={job_id} error={orig_exc_summary}\n{orig_tb}", flush=True)
+            if job_id:
+                try:
+                    _atomic_write_json(progress_path, {
+                        "schema_version": 1, "asset_name": asset_name,
+                        "prompt_version": TRANSLATION_PROMPT_VERSION,
+                        "chunks": new_records + [{
+                            **running_record,
+                            "state": "outcome_unknown",
+                            "last_exception": orig_exc_summary,
+                            "last_traceback": orig_tb,
+                        }],
+                    })
+                except Exception as checkpoint_exc:
+                    raise RuntimeError(
+                        f"Translator job {job_id} exists but its checkpoint could not be persisted "
+                        f"(original error: {orig_exc_summary}); inspect the saved local CLI job record before any retry."
+                    ) from checkpoint_exc
+                _record_model_attempt(
+                    project_root, "translator", model_id, job_id, "outcome_unknown",
+                    attempt_started, catalog_source, candidate,
+                )
+                raise RuntimeError(
+                    f"Translator job {job_id} may still be active after an exception ({orig_exc_summary}); "
+                    "resume this exact job instead of dispatching a duplicate."
+                ) from exc
+            _atomic_write_json(progress_path, {
+                "schema_version": 1, "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "chunks": new_records + [{**starting_record, "state": "outcome_unknown"}],
+            })
+            _record_model_attempt(
+                project_root, "translator", model_id, None, "start_outcome_unknown",
+                attempt_started, catalog_source, candidate,
+            )
+>           raise RuntimeError(
+                f"Translator dispatch for chunk {chunk_id} raised before a job_id was returned; "
+                "inspect the saved local CLI job record before any retry."
+            ) from exc
+E           RuntimeError: Translator dispatch for chunk body_0001_2c64e99bf4 raised before a job_id was returned; inspect the saved local CLI job record before any retry.
+
+scripts\worker_orchestrator.py:3916: RuntimeError
+---------------------------- Captured stdout call -----------------------------
+  [翻译进度] body 块 1/2 (body_0001_2c64e99bf4) | 模型=test-model | 状态=开始翻译 | 自动恢复次数=0
+[Translator Exception] chunk=body_0001_2c64e99bf4 job_id=None error=TypeError: TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass.<locals>.ClosedLoopTranslationClient.start_worker() got an unexpected keyword argument 'session_id'
+Traceback (most recent call last):
+  File "C:\Users\Administrator\AppData\Local\Temp\WeChat_pr50_windows_qa_20261202\scripts\worker_orchestrator.py", line 3506, in _execute_translation_attempt
+    start_result = core.CLIENT.start_worker(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: TranslationWorkerTests.test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass.<locals>.ClosedLoopTranslationClient.start_worker() got an unexpected keyword argument 'session_id'
+
+_ DispatchModelWhitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (model_id='openai/gpt-vision') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli>
+
+    def test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli(self):
+        allowed_models = (
+            "openai/gpt-vision",
+            "anthropic/claude-haiku",
+            "opencode-go/beam-free",
+        )
+        for model_id in allowed_models:
+            with self.subTest(model_id=model_id):
+                mock_proc = MagicMock()
+                mock_proc.pid = 12345
+                mock_proc.poll.return_value = None
+                routes = {"translator": [{"model_id": model_id}]}
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value=None),
+                    patch.object(runner.subprocess, "Popen", return_value=mock_proc) as mock_popen,
+                ):
+>                   result = self.cli_runner.start_worker(
+                        raw_root=str(self.root),
+                        role="translator",
+                        task="translate chunk",
+                        model_id=model_id,
+                        worker_slot="chunk_1",
+                    )
+
+tests\test_dispatch_model_whitelist.py:79: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <opencode_cli_runner.OpenCodeCLIClient object at 0x0000012C5D224590>
+raw_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmp9q_uh48p'
+role = 'translator', task = 'translate chunk', model_id = 'openai/gpt-vision'
+worker_slot = 'chunk_1', session_strategy = 'new', session_id = None
+artifact_path = None, input_signature = None, result_path = None, _ignored = {}
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmp9q_uh48p\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (model_id='anthropic/claude-haiku') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli>
+
+    def test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli(self):
+        allowed_models = (
+            "openai/gpt-vision",
+            "anthropic/claude-haiku",
+            "opencode-go/beam-free",
+        )
+        for model_id in allowed_models:
+            with self.subTest(model_id=model_id):
+                mock_proc = MagicMock()
+                mock_proc.pid = 12345
+                mock_proc.poll.return_value = None
+                routes = {"translator": [{"model_id": model_id}]}
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value=None),
+                    patch.object(runner.subprocess, "Popen", return_value=mock_proc) as mock_popen,
+                ):
+>                   result = self.cli_runner.start_worker(
+                        raw_root=str(self.root),
+                        role="translator",
+                        task="translate chunk",
+                        model_id=model_id,
+                        worker_slot="chunk_1",
+                    )
+
+tests\test_dispatch_model_whitelist.py:79: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <opencode_cli_runner.OpenCodeCLIClient object at 0x0000012C5D224590>
+raw_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmp9q_uh48p'
+role = 'translator', task = 'translate chunk'
+model_id = 'anthropic/claude-haiku', worker_slot = 'chunk_1'
+session_strategy = 'new', session_id = None, artifact_path = None
+input_signature = None, result_path = None, _ignored = {}
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmp9q_uh48p\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli (model_id='opencode-go/beam-free') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli>
+
+    def test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli(self):
+        allowed_models = (
+            "openai/gpt-vision",
+            "anthropic/claude-haiku",
+            "opencode-go/beam-free",
+        )
+        for model_id in allowed_models:
+            with self.subTest(model_id=model_id):
+                mock_proc = MagicMock()
+                mock_proc.pid = 12345
+                mock_proc.poll.return_value = None
+                routes = {"translator": [{"model_id": model_id}]}
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value=None),
+                    patch.object(runner.subprocess, "Popen", return_value=mock_proc) as mock_popen,
+                ):
+>                   result = self.cli_runner.start_worker(
+                        raw_root=str(self.root),
+                        role="translator",
+                        task="translate chunk",
+                        model_id=model_id,
+                        worker_slot="chunk_1",
+                    )
+
+tests\test_dispatch_model_whitelist.py:79: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <opencode_cli_runner.OpenCodeCLIClient object at 0x0000012C5D224590>
+raw_root = 'C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\tmp9q_uh48p'
+role = 'translator', task = 'translate chunk'
+model_id = 'opencode-go/beam-free', worker_slot = 'chunk_1'
+session_strategy = 'new', session_id = None, artifact_path = None
+input_signature = None, result_path = None, _ignored = {}
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmp9q_uh48p\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli (model_id='gpt-4o') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_rejects_ids_outside_central_role_route_before_cli>
+
+    def test_dispatch_rejects_ids_outside_central_role_route_before_cli(self):
+        blocked_models = (
+            "gpt-4o",
+            "openai/not-in-route",
+            "anthropic/not-in-route",
+            "opencode-go/beam-free",
+            "unknown-provider/model-x",
+            "",
+        )
+        authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+        routes = {"translator": [{"model_id": item} for item in authorized]}
+        for model_id in blocked_models:
+            with self.subTest(model_id=model_id):
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
+                    patch.object(runner.subprocess, "Popen") as mock_popen,
+                ):
+                    with self.assertRaises(ValueError):
+>                       self.cli_runner.start_worker(
+                            raw_root=str(self.root),
+                            role="translator",
+                            task="translate chunk",
+                            model_id=model_id,
+                            worker_slot="chunk_1",
+                        )
+
+tests\test_dispatch_model_whitelist.py:50: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmpbtck_dg0\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli (model_id='openai/not-in-route') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_rejects_ids_outside_central_role_route_before_cli>
+
+    def test_dispatch_rejects_ids_outside_central_role_route_before_cli(self):
+        blocked_models = (
+            "gpt-4o",
+            "openai/not-in-route",
+            "anthropic/not-in-route",
+            "opencode-go/beam-free",
+            "unknown-provider/model-x",
+            "",
+        )
+        authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+        routes = {"translator": [{"model_id": item} for item in authorized]}
+        for model_id in blocked_models:
+            with self.subTest(model_id=model_id):
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
+                    patch.object(runner.subprocess, "Popen") as mock_popen,
+                ):
+                    with self.assertRaises(ValueError):
+>                       self.cli_runner.start_worker(
+                            raw_root=str(self.root),
+                            role="translator",
+                            task="translate chunk",
+                            model_id=model_id,
+                            worker_slot="chunk_1",
+                        )
+
+tests\test_dispatch_model_whitelist.py:50: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmpbtck_dg0\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli (model_id='anthropic/not-in-route') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_rejects_ids_outside_central_role_route_before_cli>
+
+    def test_dispatch_rejects_ids_outside_central_role_route_before_cli(self):
+        blocked_models = (
+            "gpt-4o",
+            "openai/not-in-route",
+            "anthropic/not-in-route",
+            "opencode-go/beam-free",
+            "unknown-provider/model-x",
+            "",
+        )
+        authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+        routes = {"translator": [{"model_id": item} for item in authorized]}
+        for model_id in blocked_models:
+            with self.subTest(model_id=model_id):
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
+                    patch.object(runner.subprocess, "Popen") as mock_popen,
+                ):
+                    with self.assertRaises(ValueError):
+>                       self.cli_runner.start_worker(
+                            raw_root=str(self.root),
+                            role="translator",
+                            task="translate chunk",
+                            model_id=model_id,
+                            worker_slot="chunk_1",
+                        )
+
+tests\test_dispatch_model_whitelist.py:50: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmpbtck_dg0\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli (model_id='opencode-go/beam-free') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_rejects_ids_outside_central_role_route_before_cli>
+
+    def test_dispatch_rejects_ids_outside_central_role_route_before_cli(self):
+        blocked_models = (
+            "gpt-4o",
+            "openai/not-in-route",
+            "anthropic/not-in-route",
+            "opencode-go/beam-free",
+            "unknown-provider/model-x",
+            "",
+        )
+        authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+        routes = {"translator": [{"model_id": item} for item in authorized]}
+        for model_id in blocked_models:
+            with self.subTest(model_id=model_id):
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
+                    patch.object(runner.subprocess, "Popen") as mock_popen,
+                ):
+                    with self.assertRaises(ValueError):
+>                       self.cli_runner.start_worker(
+                            raw_root=str(self.root),
+                            role="translator",
+                            task="translate chunk",
+                            model_id=model_id,
+                            worker_slot="chunk_1",
+                        )
+
+tests\test_dispatch_model_whitelist.py:50: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmpbtck_dg0\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli (model_id='unknown-provider/model-x') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_rejects_ids_outside_central_role_route_before_cli>
+
+    def test_dispatch_rejects_ids_outside_central_role_route_before_cli(self):
+        blocked_models = (
+            "gpt-4o",
+            "openai/not-in-route",
+            "anthropic/not-in-route",
+            "opencode-go/beam-free",
+            "unknown-provider/model-x",
+            "",
+        )
+        authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+        routes = {"translator": [{"model_id": item} for item in authorized]}
+        for model_id in blocked_models:
+            with self.subTest(model_id=model_id):
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
+                    patch.object(runner.subprocess, "Popen") as mock_popen,
+                ):
+                    with self.assertRaises(ValueError):
+>                       self.cli_runner.start_worker(
+                            raw_root=str(self.root),
+                            role="translator",
+                            task="translate chunk",
+                            model_id=model_id,
+                            worker_slot="chunk_1",
+                        )
+
+tests\test_dispatch_model_whitelist.py:50: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmpbtck_dg0\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_ DispatchModelWhitelistTests.test_dispatch_rejects_ids_outside_central_role_route_before_cli (model_id='') _
+
+self = <test_dispatch_model_whitelist.DispatchModelWhitelistTests testMethod=test_dispatch_rejects_ids_outside_central_role_route_before_cli>
+
+    def test_dispatch_rejects_ids_outside_central_role_route_before_cli(self):
+        blocked_models = (
+            "gpt-4o",
+            "openai/not-in-route",
+            "anthropic/not-in-route",
+            "opencode-go/beam-free",
+            "unknown-provider/model-x",
+            "",
+        )
+        authorized = ("openai/gpt-vision", "anthropic/claude-haiku")
+        routes = {"translator": [{"model_id": item} for item in authorized]}
+        for model_id in blocked_models:
+            with self.subTest(model_id=model_id):
+                with (
+                    patch.object(runner, "load_runtime_model_routes", return_value=(None, {}, routes)),
+                    patch.object(runner, "resolve_cli", return_value="opencode"),
+                    patch.object(runner, "_validate_worker_agent", return_value="sha256"),
+                    patch.object(self.cli_runner, "_find_active_worker", return_value={"job_id": "existing"}) as mock_find,
+                    patch.object(runner.subprocess, "Popen") as mock_popen,
+                ):
+                    with self.assertRaises(ValueError):
+>                       self.cli_runner.start_worker(
+                            raw_root=str(self.root),
+                            role="translator",
+                            task="translate chunk",
+                            model_id=model_id,
+                            worker_slot="chunk_1",
+                        )
+
+tests\test_dispatch_model_whitelist.py:50: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def start_worker(
+        self,
+        *,
+        raw_root: str,
+        role: str,
+        task: str,
+        model_id: str,
+        worker_slot: str,
+        session_strategy: str = "new",
+        session_id: str | None = None,
+        allow_over_limit: bool = False,
+        artifact_path: str | None = None,
+        input_signature: str | None = None,
+        result_path: str | None = None,
+        **_ignored: Any,
+    ) -> dict[str, Any]:
+        requested_session_id = (
+            str(session_id).strip()
+            if session_id is not None and str(session_id).strip()
+            else None
+        )
+        strategy = str(session_strategy or ("reuse" if requested_session_id else "new")).casefold()
+        if strategy not in {"new", "reuse"} or (strategy == "reuse" and not requested_session_id):
+            raise OpenCodeCLIError(
+                f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
+                f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
+            )
+        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
+        executable = resolve_cli()
+        if not executable:
+            raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
+        root = Path(raw_root).resolve()
+        artifact_target = _resolve_project_output_path(root, artifact_path, "artifact_path")
+        result_target = _resolve_project_output_path(root, result_path, "result_path")
+        agent_id = _agent_id_for_role(role)
+        agent_path = root / ".opencode" / "agents" / f"{agent_id}.md"
+        if not agent_path.is_file():
+>           raise OpenCodeCLIError(f"Required restricted Worker Agent is missing: {agent_path}")
+E           opencode_cli_runner.OpenCodeCLIError: Required restricted Worker Agent is missing: C:\Users\Administrator\AppData\Local\Temp\tmpbtck_dg0\.opencode\agents\wechat-translator.md
+
+scripts\opencode_cli_runner.py:2080: OpenCodeCLIError
+_____ test_p0_2_first_gen_persistence_mode_a_mode_b_and_incomplete_reject _____
+
+tmp_path = WindowsPath('C:/Users/Administrator/AppData/Local/Temp/pytest-of-Wangchunli/pytest-685/test_p0_2_first_gen_persistenc0')
+
+    def test_p0_2_first_gen_persistence_mode_a_mode_b_and_incomplete_reject(tmp_path: Path):
+        _, translation_dir, sections_dir, bundle, pdf_path, source_chunk, input_sha, sub_chunks, clean_p1, clean_p2_vis = _make_corrupted_subchunk_fixture(tmp_path)
+        diag_root = translation_dir / "diagnostics"
+        chunk_id = f"body_0001_{input_sha[:10]}"
+        out_path = sections_dir / f"{chunk_id}.zh.md"
+    
+        zh_p1 = ("催化剂 A2B3 在 0.5 M Na2SO4 电解液中于 80 °C 下实现了 95.0% 的产率。" * 18).strip()
+        zh_p2 = (
+            "电化学阻抗显示 Rct = 12.5 欧姆，Zn(H2O)4.34(SO4)0.23 稳定循环 1000 h。"
+            + ("进一步的干净测试证实了 4.34 的配位数与 0.23 的硫酸根比例。" * 13).strip()
+        )
+    
+        def fake_sub_exec(**kwargs):
+            out = kwargs["output_path"]
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(zh_p1 + "\n", encoding="utf-8")
+            return {"valid": True, "remote_state": "completed", "candidate_text": zh_p1, "validation": None}
+    
+        def fake_vision(**kwargs):
+            return {
+                "sub_id": kwargs["sub_id"],
+                "schema_version": 2,
+                "recovery_mode": "PDF_VISION_FALLBACK",
+                "original_pymupdf_sha256": wo._sha256_bytes(sub_chunks[1].encode("utf-8")),
+                "visual_source_transcription": clean_p2_vis,
+                "visual_source_sha256": wo._sha256_bytes(clean_p2_vis.encode("utf-8")),
+                "visual_translation_zh": zh_p2,
+                "page_numbers": [2],
+                "region": {"page_number": 2, "filtered_headers": []},
+                "model_id": "hy4-flash-free",
+            }
+    
+        # Write vision_recovery.json as if recover_subchunk_via_pdf_vision succeeded
+        sub_dir = diag_root / chunk_id / "subchunks"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        sub2_sha = wo._sha256_bytes(sub_chunks[1].encode("utf-8"))
+        sub2_id = f"{chunk_id}__sub_02_{sub2_sha[:8]}"
+        ev_data = fake_vision(sub_id=sub2_id)
+        (sub_dir / f"{sub2_id}.vision_recovery.json").write_text(json.dumps(ev_data, ensure_ascii=False), encoding="utf-8")
+    
+        with patch("scripts.worker_orchestrator._execute_translation_attempt", side_effect=fake_sub_exec):
+            rec = wo._recover_chunk_fine_grained(
+                project_root=str(tmp_path),
+                asset_name="body",
+                chunk_id=chunk_id,
+                source_chunk=source_chunk,
+                input_sha=input_sha,
+                output_path=out_path,
+                diagnostics_root=diag_root,
+                ordered_candidates=[{"model_id": "free-model-a"}],
+                slot_scope="test",
+                catalog_source="test",
+                allow_over_limit=False,
+                timeout_seconds=60,
+                attempt_history=[],
+                repair_count=0,
+            )
+>       assert rec is not None
+E       assert None is not None
+
+tests\test_cross_run_reliability_fixes_20261125.py:447: AssertionError
+---------------------------- Captured stdout call -----------------------------
+  [细粒度恢复] body 块 (body_0001_d033ebe756) 整块翻译未通过，拆分为 2 个语义子块逐一恢复...
+    [子块翻译] body_0001_d033ebe756__sub_01_4553359a (1/2) | 模型=free-model-a | len=1313
+    [子块翻译] body_0001_d033ebe756__sub_02_c70f39c6 (2/2) | 模型=free-model-a | len=1286
+________ test_postmerge_repair_accepts_valid_without_remote_state_key _________
+
+tmp_path = WindowsPath('C:/Users/Administrator/AppData/Local/Temp/pytest-of-Wangchunli/pytest-685/test_postmerge_repair_accepts_0')
+
+    def test_postmerge_repair_accepts_valid_without_remote_state_key(tmp_path: Path) -> None:
+        """subchunk_postmerge_repair must accept _execute_translation_attempt valid=True outputs (which omit 'remote_state')."""
+        src_p1 = "First part with number 10 and 20% yield. " + ("word " * 260)
+        src_p2 = "Second part with number 30 and 40% yield. " + ("text " * 260)
+        source_chunk = src_p1 + "\n\n" + src_p2
+        input_sha = wo._sha256_bytes(source_chunk.encode("utf-8"))
+        out_path = tmp_path / "body_0001.zh.md"
+        diag_root = tmp_path / "diagnostics"
+        sub_chunks = wo._split_chunk_semantically(source_chunk, max_chars=1800)
+>       assert len(sub_chunks) >= 2
+E       AssertionError: assert 1 >= 2
+E        +  where 1 = len(['First part with number 10 and 20% yield. word word word word word word word word word word word word word word word ...xt text text text text text text text text text text text text text text text text text text text text text text text'])
+
+tests\test_20261120_orchestrator_fixes.py:23: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_opencode_model_governance.py::TranslationWorkerTests::test_article_reviewer_fail_triggers_targeted_slot_repair_and_reaudit_pass
+FAILED tests/test_opencode_model_governance.py::TranslationWorkerTests::test_chunk_split_preserves_long_paragraph_characters
+FAILED tests/test_opencode_model_governance.py::TranslationWorkerTests::test_full_translation_is_reviewed_and_reused_by_hash
+FAILED tests/test_opencode_model_governance.py::TranslationWorkerTests::test_translation_reviewer_fail_blocks_complete_package
+FAILED tests/test_opencode_model_governance.py::TranslationWorkerTests::test_translation_reviewer_fail_triggers_targeted_chunk_repair_and_reaudit_pass
+SUBFAILED(model_id='openai/gpt-vision') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli
+SUBFAILED(model_id='anthropic/claude-haiku') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli
+SUBFAILED(model_id='opencode-go/beam-free') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_passes_exact_authorized_provider_qualified_id_to_cli
+SUBFAILED(model_id='gpt-4o') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_rejects_ids_outside_central_role_route_before_cli
+SUBFAILED(model_id='openai/not-in-route') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_rejects_ids_outside_central_role_route_before_cli
+SUBFAILED(model_id='anthropic/not-in-route') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_rejects_ids_outside_central_role_route_before_cli
+SUBFAILED(model_id='opencode-go/beam-free') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_rejects_ids_outside_central_role_route_before_cli
+SUBFAILED(model_id='unknown-provider/model-x') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_rejects_ids_outside_central_role_route_before_cli
+SUBFAILED(model_id='') tests/test_dispatch_model_whitelist.py::DispatchModelWhitelistTests::test_dispatch_rejects_ids_outside_central_role_route_before_cli
+FAILED tests/test_cross_run_reliability_fixes_20261125.py::test_p0_2_first_gen_persistence_mode_a_mode_b_and_incomplete_reject
+FAILED tests/test_20261120_orchestrator_fixes.py::test_postmerge_repair_accepts_valid_without_remote_state_key
+16 failed, 75 passed, 5 warnings, 3 subtests passed in 4.46s
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
