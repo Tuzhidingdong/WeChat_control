@@ -63,7 +63,7 @@ class OpenCodeCLIError(RuntimeError):
     """Raised when the local OpenCode CLI cannot safely execute a Worker."""
 
 
-class ModelNotAuthorizedError(OpenCodeCLIError):
+class ModelNotAuthorizedError(OpenCodeCLIError, ValueError):
     """Deterministic rejection before a CLI Job or subprocess is created."""
 
     code = "MODEL_NOT_AUTHORIZED_PRE_SUBMISSION"
