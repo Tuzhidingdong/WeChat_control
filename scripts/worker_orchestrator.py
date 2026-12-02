@@ -9600,6 +9600,7 @@ def run_free_writer_worker(
     formal_output_file = Path(output_file)
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
+    catalog_load_error = None
     try:
         if model_candidates is None:
             snapshot, policy, routes = _load_runtime_model_routes(project_root)
@@ -9607,7 +9608,10 @@ def run_free_writer_worker(
             catalog_source = snapshot.source
             allow_over_limit = bool(policy.get("allow_over_limit", False))
     except Exception as exc:
-        return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
+        # An already-submitted Job can still be resumed with its saved model/Job ID.
+        # Catalogue failure only blocks creating a new Worker.
+        catalog_load_error = exc
+        model_candidates = []
     candidate_map = {item["model_id"]: item for item in model_candidates}
     job_state_path = output_file.with_name(output_file.name + ".job.json")
     saved_job = {}
@@ -9659,6 +9663,8 @@ def run_free_writer_worker(
                 "policy_fingerprint": active_job.get("policy_fingerprint"),
             }
     if not model_candidates and not active_job:
+        if catalog_load_error is not None:
+            return {"success": False, "error": f"OpenCode model governance failed: {catalog_load_error}"}
         return {"success": False, "error": "No authorized Writer model is available."}
 
     slot_num = slot_info.get("slot", 1)
@@ -10549,6 +10555,7 @@ def run_free_reviewer_worker(
     """Dispatch or resume a Reviewer job using a durable report/job record."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
+    catalog_load_error = None
     try:
         if model_candidates is None:
             snapshot, policy, routes = _load_runtime_model_routes(project_root)
@@ -10556,7 +10563,10 @@ def run_free_reviewer_worker(
             catalog_source = snapshot.source
             allow_over_limit = bool(policy.get("allow_over_limit", False))
     except Exception as exc:
-        return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
+        # A saved Reviewer Job is attached to its original model and may be
+        # polled without loading a catalogue for any new dispatch.
+        catalog_load_error = exc
+        model_candidates = []
     candidate_map = {item["model_id"]: item for item in model_candidates}
 
     report_file = run_dir / "review_report.md"
@@ -10599,6 +10609,8 @@ def run_free_reviewer_worker(
                 "report_file": str(report_file), "usage": {}, "reused_job": True,
             }
     if not model_candidates and not active_job:
+        if catalog_load_error is not None:
+            return {"success": False, "error": f"OpenCode model governance failed: {catalog_load_error}"}
         return {"success": False, "error": "No authorized Reviewer model is available."}
     if not active_job:
         try:
