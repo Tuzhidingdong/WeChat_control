@@ -532,6 +532,7 @@ class TranslationWorkerTests(unittest.TestCase):
                     SimpleNamespace(CLIENT=client),
                     create=True,
                 ),
+                patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate),
                 patch.object(worker_orchestrator, "HAS_OPENCODE", True),
                 patch.object(worker_orchestrator, "_record_model_attempt"),
             ):
@@ -613,6 +614,7 @@ class TranslationWorkerTests(unittest.TestCase):
                     SimpleNamespace(CLIENT=client),
                     create=True,
                 ),
+                patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate),
                 patch.object(worker_orchestrator, "HAS_OPENCODE", True),
                 patch.object(worker_orchestrator, "_record_model_attempt"),
             ):
@@ -703,6 +705,7 @@ class TranslationWorkerTests(unittest.TestCase):
             worker_orchestrator._reset_worker_throttle_state()
             with (
                 patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True),
+                patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate),
                 patch.object(worker_orchestrator, "HAS_OPENCODE", True),
                 patch.object(worker_orchestrator, "_record_model_attempt"),
                 patch.object(
@@ -809,6 +812,7 @@ class TranslationWorkerTests(unittest.TestCase):
             worker_orchestrator._reset_worker_throttle_state()
             with (
                 patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True),
+                patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate),
                 patch.object(worker_orchestrator, "HAS_OPENCODE", True),
                 patch.object(worker_orchestrator, "_load_runtime_model_routes", return_value=(snapshot, {"allow_over_limit": False}, routes)),
                 patch.object(worker_orchestrator, "_record_model_attempt"),
