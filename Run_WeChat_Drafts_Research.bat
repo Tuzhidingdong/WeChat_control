@@ -34,7 +34,6 @@ goto parse_args
 
 :prepare_env
 if defined RESUME_RUN if /I not "%MODE%"=="manual" goto resume_manual_only
-if defined RESUME_RUN set "RESUME_ARG=-ResumeRun \"%RESUME_RUN%\""
 if /I not "%MODE%"=="manual" goto after_confirm_env
 if not defined WECHAT_DRAFTS_CONFIRM set "WECHAT_DRAFTS_CONFIRM=YES"
 :after_confirm_env
