@@ -9690,12 +9690,14 @@ Do not use shell commands or write files."""
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
         attempt_id = (
-            str((active_job or {}).get("attempt_id") or "").strip() or None
+            str((active_job or {}).get("attempt_id") or "").strip() or new_attempt_id()
             if resuming_job else new_attempt_id()
         )
+        legacy_resume = bool(resuming_job and not (active_job or {}).get("attempt_output_path"))
         attempt_output_file = (
-            Path((active_job or {}).get("attempt_output_path") or formal_output_file)
-            if resuming_job else worker_attempt_output_path(formal_output_file, attempt_id)
+            Path((active_job or {}).get("attempt_output_path"))
+            if resuming_job and not legacy_resume
+            else worker_attempt_output_path(formal_output_file, attempt_id)
         )
         attempt_artifact_paths = worker_artifact_paths(attempt_output_file)
         writer_scope = _sha256_bytes(str(formal_output_file.parent.resolve()).encode("utf-8"))[:8]
@@ -9775,7 +9777,7 @@ Do not use shell commands or write files."""
 
             artifact_identity = (
                 {}
-                if resuming_job and not active_job.get("attempt_output_path")
+                if legacy_resume
                 else {
                     "attempt_id": attempt_id,
                     "job_id": job_id, "role": "writer", "worker_slot": worker_slot,
@@ -9797,6 +9799,29 @@ Do not use shell commands or write files."""
                 }
             )
 
+            def _consume_writer_artifact(remote_state: str | None, current_session_id: str | None):
+                if legacy_resume:
+                    return consume_legacy_worker_artifact(
+                        formal_output_file,
+                        attempt_output_file,
+                        role="writer",
+                        model_id=model_id,
+                        input_signature=resume_signature or "",
+                        job_id=job_id,
+                        remote_job_state=remote_state,
+                        session_id=current_session_id,
+                    )
+                return consume_worker_artifact(
+                    attempt_output_file,
+                    role="writer",
+                    model_id=model_id,
+                    input_signature=resume_signature or "",
+                    job_id=job_id,
+                    remote_job_state=remote_state,
+                    session_id=current_session_id,
+                    expected_identity=artifact_identity,
+                )
+
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
             st = None
@@ -9815,11 +9840,8 @@ Do not use shell commands or write files."""
                     retry_delay = 1.0
                 except Exception as exc:
                     st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
-                    artifact_receipt = consume_worker_artifact(
-                        attempt_output_file, role="writer", model_id=model_id,
-                        input_signature=resume_signature or "", job_id=job_id,
-                        remote_job_state=st, session_id=worker_session_id,
-                        expected_identity=artifact_identity,
+                    artifact_receipt = _consume_writer_artifact(
+                        st, worker_session_id
                     )
                     file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
                     cn_count = count_chinese_chars(file_text)
@@ -9830,11 +9852,8 @@ Do not use shell commands or write files."""
                     retry_delay = min(10.0, retry_delay * 2.0)
                     continue
 
-                artifact_receipt = consume_worker_artifact(
-                    attempt_output_file, role="writer", model_id=model_id,
-                    input_signature=resume_signature or "", job_id=job_id,
-                    remote_job_state=st, session_id=worker_session_id,
-                    expected_identity=artifact_identity,
+                artifact_receipt = _consume_writer_artifact(
+                    st, worker_session_id
                 )
                 file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
                 cn_count = count_chinese_chars(file_text)
@@ -9852,11 +9871,8 @@ Do not use shell commands or write files."""
                                 time.sleep(1.0 * (result_attempt + 1))
                     st = term_res.get("state") or term_res.get("terminal_state") or st
                     if artifact_receipt:
-                        artifact_receipt = consume_worker_artifact(
-                            attempt_output_file, role="writer", model_id=model_id,
-                            input_signature=resume_signature or "", job_id=job_id,
-                            remote_job_state=st, session_id=worker_session_id,
-                            expected_identity=artifact_identity,
+                        artifact_receipt = _consume_writer_artifact(
+                            st, worker_session_id
                         )
                     break
                 if artifact_receipt and file_ok:
