@@ -3456,17 +3456,27 @@ def _execute_translation_attempt(
     base_draft_for_patch: str | None = None,
     protection_manifest: dict | None = None,
     session_id: str | None = None,
+    attempt_id: str | None = None,
 ) -> dict:
     """Run or resume one bounded Translator Worker attempt and validate its result."""
+    formal_output_path = Path(output_path)
     model_id = candidate["model_id"]
     resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
     attempt_started = time.monotonic()
     job_id = active_resume.get("job_id") if resuming_job else None
-    terminal: dict = {}
+    attempt_id = (
+        str((active_resume or {}).get("attempt_id") or attempt_id or new_attempt_id())
+        if resuming_job else str(attempt_id or new_attempt_id())
+    )
+    if resuming_job:
+        output_path = Path((active_resume or {}).get("attempt_output_path") or formal_output_path)
+    else:
+        output_path = worker_attempt_output_path(formal_output_path, attempt_id)
     artifact_paths = worker_artifact_paths(output_path)
+    terminal: dict = {}
     from scripts.scientific_protection import protect_high_risk_identifiers
     canonical_doi = None
-    bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+    bundle_path = formal_output_path.parent.parent.parent / "full_paper_bundle.json"
     if bundle_path.exists():
         try:
             canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
@@ -3481,7 +3491,7 @@ def _execute_translation_attempt(
     base_draft_path_str = None
     base_draft_sha256 = None
     if base_draft_for_patch and not resuming_job:
-        base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+        base_snap = formal_output_path.with_name(f"{formal_output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
         _atomic_write_text(base_snap, base_draft_for_patch)
         base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
         base_draft_path_str = str(base_snap)
@@ -3502,19 +3512,14 @@ def _execute_translation_attempt(
                 f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
             )
 
-    if not resuming_job:
-        output_path.unlink(missing_ok=True)
-        for artifact_path in artifact_paths.values():
-            artifact_path.unlink(missing_ok=True)
-
-    attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
     requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
     starting_record = {
         "chunk_id": chunk_id,
         "attempt_id": attempt_id,
         "input_sha256": source_input_sha,
         "attempt_input_sha": attempt_input_sig,
-        "output_path": str(output_path),
+        "output_path": str(formal_output_path),
+        "attempt_output_path": str(output_path),
         "model_id": model_id,
         "requested_session_id": requested_session_id,
         "attempt": attempt_index,
@@ -3549,6 +3554,7 @@ def _execute_translation_attempt(
                 "chunks": new_records + [starting_record],
             })
             prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
+            candidate = _refresh_candidate_for_dispatch(project_root, "translator", candidate)
             _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
             try:
                 start_result = core.CLIENT.start_worker(
@@ -3562,10 +3568,12 @@ def _execute_translation_attempt(
                     allow_over_limit=allow_over_limit,
                     artifact_path=str(output_path),
                     input_signature=attempt_input_sig,
+                    attempt_id=attempt_id,
+                    authorization_context=candidate.get("authorization_context"),
                 )
             except Exception as start_exc:
                 err_text = str(start_exc)
-                if type(start_exc).__name__ == "OpenCodeCLIError" or is_proven_pre_submission_error(err_text):
+                if isinstance(start_exc, core.ModelNotAuthorizedError) or is_proven_pre_submission_error(err_text):
                     is_policy_mismatch = any(
                         marker in err_text
                         for marker in (
@@ -3576,7 +3584,12 @@ def _execute_translation_attempt(
                             "tool-free deny-all policy",
                         )
                     )
-                    err_category = "AGENT_POLICY_MISMATCH" if is_policy_mismatch else "PRE_SUBMISSION_REJECTED"
+                    err_category = (
+                        core.ModelNotAuthorizedError.code
+                        if isinstance(start_exc, core.ModelNotAuthorizedError)
+                        else "AGENT_POLICY_MISMATCH" if is_policy_mismatch
+                        else "PRE_SUBMISSION_REJECTED"
+                    )
                     _atomic_write_json(progress_path, {
                         "schema_version": 1, "asset_name": asset_name,
                         "prompt_version": TRANSLATION_PROMPT_VERSION,
@@ -3586,6 +3599,8 @@ def _execute_translation_attempt(
                             "submission_stage": STAGE_REJECTED_BEFORE_SUBMISSION,
                             "error_category": err_category,
                             "process_started": False,
+                            "job_created": False,
+                            "pre_submission_code": getattr(start_exc, "code", None),
                             "remote_error": err_text[:500],
                         }],
                     })
@@ -3602,6 +3617,9 @@ def _execute_translation_attempt(
                         "remote_error": err_text,
                         "error_info": {
                             "category": err_category,
+                            "pre_submission": True,
+                            "job_created": False,
+                            "subprocess_started": False,
                             "retryable": False,
                             "escalate": not is_policy_mismatch,
                             "reason": err_text,
