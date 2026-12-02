@@ -6298,6 +6298,8 @@ def _request_reviewer_format_reoutput(
         review_path=review_path,
     )
     attempt_started = datetime.now().astimezone().isoformat()
+    candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+    model_id = candidate["model_id"]
     _throttle_worker_dispatch(payload_chars=len(reformat_prompt), model_id=model_id, role="reviewer")
     start_kwargs: dict[str, Any] = {
         "raw_root": project_root,
@@ -6306,6 +6308,7 @@ def _request_reviewer_format_reoutput(
         "model_id": model_id,
         "worker_slot": f"translation_review_reformat_r{review_round + 1}_a{attempt_index}",
         "session_strategy": "reuse" if review_session_id else "new",
+        "authorization_context": candidate.get("authorization_context"),
     }
     if review_session_id:
         start_kwargs["session_id"] = review_session_id
@@ -6644,6 +6647,8 @@ def _request_reviewer_evidence_correction(
     attempt_started = time.monotonic()
     job_id = None
     try:
+        candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+        model_id = candidate["model_id"]
         _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="reviewer")
         start_kwargs: dict[str, Any] = {
             "raw_root": project_root,
@@ -6652,6 +6657,7 @@ def _request_reviewer_evidence_correction(
             "model_id": model_id,
             "worker_slot": f"translation_review_evidence_r{review_round + 1}_a{attempt_index}",
             "session_strategy": "reuse" if review_session_id else "new",
+            "authorization_context": candidate.get("authorization_context"),
         }
         if review_session_id:
             start_kwargs["session_id"] = review_session_id
@@ -7218,6 +7224,8 @@ def _apply_sentence_level_review_repairs(
             for cand in _order_available_candidates(translator_candidates):
                 mid = cand["model_id"]
                 try:
+                    cand = _refresh_candidate_for_dispatch(project_root, "translator", cand)
+                    mid = cand["model_id"]
                     _throttle_worker_dispatch(payload_chars=len(s_prompt), model_id=mid, role="translator")
                     st_res = core.CLIENT.start_worker(
                         raw_root=project_root,
@@ -7226,6 +7234,7 @@ def _apply_sentence_level_review_repairs(
                         model_id=mid,
                         worker_slot=f"sentence_repair_{matched_cid}_{iss['issue_id']}",
                         session_strategy="new",
+                        authorization_context=cand.get("authorization_context"),
                     )
                     jid = st_res.get("job_id")
                     if not jid:
