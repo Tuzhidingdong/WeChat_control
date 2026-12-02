@@ -3682,8 +3682,10 @@ def _execute_translation_attempt(
                 "job_id": job_id,
                 "session_id": start_result.get("session_id") or start_result.get("sessionId"),
                 "pid": start_result.get("pid"),
-                "process_started": not bool(start_result.get("start_failed")),
+                "task_sha256": start_result.get("task_sha256"),
+                "agent_policy_sha256": start_result.get("agent_policy_sha256"),
                 "submission_stage": STAGE_SUBMITTED,
+                "process_started": not bool(start_result.get("start_failed")),
                 "state": "running",
             }
             _atomic_write_json(progress_path, {
@@ -3704,6 +3706,8 @@ def _execute_translation_attempt(
                 "worker_slot": worker_slot,
                 "model_id": model_id,
                 "input_signature": attempt_input_sig,
+                "task_sha256": running_record.get("task_sha256"),
+                "agent_policy_sha256": running_record.get("agent_policy_sha256"),
                 "catalog_snapshot_sha256": (
                     active_resume.get("catalog_snapshot_sha256") if resuming_job
                     else candidate.get("catalog_snapshot_sha256")
@@ -9690,12 +9694,16 @@ Do not use shell commands or write files."""
         )
         task_prompt = prompt.replace("__WORKER_ARTIFACT_INSTRUCTION__", artifact_instruction)
         worker_session_id = active_job.get("session_id") if resuming_job else None
+        task_sha256 = active_job.get("task_sha256") if resuming_job else None
+        agent_policy_sha256 = active_job.get("agent_policy_sha256") if resuming_job else None
         try:
             if not resuming_job:
                 _atomic_write_json(job_state_path, {
                     "state": "starting", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num,
                     "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "task_sha256": task_sha256,
+                    "agent_policy_sha256": agent_policy_sha256,
                     "authorization_context": candidate.get("authorization_context"),
                     "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
                     "catalog_fetched_at": candidate.get("catalog_fetched_at"),
@@ -9720,6 +9728,8 @@ Do not use shell commands or write files."""
                 )
                 job_id = start_res.get("job_id")
                 worker_session_id = start_res.get("session_id") or start_res.get("sessionId")
+                task_sha256 = start_res.get("task_sha256")
+                agent_policy_sha256 = start_res.get("agent_policy_sha256")
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
@@ -9755,6 +9765,8 @@ Do not use shell commands or write files."""
                     "attempt_id": attempt_id,
                     "job_id": job_id, "role": "writer", "worker_slot": worker_slot,
                     "model_id": model_id, "input_signature": resume_signature or "",
+                    "task_sha256": task_sha256,
+                    "agent_policy_sha256": agent_policy_sha256,
                     "catalog_snapshot_sha256": (
                         active_job.get("catalog_snapshot_sha256") if resuming_job
                         else candidate.get("catalog_snapshot_sha256")
