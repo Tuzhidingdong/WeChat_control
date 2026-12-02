@@ -182,5 +182,45 @@ class DispatchModelWhitelistTests(unittest.TestCase):
 
 
 
+    def test_allow_over_limit_requires_the_same_explicit_policy_snapshot(self):
+        model_id = "opencode-go/test-free"
+        context = {
+            "role": "translator",
+            "allowed_model_ids": [model_id],
+            "allowed_paid_model_ids": [],
+            "allowed_model_pricing": [{
+                "model_id": model_id, "pricing_class": "free", "estimated_cost_usd": 0.0,
+                "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0,
+            }],
+            "catalog_snapshot_sha256": "a" * 64,
+            "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
+            "policy_fingerprint": "b" * 64,
+            "paid_fallback_enabled": False,
+            "role_paid_fallback_enabled": False,
+            "unknown_price_policy": "exclude",
+            "allow_over_limit": False,
+        }
+        with (
+            patch.object(runner, "load_runtime_model_routes", side_effect=AssertionError("route must not be reloaded")),
+            patch.object(runner, "resolve_cli", return_value="opencode"),
+            patch.object(runner, "_validate_worker_agent", return_value="agent-policy-sha"),
+            patch.object(self.cli_runner, "_find_active_worker") as mock_find,
+            patch.object(runner, "run_supervised_cli_job") as mock_supervisor,
+        ):
+            with self.assertRaisesRegex(
+                runner.ModelNotAuthorizedError,
+                "allow_over_limit_not_authorized_by_pinned_policy_snapshot",
+            ):
+                self.cli_runner.start_worker(
+                    raw_root=str(self.root), role="translator", task="translate",
+                    model_id=model_id, worker_slot="chunk_1", allow_over_limit=True,
+                    authorization_context=context,
+                )
+        mock_find.assert_not_called()
+        mock_supervisor.assert_not_called()
+        self.assertFalse((self.root / "data" / "runtime" / "opencode" / "cli_jobs").exists())
+
+
+
 if __name__ == "__main__":
     unittest.main()
