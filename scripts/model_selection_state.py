@@ -370,6 +370,11 @@ def apply_success_preference(
     )
     if selected_index is None:
         return ordered
+    if (
+        selected.get("availability") != "available"
+        or selected.get("pricing_class") not in {"free", "paid"}
+    ):
+        return ordered
     if is_model_available is not None:
         try:
             available = bool(is_model_available(str(model_id)))
