@@ -1505,15 +1505,19 @@ def inspect_cli_job_lifecycle(
         reason = "job_bound_terminal_result_and_sha_verified"
     elif (
         not active_pids
+        # PR48 event validation must pass first: no corrupt/truncated stream, no
+        # conflicting final message ids, and the final text must be bound to the
+        # Job record hash. A missing hash can never justify recovering a result.
+        and not events_error
+        and not final_event_invalid
+        and required_final_hash
         and final_text.strip()
         and terminal_reason in {"stop", "complete", "completed"}
         and sidecar.get("remote_state") in {"completed", "running", "unknown"}
         and sidecar.get("local_state") in {"result_collected", "waiting", "resumable", "accepted", "submitted"}
         and bool(final_sha)
-        and (
-            final_sha in recorded_hashes
-            or not recorded_hashes
-        )
+        and final_sha == required_final_hash
+        and all(value == final_sha for value in recorded_hashes)
     ):
         # Legacy job whose Supervisor recorded a collected terminal result whose
         # staged artifact/result file was later lost. The process tree is proven
