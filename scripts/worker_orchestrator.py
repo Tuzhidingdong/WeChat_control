@@ -9713,13 +9713,28 @@ Do not use shell commands or write files."""
             str((active_job or {}).get("attempt_id") or "").strip() or new_attempt_id()
             if resuming_job else new_attempt_id()
         )
-        legacy_resume = bool(resuming_job and not (active_job or {}).get("attempt_output_path"))
+        legacy_artifact_path = (
+            Path((active_job or {}).get("legacy_artifact_path") or formal_output_file)
+            if resuming_job and (
+                (active_job or {}).get("legacy_artifact_path")
+                or not (active_job or {}).get("attempt_output_path")
+            )
+            else None
+        )
+        legacy_resume = legacy_artifact_path is not None
         attempt_output_file = (
             Path((active_job or {}).get("attempt_output_path"))
-            if resuming_job and not legacy_resume
+            if resuming_job and (active_job or {}).get("attempt_output_path")
             else worker_attempt_output_path(formal_output_file, attempt_id)
         )
         attempt_artifact_paths = worker_artifact_paths(attempt_output_file)
+        if legacy_resume:
+            active_job.update({
+                "attempt_id": attempt_id,
+                "attempt_output_path": str(attempt_output_file),
+                "legacy_artifact_path": str(legacy_artifact_path),
+            })
+            _atomic_write_json(job_state_path, active_job)
         writer_scope = _sha256_bytes(str(formal_output_file.parent.resolve()).encode("utf-8"))[:8]
         worker_slot = f"writer_slot_{slot_num}_{writer_scope}"
         artifact_instruction = worker_artifact_instruction(
@@ -9822,7 +9837,7 @@ Do not use shell commands or write files."""
             def _consume_writer_artifact(remote_state: str | None, current_session_id: str | None):
                 if legacy_resume:
                     return consume_legacy_worker_artifact(
-                        formal_output_file,
+                        legacy_artifact_path,
                         attempt_output_file,
                         role="writer",
                         model_id=model_id,
