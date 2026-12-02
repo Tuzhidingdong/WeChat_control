@@ -8564,20 +8564,6 @@ def run_full_translation_worker(
                         })
                         break
 
-                if (
-                    state == "completed"
-                    and val_res["status"] in ("VALID_PASS", "VALID_FAIL")
-                    and not evidence_correction_blocked
-                    and not (val_res["status"] == "VALID_FAIL" and _is_truncation_review_failure(report_text))
-                ):
-                    _remember_verified_model_success(
-                        project_root,
-                        role="reviewer",
-                        task_scope="pdf_translation_review",
-                        candidate=candidate,
-                        verification_category="reviewer_translation_report_validation",
-                    )
-
                 if state == "completed" and val_res["status"] == "VALID_PASS":
                     _atomic_write_json(review_job_path, {
                         "state": "completed", "input_signature": review_input_signature,
@@ -8608,6 +8594,13 @@ def run_full_translation_worker(
                     manifest["status"] = "complete"
                     manifest["complete"] = True
                     _atomic_write_json(manifest_path, manifest)
+                    _remember_verified_model_success(
+                        project_root,
+                        role="reviewer",
+                        task_scope="pdf_translation_review",
+                        candidate=candidate,
+                        verification_category="reviewer_translation_report_validation",
+                    )
                     return {
                         "success": True,
                         "context_mode": manifest.get("context_mode"),
@@ -8660,6 +8653,14 @@ def run_full_translation_worker(
                     manifest["status"] = "in_progress"
                     manifest["complete"] = False
                     _atomic_write_json(manifest_path, manifest)
+                    if not _is_truncation_review_failure(report_text):
+                        _remember_verified_model_success(
+                            project_root,
+                            role="reviewer",
+                            task_scope="pdf_translation_review",
+                            candidate=candidate,
+                            verification_category="reviewer_translation_report_validation",
+                        )
                     if _is_truncation_review_failure(report_text) and attempt_index < len(ordered_reviewers):
                         print(f"  [翻译审核恢复] 模型 {model_id} 发生读取截断，切换下一个已授权审核模型重审...")
                         continue
@@ -9639,6 +9640,13 @@ Do not use shell commands or write files."""
                 ),
                 remote_job_state=st,
             ):
+                _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
+                print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
+                _atomic_write_json(job_state_path, {
+                    "state": "completed", "input_signature": resume_signature,
+                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "output_sha256": _sha256_bytes(output_file.read_bytes()),
+                })
                 _remember_verified_model_success(
                     project_root,
                     role="writer",
@@ -9647,13 +9655,6 @@ Do not use shell commands or write files."""
                     candidate=candidate,
                     verification_category="writer_artifact_receipt_content_structure",
                 )
-                _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
-                print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
-                _atomic_write_json(job_state_path, {
-                    "state": "completed", "input_signature": resume_signature,
-                    "model_id": model_id, "slot": slot_num, "job_id": job_id,
-                    "output_sha256": _sha256_bytes(output_file.read_bytes()),
-                })
                 return {
                     "success": True,
                     "job_id": job_id,
@@ -10232,14 +10233,6 @@ Rules:
                 if parsed_rev["data"] is not None:
                     _atomic_write_json(run_dir / "review_report.json", parsed_rev["data"])
                     report_file.write_text(render_review_markdown(parsed_rev["data"]), encoding="utf-8")
-                    if parsed_rev["status"] in ("VALID_PASS", "VALID_FAIL"):
-                        _remember_verified_model_success(
-                            project_root,
-                            role="reviewer",
-                            task_scope="wechat_article_editorial_review",
-                            candidate=candidate,
-                            verification_category="reviewer_structured_report_hash_validation",
-                        )
                 _record_model_attempt(project_root, "reviewer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
                 _atomic_write_json(job_state_path, {
                     "state": "completed", "input_signature": resume_signature,
@@ -10247,6 +10240,14 @@ Rules:
                     "session_id": reviewer_session_id,
                     "output_sha256": _sha256_bytes(report_file.read_bytes()),
                 })
+                if parsed_rev["data"] is not None and parsed_rev["status"] in ("VALID_PASS", "VALID_FAIL"):
+                    _remember_verified_model_success(
+                        project_root,
+                        role="reviewer",
+                        task_scope="wechat_article_editorial_review",
+                        candidate=candidate,
+                        verification_category="reviewer_structured_report_hash_validation",
+                    )
                 return {
                     "success": True,
                     "job_id": job_id,
