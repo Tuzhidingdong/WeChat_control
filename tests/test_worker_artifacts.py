@@ -12,6 +12,8 @@ from scripts.worker_artifacts import (
     prepare_worker_artifact,
     worker_artifact_paths,
     worker_artifact_is_usable,
+    worker_attempt_output_path,
+    promote_worker_artifact,
 )
 
 
@@ -152,6 +154,121 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
                 target, role="writer", model_id="m", input_signature="s",
                 job_id="job", remote_job_state="running",
             ))
+
+
+    def test_attempt_paths_are_isolated_from_formal_output_and_each_other(self):
+        with tempfile.TemporaryDirectory() as temp:
+            formal = Path(temp) / "slot1.md"
+            first = worker_attempt_output_path(formal, "attempt-001")
+            second = worker_attempt_output_path(formal, "attempt-002")
+            self.assertNotEqual(first, second)
+            self.assertNotEqual(worker_artifact_paths(first), worker_artifact_paths(second))
+            self.assertNotEqual(worker_artifact_paths(first), worker_artifact_paths(formal))
+            self.assertEqual(first, Path(temp) / ".worker_attempts" / "slot1.md" / "attempt-001" / "slot1.md")
+
+    def test_validated_attempt_promotes_and_archives_previous_formal_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            formal = Path(temp) / "slot1.md"
+            old_bytes = b"# Previously verified article\nprevious body\n"
+            formal.write_bytes(old_bytes)
+            formal_paths = worker_artifact_paths(formal)
+            previous = {
+                "staging": b"previous staging",
+                "ready": b'{"previous": true}\n',
+                "receipt": b'{"previous_receipt": true}\n',
+            }
+            for key, data in previous.items():
+                formal_paths[key].write_bytes(data)
+
+            attempt_id = "attempt-validated-01"
+            attempt = worker_attempt_output_path(formal, attempt_id)
+            identity = {
+                "attempt_id": attempt_id,
+                "job_id": "cli-attempt-01",
+                "role": "writer",
+                "worker_slot": "writer_slot_1",
+                "model_id": "opencode-go/free-model",
+                "input_signature": "input-sha",
+                "task_sha256": "a" * 64,
+                "agent_policy_sha256": "b" * 64,
+                "catalog_snapshot_sha256": "c" * 64,
+                "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
+                "policy_fingerprint": "d" * 64,
+            }
+            content = "# 新文章\n" + "这是经过验收的正文。" * 100
+            marker = prepare_worker_artifact(
+                attempt, content=content, role="writer",
+                model_id="opencode-go/free-model", input_signature="input-sha",
+                identity=identity,
+            )
+            self.assertEqual(marker["attempt_id"], attempt_id)
+            self.assertEqual(marker["task_sha256"], "a" * 64)
+            receipt = consume_worker_artifact(
+                attempt, role="writer", model_id="opencode-go/free-model",
+                input_signature="input-sha", job_id="cli-attempt-01",
+                remote_job_state="completed", expected_identity=identity,
+            )
+            self.assertIsNotNone(receipt)
+            promoted = promote_worker_artifact(
+                attempt, formal, receipt=receipt, expected_identity=identity,
+            )
+
+            self.assertTrue(promoted["promoted"])
+            self.assertEqual(formal.read_text(encoding="utf-8"), content)
+            for key, old_data in previous.items():
+                archive = promoted["archive_manifest"][key]
+                archived_path = Path(archive["path"])
+                self.assertEqual(archived_path.read_bytes(), old_data)
+                self.assertEqual(
+                    archive["sha256"], hashlib.sha256(old_data).hexdigest()
+                )
+            self.assertEqual(
+                promoted["archive_manifest"]["final"]["sha256"],
+                hashlib.sha256(old_bytes).hexdigest(),
+            )
+            final_receipt = json.loads(formal_paths["receipt"].read_text(encoding="utf-8"))
+            self.assertTrue(final_receipt["promoted"])
+            self.assertEqual(final_receipt["attempt_id"], attempt_id)
+
+            # Re-entry after controller restart is idempotent and cannot archive
+            # the newly promoted formal output as if it were old content.
+            again = promote_worker_artifact(
+                attempt, formal, receipt=receipt, expected_identity=identity,
+            )
+            self.assertTrue(again["promoted"])
+            self.assertEqual(formal.read_text(encoding="utf-8"), content)
+
+    def test_promotion_identity_mismatch_never_changes_formal_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            formal = Path(temp) / "translation.md"
+            old = "原来已经验证通过的正式译文。"
+            formal.write_text(old, encoding="utf-8")
+            attempt_id = "attempt-mismatch"
+            attempt = worker_attempt_output_path(formal, attempt_id)
+            identity = {
+                "attempt_id": attempt_id, "job_id": "cli-22",
+                "role": "translator", "worker_slot": "chunk_1",
+                "model_id": "opencode-go/model-a", "input_signature": "sig-1",
+            }
+            prepare_worker_artifact(
+                attempt, content="新候选译文", role="translator",
+                model_id="opencode-go/model-a", input_signature="sig-1",
+                identity=identity,
+            )
+            receipt = consume_worker_artifact(
+                attempt, role="translator", model_id="opencode-go/model-a",
+                input_signature="sig-1", job_id="cli-22",
+                remote_job_state="completed", expected_identity=identity,
+            )
+            self.assertIsNotNone(receipt)
+            wrong_identity = dict(identity, model_id="opencode-go/model-b")
+            with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                promote_worker_artifact(
+                    attempt, formal, receipt=receipt,
+                    expected_identity=wrong_identity,
+                )
+            self.assertEqual(formal.read_text(encoding="utf-8"), old)
+
 
 
 if __name__ == "__main__":
