@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -2113,9 +2114,13 @@ class OpenCodeCLIClient:
             if not isinstance(auth_context, dict):
                 raise ModelNotAuthorizedError(role_key, model_id, "authorization_context_must_be_an_object")
             allowed_ids = auth_context.get("allowed_model_ids")
+            paid_ids = auth_context.get("allowed_paid_model_ids")
+            pricing_rows = auth_context.get("allowed_model_pricing")
             required_context = (
                 auth_context.get("role") == role_key
                 and isinstance(allowed_ids, (list, tuple))
+                and isinstance(paid_ids, (list, tuple))
+                and isinstance(pricing_rows, list)
                 and bool(auth_context.get("catalog_snapshot_sha256"))
                 and bool(auth_context.get("catalog_fetched_at"))
                 and bool(auth_context.get("policy_fingerprint"))
@@ -2124,8 +2129,70 @@ class OpenCodeCLIClient:
                 str(value).strip() for value in (allowed_ids or [])
                 if isinstance(value, str) and value.count("/") == 1 and not any(ch.isspace() for ch in value)
             }
-            if not required_context or len(normalized_ids) != len(allowed_ids or []):
+            normalized_paid_ids = {
+                str(value).strip() for value in (paid_ids or [])
+                if isinstance(value, str) and value.count("/") == 1 and not any(ch.isspace() for ch in value)
+            }
+            pricing_by_id = {
+                str(item.get("model_id") or ""): item
+                for item in (pricing_rows or [])
+                if isinstance(item, dict) and isinstance(item.get("model_id"), str)
+            }
+            if (
+                not required_context
+                or len(normalized_ids) != len(allowed_ids or [])
+                or len(normalized_paid_ids) != len(paid_ids or [])
+                or not normalized_paid_ids.issubset(normalized_ids)
+                or set(pricing_by_id) != normalized_ids
+                or len(pricing_by_id) != len(pricing_rows or [])
+            ):
                 raise ModelNotAuthorizedError(role_key, model_id, "authorization_context_incomplete_or_role_mismatch", auth_context)
+
+            paid_fallback_enabled = auth_context.get("paid_fallback_enabled") is True
+            role_paid_fallback_enabled = auth_context.get("role_paid_fallback_enabled") is True
+            unknown_price_policy = str(auth_context.get("unknown_price_policy") or "exclude").strip().lower()
+            max_cost = auth_context.get("max_estimated_cost_usd")
+            max_cost_value = (
+                float(max_cost) if isinstance(max_cost, (int, float)) and not isinstance(max_cost, bool)
+                and math.isfinite(float(max_cost)) and float(max_cost) >= 0 else None
+            )
+            for authorized_id, price_record in pricing_by_id.items():
+                pricing_class = str(price_record.get("pricing_class") or "").lower()
+                estimated_cost = price_record.get("estimated_cost_usd")
+                estimated_value = (
+                    float(estimated_cost)
+                    if isinstance(estimated_cost, (int, float)) and not isinstance(estimated_cost, bool)
+                    and math.isfinite(float(estimated_cost)) and float(estimated_cost) >= 0
+                    else None
+                )
+                price_values = [
+                    price_record.get(key)
+                    for key in ("input", "output", "cache_read", "cache_write")
+                ]
+                normalized_prices = [
+                    float(value) if isinstance(value, (int, float)) and not isinstance(value, bool)
+                    and math.isfinite(float(value)) and float(value) >= 0 else None
+                    for value in price_values
+                ]
+                if pricing_class == "free":
+                    if any(value is None for value in normalized_prices) and unknown_price_policy == "exclude":
+                        raise ModelNotAuthorizedError(role_key, model_id, "authorized_free_model_has_unknown_price", auth_context)
+                    if any(value is not None and value > 0 for value in normalized_prices):
+                        raise ModelNotAuthorizedError(role_key, model_id, "free_model_pricing_snapshot_is_not_free", auth_context)
+                elif pricing_class == "paid":
+                    if (
+                        not paid_fallback_enabled
+                        or not role_paid_fallback_enabled
+                        or authorized_id not in normalized_paid_ids
+                        or max_cost_value is None
+                        or estimated_value is None
+                        or estimated_value > max_cost_value
+                        or (any(value is None for value in normalized_prices) and unknown_price_policy == "exclude")
+                    ):
+                        raise ModelNotAuthorizedError(role_key, model_id, "paid_model_violates_pinned_fallback_policy", auth_context)
+                else:
+                    raise ModelNotAuthorizedError(role_key, model_id, "authorized_model_has_unknown_pricing_class", auth_context)
+
             if str(model_id or "").strip() not in normalized_ids:
                 raise ModelNotAuthorizedError(role_key, model_id, "selected_model_not_in_authorized_snapshot", auth_context)
             authorized_ids = normalized_ids
