@@ -94,7 +94,12 @@ class DispatchModelWhitelistTests(unittest.TestCase):
         model_id = "opencode-go/test-free"
         context = {
             "role": "translator",
-            "allowed_model_ids": [model_id, "openai/gpt-vision"],
+            "allowed_model_ids": [model_id],
+            "allowed_paid_model_ids": [],
+            "allowed_model_pricing": [{
+                "model_id": model_id, "pricing_class": "free", "estimated_cost_usd": 0.0,
+                "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0,
+            }],
             "catalog_snapshot_sha256": "a" * 64,
             "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
             "policy_fingerprint": "b" * 64,
@@ -133,6 +138,11 @@ class DispatchModelWhitelistTests(unittest.TestCase):
         context = {
             "role": "translator",
             "allowed_model_ids": ["openai/authorized-model"],
+            "allowed_paid_model_ids": [],
+            "allowed_model_pricing": [{
+                "model_id": "openai/authorized-model", "pricing_class": "free", "estimated_cost_usd": 0.0,
+                "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0,
+            }],
             "catalog_snapshot_sha256": "a" * 64,
             "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
             "policy_fingerprint": "b" * 64,
