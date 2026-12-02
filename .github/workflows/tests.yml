@@ -34,6 +34,11 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_legacy_sidecar_v2_recovery_issue47.py' -v
       - name: Issue 49 dynamic model success preference tests
         run: python -m unittest discover -s tests -p 'test_dynamic_model_success_preference_issue49.py' -v
+      - name: Issue 51 Worker artifact and model failover regressions
+        run: |
+          python -m unittest discover -s tests -p 'test_worker_artifacts.py' -v
+          python -m unittest discover -s tests -p 'test_dispatch_model_whitelist.py' -v
+          python -m unittest discover -s tests -p 'test_issue51_safe_worker_artifacts_and_model_failover.py' -v
       - name: Unit tests
         shell: bash
         run: |
