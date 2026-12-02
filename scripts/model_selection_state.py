@@ -370,6 +370,7 @@ def apply_success_preference(
     )
     if selected_index is None:
         return ordered
+    selected = ordered[selected_index]
     if (
         selected.get("availability") != "available"
         or selected.get("pricing_class") not in {"free", "paid"}
@@ -383,7 +384,6 @@ def apply_success_preference(
         if not available:
             ordered[selected_index]["selection_reason"] = "cooldown_skip"
             return ordered
-    selected = ordered[selected_index]
     tier = selected.get("pricing_class")
     first_tier_index = next(
         (index for index, item in enumerate(ordered) if item.get("pricing_class") == tier),
