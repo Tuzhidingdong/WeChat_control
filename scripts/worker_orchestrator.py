@@ -143,7 +143,13 @@ def _refresh_candidate_for_dispatch(
 ) -> dict:
     """Explicitly refresh authorization immediately before dispatch, then pin that snapshot."""
     model_id = str((candidate or {}).get("model_id") or "")
-    _snapshot, _policy, routes = _load_runtime_model_routes(project_root, force_refresh=True)
+    try:
+        _snapshot, _policy, routes = _load_runtime_model_routes(project_root, force_refresh=True)
+    except Exception as exc:
+        raise core.ModelNotAuthorizedError(
+            role, model_id,
+            "authorization_snapshot_refresh_failed:" + type(exc).__name__,
+        ) from exc
     role_candidates = routes.get(str(role or "").strip().lower(), [])
     fresh = next((item for item in role_candidates if item.get("model_id") == model_id), None)
     if fresh is None:
