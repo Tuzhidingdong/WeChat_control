@@ -1591,6 +1591,9 @@ def mark_cli_job_interrupted(
             "task_sha256": record.get("task_sha256"), "agent_policy_sha256": record.get("agent_policy_sha256"),
             "attempt_id": record.get("attempt_id"), "session_id": record.get("session_id"),
         },
+        "original_job_record": record,
+        "original_supervisor_sidecar": sidecar,
+        "events_path": current.get("events_path"),
         "process_evidence": {
             "recorded_pid": record.get("pid"), "recorded_process_start_token": record.get("process_start_token"),
             "recorded_supervisor_pid": record.get("supervisor_pid"),
