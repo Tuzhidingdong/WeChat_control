@@ -669,6 +669,85 @@ def _discover_recoverable_controller(account_scope: str = "all") -> tuple[str, P
     )
 
 
+def _resolve_explicit_research_controller(
+    run_id: str | None,
+    runs_root: Path | None = None,
+) -> tuple[Path, dict[str, Any]]:
+    """Resolve one historical Research run by exact controller or pipeline ID.
+
+    Unlike daily auto-discovery, this lookup is date-agnostic and fail-closed:
+    a missing, duplicated, completed, or non-Research mapping is an error.
+    """
+    requested = str(run_id or "").strip()
+    if not requested:
+        raise ValueError("--resume-run requires a non-empty run ID.")
+    if requested in {".", ".."} or "/" in requested or "\\" in requested or Path(requested).name != requested:
+        raise ValueError("--resume-run must be a run ID, not a path.")
+
+    root = (runs_root or (ROOT / "data" / "autonomous_runs")).resolve()
+    if not root.is_dir():
+        raise RuntimeError(f"Controller run ID was not found under {root}: {requested}")
+
+    matches: list[tuple[Path, dict[str, Any], list[str]]] = []
+    for manifest_path in sorted(root.rglob("controller_manifest.json")):
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        accounts = manifest.get("accounts")
+        accounts = accounts if isinstance(accounts, dict) else {}
+        matching_accounts = sorted(
+            key for key, value in accounts.items()
+            if isinstance(value, dict)
+            and str(value.get("pipeline_run_id") or "") == requested
+        )
+        if str(manifest.get("controller_run_id") or "") == requested or matching_accounts:
+            matches.append((manifest_path.parent.resolve(), manifest, matching_accounts))
+
+    if not matches:
+        raise RuntimeError(f"Controller run ID was not found under {root}: {requested}")
+    if len(matches) != 1:
+        paths = ", ".join(str(item[0]) for item in matches)
+        raise RuntimeError(f"Controller run ID is ambiguous; multiple manifests match {requested}: {paths}")
+
+    run_dir, manifest, matching_accounts = matches[0]
+    accounts = manifest.get("accounts")
+    accounts = accounts if isinstance(accounts, dict) else {}
+    research = accounts.get("research_subscription")
+    if not isinstance(research, dict):
+        raise RuntimeError(
+            f"Controller run {requested} does not contain research_subscription; refusing account mismatch."
+        )
+    if matching_accounts and matching_accounts != ["research_subscription"]:
+        raise RuntimeError(
+            f"Run ID {requested} maps to account(s) {matching_accounts}, not exclusively research_subscription."
+        )
+    if not matching_accounts and str(manifest.get("controller_run_id") or "") != requested:
+        raise RuntimeError(f"Run ID {requested} is not mapped to research_subscription.")
+    if set(accounts) != {"research_subscription"}:
+        raise RuntimeError(
+            f"Controller run {requested} is not Research-only; manifest accounts={sorted(accounts)}."
+        )
+    if manifest.get("controller_scope") != "research_subscription":
+        raise RuntimeError(
+            f"Controller run {requested} has account scope {manifest.get('controller_scope')!r}, "
+            "not research_subscription."
+        )
+    if manifest.get("target_accounts") != ["research_subscription"]:
+        raise RuntimeError(
+            f"Controller run {requested} target_accounts do not match research_subscription."
+        )
+    if str(manifest.get("status") or "").upper() == "COMPLETED" or str(research.get("status") or "").upper() == "COMPLETED":
+        raise RuntimeError(f"Controller run {requested} is already completed; refusing to replay it.")
+
+    pipeline_run_id = str(research.get("pipeline_run_id") or "").strip()
+    if not pipeline_run_id:
+        raise RuntimeError(f"Controller run {requested} has no Research pipeline_run_id.")
+    return run_dir, manifest
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -685,10 +764,25 @@ def main() -> int:
         help="Account scope to execute ('all', 'guoke_lowcarbon', or 'research_subscription').",
     )
     parser.add_argument("--skip-collections", action="store_true", help="Explicit: skip native collection assignment; collection selectors/assets not required.")
+    parser.add_argument("--resume-run", default=None, help="Explicit historical Research pipeline/controller run ID; never falls back to a fresh run.")
     parser.add_argument("--print-preflight-summary", action="store_true", help="Print a readable Chinese summary of preflight_last.json and exit.")
     args = parser.parse_args()
 
     account_scope = _normalize_account_scope(getattr(args, "account", "all"))
+    explicit_resume: tuple[Path, dict[str, Any]] | None = None
+    if args.resume_run is not None:
+        if account_scope != "research_subscription":
+            print("[Launcher] --resume-run is restricted to research_subscription.", file=sys.stderr)
+            return 2
+        if args.mode != "manual":
+            print("[Launcher] --resume-run requires manual mode so preflight and confirmation remain mandatory.", file=sys.stderr)
+            return 2
+        try:
+            explicit_resume = _resolve_explicit_research_controller(args.resume_run)
+        except Exception as exc:
+            print(f"[Launcher] Explicit Research resume rejected: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+
     preflight_report_path = _preflight_report_path(account_scope)
     latest_run_path = _latest_run_path(account_scope)
     latest_error_path = _latest_error_path(account_scope)
@@ -746,19 +840,44 @@ def main() -> int:
                     })
                     return 1
                 print(f"[Launcher] 已确认，开始执行草稿生产与验证工作流 [{scope_label}]...")
-                decision, resume_dir, decision_msg = _discover_recoverable_controller(account_scope)
-                if decision in {"running", "ambiguous"}:
-                    print(f"[Launcher] {decision_msg}", file=sys.stderr)
-                    launch_error = decision_msg
-                    exit_code = 2
-                else:
-                    command = [sys.executable, "-u", str(AUTONOMOUS), "--accounts", account_scope]
-                    if decision == "resume" and resume_dir is not None:
-                        print(f"[Launcher] {decision_msg}")
-                        command.extend(["--resume-run", str(resume_dir)])
+                if explicit_resume is not None:
+                    manifest_dir, resume_manifest = explicit_resume
+                    research_info = resume_manifest["accounts"]["research_subscription"]
+                    pipeline_run_id = str(research_info["pipeline_run_id"])
+                    resume_input = str(args.resume_run).strip()
+                    resume_note = (
+                        f"[ExplicitResume] requested_run_id={resume_input} "
+                        f"controller_manifest={manifest_dir / 'controller_manifest.json'} "
+                        f"controller_run_id={resume_manifest.get('controller_run_id')} "
+                        f"pipeline_run_id={pipeline_run_id} account_key=research_subscription"
+                    )
+                    print(resume_note)
+                    with log_path.open("a", encoding="utf-8", newline="\n") as log:
+                        log.write(resume_note + "\n")
+                    command = [
+                        sys.executable, "-u", str(AUTONOMOUS),
+                        "--accounts", "research_subscription",
+                        "--resume-run", resume_input,
+                    ]
                     if skip_collections:
                         command.append("--skip-collections")
+                    # Explicit resume is a one-way path: any resolution or execution
+                    # failure exits nonzero and can never fall through to a fresh run.
                     exit_code = _run_streaming(command, log_path, "manual", started_at)
+                else:
+                    decision, resume_dir, decision_msg = _discover_recoverable_controller(account_scope)
+                    if decision in {"running", "ambiguous"}:
+                        print(f"[Launcher] {decision_msg}", file=sys.stderr)
+                        launch_error = decision_msg
+                        exit_code = 2
+                    else:
+                        command = [sys.executable, "-u", str(AUTONOMOUS), "--accounts", account_scope]
+                        if decision == "resume" and resume_dir is not None:
+                            print(f"[Launcher] {decision_msg}")
+                            command.extend(["--resume-run", str(resume_dir)])
+                        if skip_collections:
+                            command.append("--skip-collections")
+                        exit_code = _run_streaming(command, log_path, "manual", started_at)
         else:
             decision, resume_dir, decision_msg = _discover_recoverable_controller(account_scope)
             if decision in {"running", "ambiguous"}:
