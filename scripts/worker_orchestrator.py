@@ -169,6 +169,81 @@ def _refresh_candidate_for_dispatch(
     return selected
 
 
+def _load_existing_cli_worker_identity(
+    project_root: str,
+    job_id: str,
+    *,
+    role: str,
+    worker_slot: str,
+    model_id: str,
+    input_signature: str | None,
+    artifact_path: Path,
+) -> dict:
+    """Recover hashes from the authoritative local CLI Job record after a controller crash."""
+    cli_client_type = getattr(core, "OpenCodeCLIClient", None)
+    cli_client = getattr(core, "CLIENT", None)
+    if cli_client_type is None or not isinstance(cli_client, cli_client_type):
+        # Test doubles and alternate adapters own their own identity fixture.
+        return {}
+
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", str(job_id or "")):
+        raise RuntimeError("Cannot recover Worker identity from an invalid local CLI Job ID.")
+    record_path = (
+        Path(project_root)
+        / "data" / "runtime" / "opencode" / "cli_jobs"
+        / str(job_id) / "job.json"
+    )
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            f"Cannot safely resume CLI Job {job_id}: its authoritative job.json is unavailable or unreadable."
+        ) from exc
+    if not isinstance(record, dict):
+        raise RuntimeError(f"Cannot safely resume CLI Job {job_id}: job.json is not an object.")
+
+    expected = {
+        "job_id": str(job_id),
+        "role": str(role),
+        "worker_slot": str(worker_slot),
+        "model_id": str(model_id),
+        "input_signature": input_signature,
+    }
+    for key, value in expected.items():
+        if record.get(key) != value:
+            raise RuntimeError(
+                f"Cannot safely resume CLI Job {job_id}: {key} does not match the saved Worker checkpoint."
+            )
+
+    recorded_artifact = record.get("artifact_path")
+    if not recorded_artifact or os.path.normcase(str(Path(recorded_artifact).resolve())) != os.path.normcase(
+        str(Path(artifact_path).resolve())
+    ):
+        raise RuntimeError(
+            f"Cannot safely resume CLI Job {job_id}: its artifact target differs from the attempt checkpoint."
+        )
+
+    task_sha256 = record.get("task_sha256")
+    agent_policy_sha256 = record.get("agent_policy_sha256")
+    if not (
+        isinstance(task_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", task_sha256)
+        and isinstance(agent_policy_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", agent_policy_sha256)
+    ):
+        raise RuntimeError(
+            f"Cannot safely resume CLI Job {job_id}: Task or restricted Agent policy SHA is missing."
+        )
+
+    return {
+        "task_sha256": task_sha256,
+        "agent_policy_sha256": agent_policy_sha256,
+        "catalog_snapshot_sha256": record.get("catalog_snapshot_sha256"),
+        "catalog_fetched_at": record.get("catalog_fetched_at"),
+        "policy_fingerprint": record.get("policy_fingerprint"),
+        "authorization_context": record.get("authorization_context"),
+        "attempt_id": record.get("attempt_id"),
+    }
+
+
 def _prioritize_existing_job_for_resume(
     candidates: list[dict],
     active_job: dict | None,
@@ -3758,6 +3833,33 @@ def _execute_translation_attempt(
                     "prompt_version": TRANSLATION_PROMPT_VERSION,
                     "chunks": new_records + [running_record],
                 })
+
+        if resuming_job and not legacy_resume:
+            recovered_identity = _load_existing_cli_worker_identity(
+                project_root,
+                str(job_id),
+                role="translator",
+                worker_slot=worker_slot,
+                model_id=model_id,
+                input_signature=attempt_input_sig,
+                artifact_path=output_path,
+            )
+            for key, value in recovered_identity.items():
+                if value is None:
+                    continue
+                current_value = running_record.get(key)
+                if current_value not in (None, "", value):
+                    raise RuntimeError(
+                        f"Translator checkpoint {chunk_id} conflicts with CLI Job {job_id} field {key}."
+                    )
+                running_record[key] = value
+            active_resume = dict(running_record)
+            _atomic_write_json(progress_path, {
+                "schema_version": 1,
+                "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "chunks": new_records + [running_record],
+            })
 
         artifact_identity = (
             {}
@@ -9811,6 +9913,37 @@ Do not use shell commands or write files."""
         worker_session_id = active_job.get("session_id") if resuming_job else None
         task_sha256 = active_job.get("task_sha256") if resuming_job else None
         agent_policy_sha256 = active_job.get("agent_policy_sha256") if resuming_job else None
+        if resuming_job and not legacy_resume:
+            recovered_identity = _load_existing_cli_worker_identity(
+                project_root,
+                str(job_id),
+                role="writer",
+                worker_slot=worker_slot,
+                model_id=model_id,
+                input_signature=resume_signature or "",
+                artifact_path=attempt_output_file,
+            )
+            for key, value in recovered_identity.items():
+                if value is None:
+                    continue
+                current_value = (
+                    task_sha256 if key == "task_sha256"
+                    else agent_policy_sha256 if key == "agent_policy_sha256"
+                    else active_job.get(key)
+                )
+                if current_value not in (None, "", value):
+                    raise RuntimeError(
+                        f"Writer checkpoint conflicts with CLI Job {job_id} field {key}."
+                    )
+                if key == "task_sha256":
+                    task_sha256 = value
+                elif key == "agent_policy_sha256":
+                    agent_policy_sha256 = value
+                else:
+                    active_job[key] = value
+            active_job["task_sha256"] = task_sha256
+            active_job["agent_policy_sha256"] = agent_policy_sha256
+            _atomic_write_json(job_state_path, active_job)
         try:
             if not resuming_job:
                 _atomic_write_json(job_state_path, {
