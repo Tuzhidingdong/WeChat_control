@@ -225,6 +225,8 @@ class Issue55ProcessTreeReconciliationTests(unittest.TestCase):
             self.assertEqual(saved["recovery_status"], "INTERRUPTED_CONFIRMED")
             self.assertEqual(audit["original_state"], "outcome_unknown")
             self.assertEqual(audit["final_state"], "interrupted")
+            self.assertEqual(audit["original_job_record"]["state"], "outcome_unknown")
+            self.assertEqual(audit["original_supervisor_sidecar"]["local_state"], "outcome_unknown")
             self.assertNotEqual(saved["state"], "completed")
             self.assertEqual(audit["before_sha256"]["events"], hashlib.sha256(events_raw).hexdigest())
 
