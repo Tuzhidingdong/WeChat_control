@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -120,11 +122,11 @@ class DispatchModelWhitelistTests(unittest.TestCase):
             )
         self.assertEqual(result["state"], "running")
         job_paths = self.cli_runner._job_paths(self.root, result["job_id"])
-        record = __import__("json").loads(job_paths["record"].read_text(encoding="utf-8"))
+        record = json.loads(job_paths["record"].read_text(encoding="utf-8"))
         self.assertEqual(record["attempt_id"], "attempt-unique-001")
         self.assertEqual(record["catalog_snapshot_sha256"], context["catalog_snapshot_sha256"])
         self.assertEqual(record["policy_fingerprint"], context["policy_fingerprint"])
-        self.assertEqual(record["task_sha256"], runner._sha256(b"translate chunk"))
+        self.assertEqual(record["task_sha256"], hashlib.sha256(b"translate chunk").hexdigest())
         self.assertEqual(record["agent_policy_sha256"], "agent-policy-sha")
 
     def test_explicit_stale_authorization_rejects_before_job_or_process_creation(self):
@@ -160,7 +162,7 @@ class DispatchModelWhitelistTests(unittest.TestCase):
         self.assertFalse(raised.exception.subprocess_started)
         mock_find.assert_not_called()
         mock_supervisor.assert_not_called()
-        self.assertFalse(list((self.root / ".opencode").glob("**/cli-*/job.json")))
+        self.assertFalse((self.root / "data" / "runtime" / "opencode" / "cli_jobs").exists())
 
 
 
