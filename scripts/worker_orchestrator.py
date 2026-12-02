@@ -9585,11 +9585,11 @@ Do not use shell commands or write files."""
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
         attempt_id = (
-            str((active_job or {}).get("attempt_id") or new_attempt_id())
+            str((active_job or {}).get("attempt_id") or "").strip() or None
             if resuming_job else new_attempt_id()
         )
         attempt_output_file = (
-            Path((active_job or {}).get("attempt_output_path") or worker_attempt_output_path(formal_output_file, attempt_id))
+            Path((active_job or {}).get("attempt_output_path") or formal_output_file)
             if resuming_job else worker_attempt_output_path(formal_output_file, attempt_id)
         )
         attempt_artifact_paths = worker_artifact_paths(attempt_output_file)
@@ -9603,10 +9603,15 @@ Do not use shell commands or write files."""
         task_prompt = prompt.replace("__WORKER_ARTIFACT_INSTRUCTION__", artifact_instruction)
         worker_session_id = active_job.get("session_id") if resuming_job else None
         try:
+            if not resuming_job:
                 _atomic_write_json(job_state_path, {
                     "state": "starting", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num,
                     "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "authorization_context": candidate.get("authorization_context"),
+                    "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+                    "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+                    "policy_fingerprint": candidate.get("policy_fingerprint"),
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
                 print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying {candidate.get('pricing_class', 'catalog')} model '{model_id}' for Slot {slot_num}...")
@@ -9645,6 +9650,10 @@ Do not use shell commands or write files."""
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
                     "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "authorization_context": candidate.get("authorization_context"),
+                    "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+                    "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+                    "policy_fingerprint": candidate.get("policy_fingerprint"),
                     "session_id": worker_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
@@ -9652,12 +9661,21 @@ Do not use shell commands or write files."""
                 print(f"  [Worker Writer RESUME] Reattaching to existing job {job_id} for Slot {slot_num}.")
 
             artifact_identity = {
-                "attempt_id": attempt_id, "job_id": job_id, "role": "writer",
-                "worker_slot": worker_slot, "model_id": model_id,
-                "input_signature": resume_signature or "",
-                "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
-                "catalog_fetched_at": candidate.get("catalog_fetched_at"),
-                "policy_fingerprint": candidate.get("policy_fingerprint"),
+                "attempt_id": attempt_id if not resuming_job or active_job.get("attempt_output_path") else None,
+                "job_id": job_id, "role": "writer", "worker_slot": worker_slot,
+                "model_id": model_id, "input_signature": resume_signature or "",
+                "catalog_snapshot_sha256": (
+                    active_job.get("catalog_snapshot_sha256") if resuming_job
+                    else candidate.get("catalog_snapshot_sha256")
+                ),
+                "catalog_fetched_at": (
+                    active_job.get("catalog_fetched_at") if resuming_job
+                    else candidate.get("catalog_fetched_at")
+                ),
+                "policy_fingerprint": (
+                    active_job.get("policy_fingerprint") if resuming_job
+                    else candidate.get("policy_fingerprint")
+                ),
             }
 
             deadline = time.monotonic() + timeout_seconds
