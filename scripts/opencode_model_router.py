@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -13,6 +14,7 @@ DEFAULT_POLICY: dict[str, Any] = {
     "paid_fallback_enabled": False,
     "unknown_price_policy": "exclude",
     "allow_over_limit": False,
+    "dynamic_success_preference_enabled": True,
     "roles": {},
 }
 
@@ -292,6 +294,11 @@ def rank_models(
                 0.0 if is_free else _estimate_cost(prices, estimates)
             ),
             "catalog_index": index,
+            "selection_reason": (
+                "static_preferred" if model_id in preferred_rank
+                else "cost_order" if not is_free
+                else "catalog_order"
+            ),
         }
 
         if is_free:
@@ -370,11 +377,19 @@ def load_runtime_model_routes(
         )
 
     routes = {role: rank_models(snapshot.models, role, policy) for role in _MODEL_ROLES}
+    policy_fingerprint = hashlib.sha256(
+        json.dumps(
+            policy, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+        ).encode("utf-8")
+    ).hexdigest()
+    preference_enabled = policy.get("dynamic_success_preference_enabled") is True
     for candidates in routes.values():
         for candidate in candidates:
             candidate["catalog_source"] = snapshot.source
             candidate["catalog_fetched_at"] = snapshot.fetched_at
             candidate["catalog_snapshot_sha256"] = snapshot.snapshot_sha256
+            candidate["policy_fingerprint"] = policy_fingerprint
+            candidate["dynamic_preference_enabled"] = preference_enabled
 
     result = (snapshot, policy, routes)
     _MODEL_ROUTE_CACHE[cache_key] = (time.monotonic(), result)
