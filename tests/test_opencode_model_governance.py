@@ -8,6 +8,7 @@ from pathlib import Path
 
 from scripts.opencode_model_catalog import ModelCatalogError, load_model_catalog
 from scripts.opencode_model_router import rank_models
+from scripts.worker_artifacts import worker_artifact_identity_from_job
 
 
 def make_model(model_id, input_rate, output_rate, cache_read=0, cache_write=0):
@@ -402,10 +403,13 @@ class FakeTranslationWorkerClient:
         artifact_path=None,
         result_path=None,
         input_signature=None,
+        attempt_id=None,
+        authorization_context=None,
     ):
         self.calls.append(
             {"role": role, "model_id": model_id, "worker_slot": worker_slot}
         )
+        job_id = f"test-job-{len(self.calls)}"
         if role == "translator":
             import re
             from scripts.worker_artifacts import prepare_worker_artifact
@@ -427,6 +431,11 @@ class FakeTranslationWorkerClient:
                 role="translator",
                 model_id=model_id,
                 input_signature=input_signature,
+                identity=worker_artifact_identity_from_job({
+                    "attempt_id": attempt_id, "job_id": job_id,
+                    "role": role, "worker_slot": worker_slot,
+                    "model_id": model_id, "input_signature": input_signature,
+                }),
             )
         elif role == "reviewer":
             import re
@@ -445,7 +454,7 @@ class FakeTranslationWorkerClient:
                 f"TRANSLATION_STATUS: {self.translation_status}\n\nMocked translation review.\n",
                 encoding="utf-8",
             )
-        return {"job_id": f"test-job-{len(self.calls)}"}
+        return {"job_id": job_id}
 
     def wait_result(self, job_id, raw_root, timeout_seconds, poll_interval):
         return {"state": "completed"}
@@ -645,7 +654,7 @@ class TranslationWorkerTests(unittest.TestCase):
                 self._seq = 0
                 self.review_round = 0
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, attempt_id=None, authorization_context=None):
                 self._seq += 1
                 job_id = f"job-loop-{self._seq}"
                 self.calls.append({"role": role, "worker_slot": worker_slot, "task": task})
