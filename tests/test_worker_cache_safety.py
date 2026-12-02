@@ -273,6 +273,11 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                     prepare_worker_artifact(
                         artifact_path, content=bad_text, role=role,
                         model_id=model_id, input_signature=input_signature,
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                 else:
                     # Targeted repair prompt contains the exact diagnostic missing numbers.
@@ -285,6 +290,11 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                     prepare_worker_artifact(
                         artifact_path, content=good_text, role=role,
                         model_id=model_id, input_signature=input_signature,
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                 return {"job_id": job_id, "session_id": f"ses-{len(self.calls)}"}
 
@@ -374,12 +384,22 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                         artifact_path,
                         content="在 25 °C 下经过 500 次循环，容量达到 240 mAh g-1。",
                         role=role, model_id=model_id, input_signature=input_signature,
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                 else:
                     prepare_worker_artifact(
                         artifact_path,
                         content="在 25 °C 下经过 500 次循环，容量达到 245 mAh g-1。",
                         role=role, model_id=model_id, input_signature=input_signature,
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                 return {"job_id": f"job-{idx}"}
 
@@ -441,6 +461,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
             def start_worker(
                 self, raw_root, role, task, model_id, worker_slot,
                 session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
+                attempt_id=None, authorization_context=None,
             ):
                 self.calls += 1
                 job_id = f"bad-{self.calls}"
