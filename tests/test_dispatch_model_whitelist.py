@@ -21,8 +21,12 @@ class DispatchModelWhitelistTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         agent_dir = self.root / ".opencode" / "agents"
         agent_dir.mkdir(parents=True, exist_ok=True)
-        agent_file = agent_dir / f"{runner.AGENT_ID}.md"
-        agent_file.write_text("---\nname: test\n---\nRestricted worker.\n", encoding="utf-8")
+        for agent_id in {runner.AGENT_ID, runner.TRANSLATOR_AGENT_ID}:
+            agent_file = agent_dir / f"{agent_id}.md"
+            agent_file.write_text(
+                "---\nname: test\n---\nRestricted worker.\n",
+                encoding="utf-8",
+            )
         self.cli_runner = runner.OpenCodeCLIClient()
 
     def tearDown(self) -> None:
