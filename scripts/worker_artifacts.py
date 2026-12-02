@@ -484,6 +484,90 @@ def promote_worker_artifact(
             raise
 
 
+
+
+def consume_legacy_worker_artifact(
+    legacy_output_path: str | Path,
+    attempt_output_path: str | Path,
+    *,
+    role: str,
+    model_id: str,
+    input_signature: str,
+    job_id: str | None,
+    remote_job_state: str | None,
+    session_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Safely recover an in-flight pre-attempt-scoping Job.
+
+    Older CLI jobs still publish staging/ready files beside the formal output.
+    Consume them through the legacy protocol, copy the candidate into a unique
+    attempt directory, and restore the formal document/sidecars byte-for-byte.
+    The caller may promote the isolated candidate only after its normal checks pass.
+    """
+    legacy = Path(legacy_output_path)
+    attempt = Path(attempt_output_path)
+    if legacy.resolve() == attempt.resolve():
+        raise ValueError("Legacy Worker recovery requires an isolated attempt output path.")
+
+    legacy_paths = worker_artifact_paths(legacy)
+    attempt_paths = worker_artifact_paths(attempt)
+    previous: dict[str, bytes | None] = {}
+    for label, path in (
+        ("final", legacy),
+        ("staging", legacy_paths["staging"]),
+        ("ready", legacy_paths["ready"]),
+        ("receipt", legacy_paths["receipt"]),
+    ):
+        previous[label] = path.read_bytes() if path.is_file() else None
+
+    try:
+        receipt = consume_worker_artifact(
+            legacy,
+            role=role,
+            model_id=model_id,
+            input_signature=input_signature,
+            job_id=job_id,
+            remote_job_state=remote_job_state,
+            session_id=session_id,
+        )
+        if not isinstance(receipt, dict):
+            return None
+
+        candidate = legacy.read_bytes()
+        staging = legacy_paths["staging"].read_bytes() if legacy_paths["staging"].is_file() else None
+        ready = legacy_paths["ready"].read_bytes() if legacy_paths["ready"].is_file() else None
+        if staging is None or ready is None:
+            return None
+
+        _atomic_bytes(attempt, candidate)
+        _atomic_bytes(attempt_paths["staging"], staging)
+        _atomic_bytes(attempt_paths["ready"], ready)
+        isolated_receipt = dict(
+            receipt,
+            output_path=str(attempt.resolve()),
+            legacy_resume_source_path=str(legacy.resolve()),
+            legacy_resume_isolated=True,
+        )
+        _atomic_json(attempt_paths["receipt"], isolated_receipt)
+        return isolated_receipt
+    finally:
+        # The legacy consume protocol snapshots to the formal path. Always put
+        # the pre-consume bytes back, even when copying or receipt persistence fails.
+        for label, path in (
+            ("final", legacy),
+            ("staging", legacy_paths["staging"]),
+            ("ready", legacy_paths["ready"]),
+            ("receipt", legacy_paths["receipt"]),
+        ):
+            old = previous[label]
+            if old is None:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            else:
+                _atomic_bytes(path, old)
+
 def worker_artifact_identity_from_job(record: dict[str, Any]) -> dict[str, str]:
     """Select non-secret identity fields for the attempt artifact receipt."""
     source = record if isinstance(record, dict) else {}
