@@ -35,6 +35,20 @@
 
 报告保存到 `data/autonomous_runs/preflight_last.json`。若 CDP 不可达、找不到正确标签页、账号身份无法确定或存在未保存内容风险等情况，流程会明确报错并停止；不会自动打开扫码登录、不会创建第二个浏览器、不会复制/清理用户 Edge Profile。
 
+
+## Two account-specific BATs, one shared workflow
+
+For normal local one-account operation, use the corresponding account BAT:
+
+| Local BAT | Account selected | Shared downstream path |
+|---|---|---|
+| `Run_WeChat_Drafts_Guoke.bat` | `guoke_lowcarbon`（国科低碳视界） | `scripts/Run_WeChat_Drafts.ps1` → `scripts/windows_launcher.py` → `scripts/run_autonomous.py` |
+| `Run_WeChat_Drafts_Research.bat` | `research_subscription`（成核生长） | Same shared path; Research additionally supports explicit `--resume-run <run_id>` |
+
+The account BATs only select `-Account`; the shared PowerShell bootstrap loads `config/windows_runtime.json` and calls the same Windows launcher. The launcher performs preflight and confirmation, then starts the common Autonomous Controller with the selected `--accounts` scope. The Controller uses the shared `run_controller()` orchestration and invokes `scripts/run_daily_draft.py:run_daily_pipeline(account_name=...)` for each selected account. The account-specific state, run IDs, checkpoints and delivery results are isolated; the core pipeline implementation is shared.
+
+The combined `Run_WeChat_Drafts.bat` passes the default account scope `all` through the same bootstrap and Controller, which processes both accounts in canonical order. It is not a third, separate publishing implementation.
+
 ## 一键执行（手动）
 
 双击 **`Run_WeChat_Drafts.bat`**（或 `E:\Agent\WeChat\Run_WeChat_Drafts.bat`）。
