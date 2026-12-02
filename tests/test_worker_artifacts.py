@@ -230,13 +230,30 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
             self.assertTrue(final_receipt["promoted"])
             self.assertEqual(final_receipt["attempt_id"], attempt_id)
 
-            # Re-entry after controller restart is idempotent and cannot archive
-            # the newly promoted formal output as if it were old content.
+            # Simulate a controller crash after replacing the formal document
+            # but before publishing all formal sidecars / committing the journal.
+            journal_path = attempt.parent / "promotion.json"
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+            journal["state"] = "prepared"
+            journal_path.write_text(json.dumps(journal), encoding="utf-8")
+            formal_paths["staging"].unlink()
+            formal_paths["ready"].unlink()
+            formal_paths["receipt"].unlink()
+
+            # Re-entry restores the missing sidecars, commits the same promotion,
+            # and does not archive the newly promoted formal output as old content.
             again = promote_worker_artifact(
                 attempt, formal, receipt=receipt, expected_identity=identity,
             )
             self.assertTrue(again["promoted"])
             self.assertEqual(formal.read_text(encoding="utf-8"), content)
+            self.assertTrue(formal_paths["staging"].is_file())
+            self.assertTrue(formal_paths["ready"].is_file())
+            self.assertTrue(formal_paths["receipt"].is_file())
+            self.assertEqual(
+                json.loads(journal_path.read_text(encoding="utf-8"))["state"],
+                "committed",
+            )
 
     def test_promotion_identity_mismatch_never_changes_formal_output(self):
         with tempfile.TemporaryDirectory() as temp:
