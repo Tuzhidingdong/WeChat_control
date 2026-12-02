@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Callable
 
 from scripts.opencode_model_catalog import ModelCatalogError, load_model_catalog
+from scripts.model_selection_state import apply_success_preference, record_model_success
 from scripts.opencode_model_router import (
     _MODEL_ROUTE_CACHE,
     _MODEL_ROUTE_CACHE_TTL_SECONDS,
@@ -132,6 +133,57 @@ def _load_runtime_model_routes(project_root: str, *, force_refresh: bool = False
         catalog_loader=load_model_catalog,
     )
 
+
+def _apply_model_success_preference(
+    project_root: str,
+    candidates: list[dict],
+    *,
+    role: str,
+    task_scope: str,
+    profile_scope: str = "default",
+    active_job: dict | None = None,
+) -> list[dict]:
+    """Apply advisory ordering only to new Jobs and the current authorized route."""
+    if active_job is not None or not candidates:
+        return candidates
+    enabled = all(item.get("dynamic_preference_enabled", True) is not False for item in candidates)
+    return apply_success_preference(
+        project_root,
+        candidates,
+        role=role,
+        task_scope=task_scope,
+        profile_scope=profile_scope,
+        enabled=enabled,
+        active_job=active_job,
+        is_model_available=lambda model_id: not _is_model_temporarily_unavailable(model_id)[0],
+    )
+
+
+def _remember_verified_model_success(
+    project_root: str,
+    *,
+    role: str,
+    task_scope: str,
+    candidate: dict,
+    verification_category: str,
+    profile_scope: str = "default",
+) -> bool:
+    if not isinstance(candidate, dict):
+        return False
+    return record_model_success(
+        project_root,
+        role=role,
+        task_scope=task_scope,
+        profile_scope=profile_scope,
+        model_id=str(candidate.get("model_id") or ""),
+        verification_category=verification_category,
+        verified=True,
+        enabled=candidate.get("dynamic_preference_enabled", True) is not False,
+        catalog_snapshot_sha256=candidate.get("catalog_snapshot_sha256"),
+        policy_fingerprint=candidate.get("policy_fingerprint"),
+    )
+
+
 def _record_model_attempt(
     project_root: str,
     role: str,
@@ -156,6 +208,8 @@ def _record_model_attempt(
             "catalog_source": candidate.get("catalog_source", catalog_source),
             "catalog_fetched_at": candidate.get("catalog_fetched_at"),
             "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+            "policy_fingerprint": candidate.get("policy_fingerprint"),
+            "selection_reason": candidate.get("selection_reason") or "catalog_order",
             "pricing_class": candidate.get("pricing_class"),
             "prices_per_million_tokens": candidate.get("prices_per_million_tokens"),
             "estimated_cost_usd": candidate.get("estimated_cost_usd"),
@@ -385,13 +439,21 @@ def _order_available_candidates(candidates: list[dict]) -> list[dict]:
     long_blocked: list[tuple[float, dict]] = []
     for item in candidates:
         mid = str(item.get("model_id") or "")
-        blocked, rem, _ = _is_model_temporarily_unavailable(mid)
+        blocked, rem, reason = _is_model_temporarily_unavailable(mid)
         if not blocked:
             healthy.append(item)
-        elif rem <= 65.0:
-            short_cooldown.append((rem, item))
         else:
-            long_blocked.append((rem, item))
+            cooled = dict(item)
+            cooled["selection_reason"] = "cooldown_skip"
+            cooled["cooldown_remaining_seconds"] = round(rem, 1)
+            print(
+                f"  [模型排序] {mid} -> cooldown_skip "
+                f"(remaining={rem:.0f}s, reason={str(reason)[:80]})"
+            )
+            if rem <= 65.0:
+                short_cooldown.append((rem, cooled))
+            else:
+                long_blocked.append((rem, cooled))
     if healthy:
         # Only fall back to short-cooldown models after healthy ones; skip multi-hour blocked models when healthy ones exist.
         return healthy + [pair[1] for pair in sorted(short_cooldown, key=lambda x: x[0])]
@@ -4756,6 +4818,13 @@ def _translate_text_asset(
             nonlocal active_resume, repair_count, total_attempts, success_record
             nonlocal last_validation_hint, best_candidate_draft, best_validation
             nonlocal chunk_numeric_failure
+            candidate_list = _apply_model_success_preference(
+                project_root,
+                candidate_list,
+                role="translator",
+                task_scope="pdf_text_translation",
+                active_job=active_resume,
+            )
             for attempt_index, candidate in enumerate(candidate_list, 1):
                 if success_record is not None or total_attempts >= max_total_attempts_per_chunk or time.monotonic() >= chunk_deadline:
                     break
@@ -4772,7 +4841,8 @@ def _translate_text_asset(
                     ):
                         print(
                             f"  [模型跳过] {asset_name} 块 {index}/{total_chunks} ({chunk_id}) | "
-                            f"模型={model_id} 暂时不可用 (剩余 ~{rem_s:.0f}s: {block_reason[:80]})，切换下一个已授权模型。"
+                            f"模型={model_id} selection_reason=cooldown_skip "
+                            f"暂时不可用 (剩余 ~{rem_s:.0f}s: {block_reason[:80]})，切换下一个已授权模型。"
                         )
                         continue
 
@@ -5597,6 +5667,32 @@ def _translate_text_asset(
         raise RuntimeError(
             f"Article quality gate blocked {asset_name}: {article_gate['blocking_reasons']}"
         )
+    candidate_by_id = {
+        str(item.get("model_id")): item
+        for item in model_candidates
+        if isinstance(item, dict) and item.get("model_id")
+    }
+    for verified_record in reversed(new_records):
+        model_id = str(verified_record.get("model_id") or "")
+        if not (
+            verified_record.get("state") == "complete"
+            and verified_record.get("remote_job_state") == "completed"
+            and verified_record.get("artifact_state") == "ARTIFACT_READY_CONFIRMED"
+            and verified_record.get("job_id")
+            and not verified_record.get("vision_translation_unvalidated")
+            and verified_record.get("recovery_mode") != "PDF_VISION_FALLBACK"
+        ):
+            continue
+        candidate = candidate_by_id.get(model_id)
+        if candidate is not None:
+            _remember_verified_model_success(
+                project_root,
+                role="translator",
+                task_scope="pdf_text_translation",
+                candidate=candidate,
+                verification_category="translator_pdf_text_validation_artifact_provenance",
+            )
+            break
     return "\n\n".join(part for part in translated_parts if part).strip() + "\n", new_records
 
 
@@ -8217,7 +8313,15 @@ def run_full_translation_worker(
         ordered_reviewers = (
             reviewer_candidates
             if pending_review_job is not None
-            else _order_available_candidates(reviewer_candidates)
+            else _order_available_candidates(
+                _apply_model_success_preference(
+                    project_root,
+                    reviewer_candidates,
+                    role="reviewer",
+                    task_scope="pdf_translation_review",
+                    active_job=pending_review_job,
+                )
+            )
         )
         round_fail_report = ""
         round_had_verdict_fail = False
@@ -8491,6 +8595,13 @@ def run_full_translation_worker(
                     manifest["status"] = "complete"
                     manifest["complete"] = True
                     _atomic_write_json(manifest_path, manifest)
+                    _remember_verified_model_success(
+                        project_root,
+                        role="reviewer",
+                        task_scope="pdf_translation_review",
+                        candidate=candidate,
+                        verification_category="reviewer_translation_report_validation",
+                    )
                     return {
                         "success": True,
                         "context_mode": manifest.get("context_mode"),
@@ -8543,6 +8654,14 @@ def run_full_translation_worker(
                     manifest["status"] = "in_progress"
                     manifest["complete"] = False
                     _atomic_write_json(manifest_path, manifest)
+                    if not _is_truncation_review_failure(report_text):
+                        _remember_verified_model_success(
+                            project_root,
+                            role="reviewer",
+                            task_scope="pdf_translation_review",
+                            candidate=candidate,
+                            verification_category="reviewer_translation_report_validation",
+                        )
                     if _is_truncation_review_failure(report_text) and attempt_index < len(ordered_reviewers):
                         print(f"  [翻译审核恢复] 模型 {model_id} 发生读取截断，切换下一个已授权审核模型重审...")
                         continue
@@ -9317,7 +9436,30 @@ IMPORTANT: Return the complete Markdown article as your final assistant response
 __WORKER_ARTIFACT_INSTRUCTION__
 Do not use shell commands or write files."""
 
-    ordered_candidates = model_candidates if active_job is not None else _order_available_candidates(model_candidates)
+    writer_task_scope = (
+        "paper_article_authoring"
+        if paper_bundle_path is not None or full_translation_path is not None or translated_captions_path is not None
+        else "general_article_authoring"
+    )
+    writer_profile_scope = (
+        slot_info.get("account_key")
+        if isinstance(slot_info.get("account_key"), str)
+        else "default"
+    )
+    ordered_candidates = (
+        model_candidates
+        if active_job is not None
+        else _order_available_candidates(
+            _apply_model_success_preference(
+                project_root,
+                model_candidates,
+                role="writer",
+                task_scope=writer_task_scope,
+                profile_scope=writer_profile_scope,
+                active_job=active_job,
+            )
+        )
+    )
     cascade_chain = [item["model_id"] for item in ordered_candidates]
     last_error = ""
 
@@ -9506,6 +9648,14 @@ Do not use shell commands or write files."""
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
                     "output_sha256": _sha256_bytes(output_file.read_bytes()),
                 })
+                _remember_verified_model_success(
+                    project_root,
+                    role="writer",
+                    task_scope=writer_task_scope,
+                    profile_scope=writer_profile_scope,
+                    candidate=candidate,
+                    verification_category="writer_artifact_receipt_content_structure",
+                )
                 return {
                     "success": True,
                     "job_id": job_id,
@@ -9954,7 +10104,19 @@ Rules:
 - Do not write files or execute shell commands. The Python Controller will save your final response to:
 {report_file.resolve()}"""
 
-    ordered_candidates = model_candidates if active_job is not None else _order_available_candidates(model_candidates)
+    ordered_candidates = (
+        model_candidates
+        if active_job is not None
+        else _order_available_candidates(
+            _apply_model_success_preference(
+                project_root,
+                model_candidates,
+                role="reviewer",
+                task_scope="wechat_article_editorial_review",
+                active_job=active_job,
+            )
+        )
+    )
     cascade_chain = [item["model_id"] for item in ordered_candidates]
     last_error = ""
 
@@ -10079,6 +10241,14 @@ Rules:
                     "session_id": reviewer_session_id,
                     "output_sha256": _sha256_bytes(report_file.read_bytes()),
                 })
+                if parsed_rev["data"] is not None and parsed_rev["status"] in ("VALID_PASS", "VALID_FAIL"):
+                    _remember_verified_model_success(
+                        project_root,
+                        role="reviewer",
+                        task_scope="wechat_article_editorial_review",
+                        candidate=candidate,
+                        verification_category="reviewer_structured_report_hash_validation",
+                    )
                 return {
                     "success": True,
                     "job_id": job_id,
