@@ -6735,6 +6735,21 @@ def _request_reviewer_evidence_correction(
             "path": str(evidence_path) if raw_output else None,
             "error": None if success else f"Evidence-correction Worker returned no usable completed output (state={state!r}).",
         }
+    except core.ModelNotAuthorizedError as exc:
+        _record_model_attempt(
+            project_root, "reviewer", model_id, None,
+            "model_not_authorized_pre_submission",
+            attempt_started, catalog_source, candidate,
+        )
+        return {
+            "success": False,
+            "job_id": None,
+            "pre_submission": True,
+            "job_created": False,
+            "subprocess_started": False,
+            "error_code": exc.code,
+            "error": str(exc),
+        }
     except Exception as exc:
         if job_id:
             _record_model_attempt(
@@ -8827,6 +8842,23 @@ def run_full_translation_worker(
                     project_root, "reviewer", model_id, job_id, "translation_review_format_invalid",
                     attempt_started, catalog_source, candidate, usage,
                 )
+            except core.ModelNotAuthorizedError as exc:
+                last_error = str(exc)
+                _atomic_write_json(review_job_path, {
+                    "state": "rejected_pre_submission",
+                    "input_signature": review_input_signature,
+                    "shard_sha256": review_shard_sha256,
+                    "model_id": model_id, "job_id": None,
+                    "pre_submission_code": exc.code,
+                    "job_created": False, "subprocess_started": False,
+                    "error": last_error,
+                })
+                _record_model_attempt(
+                    project_root, "reviewer", model_id, None,
+                    "model_not_authorized_pre_submission",
+                    attempt_started, catalog_source, candidate,
+                )
+                continue
             except Exception as exc:
                 last_error = str(exc)
                 if job_id:
@@ -10506,6 +10538,23 @@ Rules:
                     "model_id": model_id, "job_id": job_id, "error": last_error,
                 })
                 pending_job = None
+        except core.ModelNotAuthorizedError as e:
+            last_error = str(e)
+            _atomic_write_json(job_state_path, {
+                "state": "rejected_pre_submission",
+                "input_signature": resume_signature,
+                "model_id": model_id, "job_id": None,
+                "pre_submission_code": e.code,
+                "job_created": False, "subprocess_started": False,
+                "error": last_error,
+            })
+            _record_model_attempt(
+                project_root, "reviewer", model_id, None,
+                "model_not_authorized_pre_submission",
+                attempt_started, catalog_source, candidate,
+            )
+            pending_job = None
+            continue
         except Exception as e:
             last_error = str(e)
             if job_id:
