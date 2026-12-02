@@ -203,6 +203,7 @@ class WorkerArtifactProtocolTests(unittest.TestCase):
             )
             self.assertEqual(marker["attempt_id"], attempt_id)
             self.assertEqual(marker["task_sha256"], "a" * 64)
+            self.assertEqual(marker["agent_policy_sha256"], "b" * 64)
             receipt = consume_worker_artifact(
                 attempt, role="writer", model_id="opencode-go/free-model",
                 input_signature="input-sha", job_id="cli-attempt-01",
