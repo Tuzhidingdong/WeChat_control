@@ -2093,7 +2093,6 @@ class OpenCodeCLIClient:
                 f"OpenCode CLI adapter supports session_strategy='new' or 'reuse' with explicit session_id only; "
                 f"received session_strategy={session_strategy!r}, session_id={requested_session_id!r}."
             )
-        del allow_over_limit  # Model admission is governed by the selected Go catalogue/policy.
         executable = resolve_cli()
         if not executable:
             raise OpenCodeCLIError("OpenCode CLI was not found on PATH.")
