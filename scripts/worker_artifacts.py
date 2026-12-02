@@ -320,6 +320,47 @@ def _promotion_lock(path: Path):
 
 
 
+def _worker_process_is_running(pid: int) -> bool:
+    """Check process liveness on POSIX and Windows without killing or signalling it."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information = 0x1000
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            error = ctypes.get_last_error()
+            # ERROR_INVALID_PARAMETER / ERROR_NOT_FOUND mean the PID is gone.
+            if error in (87, 1168):
+                return False
+            # Access denied is not proof of exit; fail closed as alive.
+            if error == 5:
+                return True
+            raise OSError(error, "OpenProcess failed while checking Worker promotion lock owner")
+        try:
+            exit_code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                raise OSError(
+                    ctypes.get_last_error(),
+                    "GetExitCodeProcess failed while checking Worker promotion lock owner",
+                )
+            return exit_code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        raise
+
+
 @contextmanager
 def _promotion_file_lock(final_path: Path):
     """Cross-process exclusive lock with conservative stale-owner recovery."""
@@ -344,14 +385,12 @@ def _promotion_file_lock(final_path: Path):
                 if pid <= 0 or stale_age < 0 or stale_age < 60:
                     raise RuntimeError("Another Worker artifact promotion holds the formal-output lock.")
                 try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
+                    owner_alive = _worker_process_is_running(pid)
+                except OSError as exc:
+                    raise RuntimeError("Cannot prove the Worker artifact promotion lock is stale.") from exc
+                if not owner_alive:
                     lock_path.unlink(missing_ok=True)
                     continue
-                except PermissionError:
-                    raise RuntimeError("Another process owns the Worker artifact promotion lock.")
-                except OSError:
-                    raise RuntimeError("Cannot prove the Worker artifact promotion lock is stale.")
                 raise RuntimeError("Another process still owns the Worker artifact promotion lock.")
             except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
                 raise RuntimeError("Worker artifact promotion lock is unreadable; refusing concurrent promotion.") from exc
