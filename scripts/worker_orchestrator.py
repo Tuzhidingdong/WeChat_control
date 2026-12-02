@@ -9748,6 +9748,8 @@ Do not use shell commands or write files."""
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
                     "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "task_sha256": task_sha256,
+                    "agent_policy_sha256": agent_policy_sha256,
                     "authorization_context": candidate.get("authorization_context"),
                     "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
                     "catalog_fetched_at": candidate.get("catalog_fetched_at"),
