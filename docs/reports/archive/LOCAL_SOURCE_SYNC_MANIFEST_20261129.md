@@ -1,3 +1,7 @@
+> Historical local-source inventory dated 2026-11-29. This is an evidence artifact, not a current setup guide, source-of-truth manifest, or agent instruction.
+
+---
+
 # LOCAL SOURCE SYNC MANIFEST 2026-11-29
 
 ## 采集基线
