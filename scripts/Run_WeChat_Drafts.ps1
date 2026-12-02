@@ -3,10 +3,18 @@
     [string]$Mode = "manual",
     [ValidateSet("all", "guoke_lowcarbon", "research_subscription")]
     [string]$Account = "all",
-    [switch]$SkipCollections
+    [switch]$SkipCollections,
+    [AllowEmptyString()][string]$ResumeRun
 )
 
 $ErrorActionPreference = "Stop"
+$HasResumeRun = $PSBoundParameters.ContainsKey("ResumeRun")
+if ($HasResumeRun -and [string]::IsNullOrWhiteSpace($ResumeRun)) {
+    throw "--ResumeRun requires a non-empty run ID."
+}
+if ($HasResumeRun -and ($Account -ne "research_subscription" -or $Mode -ne "manual")) {
+    throw "--ResumeRun is restricted to manual research_subscription runs."
+}
 [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -83,6 +91,7 @@ try {
         } else {
             $launchArgs = @("--mode", $Mode, "--account", $Account)
             if ($SkipCollections) { $launchArgs += "--skip-collections" }
+            if ($HasResumeRun) { $launchArgs += @("--resume-run", $ResumeRun) }
             & $Python -X utf8 (Join-Path $PSScriptRoot "windows_launcher.py") @launchArgs
         }
     }
