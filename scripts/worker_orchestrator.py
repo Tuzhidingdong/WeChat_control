@@ -97,6 +97,7 @@ from scripts.worker_artifacts import (
     worker_artifact_paths,
     worker_attempt_output_path,
     promote_worker_artifact,
+    prepare_worker_artifact,
     consume_worker_artifact,
     worker_artifact_instruction,
     append_pending_worker_job,
@@ -3898,10 +3899,31 @@ def _execute_translation_attempt(
             _restored_text, _ph_chk = restore_and_verify_placeholders(translated_text, protection_manifest)
             if _ph_chk.ok and _restored_text != translated_text:
                 translated_text = _restored_text
-                _atomic_write_text(output_path, translated_text)
-                if isinstance(artifact_receipt, dict):
-                    artifact_receipt = dict(artifact_receipt)
-                    artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                # Restoring protected identifiers changes the output bytes. Refresh
+                # the attempt's staging file and ready marker as well as its snapshot
+                # receipt so promotion cannot publish mismatched sidecars.
+                prepare_worker_artifact(
+                    output_path,
+                    content=translated_text,
+                    role="translator",
+                    model_id=model_id,
+                    input_signature=attempt_input_sig,
+                    identity=artifact_identity,
+                )
+                artifact_receipt = consume_worker_artifact(
+                    output_path,
+                    role="translator",
+                    model_id=model_id,
+                    input_signature=attempt_input_sig,
+                    job_id=job_id,
+                    remote_job_state=state,
+                    session_id=running_record.get("session_id"),
+                    expected_identity=artifact_identity,
+                )
+                if not isinstance(artifact_receipt, dict):
+                    raise RuntimeError(
+                        "Restored Translator output no longer matches the attempt's artifact identity."
+                    )
         usable = worker_artifact_is_usable(
             artifact_receipt,
             content_valid=_is_validation_valid(validation),
