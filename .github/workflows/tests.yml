@@ -33,7 +33,9 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
+          mkdir -p test-results
           failures=0
+          python_version="${{ matrix.python-version }}"
           for test_file in \
             test_worker_artifacts.py \
             test_dispatch_model_whitelist.py \
@@ -49,7 +51,8 @@ jobs:
             test_issue57_explicit_research_resume.py
           do
             echo "::group::${test_file}"
-            if ! python -m pytest -q -ra "tests/${test_file}"; then
+            junit_file="test-results/${python_version}-${test_file%.py}.xml"
+            if ! python -m pytest -q -ra --junitxml="${junit_file}" "tests/${test_file}"; then
               failures=$((failures + 1))
               echo "::error::Regression file failed: ${test_file}"
             fi
@@ -57,6 +60,154 @@ jobs:
           done
           echo "Required regression files failed: ${failures}"
           test "${failures}" -eq 0
+      - name: Upload per-file targeted test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: targeted-current-py${{ matrix.python-version }}
+          path: test-results/*.xml
+          if-no-files-found: ignore
+
+  pr56-base-targeted:
+    name: PR #56 exact-base targeted regression comparison
+    needs: compile
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b8ee7f14bcff5c86e7bb14a43b9b410aba63f1a7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install identical test dependencies
+        run: python -m pip install --upgrade pip "pytest>=8,<9" "requests>=2.31,<3" "playwright>=1.45,<2" "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+      - name: Run the three current failure candidates on exact PR #56 base
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p test-results
+          failures=0
+          python_version="${{ matrix.python-version }}"
+          for test_file in \
+            test_worker_lifecycle_race_fixes.py \
+            test_worker_lifecycle_recovery.py \
+            test_worker_cache_safety.py
+          do
+            echo "::group::PR56-base ${test_file}"
+            junit_file="test-results/${python_version}-${test_file%.py}.xml"
+            if ! python -m pytest -q -ra --junitxml="${junit_file}" "tests/${test_file}"; then
+              failures=$((failures + 1))
+              echo "::error::PR #56 base regression file failed: ${test_file}"
+            fi
+            echo "::endgroup::"
+          done
+          echo "PR #56 base regression files failed: ${failures}"
+          test "${failures}" -eq 0
+      - name: Upload PR #56 exact-base targeted results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: targeted-pr56-base-py${{ matrix.python-version }}
+          path: test-results/*.xml
+          if-no-files-found: ignore
+
+  classify-pr56-targeted:
+    name: Classify targeted failures against exact PR #56 base
+    needs: [targeted-tests, pr56-base-targeted]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download current targeted reports
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: targeted-current-py*
+          path: artifacts/current
+          merge-multiple: true
+      - name: Download PR #56 base targeted reports
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: targeted-pr56-base-py*
+          path: artifacts/pr56-base
+          merge-multiple: true
+      - name: Classify by Python version and exact test identity
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          versions = ("3.10", "3.11", "3.12", "3.13")
+          files = (
+              "test_worker_lifecycle_race_fixes",
+              "test_worker_lifecycle_recovery",
+              "test_worker_cache_safety",
+          )
+
+          def read_failures(path):
+              if not path.is_file():
+                  return None, None
+              root = ET.parse(path).getroot()
+              cases = root.findall(".//testcase")
+              failures = {
+                  f"{case.get('classname', '')}::{case.get('name', '')}"
+                  for case in cases
+                  if case.find("failure") is not None or case.find("error") is not None
+              }
+              return len(cases), failures
+
+          rows = [
+              "| Python | 文件 | 当前测试数 | PR #56 base 测试数 | #57 新引入失败 | base 已有失败 |",
+              "|---|---|---:|---:|---:|---:|",
+          ]
+          details = []
+          missing = []
+          for version in versions:
+              for name in files:
+                  current_count, current = read_failures(
+                      Path("artifacts/current") / f"{version}-{name}.xml"
+                  )
+                  base_count, base = read_failures(
+                      Path("artifacts/pr56-base") / f"{version}-{name}.xml"
+                  )
+                  if current is None or base is None:
+                      missing.append(f"{version}/{name}")
+                      current_count = "缺报告" if current is None else current_count
+                      base_count = "缺报告" if base is None else base_count
+                      rows.append(f"| {version} | {name} | {current_count} | {base_count} | 未判定 | 未判定 |")
+                      continue
+                  introduced = sorted(current - base)
+                  existing = sorted(current & base)
+                  rows.append(f"| {version} | {name} | {current_count} | {base_count} | {len(introduced)} | {len(existing)} |")
+                  for label, items in (("本次新引入", introduced), ("PR #56 base 已有", existing)):
+                      if items:
+                          details.append(
+                              f"### Python {version} / {name} — {label}\n"
+                              + "\n".join(f"- `{item}`" for item in items)
+                          )
+          summary = [
+              "## PR #56 exact-base targeted regression classification",
+              "",
+              *rows,
+              "",
+              "按 classname::test_name 匹配失败项；仅同一 Python 版本、同一测试文件之间比较。",
+          ]
+          if details:
+              summary += ["", *details]
+          if missing:
+              summary += ["", f"**报告缺失，不能判定：** {', '.join(missing)}"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+              stream.write("\n".join(summary) + "\n")
+          print("\n".join(summary))
+          if missing:
+              raise SystemExit(f"Missing targeted reports: {', '.join(missing)}")
+          PY
 
   unit-tests:
     needs: [compile, targeted-tests]
