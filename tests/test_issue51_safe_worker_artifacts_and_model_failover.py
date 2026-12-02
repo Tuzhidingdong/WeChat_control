@@ -17,8 +17,22 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
             fetched_at="2026-12-02T10:00:00+08:00",
         )
         candidates = [
-            {"model_id": "opencode-go/free-a"},
-            {"model_id": "openai/paid-b"},
+            {
+                "model_id": "opencode-go/free-a",
+                "pricing_class": "free",
+                "estimated_cost_usd": 0.0,
+                "prices_per_million_tokens": {
+                    "input": 0.0, "output": 0.0, "cache_read": 0.0, "cache_write": 0.0,
+                },
+            },
+            {
+                "model_id": "openai/paid-b",
+                "pricing_class": "paid",
+                "estimated_cost_usd": 0.25,
+                "prices_per_million_tokens": {
+                    "input": 0.1, "output": 0.4, "cache_read": 0.01, "cache_write": 0.1,
+                },
+            },
         ]
         context = build_model_authorization_context(
             snapshot,
@@ -26,7 +40,13 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
                 "paid_fallback_enabled": True,
                 "unknown_price_policy": "exclude",
                 "allow_over_limit": False,
-                "roles": {"writer": {"allow_paid_fallback": True}},
+                "roles": {
+                    "writer": {
+                        "allow_paid_fallback": True,
+                        "allowed_paid_model_ids": ["openai/paid-b"],
+                        "max_estimated_cost_usd": 0.5,
+                    }
+                },
             },
             "writer",
             candidates,
@@ -41,6 +61,9 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
         self.assertEqual(context.policy_fingerprint, "policy-sha")
         self.assertTrue(context.paid_fallback_enabled)
         self.assertTrue(context.role_paid_fallback_enabled)
+        self.assertEqual(context.allowed_paid_model_ids, ("openai/paid-b",))
+        self.assertEqual(context.max_estimated_cost_usd, 0.5)
+        self.assertEqual(context.to_dict()["allowed_model_pricing"][1]["estimated_cost_usd"], 0.25)
         self.assertEqual(context.unknown_price_policy, "exclude")
         self.assertFalse(context.allow_over_limit)
 
