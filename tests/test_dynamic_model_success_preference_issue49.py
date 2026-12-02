@@ -91,9 +91,10 @@ class DynamicModelSuccessPreferenceTests(unittest.TestCase):
             self.assertTrue(_record(temp, model_id="provider/model-b"))
             candidates = [
                 _candidate("provider/model-a", reason="static_preferred"),
+                _candidate("provider/model-c", reason="static_preferred"),
                 _candidate("provider/model-b"),
-                _candidate("provider/model-c"),
-                _candidate("paid/model-d", tier="paid", reason="cost_order"),
+                _candidate("provider/model-d"),
+                _candidate("paid/model-e", tier="paid", reason="cost_order"),
             ]
             ordered = apply_success_preference(
                 temp,
@@ -107,7 +108,8 @@ class DynamicModelSuccessPreferenceTests(unittest.TestCase):
                     "provider/model-b",
                     "provider/model-a",
                     "provider/model-c",
-                    "paid/model-d",
+                    "provider/model-d",
+                    "paid/model-e",
                 ],
             )
             self.assertEqual(ordered[0]["selection_reason"], "last_success")
