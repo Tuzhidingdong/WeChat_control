@@ -169,6 +169,40 @@ def _refresh_candidate_for_dispatch(
     return selected
 
 
+def _prioritize_existing_job_for_resume(
+    candidates: list[dict],
+    active_job: dict | None,
+) -> list[dict]:
+    """Put an already-submitted Job's original model first without authorizing it for new dispatch."""
+    current = list(candidates or [])
+    if not isinstance(active_job, dict):
+        return current
+    model_id = str(active_job.get("model_id") or "").strip()
+    if not model_id:
+        return current
+
+    existing = next(
+        (item for item in current if str(item.get("model_id") or "") == model_id),
+        None,
+    )
+    if existing is not None:
+        return [existing] + [
+            item for item in current
+            if str(item.get("model_id") or "") != model_id
+        ]
+
+    resume_only = {
+        "model_id": model_id,
+        "resume_existing_job_only": True,
+        "selection_reason": "resume_existing_job",
+        "authorization_context": active_job.get("authorization_context"),
+        "catalog_snapshot_sha256": active_job.get("catalog_snapshot_sha256"),
+        "catalog_fetched_at": active_job.get("catalog_fetched_at"),
+        "policy_fingerprint": active_job.get("policy_fingerprint"),
+    }
+    return [resume_only] + current
+
+
 def _apply_model_success_preference(
     project_root: str,
     candidates: list[dict],
@@ -5006,17 +5040,9 @@ def _translate_text_asset(
                 task_scope="pdf_text_translation",
                 active_job=active_resume,
             )
-            if active_resume and not any(
-                item.get("model_id") == active_resume.get("model_id")
-                for item in candidate_list
-            ):
-                # Only this already-submitted Job may use its historical model.
-                # The synthetic candidate is never part of the new dispatch route.
-                candidate_list = [{
-                    "model_id": active_resume.get("model_id"),
-                    "resume_existing_job_only": True,
-                    "selection_reason": "resume_existing_job",
-                }] + candidate_list
+            candidate_list = _prioritize_existing_job_for_resume(
+                candidate_list, active_resume
+            )
             for attempt_index, candidate in enumerate(candidate_list, 1):
                 if success_record is not None or total_attempts >= max_total_attempts_per_chunk or time.monotonic() >= chunk_deadline:
                     break
@@ -9714,11 +9740,12 @@ Do not use shell commands or write files."""
         else "default"
     )
     if active_job is not None:
-        resume_candidate = candidate_map[str(active_job.get("model_id") or "")]
-        ordered_candidates = [resume_candidate] + [
-            item for item in model_candidates
-            if item.get("model_id") != active_job.get("model_id")
-        ]
+        ordered_candidates = _prioritize_existing_job_for_resume(
+            model_candidates, active_job
+        )
+        for item in ordered_candidates:
+            if item.get("resume_existing_job_only"):
+                candidate_map[item["model_id"]] = item
     else:
         ordered_candidates = _order_available_candidates(
             _apply_model_success_preference(
@@ -10507,11 +10534,12 @@ Rules:
 {report_file.resolve()}"""
 
     if active_job is not None:
-        resume_candidate = candidate_map[str(active_job.get("model_id") or "")]
-        ordered_candidates = [resume_candidate] + [
-            item for item in model_candidates
-            if item.get("model_id") != active_job.get("model_id")
-        ]
+        ordered_candidates = _prioritize_existing_job_for_resume(
+            model_candidates, active_job
+        )
+        for item in ordered_candidates:
+            if item.get("resume_existing_job_only"):
+                candidate_map[item["model_id"]] = item
     else:
         ordered_candidates = _order_available_candidates(
             _apply_model_success_preference(
