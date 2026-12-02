@@ -54,14 +54,19 @@ def worker_artifact_instruction(
     *, role: str, model_id: str, input_signature: str, final_path: str | Path,
     attempt_id: str | None = None, identity: dict[str, Any] | None = None,
 ) -> str:
-    """Tell the read-only CLI Worker how its final response will be persisted."""
-    paths = worker_artifact_paths(final_path)
+    """Tell the read-only CLI Worker where this specific attempt will be persisted."""
+    attempt_output = (
+        worker_attempt_output_path(final_path, attempt_id)
+        if attempt_id else Path(final_path)
+    )
+    paths = worker_artifact_paths(attempt_output)
     return (
         "WORKER RESULT HANDOFF PROTOCOL (mandatory):\n"
         f"- Role: {role}\n"
         f"- Selected model: {model_id}\n"
         f"- Input signature: {input_signature}\n"
         f"- Attempt ID: {attempt_id or 'legacy'}\n"
+        + f"- Attempt output path: {attempt_output.resolve()}\n"
         + "".join(f"- {key}: {value}\\n" for key, value in _clean_identity(identity).items())
         + f"- Python Controller will persist your complete final response to staging file: {paths['staging'].resolve()}\n"
         f"- Python Controller will create the ready marker: {paths['ready'].resolve()}\n"
