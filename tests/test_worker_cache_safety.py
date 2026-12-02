@@ -292,6 +292,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                 {"model_id": "model-b", "pricing_class": "free", "estimated_cost_usd": 0.0},
             ]
             with patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True), \
+                 patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate), \
                  patch.object(worker_orchestrator, "_throttle_worker_dispatch"):
                 translated, records = worker_orchestrator._translate_text_asset(
                     project_root=str(root),
@@ -389,6 +390,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                 {"model_id": "model-c", "pricing_class": "free", "estimated_cost_usd": 0.0},
             ]
             with patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True), \
+                 patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate), \
                  patch.object(worker_orchestrator, "_throttle_worker_dispatch"):
                 translated, records = worker_orchestrator._translate_text_asset(
                     project_root=str(root),
@@ -450,6 +452,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                 {"model_id": "model-b", "pricing_class": "free", "estimated_cost_usd": 0.0},
             ]
             with patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True), \
+                 patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate), \
                  patch.object(worker_orchestrator, "_throttle_worker_dispatch"):
                 with self.assertRaisesRegex(RuntimeError, "failed across all authorized models"):
                     worker_orchestrator._translate_text_asset(
@@ -604,6 +607,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
             out_dir.mkdir(parents=True)
             worker_orchestrator._reset_worker_throttle_state()
             with patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True), \
+                 patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate), \
                  patch.object(worker_orchestrator, "_record_model_attempt"):
                 zh_text, records = worker_orchestrator._translate_text_asset(
                     project_root=str(root),
@@ -795,6 +799,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                     "WECHAT_TRANSIENT_BACKOFF_SECONDS": "0.01",
                     "WECHAT_WORKER_RATE_LIMIT_COOLDOWN": "0.0",
                 }), patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True), \
+                     patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate), \
                      patch.object(worker_orchestrator, "_record_model_attempt"), \
                      patch.object(
                          worker_orchestrator,
@@ -880,6 +885,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
             out_dir.mkdir(parents=True)
             worker_orchestrator._reset_worker_throttle_state()
             with patch.object(worker_orchestrator, "core", SimpleNamespace(CLIENT=client), create=True), \
+                 patch.object(worker_orchestrator, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate), \
                  patch.object(worker_orchestrator, "_record_model_attempt"), \
                  patch.object(
                      worker_orchestrator,
