@@ -174,5 +174,95 @@ class Issue51ModelAuthorizationAndFailoverTests(unittest.TestCase):
 
 
 
+    def test_resume_recovers_task_and_agent_hashes_from_authoritative_cli_job_record(self):
+        from scripts.opencode_cli_runner import OpenCodeCLIClient
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = OpenCodeCLIClient()
+            job_id = "cli-issue51-resume-001"
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            artifact = root / ".worker_attempts" / "article.md" / "attempt-resume-001" / "article.md"
+            artifact.parent.mkdir(parents=True)
+            record = {
+                "job_id": job_id,
+                "role": "writer",
+                "worker_slot": "writer_slot_1_scope",
+                "model_id": "opencode-go/model-a",
+                "input_signature": "input-signature",
+                "attempt_id": "attempt-resume-001",
+                "artifact_path": str(artifact.resolve()),
+                "task_sha256": "a" * 64,
+                "agent_policy_sha256": "b" * 64,
+                "catalog_snapshot_sha256": "c" * 64,
+                "catalog_fetched_at": "2026-12-02T10:00:00+08:00",
+                "policy_fingerprint": "d" * 64,
+            }
+            paths["record"].write_text(json.dumps(record), encoding="utf-8")
+
+            with patch.object(orchestrator.core, "CLIENT", client):
+                identity = orchestrator._load_existing_cli_worker_identity(
+                    str(root),
+                    job_id,
+                    role="writer",
+                    worker_slot="writer_slot_1_scope",
+                    model_id="opencode-go/model-a",
+                    input_signature="input-signature",
+                    artifact_path=artifact,
+                )
+            self.assertEqual(identity["task_sha256"], "a" * 64)
+            self.assertEqual(identity["agent_policy_sha256"], "b" * 64)
+            self.assertEqual(identity["attempt_id"], "attempt-resume-001")
+            self.assertEqual(identity["catalog_snapshot_sha256"], "c" * 64)
+
+    def test_resume_refuses_cli_job_identity_or_artifact_path_mismatch(self):
+        from scripts.opencode_cli_runner import OpenCodeCLIClient
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = OpenCodeCLIClient()
+            job_id = "cli-issue51-resume-002"
+            paths = client._job_paths(root, job_id)
+            paths["directory"].mkdir(parents=True)
+            artifact = root / ".worker_attempts" / "slot.md" / "attempt-002" / "slot.md"
+            other_artifact = root / ".worker_attempts" / "slot.md" / "attempt-other" / "slot.md"
+            record = {
+                "job_id": job_id, "role": "translator",
+                "worker_slot": "translator_chunk_1",
+                "model_id": "opencode-go/model-a",
+                "input_signature": "input-signature",
+                "artifact_path": str(other_artifact.resolve()),
+                "task_sha256": "a" * 64,
+                "agent_policy_sha256": "b" * 64,
+            }
+            paths["record"].write_text(json.dumps(record), encoding="utf-8")
+            with patch.object(orchestrator.core, "CLIENT", client):
+                with self.assertRaisesRegex(RuntimeError, "artifact target differs"):
+                    orchestrator._load_existing_cli_worker_identity(
+                        str(root), job_id, role="translator",
+                        worker_slot="translator_chunk_1",
+                        model_id="opencode-go/model-a",
+                        input_signature="input-signature",
+                        artifact_path=artifact,
+                    )
+
+    def test_removed_model_job_can_resume_even_when_live_route_is_empty(self):
+        job = {
+            "job_id": "already-submitted",
+            "model_id": "opencode-go/removed-model",
+            "authorization_context": {"catalog_snapshot_sha256": "previous"},
+        }
+        ordered = orchestrator._prioritize_existing_job_for_resume([], job)
+        self.assertEqual(len(ordered), 1)
+        self.assertEqual(ordered[0]["model_id"], "opencode-go/removed-model")
+        self.assertTrue(ordered[0]["resume_existing_job_only"])
+        self.assertEqual(
+            orchestrator._prioritize_existing_job_for_resume([], None),
+            [],
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
