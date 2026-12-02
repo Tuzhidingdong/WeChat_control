@@ -12,7 +12,7 @@ jobs:
           python-version: '3.13'
       - name: Compile
         run: python -m compileall -q scripts tests
-  unit-tests:
+  targeted-tests:
     needs: compile
     runs-on: ubuntu-latest
     strategy:
@@ -26,5 +26,38 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install runtime test dependencies
         run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
-      - name: Unit tests
+      - name: Compile on targeted Python version
+        run: python -m compileall -q scripts tests
+      - name: Worker artifact isolation and promotion
+        run: python -m unittest discover -s tests -p "test_worker_artifacts.py" -v
+      - name: Pinned authorization and CLI submission safety
+        run: python -m unittest discover -s tests -p "test_dispatch_model_whitelist.py" -v
+      - name: Issue 51 Worker artifact and model failover regression
+        run: python -m unittest discover -s tests -p "test_issue51_safe_worker_artifacts_and_model_failover.py" -v
+      - name: Existing Worker lifecycle regressions
+        run: |
+          python -m unittest discover -s tests -p "test_p0_lifecycle_closure.py" -v
+          python -m unittest discover -s tests -p "test_worker_lifecycle_race_fixes.py" -v
+          python -m unittest discover -s tests -p "test_worker_lifecycle_recovery.py" -v
+          python -m unittest discover -s tests -p "test_worker_recovery_and_run_id_isolation.py" -v
+          python -m unittest discover -s tests -p "test_worker_cache_safety.py" -v
+      - name: Research manifest and Issue 55 end-to-end simulation
+        run: |
+          python -m unittest discover -s tests -p "test_run_autonomous_resume.py" -v
+          python -m unittest discover -s tests -p "test_issue55_*.py" -v
+  unit-tests:
+    needs: [compile, targeted-tests]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install runtime test dependencies
+        run: python -m pip install --upgrade pip "Pillow>=10,<13" "PyMuPDF>=1.24,<2"
+      - name: Full unit suite
         run: python -m unittest discover -s tests -v

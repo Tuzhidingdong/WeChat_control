@@ -58,6 +58,145 @@ from scripts.worker_lifecycle import (
 )
 
 
+def _refresh_candidate_for_dispatch(
+    project_root: str,
+    role: str,
+    candidate: dict,
+) -> dict:
+    """Explicitly refresh authorization immediately before dispatch, then pin that snapshot."""
+    model_id = str((candidate or {}).get("model_id") or "")
+    try:
+        _snapshot, _policy, routes = _load_runtime_model_routes(project_root, force_refresh=True)
+    except Exception as exc:
+        raise _ModelNotAuthorizedError(
+            role, model_id,
+            "authorization_snapshot_refresh_failed:" + type(exc).__name__,
+        ) from exc
+    role_candidates = routes.get(str(role or "").strip().lower(), [])
+    fresh = next((item for item in role_candidates if item.get("model_id") == model_id), None)
+    if fresh is None:
+        raise _ModelNotAuthorizedError(
+            role,
+            model_id,
+            "candidate_removed_or_no_longer_authorized_after_explicit_catalogue_refresh",
+        )
+    selected = dict(fresh)
+    selected["selection_reason"] = (candidate or {}).get("selection_reason") or selected.get("selection_reason")
+    return selected
+
+
+
+def _load_existing_cli_worker_identity(
+    project_root: str,
+    job_id: str,
+    *,
+    role: str,
+    worker_slot: str,
+    model_id: str,
+    input_signature: str | None,
+    artifact_path: Path,
+) -> dict:
+    """Recover hashes from the authoritative local CLI Job record after a controller crash."""
+    cli_client_type = getattr(core, "OpenCodeCLIClient", None)
+    cli_client = getattr(core, "CLIENT", None)
+    if cli_client_type is None or not isinstance(cli_client, cli_client_type):
+        # Test doubles and alternate adapters own their own identity fixture.
+        return {}
+
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", str(job_id or "")):
+        raise RuntimeError("Cannot recover Worker identity from an invalid local CLI Job ID.")
+    record_path = (
+        Path(project_root)
+        / "data" / "runtime" / "opencode" / "cli_jobs"
+        / str(job_id) / "job.json"
+    )
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            f"Cannot safely resume CLI Job {job_id}: its authoritative job.json is unavailable or unreadable."
+        ) from exc
+    if not isinstance(record, dict):
+        raise RuntimeError(f"Cannot safely resume CLI Job {job_id}: job.json is not an object.")
+
+    expected = {
+        "job_id": str(job_id),
+        "role": str(role),
+        "worker_slot": str(worker_slot),
+        "model_id": str(model_id),
+        "input_signature": input_signature,
+    }
+    for key, value in expected.items():
+        if record.get(key) != value:
+            raise RuntimeError(
+                f"Cannot safely resume CLI Job {job_id}: {key} does not match the saved Worker checkpoint."
+            )
+
+    recorded_artifact = record.get("artifact_path")
+    if not recorded_artifact or os.path.normcase(str(Path(recorded_artifact).resolve())) != os.path.normcase(
+        str(Path(artifact_path).resolve())
+    ):
+        raise RuntimeError(
+            f"Cannot safely resume CLI Job {job_id}: its artifact target differs from the attempt checkpoint."
+        )
+
+    task_sha256 = record.get("task_sha256")
+    agent_policy_sha256 = record.get("agent_policy_sha256")
+    if not (
+        isinstance(task_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", task_sha256)
+        and isinstance(agent_policy_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", agent_policy_sha256)
+    ):
+        raise RuntimeError(
+            f"Cannot safely resume CLI Job {job_id}: Task or restricted Agent policy SHA is missing."
+        )
+
+    return {
+        "task_sha256": task_sha256,
+        "agent_policy_sha256": agent_policy_sha256,
+        "catalog_snapshot_sha256": record.get("catalog_snapshot_sha256"),
+        "catalog_fetched_at": record.get("catalog_fetched_at"),
+        "policy_fingerprint": record.get("policy_fingerprint"),
+        "authorization_context": record.get("authorization_context"),
+        "attempt_id": record.get("attempt_id"),
+    }
+
+
+
+def _prioritize_existing_job_for_resume(
+    candidates: list[dict],
+    active_job: dict | None,
+) -> list[dict]:
+    """Put an already-submitted Job's original model first without authorizing it for new dispatch."""
+    current = list(candidates or [])
+    if not isinstance(active_job, dict):
+        return current
+    model_id = str(active_job.get("model_id") or "").strip()
+    if not model_id:
+        return current
+
+    existing = next(
+        (item for item in current if str(item.get("model_id") or "") == model_id),
+        None,
+    )
+    if existing is not None:
+        return [existing] + [
+            item for item in current
+            if str(item.get("model_id") or "") != model_id
+        ]
+
+    resume_only = {
+        "model_id": model_id,
+        "resume_existing_job_only": True,
+        "selection_reason": "resume_existing_job",
+        "authorization_context": active_job.get("authorization_context"),
+        "catalog_snapshot_sha256": active_job.get("catalog_snapshot_sha256"),
+        "catalog_fetched_at": active_job.get("catalog_fetched_at"),
+        "policy_fingerprint": active_job.get("policy_fingerprint"),
+    }
+    return [resume_only] + current
+
+
+
 def dispatch_with_free_model_pool(
     dispatch_fn,
     project_root: str,
@@ -94,7 +233,11 @@ def dispatch_with_free_model_pool(
 
 from scripts.worker_artifacts import (
     worker_artifact_paths,
+    worker_attempt_output_path,
+    promote_worker_artifact,
+    prepare_worker_artifact,
     consume_worker_artifact,
+    consume_legacy_worker_artifact,
     worker_artifact_instruction,
     append_pending_worker_job,
     worker_artifact_is_usable,
@@ -118,6 +261,10 @@ def count_chinese_chars(text: str) -> int:
     return len(re.findall(r"[\u4e00-\u9fff]", text))
 
 from scripts import opencode_cli_runner as core
+
+# Keep the exception type stable when tests or adapters replace the CLI module
+# with a narrow compatibility stub.
+_ModelNotAuthorizedError = core.ModelNotAuthorizedError
 
 HAS_OPENCODE = core.available()
 
@@ -332,6 +479,22 @@ def _classify_worker_error(
             "retry_after_ms": retry_after_ms,
         }
 
+    if reason == "EMPTY_OUTPUT":
+        try:
+            cooldown = float(os.environ.get("WECHAT_EMPTY_OUTPUT_COOLDOWN", "120.0"))
+        except ValueError:
+            cooldown = 120.0
+        try:
+            max_cooldown = float(os.environ.get("WECHAT_MODEL_MAX_UNAVAILABLE_SECONDS", "900.0"))
+        except ValueError:
+            max_cooldown = 900.0
+        return {
+            "category": "EMPTY_OUTPUT",
+            "retryable_same_model": False,
+            "model_unavailable_seconds": min(max(30.0, cooldown), max(30.0, max_cooldown)),
+            "retry_after_ms": retry_after_ms,
+        }
+
     if (
         state in ("timeout", "interrupted", "outcome_unknown")
         or state.startswith("outcome_unknown")
@@ -347,11 +510,19 @@ def _classify_worker_error(
             "retry_after_ms": retry_after_ms,
         }
 
-    if reason == "EMPTY_OUTPUT" or (state == "failed" and not text):
+    if state == "failed" and not text:
+        try:
+            cooldown = float(os.environ.get("WECHAT_EMPTY_OUTPUT_COOLDOWN", "120.0"))
+        except ValueError:
+            cooldown = 120.0
+        try:
+            max_cooldown = float(os.environ.get("WECHAT_MODEL_MAX_UNAVAILABLE_SECONDS", "900.0"))
+        except ValueError:
+            max_cooldown = 900.0
         return {
             "category": "EMPTY_OUTPUT",
-            "retryable_same_model": True,
-            "model_unavailable_seconds": 5.0,
+            "retryable_same_model": False,
+            "model_unavailable_seconds": min(max(30.0, cooldown), max(30.0, max_cooldown)),
             "retry_after_ms": retry_after_ms,
         }
 
@@ -400,13 +571,28 @@ def _order_available_candidates(candidates: list[dict]) -> list[dict]:
     return [pair[1] for pair in sorted(long_blocked, key=lambda x: x[0])]
 
 
-def _note_worker_rate_limit(error_text: str | None, model_id: str | None = None) -> bool:
+def _note_worker_rate_limit(
+    error_text: str | None,
+    model_id: str | None = None,
+    *,
+    reason_code: str | None = None,
+    remote_state: str | None = None,
+) -> bool:
     """Apply bounded per-model unavailability or global cooldown on provider rate-limiting."""
     global _COOLDOWN_UNTIL_MONO
     text = str(error_text or "")
-    if not text:
-        return False
-    info = _classify_worker_error(None, text)
+    info = _classify_worker_error(remote_state, text, reason_code)
+    if info["category"] == "EMPTY_OUTPUT" and model_id:
+        block_s = float(info["model_unavailable_seconds"])
+        now = time.monotonic()
+        with _WORKER_DISPATCH_LOCK:
+            _MODEL_UNAVAILABLE_UNTIL[model_id] = (now + block_s, "EMPTY_OUTPUT")
+            _persist_model_cooldown_locked(model_id, block_s, "EMPTY_OUTPUT")
+        print(
+            f"  [模型降级] 模型 {model_id} 返回空输出，进入 {block_s:.0f}s 模型级冷却；"
+            "本轮跳过该模型并切换其他已授权候选。"
+        )
+        return True
     if info["category"] not in ("RATE_LIMIT_LONG", "RATE_LIMIT_TRANSIENT"):
         return False
 
@@ -2393,18 +2579,18 @@ def _recover_chunk_fine_grained(
         for cand_idx, cand in ([] if sub_success is not None or force_pdf_vision else enumerate(ordered_candidates, start=1)):
             model_id = cand["model_id"]
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
-            if blocked and rem_s > 65.0 and any(
-                not _is_model_temporarily_unavailable(c["model_id"])[0] for c in ordered_candidates
-            ):
+            if blocked and rem_s > 0:
                 continue
 
             attempt_sig = _sha256_bytes(f"{sub_sha}:sub:{cand_idx}:{model_id}".encode("utf-8"))
             protected_sub, sub_manifest = protect_high_risk_identifiers(
                 sub_text, chunk_id=sub_id, attempt_id=attempt_sig, canonical_doi=canon_doi
             )
+            sub_attempt_id = new_attempt_id()
             artifact_instruction = worker_artifact_instruction(
                 role="translator", model_id=model_id,
                 input_signature=attempt_sig, final_path=sub_out_path,
+                attempt_id=sub_attempt_id,
             )
             prompt = _build_initial_translation_prompt(
                 asset_name=asset_name,
@@ -2436,6 +2622,7 @@ def _recover_chunk_fine_grained(
                 timeout_seconds=timeout_seconds,
                 active_resume=None,
                 protection_manifest=sub_manifest,
+                attempt_id=sub_attempt_id,
             )
             cand_zh = (outcome.get("candidate_text") or "").strip()
             val = outcome.get("validation")
@@ -2532,9 +2719,11 @@ def _recover_chunk_fine_grained(
                 protected_sub, sub_manifest = protect_high_risk_identifiers(
                     sub_text, chunk_id=sub_id, attempt_id=rep_sig, canonical_doi=canon_doi
                 )
+                sub_repair_attempt_id = new_attempt_id()
                 artifact_instruction = worker_artifact_instruction(
                     role="translator", model_id=rep_model_id,
                     input_signature=rep_sig, final_path=sub_out_path,
+                    attempt_id=sub_repair_attempt_id,
                 )
                 rep_prompt = _build_repair_translation_prompt(
                     asset_name=asset_name,
@@ -2570,6 +2759,7 @@ def _recover_chunk_fine_grained(
                     active_resume=None,
                     base_draft_for_patch=best_sub_zh,
                     protection_manifest=sub_manifest,
+                    attempt_id=sub_repair_attempt_id,
                 )
                 rep_val = rep_outcome.get("validation")
                 if _is_numeric_validation_failure(rep_val):
@@ -2832,7 +3022,11 @@ def _recover_chunk_fine_grained(
                 r_mid = r_cand["model_id"]
                 r_sig = _sha256_bytes(f"{s_sha}:postmerge:{r_idx}:{r_mid}".encode("utf-8"))
                 p_sub, s_man = protect_high_risk_identifiers(s_txt, chunk_id=s_id, attempt_id=r_sig, canonical_doi=canon_doi)
-                art_inst = worker_artifact_instruction(role="translator", model_id=r_mid, input_signature=r_sig, final_path=s_out)
+                postmerge_attempt_id = new_attempt_id()
+                art_inst = worker_artifact_instruction(
+                    role="translator", model_id=r_mid, input_signature=r_sig,
+                    final_path=s_out, attempt_id=postmerge_attempt_id,
+                )
                 r_prompt = _build_repair_translation_prompt(
                     asset_name=asset_name, chunk_id=s_id, output_path=s_out,
                     artifact_instruction=art_inst, source_chunk=p_sub,
@@ -2849,6 +3043,7 @@ def _recover_chunk_fine_grained(
                     prompt=r_prompt, catalog_source=catalog_source, allow_over_limit=allow_over_limit,
                     timeout_seconds=timeout_seconds, active_resume=None,
                     base_draft_for_patch=z_txt, protection_manifest=s_man,
+                    attempt_id=postmerge_attempt_id,
                 )
                 cand_fixed = (r_out.get("candidate_text") or "").strip()
                 if (
@@ -3346,17 +3541,38 @@ def _execute_translation_attempt(
     base_draft_for_patch: str | None = None,
     protection_manifest: dict | None = None,
     session_id: str | None = None,
+    attempt_id: str | None = None,
 ) -> dict:
     """Run or resume one bounded Translator Worker attempt and validate its result."""
+    formal_output_path = Path(output_path)
     model_id = candidate["model_id"]
     resuming_job = bool(active_resume and active_resume.get("model_id") == model_id)
     attempt_started = time.monotonic()
     job_id = active_resume.get("job_id") if resuming_job else None
-    terminal: dict = {}
+    attempt_id = (
+        str((active_resume or {}).get("attempt_id") or attempt_id or new_attempt_id())
+        if resuming_job else str(attempt_id or new_attempt_id())
+    )
+    legacy_artifact_path = (
+        Path((active_resume or {}).get("legacy_artifact_path") or formal_output_path)
+        if resuming_job and (
+            (active_resume or {}).get("legacy_artifact_path")
+            or not (active_resume or {}).get("attempt_output_path")
+        )
+        else None
+    )
+    legacy_resume = legacy_artifact_path is not None
+    if resuming_job and (active_resume or {}).get("attempt_output_path"):
+        output_path = Path((active_resume or {}).get("attempt_output_path"))
+    else:
+        # Legacy Jobs still publish next to the formal path; isolate recovery bytes
+        # before running the same validation and promotion path as new attempts.
+        output_path = worker_attempt_output_path(formal_output_path, attempt_id)
     artifact_paths = worker_artifact_paths(output_path)
+    terminal: dict = {}
     from scripts.scientific_protection import protect_high_risk_identifiers
     canonical_doi = None
-    bundle_path = output_path.parent.parent.parent / "full_paper_bundle.json"
+    bundle_path = formal_output_path.parent.parent.parent / "full_paper_bundle.json"
     if bundle_path.exists():
         try:
             canonical_doi = (json.loads(bundle_path.read_text(encoding="utf-8")).get("doi") or "").strip() or None
@@ -3371,7 +3587,7 @@ def _execute_translation_attempt(
     base_draft_path_str = None
     base_draft_sha256 = None
     if base_draft_for_patch and not resuming_job:
-        base_snap = output_path.with_name(f"{output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
+        base_snap = formal_output_path.with_name(f"{formal_output_path.name}.repair_base.{attempt_input_sig[:12]}.zh.md")
         _atomic_write_text(base_snap, base_draft_for_patch)
         base_draft_sha256 = _sha256_bytes(base_snap.read_bytes())
         base_draft_path_str = str(base_snap)
@@ -3392,19 +3608,15 @@ def _execute_translation_attempt(
                 f"BASE_DRAFT_MISSING_FOR_PATCH: repair chunk {chunk_id} (job {job_id}) has no persisted base draft snapshot."
             )
 
-    if not resuming_job:
-        output_path.unlink(missing_ok=True)
-        for artifact_path in artifact_paths.values():
-            artifact_path.unlink(missing_ok=True)
-
-    attempt_id = (active_resume or {}).get("attempt_id") if resuming_job else new_attempt_id()
     requested_session_id = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
     starting_record = {
         "chunk_id": chunk_id,
         "attempt_id": attempt_id,
         "input_sha256": source_input_sha,
         "attempt_input_sha": attempt_input_sig,
-        "output_path": str(output_path),
+        "output_path": str(formal_output_path),
+        "attempt_output_path": str(output_path),
+        "authorization_context": candidate.get("authorization_context"),
         "model_id": model_id,
         "requested_session_id": requested_session_id,
         "attempt": attempt_index,
@@ -3439,8 +3651,13 @@ def _execute_translation_attempt(
                 "chunks": new_records + [starting_record],
             })
             prompt = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", prompt)
-            _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
             try:
+                candidate = _refresh_candidate_for_dispatch(project_root, "translator", candidate)
+                model_id = candidate["model_id"]
+                starting_record["catalog_snapshot_sha256"] = candidate.get("catalog_snapshot_sha256")
+                starting_record["catalog_fetched_at"] = candidate.get("catalog_fetched_at")
+                starting_record["policy_fingerprint"] = candidate.get("policy_fingerprint")
+                _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="translator")
                 start_result = core.CLIENT.start_worker(
                     raw_root=project_root,
                     role="translator",
@@ -3452,10 +3669,12 @@ def _execute_translation_attempt(
                     allow_over_limit=allow_over_limit,
                     artifact_path=str(output_path),
                     input_signature=attempt_input_sig,
+                    attempt_id=attempt_id,
+                    authorization_context=candidate.get("authorization_context"),
                 )
             except Exception as start_exc:
                 err_text = str(start_exc)
-                if type(start_exc).__name__ == "OpenCodeCLIError" or is_proven_pre_submission_error(err_text):
+                if isinstance(start_exc, _ModelNotAuthorizedError) or is_proven_pre_submission_error(err_text):
                     is_policy_mismatch = any(
                         marker in err_text
                         for marker in (
@@ -3466,7 +3685,12 @@ def _execute_translation_attempt(
                             "tool-free deny-all policy",
                         )
                     )
-                    err_category = "AGENT_POLICY_MISMATCH" if is_policy_mismatch else "PRE_SUBMISSION_REJECTED"
+                    err_category = (
+                        _ModelNotAuthorizedError.code
+                        if isinstance(start_exc, _ModelNotAuthorizedError)
+                        else "AGENT_POLICY_MISMATCH" if is_policy_mismatch
+                        else "PRE_SUBMISSION_REJECTED"
+                    )
                     _atomic_write_json(progress_path, {
                         "schema_version": 1, "asset_name": asset_name,
                         "prompt_version": TRANSLATION_PROMPT_VERSION,
@@ -3476,6 +3700,8 @@ def _execute_translation_attempt(
                             "submission_stage": STAGE_REJECTED_BEFORE_SUBMISSION,
                             "error_category": err_category,
                             "process_started": False,
+                            "job_created": False,
+                            "pre_submission_code": getattr(start_exc, "code", None),
                             "remote_error": err_text[:500],
                         }],
                     })
@@ -3492,6 +3718,9 @@ def _execute_translation_attempt(
                         "remote_error": err_text,
                         "error_info": {
                             "category": err_category,
+                            "pre_submission": True,
+                            "job_created": False,
+                            "subprocess_started": False,
                             "retryable": False,
                             "escalate": not is_policy_mismatch,
                             "reason": err_text,
@@ -3521,8 +3750,10 @@ def _execute_translation_attempt(
                 "job_id": job_id,
                 "session_id": start_result.get("session_id") or start_result.get("sessionId"),
                 "pid": start_result.get("pid"),
-                "process_started": not bool(start_result.get("start_failed")),
+                "task_sha256": start_result.get("task_sha256"),
+                "agent_policy_sha256": start_result.get("agent_policy_sha256"),
                 "submission_stage": STAGE_SUBMITTED,
+                "process_started": not bool(start_result.get("start_failed")),
                 "state": "running",
             }
             _atomic_write_json(progress_path, {
@@ -3532,6 +3763,94 @@ def _execute_translation_attempt(
             })
         else:
             running_record = dict(active_resume)
+            if legacy_resume:
+                running_record.update({
+                    "attempt_id": attempt_id,
+                    "attempt_output_path": str(output_path),
+                    "legacy_artifact_path": str(legacy_artifact_path),
+                })
+                _atomic_write_json(progress_path, {
+                    "schema_version": 1,
+                    "asset_name": asset_name,
+                    "prompt_version": TRANSLATION_PROMPT_VERSION,
+                    "chunks": new_records + [running_record],
+                })
+
+        if resuming_job and not legacy_resume:
+            recovered_identity = _load_existing_cli_worker_identity(
+                project_root,
+                str(job_id),
+                role="translator",
+                worker_slot=worker_slot,
+                model_id=model_id,
+                input_signature=attempt_input_sig,
+                artifact_path=output_path,
+            )
+            for key, value in recovered_identity.items():
+                if value is None:
+                    continue
+                current_value = running_record.get(key)
+                if current_value not in (None, "", value):
+                    raise RuntimeError(
+                        f"Translator checkpoint {chunk_id} conflicts with CLI Job {job_id} field {key}."
+                    )
+                running_record[key] = value
+            active_resume = dict(running_record)
+            _atomic_write_json(progress_path, {
+                "schema_version": 1,
+                "asset_name": asset_name,
+                "prompt_version": TRANSLATION_PROMPT_VERSION,
+                "chunks": new_records + [running_record],
+            })
+
+        artifact_identity = (
+            {}
+            if legacy_resume
+            else {
+                "attempt_id": attempt_id,
+                "job_id": job_id,
+                "role": "translator",
+                "worker_slot": worker_slot,
+                "model_id": model_id,
+                "input_signature": attempt_input_sig,
+                "task_sha256": running_record.get("task_sha256"),
+                "agent_policy_sha256": running_record.get("agent_policy_sha256"),
+                "catalog_snapshot_sha256": (
+                    active_resume.get("catalog_snapshot_sha256") if resuming_job
+                    else candidate.get("catalog_snapshot_sha256")
+                ),
+                "catalog_fetched_at": (
+                    active_resume.get("catalog_fetched_at") if resuming_job
+                    else candidate.get("catalog_fetched_at")
+                ),
+                "policy_fingerprint": (
+                    active_resume.get("policy_fingerprint") if resuming_job
+                    else candidate.get("policy_fingerprint")
+                ),
+            }
+        )
+        def _consume_translator_artifact(remote_state: str | None, current_session_id: str | None):
+            if legacy_resume:
+                return consume_legacy_worker_artifact(
+                    legacy_artifact_path,
+                    output_path,
+                    role="translator",
+                    model_id=model_id,
+                    input_signature=attempt_input_sig,
+                    job_id=job_id,
+                    remote_job_state=remote_state,
+                    session_id=current_session_id,
+                )
+            return consume_worker_artifact(
+                output_path,
+                role="translator",
+                model_id=model_id,
+                input_signature=attempt_input_sig,
+                job_id=job_id,
+                remote_job_state=remote_state,
+                session_id=current_session_id,
+                expected_identity=artifact_identity,
+            )
 
         state = None
         artifact_receipt = None
@@ -3553,11 +3872,8 @@ def _execute_translation_attempt(
                 retry_delay = 1.0
             except Exception as exc:
                 state = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
-                artifact_receipt = consume_worker_artifact(
-                    output_path, role="translator", model_id=model_id,
-                    input_signature=attempt_input_sig, job_id=job_id,
-                    remote_job_state=state,
-                    session_id=running_record.get("session_id"),
+                artifact_receipt = _consume_translator_artifact(
+                    state, running_record.get("session_id")
                 )
                 candidate_text = output_path.read_text(
                     encoding="utf-8", errors="replace"
@@ -3570,10 +3886,8 @@ def _execute_translation_attempt(
                 retry_delay = min(10.0, retry_delay * 2.0)
                 continue
 
-            artifact_receipt = consume_worker_artifact(
-                output_path, role="translator", model_id=model_id,
-                input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
-                session_id=running_record.get("session_id"),
+            artifact_receipt = _consume_translator_artifact(
+                state, running_record.get("session_id")
             )
             candidate_text = output_path.read_text(
                 encoding="utf-8", errors="replace"
@@ -3600,10 +3914,8 @@ def _execute_translation_attempt(
                             time.sleep(1.0 * (result_attempt + 1))
                 state = terminal.get("state") or terminal.get("terminal_state") or state
                 if artifact_receipt:
-                    artifact_receipt = consume_worker_artifact(
-                        output_path, role="translator", model_id=model_id,
-                        input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
-                        session_id=running_record.get("session_id"),
+                    artifact_receipt = _consume_translator_artifact(
+                        state, running_record.get("session_id")
                     )
                 break
             if artifact_ok:
@@ -3622,10 +3934,8 @@ def _execute_translation_attempt(
             except Exception:
                 pass
             if state == "completed":
-                artifact_receipt = consume_worker_artifact(
-                    output_path, role="translator", model_id=model_id,
-                    input_signature=attempt_input_sig, job_id=job_id, remote_job_state=state,
-                    session_id=running_record.get("session_id"),
+                artifact_receipt = _consume_translator_artifact(
+                    state, running_record.get("session_id")
                 )
 
         raw_worker_text = output_path.read_text(encoding="utf-8", errors="replace") if output_path.is_file() else ""
@@ -3712,30 +4022,42 @@ def _execute_translation_attempt(
             _restored_text, _ph_chk = restore_and_verify_placeholders(translated_text, protection_manifest)
             if _ph_chk.ok and _restored_text != translated_text:
                 translated_text = _restored_text
-                _atomic_write_text(output_path, translated_text)
-                if isinstance(artifact_receipt, dict):
-                    artifact_receipt = dict(artifact_receipt)
-                    artifact_receipt["output_sha256"] = _sha256_bytes(output_path.read_bytes())
+                # Restoring protected identifiers changes the output bytes. Refresh
+                # the attempt's staging file and ready marker as well as its snapshot
+                # receipt so promotion cannot publish mismatched sidecars.
+                prepare_worker_artifact(
+                    output_path,
+                    content=translated_text,
+                    role="translator",
+                    model_id=model_id,
+                    input_signature=attempt_input_sig,
+                    identity=artifact_identity,
+                )
+                artifact_receipt = _consume_translator_artifact(
+                    state, running_record.get("session_id")
+                )
+                if not isinstance(artifact_receipt, dict):
+                    raise RuntimeError(
+                        "Restored Translator output no longer matches the attempt's artifact identity."
+                    )
         usable = worker_artifact_is_usable(
             artifact_receipt,
             content_valid=_is_validation_valid(validation),
             output_sha256=(_sha256_bytes(output_path.read_bytes()) if output_path.is_file() else None),
             remote_job_state=state,
         )
-        if usable:
+        if usable and state == "completed":
+            if output_path.resolve() != formal_output_path.resolve():
+                promoted_receipt = promote_worker_artifact(
+                    output_path, formal_output_path,
+                    receipt=artifact_receipt,
+                    expected_identity=artifact_identity,
+                )
+                artifact_receipt = promoted_receipt
             output_sha = _sha256_bytes(translated_text.encode("utf-8"))
-            remote_confirmed = state == "completed"
-            if not remote_confirmed:
-                append_pending_worker_job(project_root, {
-                    "role": "translator", "model_id": model_id, "job_id": job_id,
-                    "session_id": running_record.get("session_id"),
-                    "input_signature": attempt_input_sig, "output_path": str(output_path),
-                    "receipt_path": str(artifact_paths["receipt"]),
-                    "remote_job_state": state or "UNKNOWN",
-                })
             _record_model_attempt(
                 project_root, "translator", model_id, job_id,
-                "completed" if remote_confirmed else "artifact_ready_unconfirmed",
+                "completed",
                 attempt_started, catalog_source, candidate, usage,
             )
             return {
@@ -3744,7 +4066,9 @@ def _execute_translation_attempt(
                     "chunk_id": chunk_id,
                     "input_sha256": source_input_sha,
                     "output_sha256": output_sha,
-                    "output_path": str(output_path),
+                    "output_path": str(formal_output_path),
+                    "attempt_output_path": str(output_path),
+                    "attempt_id": attempt_id,
                     "model_id": model_id,
                     "job_id": job_id,
                     "session_id": running_record.get("session_id"),
@@ -3755,9 +4079,9 @@ def _execute_translation_attempt(
                     "attempt": attempt_index,
                     "attempt_kind": attempt_kind,
                     "repair_round": repair_round,
-                    "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                    "state": "complete",
                     "remote_job_state": state or "UNKNOWN",
-                    "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
+                    "artifact_state": "ARTIFACT_READY_CONFIRMED",
                     "usage": usage if isinstance(usage, dict) else {},
                 },
                 "validation": validation,
@@ -3776,13 +4100,11 @@ def _execute_translation_attempt(
                 "the job ID is saved and a later run must resume this exact job, not dispatch a duplicate."
             )
 
-        # Isolate failed candidate output away from official cache and clean up staging artifacts.
-        if base_draft_for_patch:
+        # Keep every attempt's files for diagnosis/recovery. Formal output and its
+        # sidecars are never part of an attempt failure cleanup path.
+        if base_draft_for_patch and output_path.is_file():
+            # Preserve the patch base only inside this attempt namespace.
             _atomic_write_text(output_path, base_draft_for_patch)
-        else:
-            output_path.unlink(missing_ok=True)
-        for artifact_path in artifact_paths.values():
-            artifact_path.unlink(missing_ok=True)
 
         error_info = _classify_worker_error(state, remote_error, validation.reason_code)
         _record_model_attempt(
@@ -3795,7 +4117,11 @@ def _execute_translation_attempt(
                 core.CLIENT.cancel_worker(job_id=job_id, raw_root=project_root)
             except Exception:
                 pass
-        _note_worker_rate_limit(remote_error, model_id=model_id)
+        _note_worker_rate_limit(
+            remote_error, model_id=model_id,
+            reason_code="EMPTY_OUTPUT" if not translated_text.strip() else validation.reason_code,
+            remote_state=state,
+        )
         return {
             "valid": False,
             "model_id": model_id,
@@ -4570,11 +4896,6 @@ def _translate_text_asset(
                     "job_id": _decision.job_id,
                     "submission_stage": STAGE_SUBMITTED,
                 }
-        if active_resume and active_resume.get("model_id") not in {x.get("model_id") for x in model_candidates}:
-            raise RuntimeError(
-                f"Translation chunk {chunk_id} has an in-flight job on a model no longer in the authorized route."
-            )
-
         chunk_deadline = time.monotonic() + max(timeout_seconds, 450) * max(1, min(len(model_candidates), 4))
         attempt_history: list[dict] = list((old or {}).get("attempts_history", []) if old and old.get("input_sha256") == input_sha else [])
         prior_failed_models = {
@@ -4695,10 +5016,9 @@ def _translate_text_asset(
             else None
         )
 
-        ordered_candidates = (
-            model_candidates
-            if active_resume is not None
-            else _order_available_candidates(model_candidates)
+        ordered_candidates = _prioritize_existing_job_for_resume(
+            model_candidates if active_resume is not None else _order_available_candidates(model_candidates),
+            active_resume,
         )
         transient_retry_pool: list[dict] = []
         eff_pdf_path = pdf_path or (output_path.parent.parent.parent / "paper.pdf")
@@ -4838,9 +5158,14 @@ def _translate_text_asset(
                                 else input_sha
                             )
                         )
+                        attempt_id = (
+                            str(active_resume.get("attempt_id") or new_attempt_id())
+                            if resuming_job else new_attempt_id()
+                        )
                         artifact_instruction = worker_artifact_instruction(
                             role="translator", model_id=model_id,
                             input_signature=attempt_sig, final_path=output_path,
+                            attempt_id=attempt_id,
                         )
                         from scripts.scientific_protection import protect_high_risk_identifiers
                         _canon_doi = None
@@ -4949,6 +5274,7 @@ def _translate_text_asset(
                             active_resume=active_resume if resuming_job else None,
                             protection_manifest=_protection_manifest,
                             session_id=attempt_session_id,
+                            attempt_id=attempt_id,
                         )
                         if resuming_job:
                             active_resume = None
@@ -5117,9 +5443,11 @@ def _translate_text_asset(
                         f"{input_sha}:repair:{repair_count}:{model_id}:{len(attempt_history)}".encode("utf-8")
                     )
                     repair_slot = f"translator_{asset_name}_{index}_{slot_scope}_r{repair_count}"
+                    repair_attempt_id = new_attempt_id()
                     repair_instruction = worker_artifact_instruction(
                         role="translator", model_id=model_id,
                         input_signature=repair_sig, final_path=output_path,
+                        attempt_id=repair_attempt_id,
                     )
                     from scripts.scientific_protection import protect_high_risk_identifiers
                     _r_bundle_p = output_path.parent.parent.parent / "full_paper_bundle.json"
@@ -5180,6 +5508,7 @@ def _translate_text_asset(
                         active_resume=None,
                         base_draft_for_patch=best_candidate_draft,
                         protection_manifest=_r_protection_manifest,
+                        attempt_id=repair_attempt_id,
                     )
                     if repair_outcome["valid"]:
                         success_record = dict(repair_outcome["record"])
@@ -6091,6 +6420,8 @@ def _request_reviewer_format_reoutput(
         review_path=review_path,
     )
     attempt_started = datetime.now().astimezone().isoformat()
+    candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+    model_id = candidate["model_id"]
     _throttle_worker_dispatch(payload_chars=len(reformat_prompt), model_id=model_id, role="reviewer")
     start_kwargs: dict[str, Any] = {
         "raw_root": project_root,
@@ -6099,6 +6430,7 @@ def _request_reviewer_format_reoutput(
         "model_id": model_id,
         "worker_slot": f"translation_review_reformat_r{review_round + 1}_a{attempt_index}",
         "session_strategy": "reuse" if review_session_id else "new",
+        "authorization_context": candidate.get("authorization_context"),
     }
     if review_session_id:
         start_kwargs["session_id"] = review_session_id
@@ -6437,6 +6769,8 @@ def _request_reviewer_evidence_correction(
     attempt_started = time.monotonic()
     job_id = None
     try:
+        candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+        model_id = candidate["model_id"]
         _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="reviewer")
         start_kwargs: dict[str, Any] = {
             "raw_root": project_root,
@@ -6445,6 +6779,7 @@ def _request_reviewer_evidence_correction(
             "model_id": model_id,
             "worker_slot": f"translation_review_evidence_r{review_round + 1}_a{attempt_index}",
             "session_strategy": "reuse" if review_session_id else "new",
+            "authorization_context": candidate.get("authorization_context"),
         }
         if review_session_id:
             start_kwargs["session_id"] = review_session_id
@@ -6488,6 +6823,21 @@ def _request_reviewer_evidence_correction(
             "usage": usage,
             "path": str(evidence_path) if raw_output else None,
             "error": None if success else f"Evidence-correction Worker returned no usable completed output (state={state!r}).",
+        }
+    except _ModelNotAuthorizedError as exc:
+        _record_model_attempt(
+            project_root, "reviewer", model_id, None,
+            "model_not_authorized_pre_submission",
+            attempt_started, catalog_source, candidate,
+        )
+        return {
+            "success": False,
+            "job_id": None,
+            "pre_submission": True,
+            "job_created": False,
+            "subprocess_started": False,
+            "error_code": exc.code,
+            "error": str(exc),
         }
     except Exception as exc:
         if job_id:
@@ -7011,6 +7361,8 @@ def _apply_sentence_level_review_repairs(
             for cand in _order_available_candidates(translator_candidates):
                 mid = cand["model_id"]
                 try:
+                    cand = _refresh_candidate_for_dispatch(project_root, "translator", cand)
+                    mid = cand["model_id"]
                     _throttle_worker_dispatch(payload_chars=len(s_prompt), model_id=mid, role="translator")
                     st_res = core.CLIENT.start_worker(
                         raw_root=project_root,
@@ -7019,6 +7371,7 @@ def _apply_sentence_level_review_repairs(
                         model_id=mid,
                         worker_slot=f"sentence_repair_{matched_cid}_{iss['issue_id']}",
                         session_strategy="new",
+                        authorization_context=cand.get("authorization_context"),
                     )
                     jid = st_res.get("job_id")
                     if not jid:
@@ -7045,6 +7398,19 @@ def _apply_sentence_level_review_repairs(
                     ):
                         new_sent = raw_out
                         break
+                except _ModelNotAuthorizedError as exc:
+                    _record_model_attempt(
+                        project_root,
+                        "translator",
+                        mid,
+                        None,
+                        "model_not_authorized_pre_submission",
+                        time.monotonic(),
+                        catalog_source,
+                        cand,
+                    )
+                    print(f"  [句子修复路由拒绝] {mid} 在提交前被拒绝，继续下一个已授权模型：{exc.reason}")
+                    continue
                 except Exception:
                     continue
             if new_sent is None:
@@ -8243,6 +8609,8 @@ def run_full_translation_worker(
                         "shard_sha256": review_shard_sha256,
                         "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
                     })
+                    candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+                    model_id = candidate["model_id"]
                     _throttle_worker_dispatch(payload_chars=len(review_prompt), model_id=model_id, role="reviewer")
                     review_scope = _sha256_bytes(str(translation_dir.resolve()).encode("utf-8"))[:8]
                     print(f"  [翻译审核] 正在启动翻译质量审核 Worker (第 {review_round + 1} 轮, 模型={model_id})...")
@@ -8256,6 +8624,7 @@ def run_full_translation_worker(
                         allow_over_limit=allow_over_limit,
                         result_path=str(review_path),
                         input_signature=review_input_signature,
+                        authorization_context=candidate.get("authorization_context"),
                     )
                     job_id = start_result.get("job_id")
                     review_session_id = start_result.get("session_id") or start_result.get("sessionId")
@@ -8552,6 +8921,23 @@ def run_full_translation_worker(
                     project_root, "reviewer", model_id, job_id, "translation_review_format_invalid",
                     attempt_started, catalog_source, candidate, usage,
                 )
+            except _ModelNotAuthorizedError as exc:
+                last_error = str(exc)
+                _atomic_write_json(review_job_path, {
+                    "state": "rejected_pre_submission",
+                    "input_signature": review_input_signature,
+                    "shard_sha256": review_shard_sha256,
+                    "model_id": model_id, "job_id": None,
+                    "pre_submission_code": exc.code,
+                    "job_created": False, "subprocess_started": False,
+                    "error": last_error,
+                })
+                _record_model_attempt(
+                    project_root, "reviewer", model_id, None,
+                    "model_not_authorized_pre_submission",
+                    attempt_started, catalog_source, candidate,
+                )
+                continue
             except Exception as exc:
                 last_error = str(exc)
                 if job_id:
@@ -9090,8 +9476,10 @@ def run_free_writer_worker(
     reviewer_feedback_context: dict | None = None,
 ) -> dict:
     """Dispatch or resume a Writer job using a durable per-slot job record."""
+    formal_output_file = Path(output_file)
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
+    catalog_load_error = None
     try:
         if model_candidates is None:
             snapshot, policy, routes = _load_runtime_model_routes(project_root)
@@ -9099,9 +9487,10 @@ def run_free_writer_worker(
             catalog_source = snapshot.source
             allow_over_limit = bool(policy.get("allow_over_limit", False))
     except Exception as exc:
-        return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
-    if not model_candidates:
-        return {"success": False, "error": "No authorized Writer model is available."}
+        # An already-submitted Job can still be resumed with its saved model/Job ID.
+        # Catalogue failure only blocks creating a new Worker.
+        catalog_load_error = exc
+        model_candidates = []
     candidate_map = {item["model_id"]: item for item in model_candidates}
     job_state_path = output_file.with_name(output_file.name + ".job.json")
     saved_job = {}
@@ -9139,8 +9528,23 @@ def run_free_writer_worker(
                 f"Writer slot {slot_info.get('slot')} has a dispatch intent but no job_id; "
                 "inspect the saved local OpenCode CLI job record before starting another job."
             )
-        if active_job.get("model_id") not in candidate_map:
-            raise RuntimeError("An in-flight Writer job uses a model outside the current authorized route.")
+        active_model_id = str(active_job.get("model_id") or "")
+        if active_model_id and active_model_id not in candidate_map:
+            # A submitted Job is resumed with its original model/session. This
+            # candidate is resume-only and is never eligible for a new start_worker.
+            candidate_map[active_model_id] = {
+                "model_id": active_model_id,
+                "resume_existing_job_only": True,
+                "selection_reason": "resume_existing_job",
+                "authorization_context": active_job.get("authorization_context"),
+                "catalog_snapshot_sha256": active_job.get("catalog_snapshot_sha256"),
+                "catalog_fetched_at": active_job.get("catalog_fetched_at"),
+                "policy_fingerprint": active_job.get("policy_fingerprint"),
+            }
+    if not model_candidates and not active_job:
+        if catalog_load_error is not None:
+            return {"success": False, "error": f"OpenCode model governance failed: {catalog_load_error}"}
+        return {"success": False, "error": "No authorized Writer model is available."}
 
     slot_num = slot_info.get("slot", 1)
     if slot_num == 1 and paper_bundle_path:
@@ -9164,8 +9568,6 @@ def run_free_writer_worker(
         "sentiment_archetype": raw_micro.get("sentiment_archetype") or slot_info.get("sentiment_archetype", ""),
     }
     min_chars = 1500 if slot_type == "header" else 1000
-    writer_artifact_paths = worker_artifact_paths(output_file)
-
     stage2_grounding_block = ""
     if slot_num == 1 and paper_bundle_path and paper_bundle_path.exists():
         bundle = json.loads(paper_bundle_path.read_text(encoding="utf-8"))
@@ -9314,7 +9716,13 @@ IMPORTANT: Return the complete Markdown article as your final assistant response
 __WORKER_ARTIFACT_INSTRUCTION__
 Do not use shell commands or write files."""
 
-    ordered_candidates = model_candidates if active_job is not None else _order_available_candidates(model_candidates)
+    if active_job is not None:
+        ordered_candidates = _prioritize_existing_job_for_resume(model_candidates, active_job)
+        for item in ordered_candidates:
+            if item.get("resume_existing_job_only"):
+                candidate_map[item["model_id"]] = item
+    else:
+        ordered_candidates = _order_available_candidates(model_candidates)
     cascade_chain = [item["model_id"] for item in ordered_candidates]
     last_error = ""
 
@@ -9323,51 +9731,123 @@ Do not use shell commands or write files."""
         resuming_job = bool(pending_job and pending_job.get("model_id") == model_id)
         if pending_job and not resuming_job:
             continue
+        if candidate_map.get(model_id, {}).get("resume_existing_job_only") and not resuming_job:
+            continue
         if not resuming_job:
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
-            if blocked and rem_s > 65.0 and any(
-                not _is_model_temporarily_unavailable(mid)[0] for mid in cascade_chain
-            ):
+            if blocked and rem_s > 0:
                 continue
         job_id = pending_job.get("job_id") if resuming_job else None
         attempt_started = time.monotonic()
         candidate = candidate_map[model_id]
+        attempt_id = (
+            str((active_job or {}).get("attempt_id") or "").strip() or new_attempt_id()
+            if resuming_job else new_attempt_id()
+        )
+        legacy_artifact_path = (
+            Path((active_job or {}).get("legacy_artifact_path") or formal_output_file)
+            if resuming_job and (
+                (active_job or {}).get("legacy_artifact_path")
+                or not (active_job or {}).get("attempt_output_path")
+            )
+            else None
+        )
+        legacy_resume = legacy_artifact_path is not None
+        attempt_output_file = (
+            Path((active_job or {}).get("attempt_output_path"))
+            if resuming_job and (active_job or {}).get("attempt_output_path")
+            else worker_attempt_output_path(formal_output_file, attempt_id)
+        )
+        attempt_artifact_paths = worker_artifact_paths(attempt_output_file)
+        if legacy_resume:
+            active_job.update({
+                "attempt_id": attempt_id,
+                "attempt_output_path": str(attempt_output_file),
+                "legacy_artifact_path": str(legacy_artifact_path),
+            })
+            _atomic_write_json(job_state_path, active_job)
+        writer_scope = _sha256_bytes(str(formal_output_file.parent.resolve()).encode("utf-8"))[:8]
+        worker_slot = f"writer_slot_{slot_num}_{writer_scope}"
         artifact_instruction = worker_artifact_instruction(
             role="writer", model_id=model_id,
-            input_signature=resume_signature or "", final_path=output_file,
+            input_signature=resume_signature or "", final_path=formal_output_file,
+            attempt_id=attempt_id,
         )
         task_prompt = prompt.replace("__WORKER_ARTIFACT_INSTRUCTION__", artifact_instruction)
         worker_session_id = active_job.get("session_id") if resuming_job else None
+        task_sha256 = active_job.get("task_sha256") if resuming_job else None
+        agent_policy_sha256 = active_job.get("agent_policy_sha256") if resuming_job else None
+        if resuming_job and not legacy_resume:
+            recovered_identity = _load_existing_cli_worker_identity(
+                project_root,
+                str(job_id),
+                role="writer",
+                worker_slot=worker_slot,
+                model_id=model_id,
+                input_signature=resume_signature or "",
+                artifact_path=attempt_output_file,
+            )
+            for key, value in recovered_identity.items():
+                if value is None:
+                    continue
+                current_value = (
+                    task_sha256 if key == "task_sha256"
+                    else agent_policy_sha256 if key == "agent_policy_sha256"
+                    else active_job.get(key)
+                )
+                if current_value not in (None, "", value):
+                    raise RuntimeError(
+                        f"Writer checkpoint conflicts with CLI Job {job_id} field {key}."
+                    )
+                if key == "task_sha256":
+                    task_sha256 = value
+                elif key == "agent_policy_sha256":
+                    agent_policy_sha256 = value
+                else:
+                    active_job[key] = value
+            active_job["task_sha256"] = task_sha256
+            active_job["agent_policy_sha256"] = agent_policy_sha256
+            _atomic_write_json(job_state_path, active_job)
         try:
             if not resuming_job:
-                output_file.unlink(missing_ok=True)
-                for artifact_path in writer_artifact_paths.values():
-                    artifact_path.unlink(missing_ok=True)
                 _atomic_write_json(job_state_path, {
                     "state": "starting", "input_signature": resume_signature,
-                    "model_id": model_id, "slot": slot_num, "started_at": datetime.now().astimezone().isoformat(),
+                    "model_id": model_id, "slot": slot_num,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "task_sha256": task_sha256,
+                    "agent_policy_sha256": agent_policy_sha256,
+                    "authorization_context": candidate.get("authorization_context"),
+                    "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+                    "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+                    "policy_fingerprint": candidate.get("policy_fingerprint"),
+                    "started_at": datetime.now().astimezone().isoformat(),
                 })
                 print(f"  [Worker Writer Attempt {attempt_idx}/{len(cascade_chain)}] Trying {candidate.get('pricing_class', 'catalog')} model '{model_id}' for Slot {slot_num}...")
+                candidate = _refresh_candidate_for_dispatch(project_root, "writer", candidate)
                 _throttle_worker_dispatch(payload_chars=len(task_prompt), model_id=model_id, role="writer")
-                writer_scope = _sha256_bytes(str(output_file.parent.resolve()).encode("utf-8"))[:8]
                 start_res = core.CLIENT.start_worker(
                     raw_root=project_root,
                     role="writer",
                     task=task_prompt,
                     model_id=model_id,
-                    worker_slot=f"writer_slot_{slot_num}_{writer_scope}",
+                    worker_slot=worker_slot,
                     session_strategy="new",
                     allow_over_limit=allow_over_limit,
-                    artifact_path=str(output_file),
+                    artifact_path=str(attempt_output_file),
                     input_signature=resume_signature or "",
+                    attempt_id=attempt_id,
+                    authorization_context=candidate.get("authorization_context"),
                 )
                 job_id = start_res.get("job_id")
                 worker_session_id = start_res.get("session_id") or start_res.get("sessionId")
+                task_sha256 = start_res.get("task_sha256")
+                agent_policy_sha256 = start_res.get("agent_policy_sha256")
                 if not job_id:
                     last_error = str(start_res)
                     _atomic_write_json(job_state_path, {
                         "state": "outcome_unknown", "input_signature": resume_signature,
                         "model_id": model_id, "slot": slot_num, "error": last_error,
+                        "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                     })
                     _record_model_attempt(
                         project_root, "writer", model_id, None, "start_outcome_unknown",
@@ -9379,11 +9859,65 @@ Do not use shell commands or write files."""
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "task_sha256": task_sha256,
+                    "agent_policy_sha256": agent_policy_sha256,
+                    "authorization_context": candidate.get("authorization_context"),
+                    "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+                    "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+                    "policy_fingerprint": candidate.get("policy_fingerprint"),
                     "session_id": worker_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
             else:
                 print(f"  [Worker Writer RESUME] Reattaching to existing job {job_id} for Slot {slot_num}.")
+
+            artifact_identity = (
+                {}
+                if legacy_resume
+                else {
+                    "attempt_id": attempt_id,
+                    "job_id": job_id, "role": "writer", "worker_slot": worker_slot,
+                    "model_id": model_id, "input_signature": resume_signature or "",
+                    "task_sha256": task_sha256,
+                    "agent_policy_sha256": agent_policy_sha256,
+                    "catalog_snapshot_sha256": (
+                        active_job.get("catalog_snapshot_sha256") if resuming_job
+                        else candidate.get("catalog_snapshot_sha256")
+                    ),
+                    "catalog_fetched_at": (
+                        active_job.get("catalog_fetched_at") if resuming_job
+                        else candidate.get("catalog_fetched_at")
+                    ),
+                    "policy_fingerprint": (
+                        active_job.get("policy_fingerprint") if resuming_job
+                        else candidate.get("policy_fingerprint")
+                    ),
+                }
+            )
+
+            def _consume_writer_artifact(remote_state: str | None, current_session_id: str | None):
+                if legacy_resume:
+                    return consume_legacy_worker_artifact(
+                        legacy_artifact_path,
+                        attempt_output_file,
+                        role="writer",
+                        model_id=model_id,
+                        input_signature=resume_signature or "",
+                        job_id=job_id,
+                        remote_job_state=remote_state,
+                        session_id=current_session_id,
+                    )
+                return consume_worker_artifact(
+                    attempt_output_file,
+                    role="writer",
+                    model_id=model_id,
+                    input_signature=resume_signature or "",
+                    job_id=job_id,
+                    remote_job_state=remote_state,
+                    session_id=current_session_id,
+                    expected_identity=artifact_identity,
+                )
 
             deadline = time.monotonic() + timeout_seconds
             term_res = {}
@@ -9403,28 +9937,24 @@ Do not use shell commands or write files."""
                     retry_delay = 1.0
                 except Exception as exc:
                     st = f"OUTCOME_UNKNOWN: {type(exc).__name__}: {str(exc)[:240]}"
-                    artifact_receipt = consume_worker_artifact(
-                        output_file, role="writer", model_id=model_id,
-                        input_signature=resume_signature or "", job_id=job_id,
-                        remote_job_state=st, session_id=worker_session_id,
+                    artifact_receipt = _consume_writer_artifact(
+                        st, worker_session_id
                     )
-                    file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+                    file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
                     cn_count = count_chinese_chars(file_text)
-                    file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+                    file_ok = attempt_output_file.exists() and cn_count >= min_chars and ("# " in file_text)
                     if artifact_receipt and file_ok:
                         break
                     time.sleep(min(retry_delay, max(0.0, deadline - time.monotonic())))
                     retry_delay = min(10.0, retry_delay * 2.0)
                     continue
 
-                artifact_receipt = consume_worker_artifact(
-                    output_file, role="writer", model_id=model_id,
-                    input_signature=resume_signature or "", job_id=job_id,
-                    remote_job_state=st, session_id=worker_session_id,
+                artifact_receipt = _consume_writer_artifact(
+                    st, worker_session_id
                 )
-                file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+                file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
                 cn_count = count_chinese_chars(file_text)
-                file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+                file_ok = attempt_output_file.exists() and cn_count >= min_chars and ("# " in file_text)
                 if st in ("completed", "failed", "interrupted"):
                     term_res = {}
                     for result_attempt in range(3):
@@ -9438,10 +9968,8 @@ Do not use shell commands or write files."""
                                 time.sleep(1.0 * (result_attempt + 1))
                     st = term_res.get("state") or term_res.get("terminal_state") or st
                     if artifact_receipt:
-                        artifact_receipt = consume_worker_artifact(
-                            output_file, role="writer", model_id=model_id,
-                            input_signature=resume_signature or "", job_id=job_id,
-                            remote_job_state=st, session_id=worker_session_id,
+                        artifact_receipt = _consume_writer_artifact(
+                            st, worker_session_id
                         )
                     break
                 if artifact_receipt and file_ok:
@@ -9449,15 +9977,15 @@ Do not use shell commands or write files."""
                 if st == "outcome_unknown":
                     break
 
-            file_text = output_file.read_text(encoding="utf-8", errors="ignore") if output_file.exists() else ""
+            file_text = attempt_output_file.read_text(encoding="utf-8", errors="ignore") if attempt_output_file.exists() else ""
             cn_count = count_chinese_chars(file_text)
-            file_ok = output_file.exists() and cn_count >= min_chars and ("# " in file_text)
+            file_ok = attempt_output_file.exists() and cn_count >= min_chars and ("# " in file_text)
             usage = term_res.get("usage_so_far", term_res.get("usage", {}))
             _reconcile_worker_usage(model_id, usage)
             if worker_artifact_is_usable(
                 artifact_receipt, content_valid=file_ok,
                 output_sha256=(
-                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                    _sha256_bytes(attempt_output_file.read_bytes()) if attempt_output_file.is_file() else None
                 ),
                 remote_job_state=st
             ) and st != "completed":
@@ -9468,13 +9996,14 @@ Do not use shell commands or write files."""
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
                     "session_id": worker_session_id,
                     "artifact_receipt": artifact_receipt,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                 })
                 append_pending_worker_job(project_root, {
                     "role": "writer", "model_id": model_id,
                     "job_id": job_id, "session_id": worker_session_id,
                     "input_signature": resume_signature,
-                    "output_path": str(output_file),
-                    "receipt_path": str(writer_artifact_paths["receipt"]),
+                    "output_path": str(attempt_output_file),
+                    "receipt_path": str(attempt_artifact_paths["receipt"]),
                     "remote_job_state": st or "UNKNOWN",
                 })
                 _record_model_attempt(
@@ -9492,40 +10021,56 @@ Do not use shell commands or write files."""
                 artifact_receipt,
                 content_valid=file_ok,
                 output_sha256=(
-                    _sha256_bytes(output_file.read_bytes()) if output_file.is_file() else None
+                    _sha256_bytes(attempt_output_file.read_bytes()) if attempt_output_file.is_file() else None
                 ),
                 remote_job_state=st,
             ):
-                _record_model_attempt(project_root, "writer", model_id, job_id, "completed", attempt_started, catalog_source, candidate, usage)
-                print(f"  [Worker Writer SUCCESS] Article authored by {model_id} ({output_file.stat().st_size} bytes, {cn_count} Chinese chars)!")
+                if attempt_output_file.resolve() != formal_output_file.resolve():
+                    artifact_receipt = promote_worker_artifact(
+                        attempt_output_file, formal_output_file,
+                        receipt=artifact_receipt, expected_identity=artifact_identity,
+                    )
+                _record_model_attempt(
+                    project_root, "writer", model_id, job_id, "completed",
+                    attempt_started, catalog_source, candidate, usage,
+                )
+                print(
+                    f"  [Worker Writer SUCCESS] Article authored by {model_id} "
+                    f"({attempt_output_file.stat().st_size} bytes, {cn_count} Chinese chars)!"
+                )
                 _atomic_write_json(job_state_path, {
                     "state": "completed", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
-                    "output_sha256": _sha256_bytes(output_file.read_bytes()),
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                    "output_sha256": _sha256_bytes(formal_output_file.read_bytes()),
+                    "artifact_state": "ARTIFACT_READY_CONFIRMED",
                 })
                 return {
-                    "success": True,
-                    "job_id": job_id,
-                    "model": model_id,
-                    "terminal_state": "completed",
-                    "output_file": str(output_file),
-                    "recovery_count": max(0, attempt_idx - 1),
-                    "usage": usage,
+                    "success": True, "job_id": job_id, "model": model_id,
+                    "terminal_state": "completed", "artifact_state": "ARTIFACT_READY_CONFIRMED",
+                    "output_file": str(formal_output_file), "attempt_output_file": str(attempt_output_file),
+                    "recovery_count": max(0, attempt_idx - 1), "usage": usage,
                 }
             else:
-                _note_worker_rate_limit(term_res.get("error"), model_id=model_id)
-                last_error = f"State: {st}, file_exists: {output_file.exists()}, size: {output_file.stat().st_size if output_file.exists() else 0}"
+                _note_worker_rate_limit(
+                    term_res.get("error"), model_id=model_id,
+                    reason_code="EMPTY_OUTPUT" if not file_text.strip() else None,
+                    remote_state=st,
+                )
+                last_error = f"State: {st}, file_exists: {attempt_output_file.exists()}, size: {attempt_output_file.stat().st_size if attempt_output_file.exists() else 0}"
                 _record_model_attempt(project_root, "writer", model_id, job_id, str(st or "timeout"), attempt_started, catalog_source, candidate, usage)
                 if st not in ("failed", "interrupted", "completed"):
                     _atomic_write_json(job_state_path, {
                         "state": "outcome_unknown", "input_signature": resume_signature,
                         "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                        "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                         "error": last_error,
                     })
                     return {"success": False, "error": f"Writer job {job_id} did not reach a terminal state; resume this exact job instead of dispatching a duplicate."}
                 _atomic_write_json(job_state_path, {
                     "state": "failed", "input_signature": resume_signature,
                     "model_id": model_id, "slot": slot_num, "job_id": job_id,
+                    "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
                     "remote_job_state": st,
                     "artifact_state": (
                         "ARTIFACT_INVALID_OR_MISSING" if st == "completed"
@@ -9534,6 +10079,23 @@ Do not use shell commands or write files."""
                     "error": last_error,
                 })
                 pending_job = None
+        except _ModelNotAuthorizedError as e:
+            last_error = str(e)
+            _atomic_write_json(job_state_path, {
+                "state": "rejected_pre_submission", "input_signature": resume_signature,
+                "model_id": model_id, "slot": slot_num,
+                "attempt_id": attempt_id, "attempt_output_path": str(attempt_output_file),
+                "pre_submission_code": e.code, "job_created": False,
+                "subprocess_started": False, "error": last_error,
+            })
+            _record_model_attempt(
+                project_root, "writer", model_id, None,
+                "model_not_authorized_pre_submission", attempt_started,
+                catalog_source, candidate,
+            )
+            print(f"    [Writer 路由拒绝] {model_id} 在提交前已失去授权，未创建 Job；尝试下一已授权模型。")
+            pending_job = None
+            continue
         except Exception as e:
             last_error = str(e)
             print(f"    [Worker Writer Exception with {model_id}]: {e}")
@@ -9845,6 +10407,7 @@ def run_free_reviewer_worker(
     """Dispatch or resume a Reviewer job using a durable report/job record."""
     if not HAS_OPENCODE:
         return {"success": False, "error": "OpenCode CLI is not available"}
+    catalog_load_error = None
     try:
         if model_candidates is None:
             snapshot, policy, routes = _load_runtime_model_routes(project_root)
@@ -9852,9 +10415,10 @@ def run_free_reviewer_worker(
             catalog_source = snapshot.source
             allow_over_limit = bool(policy.get("allow_over_limit", False))
     except Exception as exc:
-        return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
-    if not model_candidates:
-        return {"success": False, "error": "No authorized Reviewer model is available."}
+        # A saved Reviewer Job is attached to its original model and may be
+        # polled without loading a catalogue for any new dispatch.
+        catalog_load_error = exc
+        model_candidates = []
     candidate_map = {item["model_id"]: item for item in model_candidates}
 
     report_file = run_dir / "review_report.md"
@@ -9873,8 +10437,19 @@ def run_free_reviewer_worker(
             raise RuntimeError("An in-flight Reviewer job belongs to different article inputs; reconcile it before retrying.")
         if active_job and not active_job.get("job_id"):
             raise RuntimeError("Reviewer dispatch outcome is unknown because its in-flight job record has no job_id.")
-        if active_job.get("model_id") not in {item["model_id"] for item in model_candidates}:
-            raise RuntimeError("An in-flight Reviewer job uses a model outside the current authorized route.")
+        active_model_id = str(active_job.get("model_id") or "")
+        if active_model_id and active_model_id not in candidate_map:
+            # This is only an attachment to an already-submitted Job, not a
+            # reauthorization of the model for any new Reviewer dispatch.
+            candidate_map[active_model_id] = {
+                "model_id": active_model_id,
+                "resume_existing_job_only": True,
+                "selection_reason": "resume_existing_job",
+                "authorization_context": active_job.get("authorization_context"),
+                "catalog_snapshot_sha256": active_job.get("catalog_snapshot_sha256"),
+                "catalog_fetched_at": active_job.get("catalog_fetched_at"),
+                "policy_fingerprint": active_job.get("policy_fingerprint"),
+            }
         if active_job.get("state") == "completed" and not report_file.is_file():
             active_job = None
         elif active_job.get("state") == "completed" and report_file.is_file():
@@ -9885,6 +10460,10 @@ def run_free_reviewer_worker(
                 "model": active_job.get("model_id"), "terminal_state": "completed",
                 "report_file": str(report_file), "usage": {}, "reused_job": True,
             }
+    if not model_candidates and not active_job:
+        if catalog_load_error is not None:
+            return {"success": False, "error": f"OpenCode model governance failed: {catalog_load_error}"}
+        return {"success": False, "error": "No authorized Reviewer model is available."}
     if not active_job:
         try:
             report_file.unlink(missing_ok=True)
@@ -9951,7 +10530,13 @@ Rules:
 - Do not write files or execute shell commands. The Python Controller will save your final response to:
 {report_file.resolve()}"""
 
-    ordered_candidates = model_candidates if active_job is not None else _order_available_candidates(model_candidates)
+    if active_job is not None:
+        ordered_candidates = _prioritize_existing_job_for_resume(model_candidates, active_job)
+        for item in ordered_candidates:
+            if item.get("resume_existing_job_only"):
+                candidate_map[item["model_id"]] = item
+    else:
+        ordered_candidates = _order_available_candidates(model_candidates)
     cascade_chain = [item["model_id"] for item in ordered_candidates]
     last_error = ""
 
@@ -9959,6 +10544,8 @@ Rules:
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
         resuming_job = bool(pending_job and pending_job.get("model_id") == model_id)
         if pending_job and not resuming_job:
+            continue
+        if candidate_map.get(model_id, {}).get("resume_existing_job_only") and not resuming_job:
             continue
         if not resuming_job:
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
@@ -9975,6 +10562,8 @@ Rules:
                     "state": "starting", "input_signature": resume_signature,
                     "model_id": model_id, "started_at": datetime.now().astimezone().isoformat(),
                 })
+                candidate = _refresh_candidate_for_dispatch(project_root, "reviewer", candidate)
+                model_id = candidate["model_id"]
                 _throttle_worker_dispatch(payload_chars=len(prompt), model_id=model_id, role="reviewer")
                 reviewer_scope = _sha256_bytes(str(run_dir.resolve()).encode("utf-8"))[:8]
                 print(f"  [文章审核] 正在启动总编审核 Worker (模型={model_id})...")
@@ -9988,6 +10577,7 @@ Rules:
                     allow_over_limit=allow_over_limit,
                     result_path=str(report_file),
                     input_signature=resume_signature or "",
+                    authorization_context=candidate.get("authorization_context"),
                 )
                 job_id = start_res.get("job_id")
                 reviewer_session_id = start_res.get("session_id") or start_res.get("sessionId")
@@ -10007,6 +10597,10 @@ Rules:
                 _atomic_write_json(job_state_path, {
                     "state": "running", "input_signature": resume_signature,
                     "model_id": model_id, "job_id": job_id,
+                    "authorization_context": candidate.get("authorization_context"),
+                    "catalog_snapshot_sha256": candidate.get("catalog_snapshot_sha256"),
+                    "catalog_fetched_at": candidate.get("catalog_fetched_at"),
+                    "policy_fingerprint": candidate.get("policy_fingerprint"),
                     "session_id": reviewer_session_id,
                     "started_at": datetime.now().astimezone().isoformat(),
                 })
@@ -10100,6 +10694,23 @@ Rules:
                     "model_id": model_id, "job_id": job_id, "error": last_error,
                 })
                 pending_job = None
+        except _ModelNotAuthorizedError as e:
+            last_error = str(e)
+            _atomic_write_json(job_state_path, {
+                "state": "rejected_pre_submission",
+                "input_signature": resume_signature,
+                "model_id": model_id, "job_id": None,
+                "pre_submission_code": e.code,
+                "job_created": False, "subprocess_started": False,
+                "error": last_error,
+            })
+            _record_model_attempt(
+                project_root, "reviewer", model_id, None,
+                "model_not_authorized_pre_submission",
+                attempt_started, catalog_source, candidate,
+            )
+            pending_job = None
+            continue
         except Exception as e:
             last_error = str(e)
             if job_id:

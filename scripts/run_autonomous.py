@@ -141,7 +141,7 @@ def _resolve_resume_run_arg(value: str | None, root: Path | None = None) -> Path
     matches: list[Path] = []
     if search_root.is_dir():
         for candidate in search_root.glob("*/*"):
-            if candidate.name != raw or not candidate.is_dir():
+            if not candidate.is_dir():
                 continue
             manifest_path = candidate / "controller_manifest.json"
             try:
