@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.worker_artifacts import worker_artifact_identity_from_job
 from scripts.worker_orchestrator import (
     _resolve_figure_caption,
     _slot_cache_signature,
@@ -285,7 +286,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
                         artifact_path, content=good_text, role=role,
                         model_id=model_id, input_signature=input_signature,
                     )
-                return {"job_id": f"job-{len(self.calls)}", "session_id": f"ses-{len(self.calls)}"}
+                return {"job_id": job_id, "session_id": f"ses-{len(self.calls)}"}
 
             def wait_result(self, job_id, raw_root, timeout_seconds, poll_interval):
                 return {"state": "completed"}
@@ -360,6 +361,7 @@ class DiagnosticValidatorAndAutoRecoveryTests(unittest.TestCase):
             def start_worker(
                 self, raw_root, role, task, model_id, worker_slot,
                 session_strategy, allow_over_limit, artifact_path=None, input_signature=None, session_id=None,
+                attempt_id=None, authorization_context=None,
             ):
                 self.calls.append(model_id)
                 idx = len(self.calls)
@@ -869,7 +871,7 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                 self._seq = 0
                 self.fail_second = True
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, session_id=None, attempt_id=None, authorization_context=None):
                 self._seq += 1
                 job_id = f"job-res-{self._seq}"
                 self.calls.append(worker_slot)
@@ -896,6 +898,11 @@ class WorkerThroughputGovernorTests(unittest.TestCase):
                         role=role,
                         model_id=model_id,
                         input_signature=input_signature or "",
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                     self._jobs[job_id] = {"state": "completed"}
                 return {"job_id": job_id, "session_id": f"ses_{self._seq}"}
