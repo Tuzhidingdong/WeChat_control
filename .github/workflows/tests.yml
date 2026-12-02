@@ -32,7 +32,8 @@ jobs:
       - name: Run every required regression file separately
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          failures=0
           for test_file in \
             test_worker_artifacts.py \
             test_dispatch_model_whitelist.py \
@@ -48,12 +49,18 @@ jobs:
             test_issue57_explicit_research_resume.py
           do
             echo "::group::${test_file}"
-            python -m pytest -q -ra "tests/${test_file}"
+            if ! python -m pytest -q -ra "tests/${test_file}"; then
+              failures=$((failures + 1))
+              echo "::error::Regression file failed: ${test_file}"
+            fi
             echo "::endgroup::"
           done
+          echo "Required regression files failed: ${failures}"
+          test "${failures}" -eq 0
 
   unit-tests:
     needs: [compile, targeted-tests]
+    if: always()
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
