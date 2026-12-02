@@ -16,6 +16,7 @@ class ModelAuthorizationContext:
 
     role: str
     allowed_model_ids: tuple[str, ...]
+    allowed_paid_model_ids: tuple[str, ...]
     catalog_snapshot_sha256: str
     catalog_fetched_at: str
     policy_fingerprint: str
@@ -30,6 +31,7 @@ class ModelAuthorizationContext:
         return {
             "role": self.role,
             "allowed_model_ids": list(self.allowed_model_ids),
+            "allowed_paid_model_ids": list(self.allowed_paid_model_ids),
             "catalog_snapshot_sha256": self.catalog_snapshot_sha256,
             "catalog_fetched_at": self.catalog_fetched_at,
             "policy_fingerprint": self.policy_fingerprint,
@@ -91,6 +93,14 @@ def build_model_authorization_context(
     return ModelAuthorizationContext(
         role=role_key,
         allowed_model_ids=ids,
+        allowed_paid_model_ids=tuple(
+            model_id for model_id in ids
+            if model_id in set(role_policy.get("allowed_paid_model_ids") or [])
+            and next(
+                (item.get("pricing_class") == "paid" for item in valid_candidates if item.get("model_id") == model_id),
+                False,
+            )
+        ),
         catalog_snapshot_sha256=str(snapshot.snapshot_sha256 or ""),
         catalog_fetched_at=str(snapshot.fetched_at or ""),
         policy_fingerprint=str(policy_fingerprint or ""),
