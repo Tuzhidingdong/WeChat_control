@@ -673,6 +673,11 @@ class TranslationWorkerTests(unittest.TestCase):
                         role=role,
                         model_id=model_id,
                         input_signature=input_signature or "",
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                 elif role == "reviewer":
                     self.review_round += 1
@@ -758,7 +763,7 @@ class TranslationWorkerTests(unittest.TestCase):
                 self._seq = 0
                 self.review_round = 0
 
-            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None):
+            def start_worker(self, raw_root, role, task, model_id, worker_slot, session_strategy, allow_over_limit, artifact_path=None, result_path=None, input_signature=None, attempt_id=None, authorization_context=None):
                 self._seq += 1
                 job_id = f"job-art-{self._seq}"
                 self.calls.append({"role": role, "worker_slot": worker_slot, "task": task})
@@ -773,6 +778,11 @@ class TranslationWorkerTests(unittest.TestCase):
                         role=role,
                         model_id=model_id,
                         input_signature=input_signature or "",
+                        identity=worker_artifact_identity_from_job({
+                            "attempt_id": attempt_id, "job_id": job_id,
+                            "role": role, "worker_slot": worker_slot,
+                            "model_id": model_id, "input_signature": input_signature,
+                        }),
                     )
                 elif role == "reviewer":
                     self.review_round += 1
