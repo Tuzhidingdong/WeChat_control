@@ -137,6 +137,8 @@ class DispatchModelWhitelistTests(unittest.TestCase):
         self.assertEqual(record["policy_fingerprint"], context["policy_fingerprint"])
         self.assertEqual(record["task_sha256"], hashlib.sha256(b"translate chunk").hexdigest())
         self.assertEqual(record["agent_policy_sha256"], "agent-policy-sha")
+        self.assertEqual(result["task_sha256"], record["task_sha256"])
+        self.assertEqual(result["agent_policy_sha256"], record["agent_policy_sha256"])
 
     def test_explicit_stale_authorization_rejects_before_job_or_process_creation(self):
         context = {
