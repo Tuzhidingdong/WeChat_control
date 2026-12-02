@@ -2288,7 +2288,11 @@ def main() -> int:
     if args.preflight_only and args.resume_run:
         parser.error("--preflight-only cannot be combined with --resume-run.")
     effective_use_api_draft = bool(getattr(args, "use_api_draft", False))
-    resume = _resolve_resume_run_arg(args.resume_run)
+    try:
+        resume = _resolve_resume_run_arg(args.resume_run)
+    except Exception as exc:
+        print(f"[Autonomous Controller] Resume resolution failed: {type(exc).__name__}: {_redact_text(str(exc))}", file=sys.stderr)
+        return 2
     os.chdir(ROOT)
     try:
         raw_accounts = str(getattr(args, "accounts", "all") or "all").strip()
