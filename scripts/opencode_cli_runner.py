@@ -2148,6 +2148,12 @@ class OpenCodeCLIClient:
             ):
                 raise ModelNotAuthorizedError(role_key, model_id, "authorization_context_incomplete_or_role_mismatch", auth_context)
 
+            if allow_over_limit and auth_context.get("allow_over_limit") is not True:
+                raise ModelNotAuthorizedError(
+                    role_key, model_id,
+                    "allow_over_limit_not_authorized_by_pinned_policy_snapshot",
+                    auth_context,
+                )
             paid_fallback_enabled = auth_context.get("paid_fallback_enabled") is True
             role_paid_fallback_enabled = auth_context.get("role_paid_fallback_enabled") is True
             unknown_price_policy = str(auth_context.get("unknown_price_policy") or "exclude").strip().lower()
