@@ -9479,8 +9479,6 @@ def run_free_writer_worker(
             allow_over_limit = bool(policy.get("allow_over_limit", False))
     except Exception as exc:
         return {"success": False, "error": f"OpenCode model governance failed: {exc}"}
-    if not model_candidates:
-        return {"success": False, "error": "No authorized Writer model is available."}
     candidate_map = {item["model_id"]: item for item in model_candidates}
     job_state_path = output_file.with_name(output_file.name + ".job.json")
     saved_job = {}
@@ -9518,8 +9516,21 @@ def run_free_writer_worker(
                 f"Writer slot {slot_info.get('slot')} has a dispatch intent but no job_id; "
                 "inspect the saved local OpenCode CLI job record before starting another job."
             )
-        if active_job.get("model_id") not in candidate_map:
-            raise RuntimeError("An in-flight Writer job uses a model outside the current authorized route.")
+        active_model_id = str(active_job.get("model_id") or "")
+        if active_model_id and active_model_id not in candidate_map:
+            # A submitted Job is resumed with its original model/session. This
+            # candidate is resume-only and is never eligible for a new start_worker.
+            candidate_map[active_model_id] = {
+                "model_id": active_model_id,
+                "resume_existing_job_only": True,
+                "selection_reason": "resume_existing_job",
+                "authorization_context": active_job.get("authorization_context"),
+                "catalog_snapshot_sha256": active_job.get("catalog_snapshot_sha256"),
+                "catalog_fetched_at": active_job.get("catalog_fetched_at"),
+                "policy_fingerprint": active_job.get("policy_fingerprint"),
+            }
+    if not model_candidates and not active_job:
+        return {"success": False, "error": "No authorized Writer model is available."}
 
     slot_num = slot_info.get("slot", 1)
     if slot_num == 1 and paper_bundle_path:
@@ -9701,20 +9712,23 @@ Do not use shell commands or write files."""
         if isinstance(slot_info.get("account_key"), str)
         else "default"
     )
-    ordered_candidates = (
-        model_candidates
-        if active_job is not None
-        else _order_available_candidates(
+    if active_job is not None:
+        resume_candidate = candidate_map[str(active_job.get("model_id") or "")]
+        ordered_candidates = [resume_candidate] + [
+            item for item in model_candidates
+            if item.get("model_id") != active_job.get("model_id")
+        ]
+    else:
+        ordered_candidates = _order_available_candidates(
             _apply_model_success_preference(
                 project_root,
                 model_candidates,
                 role="writer",
                 task_scope=writer_task_scope,
                 profile_scope=writer_profile_scope,
-                active_job=active_job,
+                active_job=None,
             )
         )
-    )
     cascade_chain = [item["model_id"] for item in ordered_candidates]
     last_error = ""
 
@@ -9722,6 +9736,8 @@ Do not use shell commands or write files."""
     for attempt_idx, model_id in enumerate(cascade_chain, 1):
         resuming_job = bool(pending_job and pending_job.get("model_id") == model_id)
         if pending_job and not resuming_job:
+            continue
+        if candidate_map.get(model_id, {}).get("resume_existing_job_only") and not resuming_job:
             continue
         if not resuming_job:
             blocked, rem_s, _ = _is_model_temporarily_unavailable(model_id)
