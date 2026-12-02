@@ -12,6 +12,7 @@ import os
 import re
 import tempfile
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -318,6 +319,56 @@ def _promotion_lock(path: Path):
         return _PROMOTION_LOCKS.setdefault(key, threading.RLock())
 
 
+
+@contextmanager
+def _promotion_file_lock(final_path: Path):
+    """Cross-process exclusive lock with conservative stale-owner recovery."""
+    lock_path = final_path.with_name(final_path.name + ".promotion.lock")
+    fd = None
+    for _ in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            payload = json.dumps({
+                "pid": os.getpid(),
+                "created_at": datetime.now().astimezone().isoformat(),
+            }).encode("utf-8")
+            os.write(fd, payload)
+            os.fsync(fd)
+            break
+        except FileExistsError:
+            try:
+                owner = json.loads(lock_path.read_text(encoding="utf-8"))
+                pid = int(owner.get("pid") or 0)
+                created = datetime.fromisoformat(str(owner.get("created_at") or ""))
+                stale_age = (datetime.now().astimezone() - created.astimezone()).total_seconds()
+                if pid <= 0 or stale_age < 0 or stale_age < 60:
+                    raise RuntimeError("Another Worker artifact promotion holds the formal-output lock.")
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+                except PermissionError:
+                    raise RuntimeError("Another process owns the Worker artifact promotion lock.")
+                except OSError:
+                    raise RuntimeError("Cannot prove the Worker artifact promotion lock is stale.")
+                raise RuntimeError("Another process still owns the Worker artifact promotion lock.")
+            except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+                raise RuntimeError("Worker artifact promotion lock is unreadable; refusing concurrent promotion.") from exc
+    if fd is None:
+        raise RuntimeError("Could not acquire the Worker artifact promotion lock.")
+    try:
+        yield
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
 def promote_worker_artifact(
     attempt_output_path: str | Path,
     final_path: str | Path,
@@ -349,7 +400,7 @@ def promote_worker_artifact(
     attempt_id = identity.get("attempt_id", source.parent.name)
     archive_dir = final.parent / ".worker_archives" / final.name / attempt_id
 
-    with _promotion_lock(final):
+    with _promotion_lock(final), _promotion_file_lock(final):
         journal: dict[str, Any] = {}
         if journal_path.is_file():
             try:
