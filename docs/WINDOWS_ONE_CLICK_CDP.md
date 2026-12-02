@@ -45,7 +45,7 @@ For normal local one-account operation, use the corresponding account BAT:
 | `Run_WeChat_Drafts_Guoke.bat` | `guoke_lowcarbon`（国科低碳视界） | `scripts/Run_WeChat_Drafts.ps1` → `scripts/windows_launcher.py` → `scripts/run_autonomous.py` |
 | `Run_WeChat_Drafts_Research.bat` | `research_subscription`（成核生长） | Same shared path; Research additionally supports explicit `--resume-run <run_id>` |
 
-The account BATs only select `-Account`; the shared PowerShell bootstrap loads `config/windows_runtime.json` and calls the same Windows launcher. The launcher performs preflight and confirmation, then starts the common Autonomous Controller with the selected `--accounts` scope. The Controller uses the shared `run_controller()` orchestration and invokes `scripts/run_daily_draft.py:run_daily_pipeline(account_name=...)` for each selected account. The account-specific state, run IDs, checkpoints and delivery results are isolated; the core pipeline implementation is shared.
+The account BATs only select `-Account`; the shared PowerShell bootstrap loads `config/windows_runtime.json` and calls the same Windows launcher. The launcher performs preflight and applies the Worker-dispatch authorization policy (the BAT default is `WECHAT_DRAFTS_CONFIRM=YES`; `--ask-confirm` / `--confirm` requests an interactive PROMPT), then starts the common Autonomous Controller with the selected `--accounts` scope. The Controller uses the shared `run_controller()` orchestration and invokes `scripts/run_daily_draft.py:run_daily_pipeline(account_name=...)` for each selected account. The account-specific state, run IDs, checkpoints and delivery results are isolated; the core pipeline implementation is shared.
 
 The combined `Run_WeChat_Drafts.bat` passes the default account scope `all` through the same bootstrap and Controller, which processes both accounts in canonical order. It is not a third, separate publishing implementation.
 
@@ -55,7 +55,7 @@ The combined `Run_WeChat_Drafts.bat` passes the default account scope `all` thro
 
 执行顺序：
 1. 运行预检并显示检查结果与执行计划（账号、Worker 角色、候选模型、费用/策略说明、权限边界）。
-2. **需要用户明确授权后才启动真实 Worker 调用**：在控制台输入 `YES` 才会继续；否则取消且不启动草稿流程。
+2. Worker 启动前执行项目配置的授权门禁：账号 BAT 默认设置 `WECHAT_DRAFTS_CONFIRM=YES`，由操作者既有授权自动确认；需要本次交互确认时，启动 BAT 时加 `--ask-confirm`（或 `--confirm`），这会设置 `PROMPT` 并要求在控制台输入 `YES`，其他输入则取消。注意：默认双击 BAT 并不等同于每次都会再次弹出 YES 提示。
 3. 运行完整草稿工作流（按现有架构顺序处理两个账号的草稿创建与合集分配，并进行保存后回读验证）。
 4. 输出运行报告与失败恢复信息。
 
