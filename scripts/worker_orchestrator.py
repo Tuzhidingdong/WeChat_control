@@ -2512,9 +2512,11 @@ def _recover_chunk_fine_grained(
             protected_sub, sub_manifest = protect_high_risk_identifiers(
                 sub_text, chunk_id=sub_id, attempt_id=attempt_sig, canonical_doi=canon_doi
             )
+            sub_attempt_id = new_attempt_id()
             artifact_instruction = worker_artifact_instruction(
                 role="translator", model_id=model_id,
                 input_signature=attempt_sig, final_path=sub_out_path,
+                attempt_id=sub_attempt_id,
             )
             prompt = _build_initial_translation_prompt(
                 asset_name=asset_name,
@@ -2546,6 +2548,7 @@ def _recover_chunk_fine_grained(
                 timeout_seconds=timeout_seconds,
                 active_resume=None,
                 protection_manifest=sub_manifest,
+                attempt_id=sub_attempt_id,
             )
             cand_zh = (outcome.get("candidate_text") or "").strip()
             val = outcome.get("validation")
@@ -2642,9 +2645,11 @@ def _recover_chunk_fine_grained(
                 protected_sub, sub_manifest = protect_high_risk_identifiers(
                     sub_text, chunk_id=sub_id, attempt_id=rep_sig, canonical_doi=canon_doi
                 )
+                sub_repair_attempt_id = new_attempt_id()
                 artifact_instruction = worker_artifact_instruction(
                     role="translator", model_id=rep_model_id,
                     input_signature=rep_sig, final_path=sub_out_path,
+                    attempt_id=sub_repair_attempt_id,
                 )
                 rep_prompt = _build_repair_translation_prompt(
                     asset_name=asset_name,
@@ -2680,6 +2685,7 @@ def _recover_chunk_fine_grained(
                     active_resume=None,
                     base_draft_for_patch=best_sub_zh,
                     protection_manifest=sub_manifest,
+                    attempt_id=sub_repair_attempt_id,
                 )
                 rep_val = rep_outcome.get("validation")
                 if _is_numeric_validation_failure(rep_val):
@@ -2942,7 +2948,11 @@ def _recover_chunk_fine_grained(
                 r_mid = r_cand["model_id"]
                 r_sig = _sha256_bytes(f"{s_sha}:postmerge:{r_idx}:{r_mid}".encode("utf-8"))
                 p_sub, s_man = protect_high_risk_identifiers(s_txt, chunk_id=s_id, attempt_id=r_sig, canonical_doi=canon_doi)
-                art_inst = worker_artifact_instruction(role="translator", model_id=r_mid, input_signature=r_sig, final_path=s_out)
+                postmerge_attempt_id = new_attempt_id()
+                art_inst = worker_artifact_instruction(
+                    role="translator", model_id=r_mid, input_signature=r_sig,
+                    final_path=s_out, attempt_id=postmerge_attempt_id,
+                )
                 r_prompt = _build_repair_translation_prompt(
                     asset_name=asset_name, chunk_id=s_id, output_path=s_out,
                     artifact_instruction=art_inst, source_chunk=p_sub,
@@ -2959,6 +2969,7 @@ def _recover_chunk_fine_grained(
                     prompt=r_prompt, catalog_source=catalog_source, allow_over_limit=allow_over_limit,
                     timeout_seconds=timeout_seconds, active_resume=None,
                     base_draft_for_patch=z_txt, protection_manifest=s_man,
+                    attempt_id=postmerge_attempt_id,
                 )
                 cand_fixed = (r_out.get("candidate_text") or "").strip()
                 if (
@@ -4999,9 +5010,14 @@ def _translate_text_asset(
                                 else input_sha
                             )
                         )
+                        attempt_id = (
+                            str(active_resume.get("attempt_id") or new_attempt_id())
+                            if resuming_job else new_attempt_id()
+                        )
                         artifact_instruction = worker_artifact_instruction(
                             role="translator", model_id=model_id,
                             input_signature=attempt_sig, final_path=output_path,
+                            attempt_id=attempt_id,
                         )
                         from scripts.scientific_protection import protect_high_risk_identifiers
                         _canon_doi = None
@@ -5110,6 +5126,7 @@ def _translate_text_asset(
                             active_resume=active_resume if resuming_job else None,
                             protection_manifest=_protection_manifest,
                             session_id=attempt_session_id,
+                            attempt_id=attempt_id,
                         )
                         if resuming_job:
                             active_resume = None
@@ -5278,9 +5295,11 @@ def _translate_text_asset(
                         f"{input_sha}:repair:{repair_count}:{model_id}:{len(attempt_history)}".encode("utf-8")
                     )
                     repair_slot = f"translator_{asset_name}_{index}_{slot_scope}_r{repair_count}"
+                    repair_attempt_id = new_attempt_id()
                     repair_instruction = worker_artifact_instruction(
                         role="translator", model_id=model_id,
                         input_signature=repair_sig, final_path=output_path,
+                        attempt_id=repair_attempt_id,
                     )
                     from scripts.scientific_protection import protect_high_risk_identifiers
                     _r_bundle_p = output_path.parent.parent.parent / "full_paper_bundle.json"
@@ -5341,6 +5360,7 @@ def _translate_text_asset(
                         active_resume=None,
                         base_draft_for_patch=best_candidate_draft,
                         protection_manifest=_r_protection_manifest,
+                        attempt_id=repair_attempt_id,
                     )
                     if repair_outcome["valid"]:
                         success_record = dict(repair_outcome["record"])
