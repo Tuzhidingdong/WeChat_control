@@ -2380,6 +2380,12 @@ class OpenCodeCLIClient:
             "last_message_id": None,
             "pid": effective_pid,
             "supervisor_pid": sup_res.get("supervisor_pid"),
+            "attempt_id": record["attempt_id"],
+            "task_sha256": task_sha256,
+            "agent_policy_sha256": agent_policy_sha256,
+            "catalog_snapshot_sha256": record.get("catalog_snapshot_sha256"),
+            "catalog_fetched_at": record.get("catalog_fetched_at"),
+            "policy_fingerprint": record.get("policy_fingerprint"),
             "state": "running",
             "engine": "opencode_cli",
         }
