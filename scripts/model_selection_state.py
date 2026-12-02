@@ -15,6 +15,18 @@ SCHEMA_VERSION = 1
 DEFAULT_TTL_DAYS = 30
 MAX_STATE_BYTES = 1024 * 1024
 MAX_RECORDS = 256
+_RECORD_FIELDS = {
+    "schema_version",
+    "role",
+    "task_scope",
+    "profile_scope",
+    "model_id",
+    "last_success_at",
+    "success_count",
+    "verification_category",
+    "catalog_snapshot_sha256",
+    "policy_fingerprint",
+}
 
 _ALLOWED_ROLES = {"translator", "writer", "reviewer"}
 _ALLOWED_VERIFICATIONS = {
@@ -129,7 +141,11 @@ def _read_state(path: Path) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "updated_at": payload.get("updated_at"),
         "records": {
-            str(key): value
+            str(key): {
+                field: value[field]
+                for field in _RECORD_FIELDS
+                if field in value
+            }
             for key, value in records.items()
             if isinstance(key, str) and isinstance(value, dict)
         },
