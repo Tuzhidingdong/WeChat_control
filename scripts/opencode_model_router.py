@@ -3,10 +3,114 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from scripts.opencode_model_catalog import ModelCatalogError, ModelCatalogSnapshot, load_model_catalog
+
+
+@dataclass(frozen=True)
+class ModelAuthorizationContext:
+    """One immutable catalogue/policy authorization snapshot shared through dispatch."""
+
+    role: str
+    allowed_model_ids: tuple[str, ...]
+    allowed_paid_model_ids: tuple[str, ...]
+    catalog_snapshot_sha256: str
+    catalog_fetched_at: str
+    policy_fingerprint: str
+    paid_fallback_enabled: bool
+    role_paid_fallback_enabled: bool
+    unknown_price_policy: str
+    max_estimated_cost_usd: float | None
+    allow_over_limit: bool
+    allowed_model_pricing: tuple[tuple[str, str, float | None, float | None, float | None, float | None, float | None], ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "role": self.role,
+            "allowed_model_ids": list(self.allowed_model_ids),
+            "allowed_paid_model_ids": list(self.allowed_paid_model_ids),
+            "catalog_snapshot_sha256": self.catalog_snapshot_sha256,
+            "catalog_fetched_at": self.catalog_fetched_at,
+            "policy_fingerprint": self.policy_fingerprint,
+            "paid_fallback_enabled": self.paid_fallback_enabled,
+            "role_paid_fallback_enabled": self.role_paid_fallback_enabled,
+            "unknown_price_policy": self.unknown_price_policy,
+            "max_estimated_cost_usd": self.max_estimated_cost_usd,
+            "allow_over_limit": self.allow_over_limit,
+            "allowed_model_pricing": [
+                {
+                    "model_id": model_id,
+                    "pricing_class": pricing_class,
+                    "estimated_cost_usd": estimated,
+                    "input": input_price,
+                    "output": output_price,
+                    "cache_read": cache_read,
+                    "cache_write": cache_write,
+                }
+                for (
+                    model_id, pricing_class, estimated, input_price,
+                    output_price, cache_read, cache_write,
+                ) in self.allowed_model_pricing
+            ],
+        }
+
+
+def build_model_authorization_context(
+    snapshot: ModelCatalogSnapshot,
+    policy: dict[str, Any],
+    role: str,
+    candidates: list[dict[str, Any]],
+    policy_fingerprint: str,
+) -> ModelAuthorizationContext:
+    role_key = str(role or "").strip().lower()
+    roles = policy.get("roles", {}) if isinstance(policy.get("roles"), dict) else {}
+    role_policy = roles.get(role_key, {}) if isinstance(roles.get(role_key), dict) else {}
+    valid_candidates = [
+        item for item in candidates
+        if isinstance(item, dict)
+        and str(item.get("model_id") or "").count("/") == 1
+    ]
+    ids = tuple(str(item["model_id"]) for item in valid_candidates)
+    pricing = tuple(
+        (
+            str(item["model_id"]),
+            str(item.get("pricing_class") or "unknown"),
+            _number(item.get("estimated_cost_usd")),
+            _number((item.get("prices_per_million_tokens") or {}).get("input"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+            _number((item.get("prices_per_million_tokens") or {}).get("output"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+            _number((item.get("prices_per_million_tokens") or {}).get("cache_read"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+            _number((item.get("prices_per_million_tokens") or {}).get("cache_write"))
+                if isinstance(item.get("prices_per_million_tokens"), dict) else None,
+        )
+        for item in valid_candidates
+    )
+    return ModelAuthorizationContext(
+        role=role_key,
+        allowed_model_ids=ids,
+        allowed_paid_model_ids=tuple(
+            model_id for model_id in ids
+            if model_id in set(role_policy.get("allowed_paid_model_ids") or [])
+            and next(
+                (item.get("pricing_class") == "paid" for item in valid_candidates if item.get("model_id") == model_id),
+                False,
+            )
+        ),
+        catalog_snapshot_sha256=str(snapshot.snapshot_sha256 or ""),
+        catalog_fetched_at=str(snapshot.fetched_at or ""),
+        policy_fingerprint=str(policy_fingerprint or ""),
+        paid_fallback_enabled=bool(policy.get("paid_fallback_enabled", False)),
+        role_paid_fallback_enabled=bool(role_policy.get("allow_paid_fallback", False)),
+        unknown_price_policy=str(policy.get("unknown_price_policy") or "exclude"),
+        max_estimated_cost_usd=_number(role_policy.get("max_estimated_cost_usd")),
+        allow_over_limit=bool(policy.get("allow_over_limit", False)),
+        allowed_model_pricing=pricing,
+    )
 
 
 DEFAULT_POLICY: dict[str, Any] = {
@@ -383,13 +487,18 @@ def load_runtime_model_routes(
         ).encode("utf-8")
     ).hexdigest()
     preference_enabled = policy.get("dynamic_success_preference_enabled") is True
-    for candidates in routes.values():
+    for role, candidates in routes.items():
+        authorization_context = build_model_authorization_context(
+            snapshot, policy, role, candidates, policy_fingerprint
+        ).to_dict()
         for candidate in candidates:
             candidate["catalog_source"] = snapshot.source
             candidate["catalog_fetched_at"] = snapshot.fetched_at
             candidate["catalog_snapshot_sha256"] = snapshot.snapshot_sha256
             candidate["policy_fingerprint"] = policy_fingerprint
             candidate["dynamic_preference_enabled"] = preference_enabled
+            # Every downstream step receives this exact immutable route snapshot.
+            candidate["authorization_context"] = authorization_context
 
     result = (snapshot, policy, routes)
     _MODEL_ROUTE_CACHE[cache_key] = (time.monotonic(), result)

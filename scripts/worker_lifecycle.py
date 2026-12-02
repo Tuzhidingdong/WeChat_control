@@ -35,6 +35,7 @@ _PRE_SUBMISSION_ERROR_MARKERS = (
     "OpenCode CLI was not found on PATH",
     "Required restricted Worker Agent is missing",
     "PRE_SUBMISSION_REJECTED",
+    "MODEL_NOT_AUTHORIZED_PRE_SUBMISSION",
 )
 
 

@@ -441,6 +441,9 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
             patch.object(wo, "_collect_translation_anomalies_evidence", return_value=""),
             patch.object(wo, "_require_context_brief", return_value=""),
             patch.object(wo, "_order_available_candidates", side_effect=lambda candidates: candidates),
+            # These integration tests use a fake CLI; route freshness is covered
+            # separately by the Issue 51 model-authorization regression tests.
+            patch.object(wo, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate),
             patch.object(wo, "_is_model_temporarily_unavailable", return_value=(False, 0, "")),
             patch.object(wo, "_throttle_worker_dispatch"),
             patch.object(wo, "_reconcile_worker_usage"),
@@ -453,7 +456,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
             patch.object(wo.core, "CLIENT", fake_client),
         ]
 
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], patches[10], patches[11], patches[12], patches[13], patches[14]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], patches[10], patches[11], patches[12], patches[13], patches[14], patches[15]:
             result = wo.run_full_translation_worker(
                 project_root=str(self.tmp_path),
                 paper_bundle_path=paper_bundle_path,
@@ -615,6 +618,9 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
             patch.object(wo, "_collect_translation_anomalies_evidence", return_value=""),
             patch.object(wo, "_require_context_brief", return_value=""),
             patch.object(wo, "_order_available_candidates", side_effect=lambda candidates: candidates),
+            # These integration tests use a fake CLI; route freshness is covered
+            # separately by the Issue 51 model-authorization regression tests.
+            patch.object(wo, "_refresh_candidate_for_dispatch", side_effect=lambda _root, _role, candidate: candidate),
             patch.object(wo, "_is_model_temporarily_unavailable", return_value=(False, 0, "")),
             patch.object(wo, "_throttle_worker_dispatch"),
             patch.object(wo, "_reconcile_worker_usage"),
@@ -627,7 +633,7 @@ class TestFigureCaptionOwnershipIntegration(unittest.TestCase):
             patch.object(wo.core, "CLIENT", fake_client),
         ]
 
-        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], patches[10], patches[11], patches[12], patches[13], patches[14], patches[15], patches[16], patches[17], patches[18]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7], patches[8], patches[9], patches[10], patches[11], patches[12], patches[13], patches[14], patches[15], patches[16], patches[17], patches[18], patches[19]:
             result = wo.run_full_translation_worker(
                 project_root=str(self.tmp_path),
                 paper_bundle_path=paper_bundle_path,
