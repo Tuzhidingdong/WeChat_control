@@ -3939,18 +3939,9 @@ def _execute_translation_attempt(
                 )
                 artifact_receipt = promoted_receipt
             output_sha = _sha256_bytes(translated_text.encode("utf-8"))
-            remote_confirmed = True
-            if not remote_confirmed:
-                append_pending_worker_job(project_root, {
-                    "role": "translator", "model_id": model_id, "job_id": job_id,
-                    "session_id": running_record.get("session_id"),
-                    "input_signature": attempt_input_sig, "output_path": str(output_path),
-                    "receipt_path": str(artifact_paths["receipt"]),
-                    "remote_job_state": state or "UNKNOWN",
-                })
             _record_model_attempt(
                 project_root, "translator", model_id, job_id,
-                "completed" if remote_confirmed else "artifact_ready_unconfirmed",
+                "completed",
                 attempt_started, catalog_source, candidate, usage,
             )
             return {
@@ -3972,9 +3963,9 @@ def _execute_translation_attempt(
                     "attempt": attempt_index,
                     "attempt_kind": attempt_kind,
                     "repair_round": repair_round,
-                    "state": "complete" if remote_confirmed else "artifact_ready_unconfirmed",
+                    "state": "complete",
                     "remote_job_state": state or "UNKNOWN",
-                    "artifact_state": "ARTIFACT_READY_CONFIRMED" if remote_confirmed else "ARTIFACT_READY_UNCONFIRMED",
+                    "artifact_state": "ARTIFACT_READY_CONFIRMED",
                     "usage": usage if isinstance(usage, dict) else {},
                 },
                 "validation": validation,
